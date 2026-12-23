@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Silvergrain is an open-source photography workstation for Mac. Import a shoot, pick your frames, develop photos and export JPEGs locally.">
+  <meta name="description" content="Silvergrain is an open-source photography workstation for Mac. Import a shoot, pick your frames, develop photos and deliver JPEGs or original RAWs locally.">
   <meta name="theme-color" content="#f6f4ef">
   <title>Silvergrain · A local darkroom for Mac</title>
   <link rel="canonical" href="https://silvergrain.cc/">
@@ -14,7 +14,7 @@
   <header>
     <strong class="brand"><img src="aperture.svg" alt="" width="32" height="32">Silvergrain</strong>
     <nav aria-label="Project">
-      <a href="https://github.com/paulbalaji/silvergrain/issues">Roadmap</a>
+      <a href="#roadmap">Roadmap</a>
       <a href="https://github.com/paulbalaji/silvergrain">GitHub <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
@@ -26,7 +26,7 @@
         <h1 id="title">A darkroom<br> for <em>your</em> Mac.</h1>
       </div>
       <div class="intro">
-        <p>Silvergrain brings culling, RAW development and batch JPEG export into one open-source app. Your photos and edits stay on your Mac.</p>
+        <p>Cull a shoot, develop your selects and deliver JPEGs or original RAWs. Silvergrain keeps your catalogue and edits on your Mac.</p>
         <a class="button" href="#build">Build from source <span aria-hidden="true">↓</span></a>
       </div>
     </section>
@@ -66,15 +66,33 @@
       <div>
         <span class="eyebrow">03 / Develop</span>
         <h2>Leave originals intact.</h2>
-        <p>Adjust exposure, colour and crop. Export a selection as JPEGs with your choice of size, quality and filenames.</p>
+        <p>Adjust exposure, colour and crop or apply supported XMP preset settings. Export resized JPEGs, unchanged RAWs or both.</p>
       </div>
+    </section>
+
+    <section id="roadmap" aria-labelledby="roadmap-title">
+      <div>
+        <h2 id="roadmap-title">Roadmap.</h2>
+        <a href="https://github.com/paulbalaji/silvergrain/issues">All GitHub issues <span aria-hidden="true">↗</span></a>
+      </div>
+      <dl>
+        <dt class="eyebrow">In progress</dt>
+        <dd><a href="https://github.com/paulbalaji/silvergrain/issues/28">Develop workspace</a> · Extend manual controls and compare renders with Lightroom Classic.</dd>
+        <dd><a href="https://github.com/paulbalaji/silvergrain/issues/25">Preset compatibility</a> · Map more XMP settings and test against reference photos.</dd>
+        <dd><a href="https://github.com/paulbalaji/silvergrain/issues/9">Shoot workflow</a> · Keep projects separate and follow files when folders move.</dd>
+        <dt class="eyebrow">To verify</dt>
+        <dd><a href="https://github.com/paulbalaji/silvergrain/issues/3">Camera support</a> · Check Q3 DNG and R6 Mark III CR3 colour against references. Test Nikon ZR NEF decoding.</dd>
+        <dt class="eyebrow">Later</dt>
+        <dd><a href="https://github.com/paulbalaji/silvergrain/issues/4">NAS storage</a> · Browse offline previews and reconnect to originals.</dd>
+        <dt class="eyebrow">Stretch goals</dt>
+        <dd>Explore <a href="https://github.com/paulbalaji/silvergrain/issues/36">depth-aware lens blur</a> and <a href="https://github.com/paulbalaji/silvergrain/issues/37">highlight glow</a>.</dd>
+      </dl>
     </section>
 
     <section id="build" aria-labelledby="build-title">
       <div>
         <h2 id="build-title">Build Silvergrain.</h2>
         <p>You’ll need macOS 14 or later, Git and Swift 6. Run these commands in Terminal. This early preview is available as source only.</p>
-        <p><a href="https://github.com/paulbalaji/silvergrain/issues/3">RAW camera testing is in progress <span aria-hidden="true">↗</span></a></p>
       </div>
       <pre tabindex="0" aria-label="Build commands"><code>git clone https://github.com/paulbalaji/silvergrain.git
 cd silvergrain

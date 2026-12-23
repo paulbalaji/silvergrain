@@ -58,12 +58,19 @@ label:hover { color: white; background: #393938 }
 #warm:focus-visible ~ .strip [for=warm],
 #mono:focus-visible ~ .strip [for=mono] { outline: 2px solid white; outline-offset: 2px }
 
-.workflow, #build { display: grid; gap: 5vw; padding: clamp(3rem, 6vw, 6rem) 0; border-bottom: 1px solid var(--rule) }
+.workflow, #roadmap, #build { display: grid; gap: 5vw; padding: clamp(3rem, 6vw, 6rem) 0; border-bottom: 1px solid var(--rule) }
 .workflow { grid-template-columns: repeat(3, 1fr) }
 h2 { line-height: 1.1; letter-spacing: -.04em; font-size: clamp(1.8rem, 2.5vw, 2.5rem); margin: .85rem 0 }
 .workflow p, #build p { color: #55534e; line-height: 1.6; margin: .8rem 0 0; max-width: 48ch }
-#build { grid-template-columns: 1fr minmax(0, 1.3fr); align-items: center }
-#build h2 { margin-top: 0; font-size: clamp(2.4rem, 4vw, 4rem) }
+#roadmap, #build { grid-template-columns: 1fr minmax(0, 1.3fr) }
+#roadmap dl { margin: 0 }
+#roadmap dt { margin: 0 0 .6rem; color: #a84421 }
+#roadmap dd { margin: 0; color: #55534e; line-height: 1.6 }
+#roadmap dd + dd { margin-top: .6rem }
+#roadmap dd + dt { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--rule) }
+#roadmap a:not(:hover) { color: var(--ink) }
+#build { align-items: center }
+#roadmap h2, #build h2 { margin-top: 0; font-size: clamp(2.4rem, 4vw, 4rem) }
 pre { margin: 0; padding: clamp(1rem, 3vw, 2.5rem); border-radius: 8px; background: #eae7df; font: .88rem/2 Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere }
 footer { color: #565551 }
 footer .brand { font-size: 1rem }
@@ -76,7 +83,7 @@ footer .brand { font-size: 1rem }
   .picture img { aspect-ratio: 1.35; object-position: 61% center }
   .strip { justify-content: center; padding: 12px }
   .hint { display: none }
-  .workflow, #build { grid-template-columns: minmax(0, 1fr); gap: 2rem }
+  .workflow, #roadmap, #build { grid-template-columns: minmax(0, 1fr); gap: 2rem }
   .workflow p { max-width: none }
 }
 @media (max-width: 540px) {
