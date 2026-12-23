@@ -79,7 +79,7 @@ import GrainZig
     edit([master.id]) { TimeCorrection.shift(seconds: 60).apply(to: &$0) }
     edit([copy.id]) { $0.edits.exposure = 1 }
     let family = try catalogue.relink(copy, to: moved)
-    library.applyRelink(from: missing, family: family)
+    library.applyRelinks([missing: family])
     guard undo.canUndo, library.selected == Set(family.map(\.id)),
           library.selection.count == 2, library.selection.allSatisfy({ $0.url == moved }),
           let active = library.active, active.virtualCopy == "proof", active.edits.exposure == 1,
@@ -89,7 +89,7 @@ import GrainZig
 
     // A different row with identical bytes now occupies the master's first path.
     try data.write(to: missing)
-    library.applyRelink(from: duplicate.url, family: try catalogue.relink(duplicate, to: missing))
+    library.applyRelinks([duplicate.url: try catalogue.relink(duplicate, to: missing)])
     library.ordering = .rating
     undo.undo()
     guard undo.canRedo, library.active?.edits.exposure == 0 else { throw Failure("Undo after first move") }
@@ -99,7 +99,7 @@ import GrainZig
     guard (try? catalogue.relink(active, to: wrong)) == nil, undo.canUndo, undo.canRedo else {
         throw Failure("Failed move changed the catalogue or history")
     }
-    library.applyRelink(from: moved, family: try catalogue.relink(active, to: final))
+    library.applyRelinks([moved: try catalogue.relink(active, to: final)])
 
     // Check both memory and SQLite after each operation. A stale snapshot can
     // otherwise appear to work until the next launch or recreate a missing row.
@@ -125,6 +125,32 @@ import GrainZig
     for step in 1...4 { undo.redo(); try check(step) }
     undo.undo()
     guard undo.canUndo, undo.canRedo else { throw Failure("Expected both histories before project switch") }
+
+    // The batch transaction is exercised in FolderRecoveryChecks. Apply two
+    // committed families together here with a virtual copy active and Redo pending.
+    library.select(other, modifiers: .command)
+    guard let proof = library.photos.first(where: { $0.virtualCopy == "proof" }) else {
+        throw Failure("Missing proof before batch update")
+    }
+    library.current = proof.id
+    let archive = root.appending(path: "archive.dng").resolvingSymlinksInPath()
+    let extra = root.appending(path: "extra.dng").resolvingSymlinksInPath()
+    try FileManager.default.moveItem(at: final, to: archive)
+    try Data("other".utf8).write(to: extra)
+    let history = library.history[proof.id]
+    library.applyRelinks([final: try catalogue.relink(proof, to: archive),
+                          other.url: try catalogue.relink(other, to: extra)])
+    guard let activeCopy = library.active, activeCopy.url == archive, activeCopy.virtualCopy == "proof",
+          library.selected == [archive.path, activeCopy.id, extra.path],
+          history != nil, library.history[activeCopy.id] == history, library.history[proof.id] == nil else {
+        throw Failure("Batch recovery lost selection or Develop history")
+    }
+    undo.redo()
+    guard library.active?.edits.exposure == 1,
+          try catalogue.load().map(\.url) == [archive, archive, missing, extra] else {
+        throw Failure("Batch Redo restored stale paths")
+    }
+    undo.undo()
 
     let home = root.appending(path: "isolated")
     let previous = ProcessInfo.processInfo.environment["SILVERGRAIN_HOME"]

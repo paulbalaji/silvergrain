@@ -64,6 +64,10 @@ Copy mode flattens folders into the chosen destination. It checks sizes and SHA-
 
 Right-click a thumbnail and choose **Locate Original…** or use the File menu for the active frame. Pick the moved file and choose **Reconnect**. Silvergrain verifies the file in the background. The original and its virtual copies keep their edits and Develop history. Undo and Redo still apply to the same photos after a move, even if another file takes the old path. Switching projects clears that session’s Undo history.
 
+For a moved folder, select the affected photos in Grid and choose **File → Find Originals…**. Browse to the new location and click **Search Folder** to include its subfolders. Silvergrain reads the selected originals and compares file contents, so names can change. Each original appears once, even when several virtual copies are selected.
+
+Review the old and new paths. Uncheck any matches to leave alone and choose **Reconnect**. Silvergrain verifies the checked files again and updates their catalogue links together. If a check fails, the batch leaves all links unchanged. Ambiguous matches, files already linked to other records and unreadable originals stay unresolved. Use **Locate Original…** to choose a specific file when several matches exist. This search runs on request.
+
 For a command-line search, close the project first. The first command lists byte-identical candidates with the same file extension. The second updates the project in place for the file you choose. Use the absolute old path stored in the project.
 
 ```sh

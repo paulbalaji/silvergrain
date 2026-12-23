@@ -35,7 +35,7 @@ enum Ordering: String, CaseIterable {
 }
 
 enum Sheet: String, Identifiable {
-    case ingest, export, album, credit, time, rename, statistics
+    case ingest, export, album, credit, time, rename, statistics, findOriginals
     var id: String { rawValue }
 }
 
@@ -372,16 +372,30 @@ final class Library {
         run { [self] in
             status = "Verifying \(file.lastPathComponent)…"
             let family = try await catalogue.relinkInWorkspace(photo, to: file)
-            applyRelink(from: photo.url, family: family)
+            applyRelinks([photo.url: family])
             status = "Reconnected \(file.lastPathComponent)"
         }
     }
 
-    func applyRelink(from source: URL, family: [Photo]) {
-        let replacements = Dictionary(uniqueKeysWithValues: family.map { ($0.virtualCopy, $0) })
-        for i in photos.indices where photos[i].url == source {
+    func reconnect(_ matches: [FolderMatch]) {
+        guard !matches.isEmpty else { return }
+        run { [self] in
+            status = "Verifying originals…"
+            let families = try await catalogue.relinkInWorkspace(matches)
+            applyRelinks(families)
+            status = families.count == 1 ? "Reconnected 1 original" : "Reconnected \(families.count) originals"
+        }
+    }
+
+    // A verified destination is always vacant, so the new identities cannot
+    // shadow other selections or history entries during this pass.
+    func applyRelinks(_ families: [URL: [Photo]]) {
+        let replacements = families.mapValues { family in
+            Dictionary(uniqueKeysWithValues: family.map { ($0.virtualCopy, $0) })
+        }
+        for i in photos.indices {
             let old = photos[i]
-            guard let updated = replacements[old.virtualCopy] else { continue }
+            guard let updated = replacements[old.url]?[old.virtualCopy] else { continue }
             if selected.remove(old.id) != nil { selected.insert(updated.id) }
             if current == old.id { current = updated.id }
             if draft?.id == old.id { draft = nil }

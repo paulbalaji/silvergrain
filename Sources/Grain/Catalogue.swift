@@ -255,56 +255,74 @@ package final class Catalogue {
         try check(sg_catalogue_commit(db))
     }
 
-    // Re-check the chosen bytes at confirmation. Read versions from the project
-    // so a pending proposal cannot overwrite edits made after the scan.
     @discardableResult
     package func relink(_ photo: Photo, to file: URL) throws -> [Photo] {
-        try commitRelink(photo, to: Self.verifyRelink(photo, to: file))
+        try commitRelinks(VerifiedMove.verify([(photo, file)]))[photo.url]!
     }
 
-    // Keep file reads off the workspace actor. Only that actor uses its open
-    // connection, including edits saved while the replacement is being checked.
+    @MainActor package func relinkInWorkspace(_ matches: [FolderMatch]) async throws -> [URL: [Photo]] {
+        let requests = try matches.map { match -> (Photo, URL) in
+            guard match.canReconnect, let destination = match.candidates.first else {
+                throw Failure("Select only unique matches.")
+            }
+            return (match.photo, destination)
+        }
+        return try await reconnect(requests)
+    }
+
     @MainActor package func relinkInWorkspace(_ photo: Photo, to file: URL) async throws -> [Photo] {
-        let check = Task.detached(priority: .userInitiated) { @Sendable [photo, file] in
-            try Catalogue.verifyRelink(photo, to: file)
+        try await reconnect([(photo, file)])[photo.url]!
+    }
+
+    // Only the workspace actor uses the live connection. Edits saved while
+    // the file reads are in progress are included in the transaction below.
+    @MainActor private func reconnect(_ requests: [(Photo, URL)]) async throws -> [URL: [Photo]] {
+        let check = Task.detached(priority: .userInitiated) { @Sendable [requests] in
+            try VerifiedMove.verify(requests)
         }
-        let url = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
+        let moves = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
         try Task.checkCancellation()
-        return try commitRelink(photo, to: url)
+        return try commitRelinks(moves)
     }
 
-    private static func verifyRelink(_ photo: Photo, to file: URL) throws -> URL {
-        let url = file.standardizedFileURL.resolvingSymlinksInPath()
-        guard url.isFileURL, url != photo.url, url.pathExtension.uppercased() == photo.format,
-              try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
-              try Imaging.digest(url) == photo.digest else {
-            throw Failure("The chosen file does not match the original.")
-        }
-        if FileManager.default.fileExists(atPath: photo.url.path),
-           try Imaging.digest(photo.url) == photo.digest {
-            throw Failure("The original is already available.")
-        }
-        return url
-    }
-
-    private func commitRelink(_ photo: Photo, to url: URL) throws -> [Photo] {
+    private func commitRelinks(_ moves: [VerifiedMove]) throws -> [URL: [Photo]] {
         try check(sg_catalogue_begin_relink(db))
         defer { sg_catalogue_rollback(db) }
-        let records = try load()
-        var family = records.filter { $0.url == photo.url }
-        guard family.contains(where: { $0.id == photo.id }),
-              family.allSatisfy({ $0.digest == photo.digest }),
-              !records.contains(where: { $0.url == url }) else {
-            throw Failure("The original changed or the destination is already in this project.")
-        }
-        for i in family.indices {
+        let sources = Set(moves.map { $0.photo.url })
+        let destinations = Set(moves.map(\.destination))
+        var families = [URL: [Photo]]()
+        // Check the whole batch against the original state. In particular a
+        // destination cannot be a path that another move would vacate.
+        try readPhotos { photo, row in
             try Task.checkCancellation()
-            let oldID = family[i].id
-            family[i].url = url
-            try check(sg_catalogue_relink_photo(db, oldID, family[i].id, url.absoluteString))
+            guard !destinations.contains(photo.url) else {
+                throw Failure("A destination is already in this project.")
+            }
+            if sources.contains(photo.url) {
+                guard sg_catalogue_photo_matches(row, photo.id) else {
+                    throw Failure("A photo does not match its catalogue entry.")
+                }
+                families[photo.url, default: []].append(photo)
+            }
         }
+        for move in moves {
+            let original = move.photo
+            guard var family = families[original.url],
+                  family.contains(where: { $0.id == original.id }),
+                  family.allSatisfy({ $0.digest == original.digest }) else {
+                throw Failure("An original changed. Search again.")
+            }
+            for i in family.indices {
+                try Task.checkCancellation()
+                let oldID = family[i].id
+                family[i].url = move.destination
+                try check(sg_catalogue_relink_photo(db, oldID, family[i].id, move.destination.absoluteString))
+            }
+            families[original.url] = family
+        }
+        try Task.checkCancellation()
         try check(sg_catalogue_commit(db))
-        return family
+        return families
     }
 
     package func savedFilters() throws -> [SavedFilter] {

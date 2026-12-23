@@ -106,6 +106,7 @@ struct Workspace: View {
                 Group {
                     switch sheet {
                     case .ingest: ImportWorkspace(lib: lib).padding(12)
+                    case .findOriginals: FindOriginals(lib: lib)
                     case .statistics: StatisticsSheet(photos: lib.visible, scope: lib.scope.title, dismiss: lib.cancelPresentation)
                     default: Dialog(lib: lib, sheet: sheet)
                     }

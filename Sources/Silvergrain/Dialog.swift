@@ -51,7 +51,7 @@ struct Dialog: View {
 
     var title: String {
         switch sheet {
-        case .ingest, .statistics: ""
+        case .ingest, .statistics, .findOriginals: ""
         case .album: "New collection"
         case .credit: "Photographer"
         case .export: "Export selection"
@@ -126,7 +126,7 @@ struct Dialog: View {
     private var fields: some View {
         VStack(alignment: .leading, spacing: 13) {
             switch sheet {
-            case .ingest, .statistics: EmptyView()
+            case .ingest, .statistics, .findOriginals: EmptyView()
             case .export:
                 Text(destination?.path ?? "Select a destination on the left")
                     .lineLimit(2).truncationMode(.middle).foregroundStyle(.secondary)
@@ -185,7 +185,7 @@ struct Dialog: View {
 
     private func valid(_ plan: TimePlan?) -> Bool {
         switch sheet {
-        case .ingest, .statistics: false
+        case .ingest, .statistics, .findOriginals: false
         case .export: destination != nil && (try? options.plan(lib.selection).contains { !$0.filenames.isEmpty }) == true
         case .time: plan != nil
         case .rename: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !lib.albums.contains(name.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -198,7 +198,7 @@ struct Dialog: View {
         lib.sheet = nil
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         switch sheet {
-        case .ingest, .statistics: break
+        case .ingest, .statistics, .findOriginals: break
         case .album: lib.change { $0.albums.insert(value) }
         case .time:
             if let plan { lib.change(plan.targets) { plan.correction.apply(to: &$0) } }

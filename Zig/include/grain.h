@@ -9,6 +9,7 @@
 #include "workspace.h"
 #include "selection.h"
 #include "capture.h"
+#include "recovery.h"
 #include "histogram.h"
 #include "render.h"
 #include "curve.h"

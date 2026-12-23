@@ -149,6 +149,8 @@ struct ProjectActions: View {
         Button("Locate Original…") {
             if let library = projects.library, let photo = library.active { library.locateOriginal(photo) }
         }.disabled(projects.library?.current == nil)
+        Button("Find Originals…") { projects.library?.sheet = .findOriginals }
+            .disabled(projects.library?.selected.isEmpty != false)
         Button("Export Catalogue Metadata…") { projects.exportMetadata() }
             .disabled(projects.library?.photos.isEmpty != false)
     }
