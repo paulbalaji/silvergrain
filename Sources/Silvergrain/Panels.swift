@@ -12,7 +12,6 @@ struct SectionTitle: View {
 
 struct Sidebar: View {
     @Bindable var lib: Library
-    @ViewState private var statistics = false
     @ViewState private var addingToCollection = false
     @ViewState private var history = false
 
@@ -53,13 +52,10 @@ struct Sidebar: View {
                 row(.picks, "flag")
                 row(.rejects, "xmark.circle")
                 row(.duplicates, "square.on.square")
-                Button { statistics = true } label: {
+                Button { lib.sheet = .statistics } label: {
                     Label("Shooting statistics", systemImage: "chart.bar")
                         .font(.system(size: 12)).padding(.horizontal, 6).frame(height: 23)
                 }.buttonStyle(.plain)
-                .sheet(isPresented: $statistics) {
-                    StatisticsSheet(photos: lib.visible, scope: lib.scope.title)
-                }
                 Divider().padding(.vertical, 9)
                 HStack {
                     SectionTitle("Collections")

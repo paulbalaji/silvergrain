@@ -1,5 +1,26 @@
 import SwiftUI
 
+extension View {
+    func studioOverlay<Panel: View>(presented: Bool, cancel: @escaping () -> Void,
+                                    @ViewBuilder panel: () -> Panel) -> some View {
+        disabled(presented)
+            .allowsHitTesting(!presented)
+            .accessibilityHidden(presented)
+            .overlay {
+                if presented {
+                    ZStack {
+                        Color.black.opacity(0.55)
+                            .onTapGesture(perform: cancel)
+                            .accessibilityHidden(true)
+                        panel()
+                            .accessibilityAddTraits(.isModal)
+                            .shadow(color: .black.opacity(0.35), radius: 14, y: 5)
+                    }
+                }
+            }
+    }
+}
+
 @MainActor private func availableStudioSpace() -> CGSize {
     let window = NSApp.mainWindow?.sheetParent ?? NSApp.mainWindow
     let screen = (window?.screen ?? NSScreen.main)?.visibleFrame.size ?? CGSize(width: 1024, height: 768)

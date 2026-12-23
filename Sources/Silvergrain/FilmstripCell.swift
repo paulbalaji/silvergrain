@@ -1,0 +1,104 @@
+import Grain
+import SwiftUI
+
+struct FilmstripCell: View {
+    let engine: Imaging
+    let photo: Photo
+    let number: Int
+    let current: Bool
+    let selected: Bool
+    let side: CGFloat
+
+    private var developed: Bool {
+        let edit = photo.edits
+        if edit.exposure != 0 || edit.contrast != 1 || edit.saturation != 1 || edit.warmth != 0 ||
+            (edit.tint ?? 0) != 0 || (edit.vibrance ?? 0) != 0 || (!edit.lens && photo.correctable) { return true }
+        if let basic = edit.basic, basic != BasicEdits() { return true }
+        if let curves = edit.curves, curves != CurveEdits() { return true }
+        if let finish = edit.finishing, finish != FinishingEdits() { return true }
+        guard let colour = edit.colour else { return false }
+        return colour.shadowTint != 0 || colour.mixer.values.contains { $0 != ColourControl() } ||
+            colour.primaries.values.contains { $0 != ColourControl() } ||
+            colour.grading.values.contains { $0.saturation != 0 || $0.luminance != 0 }
+    }
+
+    var body: some View {
+        let tile = Color(white: current ? 0.86 : selected ? 0.72 : 0.58)
+        let badge = min(15, max(10, (side * 0.185).rounded()))
+        let rating = min(5, max(0, photo.rating))
+        let cropped = photo.edits.crop != .original
+        let adjusted = developed
+        let details = [photo.name, photo.flag == .pick ? "Picked" : photo.flag == .reject ? "Rejected" : "",
+                       rating > 0 ? "\(rating) of 5 stars" : "", cropped ? "Cropped" : "", adjusted ? "Developed" : ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+
+        ZStack {
+            tile
+            FrameView(engine: engine, photo: photo, edge: 640)
+                .overlay { Rectangle().strokeBorder(.black.opacity(0.85), lineWidth: 0.75) }
+                .padding(.horizontal, (side * 0.075).rounded())
+                .padding(.vertical, badge - 1)
+                .clipped()
+        }
+        .frame(width: side, height: side)
+        .overlay(alignment: .topLeading) {
+            Text(verbatim: String(number)).font(.system(size: 0.7 * badge, weight: .heavy))
+                .monospacedDigit().foregroundStyle(.black.opacity(0.48))
+                .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 2)
+                .background(tile).padding(1)
+        }
+        .overlay(alignment: .topTrailing) {
+            if photo.flag != .none {
+                Image(systemName: photo.flag == .pick ? "flag.fill" : "flag.slash.fill")
+                    .font(.system(size: 0.7 * badge, weight: .semibold))
+                    .foregroundStyle(photo.flag == .pick ? .white : .black)
+                    .shadow(color: .black.opacity(0.55), radius: 0.5, y: 0.5).padding(3)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            HStack(spacing: 1) {
+                if rating > 0 {
+                    Text(side < 65 ? "\(rating)★" : String(repeating: "★", count: rating))
+                        .font(.system(size: 0.56 * badge, weight: .medium)).foregroundStyle(.black.opacity(0.65))
+                        .lineLimit(1).padding(.horizontal, 1).background(tile)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    if cropped { mark("crop", size: badge) }
+                    if adjusted { mark("plusminus", size: badge) }
+                }.offset(x: -3, y: -badge + 6)
+            }.padding(2)
+        }
+        .overlay { Rectangle().strokeBorder(.black.opacity(0.55), lineWidth: 0.5) }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Frame \(number), \(details)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(current || selected ? .isSelected : [])
+        .help(details)
+    }
+
+    private func mark(_ symbol: String, size: CGFloat) -> some View {
+        Canvas { context, bounds in
+            let ink = Color(white: 0.67)
+            let inner = CGRect(origin: .zero, size: bounds).insetBy(dx: 1, dy: 1)
+            if symbol == "crop" {
+                context.stroke(Path(inner.insetBy(dx: 1, dy: 1)), with: .color(ink),
+                               style: StrokeStyle(lineWidth: 1, dash: [2, 1]))
+            } else {
+                var half = Path()
+                half.addLines([CGPoint(x: inner.maxX, y: inner.minY), CGPoint(x: inner.maxX, y: inner.maxY),
+                               CGPoint(x: inner.minX, y: inner.maxY)])
+                half.closeSubpath()
+                context.fill(half, with: .color(ink))
+                let length = (inner.width * 0.4).rounded()
+                let start = inner.minX + 1
+                context.fill(Path(CGRect(x: start, y: start + length / 2 - 0.5, width: length, height: 1)), with: .color(ink))
+                context.fill(Path(CGRect(x: start + length / 2 - 0.5, y: start, width: 1, height: length)), with: .color(ink))
+                context.fill(Path(CGRect(x: inner.maxX - length - 1, y: inner.maxY - 3, width: length, height: 1)), with: .color(.black))
+            }
+        }
+        .frame(width: size, height: size).background(.black.opacity(0.9))
+        .overlay { Rectangle().strokeBorder(.black, lineWidth: 0.75) }
+    }
+}

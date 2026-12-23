@@ -2,6 +2,7 @@ import CoreImage
 import GrainZig
 import ImageIO
 import Metal
+import os
 import UniformTypeIdentifiers
 
 package struct ExportOptions: Sendable {
@@ -25,6 +26,14 @@ package actor Imaging {
     let context: CIContext
     let previews: URL
     private var activePreview: (file: URL, frame: CGImage)?
+    // Share finished pixels across SwiftUI views, including when zoom or a
+    // workspace switch recreates the view. Never hold the lock during rendering.
+    private struct Frame: Sendable {
+        let digest: String
+        let edits: Edits
+        let image: CGImage
+    }
+    private nonisolated let frames = OSAllocatedUnfairLock(initialState: [Int: [Frame]]())
     static let raw = ["dng", "cr3", "cr2", "nef", "arw", "raf", "orf", "rw2"]
     static let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
@@ -146,15 +155,36 @@ package actor Imaging {
         return data as Data
     }
 
-    package func preview(_ photo: Photo, edge: Int, original: Bool = false, geometryOnly: Bool = false) throws -> CGImage {
-        // Keep the returned image and active frame, release temporary filter graphs per edit.
-        try autoreleasepool {
-            try makePreview(photo, edge: edge, original: original, geometryOnly: geometryOnly)
+    package nonisolated func cachedPreview(_ photo: Photo, edge: Int, original: Bool = false) -> CGImage? {
+        let edits = original ? Edits() : photo.edits
+        return frames.withLock { cache in
+            cache[edge]?.last { $0.digest == photo.digest && $0.edits == edits }?.image
         }
     }
 
-    private func makePreview(_ photo: Photo, edge: Int, original: Bool, geometryOnly: Bool) throws -> CGImage {
+    package func preview(_ photo: Photo, edge: Int, original: Bool = false, geometryOnly: Bool = false) throws -> CGImage {
         try Task.checkCancellation()
+        // Reserve space for the filmstrip and two recent Navigator and Develop
+        // frames each. Metering and arbitrary sizes never enter the display cache.
+        let display = !geometryOnly && (edge == 640 || edge == 512 || edge == 2048)
+        if display, let image = cachedPreview(photo, edge: edge, original: original) { return image }
+        // Keep the returned image and active frame, release temporary filter graphs per edit.
+        let image = try autoreleasepool {
+            try makePreview(photo, edge: edge, original: original, geometryOnly: geometryOnly)
+        }
+        try Task.checkCancellation()
+        if display {
+            let frame = Frame(digest: photo.digest, edits: original ? Edits() : photo.edits, image: image)
+            frames.withLock { cache in
+                let limit = edge == 640 ? 24 : 2
+                if cache[edge]?.count == limit { cache[edge]?.removeFirst() }
+                cache[edge, default: []].append(frame)
+            }
+        }
+        return image
+    }
+
+    private func makePreview(_ photo: Photo, edge: Int, original: Bool, geometryOnly: Bool) throws -> CGImage {
         let edits = original ? Edits() : photo.edits
         let file = cache(photo.digest, lens: edits.lens)
         let source: CIImage
@@ -170,7 +200,10 @@ package actor Imaging {
             guard try Self.digest(photo.url) == photo.digest else {
                 throw Failure("Original changed since import. Preview skipped.")
             }
-            let frame = try render(decode(photo.url, edge: 2048, lens: edits.lens), edits: Edits(), edge: 2048)
+            let decoded = try decode(photo.url, edge: 2048, lens: edits.lens)
+            try Task.checkCancellation()
+            let frame = try render(decoded, edits: Edits(), edge: 2048)
+            try Task.checkCancellation()
             try? jpeg(frame, quality: 0.94).write(to: file, options: .atomic)
             source = CIImage(cgImage: frame)
         }

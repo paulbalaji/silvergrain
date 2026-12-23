@@ -21,7 +21,7 @@ enum Ordering: String, CaseIterable {
 }
 
 enum Sheet: String, Identifiable {
-    case ingest, export, album, credit, time, rename
+    case ingest, export, album, credit, time, rename, statistics
     var id: String { rawValue }
 }
 
@@ -72,6 +72,13 @@ final class Library {
         if let draft, draft.id == item.id { return draft }
         return item
     }
+    var presenting: Bool { sheet != nil || error != nil }
+
+    func cancelPresentation() {
+        if error != nil { error = nil }
+        else { sheet = nil }
+    }
+
     var sheet: Sheet?
     var offeredCard: URL?
     var importCards = Set<URL>()
@@ -324,10 +331,9 @@ final class Library {
         }
     }
 
-    func ingest(_ urls: [URL], destination: URL?, photographer: String) {
+    func ingest(_ files: [URL], destination: URL?, photographer: String) {
         run { [self] in
-            status = "Reading folders…"
-            let files = try await worker.files(in: urls)
+            status = "Preparing import…"
             guard !files.isEmpty else { throw Failure("No supported photographs found.") }
             let batch = try await ImportBatch(engine: worker, destination: destination, photographer: photographer, library: photos)
             var added = 0, skipped = 0

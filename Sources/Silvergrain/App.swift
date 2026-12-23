@@ -47,9 +47,9 @@ struct Silvergrain: App {
                 ProjectActions(projects: projects).disabled(projects.busy)
                 Divider()
                 Button("Import…") { library?.sheet = .ingest }.keyboardShortcut("i")
-                    .disabled(library?.job != nil)
+                    .disabled(library?.job != nil || library?.presenting == true)
                 Button("Export…") { library?.sheet = .export }.keyboardShortcut("e")
-                    .disabled(library?.job != nil || library?.current == nil)
+                    .disabled(library?.job != nil || library?.presenting == true || library?.current == nil)
             }
         }
     }
@@ -70,6 +70,7 @@ struct Workspace: View {
     @Environment(\.undoManager) private var undo
     @FocusState private var browsing: Bool
     private var state: sg_workspace { lib.workspace }
+    @ViewState private var secondary = SecondaryPreview()
     @ViewState private var adjustment: AdjustmentTarget?
 
     func module(_ title: String, develop: Bool, height: CGFloat) -> some View {
@@ -96,15 +97,33 @@ struct Workspace: View {
                 .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .background(.black)
-        .background(WorkspaceKeys(handle: handle))
+        .background(WorkspaceKeys(presenting: lib.presenting, handle: handle))
         .onAppear { lib.undo = undo }
+        .onDisappear { secondary.panel?.close() }
         .onChange(of: undo) { lib.undo = undo }
-        .sheet(item: $lib.sheet, onDismiss: { browsing = true }) { sheet in
-            Dialog(lib: lib, sheet: sheet)
+        .studioOverlay(presented: lib.sheet != nil, cancel: lib.cancelPresentation) {
+            if let sheet = lib.sheet {
+                Group {
+                    switch sheet {
+                    case .ingest: ImportWorkspace(lib: lib).padding(12)
+                    case .statistics: StatisticsSheet(photos: lib.visible, scope: lib.scope.title, dismiss: lib.cancelPresentation)
+                    default: Dialog(lib: lib, sheet: sheet)
+                    }
+                }.id(sheet)
+            }
         }
-        .alert("Silvergrain", isPresented: Binding(get: { lib.error != nil }, set: { if !$0 { lib.error = nil } })) {
-            Button("OK") { lib.error = nil }
-        } message: { Text(lib.error ?? "") }
+        .studioOverlay(presented: lib.error != nil, cancel: lib.cancelPresentation) {
+            if let error = lib.error {
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("Silvergrain", systemImage: "exclamationmark.triangle").font(.headline)
+                    StudioForm { Text(error).textSelection(.enabled) }
+                    Button("OK", action: lib.cancelPresentation).keyboardShortcut(.defaultAction)
+                        .buttonStyle(StudioButtonStyle(primary: true)).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(20).frame(width: 420).background(Color.panel).border(.black)
+            }
+        }
+        .onChange(of: lib.presenting) { browsing = !lib.presenting }
     }
 
     private func workspace(_ layout: WorkspaceLayout) -> some View {
@@ -132,7 +151,7 @@ struct Workspace: View {
                 }
             }
             if !state.full {
-                status.frame(height: layout.statusHeight)
+                status.padding(.horizontal, layout.stripInset).frame(height: layout.statusHeight)
                 if state.strip, lib.current != nil { filmstrip(layout) }
             }
         }
@@ -187,18 +206,25 @@ struct Workspace: View {
                     Button { lib.sheet = .export } label: { Text("Export…").frame(maxWidth: .infinity) }
                         .disabled(lib.current == nil || lib.job != nil).help("Export (⇧⌘E)")
                 }
-            }.buttonStyle(StudioButtonStyle()).padding(6)
+            }.buttonStyle(ClassicActionStyle()).padding(.leading, layout.stripInset).padding(.trailing, 6).padding(.vertical, 5)
         }.frame(width: layout.left).background(Color.panel).clipped()
     }
 
     func toolbar(_ layout: WorkspaceLayout) -> some View {
         HStack(spacing: layout.toolbarSpacing) {
-            Button { lib.send(.sidebar) } label: { Image(systemName: "sidebar.left") }
-            Button { lib.send(.grid) } label: { Image(systemName: "square.grid.2x2") }.help("Grid (G)")
-            Button { lib.send(.loupe) } label: { Image(systemName: "rectangle") }.help("Loupe (E)")
+            if !single {
+                Button { lib.send(.grid) } label: {
+                    ClassicToolIcon(symbol: "square.grid.2x2.fill", active: true)
+                }.help("Grid (G)").accessibilityLabel("Grid")
+            }
+            Button {
+                if lib.compare { lib.send(.compare) }
+                else if !lib.develop { lib.send(.loupe) }
+                else if lib.before { lib.send(.before) }
+                else if state.zoom { lib.send(.zoom) }
+            } label: { ClassicToolIcon(symbol: "rectangle", active: single && !lib.compare) }.help("Loupe")
             if single {
-                Button { lib.send(.compare) } label: { Image(systemName: "rectangle.split.2x1") }.help("Before and after (Y)")
-                    .foregroundStyle(lib.compare ? Color.selectionInk : .primary)
+                Button { lib.send(.compare) } label: { ClassicToolIcon(symbol: "rectangle.split.2x1", active: lib.compare) }.help("Before and after (Y)")
                 Button(lib.before ? "Show edits" : "Original") { lib.send(.before) }
                 Spacer()
                 if lib.sampling && !layout.compactToolbar { Text("Click a neutral area").font(.caption) }
@@ -212,43 +238,92 @@ struct Workspace: View {
                             neutral: WorkspaceLayout.Grid.defaultThumbnail)
                     .frame(width: layout.thumbnailRail).help("Thumbnail size")
             }
-            Button { lib.send(.inspector) } label: { Image(systemName: "sidebar.right") }
-        }.buttonStyle(.plain).controlSize(.small).padding(.horizontal, 12).frame(height: layout.toolbarHeight).background(Color(white: 0.23))
+            Button { lib.send(.sidebar) } label: { Image(systemName: "sidebar.left") }.help("Left panel (F7)")
+            Button { lib.send(.inspector) } label: { Image(systemName: "sidebar.right") }.help("Right panel (F8)")
+        }
+        .buttonStyle(.plain).controlSize(.small).padding(.horizontal, layout.compactToolbar ? 6 : 10)
+        .frame(height: layout.toolbarHeight)
+        .background(LinearGradient(colors: [Color(white: 0.32), Color(white: 0.23)], startPoint: .top, endPoint: .bottom))
+        .overlay(Rectangle().strokeBorder(.black.opacity(0.5)).allowsHitTesting(false))
+    }
+
+    private var scopeTitle: String {
+        if case .album(let name) = lib.scope { return "Collection · " + name }
+        return lib.scope.title
+    }
+
+    private func displayButton(_ number: Int, active: Bool, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(String(number)).font(.system(size: 12, weight: .heavy))
+                .frame(width: 26, height: 16)
+                .overlay(Rectangle().strokeBorder(lineWidth: 1))
+                .overlay(alignment: .top) { Rectangle().frame(height: 2.5) }
+                .foregroundStyle(Color(white: active ? 0.68 : 0.38))
+                .frame(height: 24).contentShape(Rectangle())
+        }.help(title).accessibilityLabel(title).accessibilityAddTraits(active ? .isSelected : [])
     }
 
     var status: some View {
-        HStack {
-            Button { lib.send(.strip) } label: { Image(systemName: state.strip ? "chevron.down" : "chevron.up") }
-                .buttonStyle(.plain).help("Filmstrip (F6)")
-            Button { lib.step(-1) } label: { Image(systemName: "arrow.left") }.buttonStyle(.plain)
-            Button { lib.step(1) } label: { Image(systemName: "arrow.right") }.buttonStyle(.plain)
-            Text(lib.scope.title).lineLimit(1)
-            Divider().frame(height: 12)
-            Text("\(lib.visible.count) photos   /   \(lib.selected.count) selected").monospacedDigit()
-            Text(lib.active?.name ?? "").lineLimit(1).truncationMode(.middle).foregroundStyle(.white)
-            Spacer()
+        HStack(spacing: 6) {
+            displayButton(1, active: true, title: "Full view in main window (F)") { lib.send(.full) }
+                .disabled(lib.current == nil)
+            displayButton(2, active: secondary.panel != nil, title: "Toggle secondary preview") { secondary.toggle(lib) }
+                .disabled(lib.current == nil && secondary.panel == nil)
+            Divider().frame(height: 16).padding(.horizontal, 3)
+            HStack(spacing: 0) {
+                Button { lib.send(.grid) } label: {
+                    ClassicToolIcon(symbol: "square.grid.2x2.fill", active: !single)
+                }.help("Grid (G)").accessibilityLabel("Grid")
+                Button { lib.step(-1) } label: { ClassicToolIcon(symbol: "arrow.left", active: false) }
+                Button { lib.step(1) } label: { ClassicToolIcon(symbol: "arrow.right", active: false) }
+            }
+            Divider().frame(height: 16)
+            Text(scopeTitle).lineLimit(1).truncationMode(.middle).padding(.trailing, 9)
+            Text("\(lib.visible.count) photos / \(lib.selected.count) selected").monospacedDigit().layoutPriority(1)
+            Text(lib.active?.name ?? "").lineLimit(1).truncationMode(.middle).foregroundStyle(Color(white: 0.83))
+            Spacer(minLength: 2)
             if let job = lib.job {
                 ProgressView().controlSize(.small)
                 Button("Stop") { job.cancel() }.controlSize(.small)
             }
-            if lib.status != "Ready" { Text(lib.status).lineLimit(1) }
+            if lib.status != "Ready" { Text(lib.status).lineLimit(1).help(lib.status) }
             if lib.develop, let adjustment {
                 Text("±  " + adjustment.name.replacingOccurrences(of: "/", with: " › "))
                     .lineLimit(1).truncationMode(.middle)
             }
             if lib.develop, lib.selected.count > 1, lib.autoSync { Text("Auto Sync").foregroundStyle(Color.selectionInk) }
-        }.lineLimit(1).font(.system(size: 11)).foregroundStyle(Color(white: 0.74)).padding(.horizontal, 13)
+            Button { lib.send(.strip) } label: {
+                Image(systemName: state.strip ? "arrowtriangle.down.fill" : "arrowtriangle.up.fill")
+                    .font(.system(size: 9)).frame(width: 22, height: 24).contentShape(Rectangle())
+            }.help("Filmstrip (F6)").accessibilityLabel("Toggle filmstrip")
+        }
+        .buttonStyle(.plain).lineLimit(1).font(.system(size: 12))
+        .foregroundStyle(Color(white: 0.61)).background(.black)
     }
 
     func filmstrip(_ layout: WorkspaceLayout) -> some View {
-        ScrollViewReader { proxy in
+        let items = lib.visible
+        return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 LazyHStack(spacing: layout.stripGap) {
-                    ForEach(lib.visible) { p in tile(p, height: layout.stripCell.height, small: true).frame(width: layout.stripCell.width).id(p.id) }
+                    ForEach(items.indices, id: \.self) { index in
+                        let photo = items[index]
+                        interactiveTile(photo) {
+                            FilmstripCell(engine: lib.viewer, photo: photo, number: index + 1,
+                                          current: lib.current == photo.id, selected: lib.selected.contains(photo.id),
+                                          side: layout.stripCell.width)
+                        }
+                    }
                 }
-            }.frame(height: layout.strip).padding(.horizontal, layout.stripInset)
+            }
+            .frame(height: layout.stripCell.height)
+            .background(Color(white: 0.065))
+            .padding(.horizontal, layout.stripInset)
+            .padding(.top, layout.stripGap)
+            .padding(.bottom, layout.stripInset)
+            .background(.black)
             .onChange(of: lib.current, initial: true) { _, id in
-                if let id { proxy.scrollTo(id, anchor: .center) }
+                if let id, let index = items.firstIndex(where: { $0.id == id }) { proxy.scrollTo(index, anchor: .center) }
             }
         }
     }
@@ -310,7 +385,9 @@ struct Workspace: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: grid.gap), count: grid.columns), spacing: grid.gap) {
-                                ForEach(lib.visible) { item in tile(item, height: grid.height).id(item.id) }
+                                ForEach(lib.visible) { item in
+                                    interactiveTile(item) { tile(item, height: grid.height) }.id(item.id)
+                                }
                             }.padding(grid.inset)
                         }
                         .onChange(of: lib.current, initial: true) { _, id in if let id { proxy.scrollTo(id) } }
@@ -326,7 +403,7 @@ struct Workspace: View {
         }
     }
 
-    func tile(_ item: Photo, height: CGFloat, small: Bool = false) -> some View {
+    func tile(_ item: Photo, height: CGFloat) -> some View {
         VStack(spacing: 0) {
             FrameView(engine: lib.viewer, photo: item, edge: 640)
                 .frame(maxWidth: .infinity).frame(height: height)
@@ -336,7 +413,7 @@ struct Workspace: View {
                             .font(.caption).padding(4).background(.black.opacity(0.7)).padding(3)
                     }
                 }
-            if !small && state.grid_style != 0 {
+            if state.grid_style != 0 {
                 HStack(spacing: 4) {
                     Text(item.name).truncationMode(.middle).lineLimit(1).help(item.name)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -350,11 +427,14 @@ struct Workspace: View {
                         .frame(height: 19, alignment: .top)
                 }
             }
-        }.padding(small ? 5 : 0)
-        .background(Color(white: small ? (lib.current == item.id ? 0.94 : lib.selected.contains(item.id) ? 0.78 : 0.48) : (lib.selected.contains(item.id) ? 0.32 : 0.18)))
+        }
+        .background(Color(white: lib.selected.contains(item.id) ? 0.32 : 0.18))
         .clipped()
         .overlay(Rectangle().strokeBorder(lib.selected.contains(item.id) ? Color.selectionInk : .clear, lineWidth: lib.current == item.id ? 2 : 1))
-        .contentShape(Rectangle())
+    }
+
+    private func interactiveTile(_ item: Photo, @ViewBuilder content: () -> some View) -> some View {
+        content().contentShape(Rectangle())
         .onTapGesture(count: 2) { lib.select(item); if !lib.develop { lib.send(.loupe) } }
         .onTapGesture { lib.select(item, modifiers: NSEvent.modifierFlags) }
         .draggable(item.url)
@@ -368,7 +448,11 @@ struct Workspace: View {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        guard lib.sheet == nil, lib.error == nil, let input = WorkspaceShortcut.input(event),
+        if lib.presenting, event.keyCode == 53 {
+            if !event.isARepeat { lib.cancelPresentation() }
+            return true
+        }
+        guard !lib.presenting, let input = WorkspaceShortcut.input(event),
               let key = WorkspaceShortcut.resolve(input, modifiers: event.modifierFlags,
                                                   develop: lib.develop, single: single, cropping: lib.cropTool)
         else { return false }
@@ -412,52 +496,6 @@ struct Workspace: View {
         if let next, lib.error == nil, let item = lib.visible.first(where: { $0.id == next }) {
             lib.select(item)
         }
-    }
-}
-
-struct FrameView: View {
-    let engine: Imaging
-    let photo: Photo
-    let edge: Int
-    var before = false
-    var clipping = false
-    var sampling: ((CGPoint) -> Void)?
-    @ViewState private var frame: CGImage?
-    @ViewState private var failed = false
-    @ViewState private var showing = ""
-
-    var body: some View {
-        Group {
-            if failed { Label("Unavailable", systemImage: "exclamationmark.triangle") }
-            else if let frame, showing == photo.id {
-                Image(decorative: frame, scale: 1).resizable().scaledToFit()
-                    .overlay { if clipping { ClippingOverlay(image: frame) } }
-                    .overlay {
-                        if let sampling {
-                            GeometryReader { geo in
-                                Color.clear.contentShape(Rectangle()).onTapGesture { pt in
-                                    sampling(CGPoint(x: pt.x / geo.size.width, y: pt.y / geo.size.height))
-                                }
-                            }
-                        }
-                    }
-            } else { ProgressView().controlSize(.small) }
-        }.task(id: Request(path: photo.id, edits: photo.edits, before: before)) {
-            failed = false
-            do {
-                if edge == 2048, showing == photo.id { try await Task.sleep(for: .milliseconds(24)) }
-                let image = try await engine.preview(photo, edge: edge, original: before)
-                try Task.checkCancellation()
-                showing = photo.id
-                frame = image
-            } catch { if !Task.isCancelled { failed = true } }
-        }
-    }
-
-    private struct Request: Hashable {
-        let path: String
-        let edits: Edits
-        let before: Bool
     }
 }
 

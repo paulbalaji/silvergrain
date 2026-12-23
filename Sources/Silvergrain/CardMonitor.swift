@@ -9,7 +9,7 @@ struct CardMonitor: ViewModifier {
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let card = offers.first, lib.sheet == nil {
+                if let card = offers.first, !lib.presenting {
                     HStack(spacing: 12) {
                         Label("Camera card connected", systemImage: "sdcard")
                         Text(card.lastPathComponent).foregroundStyle(.secondary).lineLimit(1)

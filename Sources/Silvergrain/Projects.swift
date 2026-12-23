@@ -12,7 +12,7 @@ final class Projects {
         ?? URL.applicationSupportDirectory.appending(path: "Silvergrain")
     private(set) var library: Library?
     private(set) var startupError: String?
-    var busy: Bool { library?.job != nil || library?.sheet != nil || library?.draft != nil }
+    var busy: Bool { library?.job != nil || library?.presenting == true || library?.draft != nil }
     var current: URL? { library?.catalogue.projectURL }
     var title: String { current?.deletingPathExtension().lastPathComponent ?? "Default catalogue" }
     var recent: [URL] {

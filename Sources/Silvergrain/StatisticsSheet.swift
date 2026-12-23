@@ -4,7 +4,7 @@ import Grain
 struct StatisticsSheet: View {
     let photos: [Photo]
     let scope: String
-    @Environment(\.dismiss) private var dismiss
+    let dismiss: () -> Void
     @ViewState private var field = MetadataField.focalLength
     @ViewState private var report: ShootingStats?
 

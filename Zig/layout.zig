@@ -80,9 +80,9 @@ pub export fn sg_workspace_layout(width: f64, height: f64, show_left: u32, show_
     const gap: f64 = 1;
     const canvas = w - left - right - (if (show_left != 0) gap else 0) - (if (show_right != 0) gap else 0);
     const compact = canvas < 510;
-    const strip = std.math.clamp(@round(h * 0.1), 54, 112);
-    const strip_inset = 7;
-    const tile = strip - 2 * strip_inset;
+    // Match the side and lower gutters, leaving one divider above the frames.
+    const strip_inset = std.math.clamp(@round((h - 500) / 46) + 8, 8, 15);
+    const tile = std.math.clamp(@round(h * 0.092), 50, 110);
     return .{
         .left = left,
         .right = right,
@@ -93,11 +93,11 @@ pub export fn sg_workspace_layout(width: f64, height: f64, show_left: u32, show_
         .toolbar_height = 32,
         .toolbar_spacing = if (compact) 6 else 11,
         .thumbnail_rail = if (compact) 64 else 88,
-        .status_height = 28,
-        .strip = strip,
+        .status_height = 30,
+        .strip = tile + gap + strip_inset,
         .strip_gap = 1,
         .strip_inset = strip_inset,
-        .strip_cell = .{ .width = tile * 1.4, .height = tile },
+        .strip_cell = .{ .width = tile, .height = tile },
         .compact_toolbar = @intFromBool(compact),
     };
 }
@@ -183,21 +183,34 @@ test "workspace reserves exactly one gap for each visible side panel" {
             try std.testing.expectEqual(@as(f64, if (left != 0) 224 else 0), layout.left);
             try std.testing.expectEqual(@as(f64, if (right != 0) 304 else 0), layout.right);
             try std.testing.expectEqual(@as(f64, if (left != 0) 163 else 0), layout.navigator);
-            try std.testing.expectEqual(@as(f64, 83), layout.strip);
-            try std.testing.expectEqual(@as(f64, 69), layout.strip_cell.height);
-            try std.testing.expectApproxEqAbs(@as(f64, 96.6), layout.strip_cell.width, 1e-9);
         }
+    }
+}
+
+test "filmstrip has square cells and responsive three-sided gutters" {
+    const compact = sg_workspace_layout(820, 500, 1, 1);
+    try std.testing.expect(compact.strip + compact.status_height == 89);
+    try std.testing.expect(compact.strip_cell.height == 50);
+    try std.testing.expect(sg_workspace_layout(1320, 830, 1, 1).strip_cell.height == 76);
+    var previous: f64 = 0;
+    for (500..1441) |height| {
+        const layout = sg_workspace_layout(1320, @floatFromInt(height), 1, 1);
+        const side = layout.strip_cell.width;
+        try std.testing.expect(side == layout.strip_cell.height and side >= previous and side <= 110);
+        try std.testing.expect(layout.strip == side + layout.strip_gap + layout.strip_inset);
+        try std.testing.expect(layout.strip_gap == 1 and layout.strip_inset >= 8 and layout.strip_inset <= 15);
+        previous = side;
     }
 }
 
 test "minimum, compact breakpoint and large screen limits" {
     const small = sg_workspace_layout(std.math.nan(f64), -20, 1, 1);
-    try std.testing.expect(small.canvas == 364 and small.header == 33 and small.strip == 54);
+    try std.testing.expect(small.canvas == 364 and small.header == 33 and small.strip == 59);
     try std.testing.expect(small.compact_toolbar == 1 and small.thumbnail_rail == 64);
     try std.testing.expect(sg_workspace_layout(965, 580, 1, 1).compact_toolbar == 1);
     try std.testing.expect(sg_workspace_layout(966, 580, 1, 1).compact_toolbar == 0);
     const large = sg_workspace_layout(3600, 2160, 1, 1);
-    try std.testing.expect(large.left == 260 and large.right == 350 and large.strip == 112 and large.header == 46);
+    try std.testing.expect(large.left == 260 and large.right == 350 and large.strip == 126 and large.header == 46);
 }
 
 test "grid fills the available width and rounds midpoint ties upwards" {
