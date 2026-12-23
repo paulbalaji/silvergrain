@@ -99,3 +99,176 @@ class PairTests(unittest.TestCase):
                 for body in ("a", "b") for i in range(4)]
         self.assertEqual(validation_sources(rows + [rows[0], dict(rows[0], raw="late", time="9", crop=True)]),
                          {"a3", "b3"})
+
+    def packet(self, controls="", nested=""):
+        return (f'<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+                f'xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/"><r:Description/>'
+                f'<r:Description {controls}>{nested}</r:Description></r:RDF>').encode()
+
+    def test_sidecar_uses_relative_stem_and_never_falls_back_to_embedded(self):
+        settings = self.root / "private"
+        settings.mkdir()
+        self.photo.save(self.ref, xmp=self.packet('c:RawFileName="wrong.cr3"'))
+        sidecar = settings / "NEGATIVE.XMP"
+        original = self.packet('c:Temperature="4200"')
+        sidecar.write_bytes(original)
+        pairs, skipped = prepare(self.root, self.root, self.root, sidecars=settings)
+        self.assertFalse(skipped)
+        self.assertEqual(pairs[0]["raw"], str(self.raw.resolve()))
+        self.assertEqual(Path(pairs[0]["settings"]).read_bytes(), original)
+        self.assertEqual(sidecar.read_bytes(), original)
+        sidecar.unlink()
+        pairs, skipped = prepare(self.root, self.root, self.root, sidecars=settings)
+        self.assertFalse(pairs)
+        self.assertEqual(skipped, {"missing or ambiguous sidecar": 1})
+
+    def test_sidecar_conflicts_unsafe_records_and_scalar_crop(self):
+        settings = self.root / "private"
+        settings.mkdir()
+        sidecar = settings / "negative.xmp"
+        (self.root / "other.DNG").touch()
+        for packet, reason in [
+            (self.packet('c:RawFileName="other.DNG"'), "conflicting source"),
+            (self.packet('c:HasCrop="True"', '<c:HasCrop>False</c:HasCrop>'), "invalid XMP"),
+            (self.packet('c:CropAngle="NaN"'), "invalid XMP"),
+            (b'<!DOCTYPE x>' + self.packet('c:Tint="0"'), "invalid XMP"),
+            (b'<bad', "invalid XMP"),
+            (self.packet('c:Tint="0"').replace(b'<r:Description/>', b'<r:Description c:Tint="9"/>'), "invalid XMP"),
+        ]:
+            with self.subTest(reason=reason):
+                sidecar.write_bytes(packet)
+                pairs, skipped = prepare(self.root, self.root, self.root, sidecars=settings)
+                self.assertFalse(pairs)
+                self.assertEqual(skipped, {reason: 1})
+        sidecar.write_bytes(self.packet(nested='<c:RawFileName>negative.dng</c:RawFileName><c:CropAngle>0.2</c:CropAngle>'))
+        pairs, _ = prepare(self.root, self.root, self.root, sidecars=settings)
+        self.assertTrue(pairs[0]["crop"])
+
+    def test_no_fitting_even_with_development_frames(self):
+        rows = []
+        for i in range(2):
+            rows.append(dict(raw=str(i), camera="body", time=str(i), reference=self.ref, crop=False))
+            (self.root / str(i)).mkdir()
+            (self.root / str(i) / "frame-0001.jpg").write_bytes(self.ref.read_bytes())
+            (self.root / f"{i}.json").write_text(json.dumps(dict(
+                written=True, supported=["Exposure2012"], unsupported=["CameraProfile"],
+                profile=dict(requested=["CameraProfile"], applied=[], nativeLook="Standard"))))
+        result = evaluate(rows, Counter(), self.root)
+        for key in ("train", "validation"):
+            self.assertNotIn("experimental", result[key])
+            self.assertNotIn("improved", result[key])
+        self.assertEqual(result["profile"], dict(requested={"CameraProfile": 2}, applied={}, nativeLook={"Standard": 2}))
+        self.assertEqual(result["unmapped_counts"], {"CameraProfile": 2})
+
+    def test_stage_controls_preserve_curves_without_promoting_masks(self):
+        from compare import CRS, STAGES, description, stage_packet
+        desc = description(self.packet(
+            'c:LensProfileEnable="1" c:CameraProfile="test" c:Temperature="4000" c:Exposure2012="1" '
+            'c:Vibrance="33" c:Sharpness="50"',
+            '<c:ToneCurvePV2012><r:Seq><r:li>0, 0</r:li><r:li>255, 255</r:li></r:Seq></c:ToneCurvePV2012>'
+            '<c:Mask><r:Description c:Tint="100"/></c:Mask>'))
+        for index, stage in enumerate(STAGES):
+            subset = description(stage_packet(desc, stage))
+            for n, key in enumerate(("LensProfileEnable", "CameraProfile", "Temperature", "Exposure2012",
+                                     "Vibrance", "Sharpness")):
+                self.assertEqual(CRS + key in subset.attrib, n <= index)
+            self.assertNotIn(CRS + "Tint", subset.attrib)
+            self.assertEqual(subset.find(CRS + "ToneCurvePV2012") is not None, index >= 3)
+            self.assertEqual(subset.find(CRS + "Mask") is not None, stage == "mapped")
+
+    def test_stage_treatment_keeps_outer_override_and_separates_calibration_from_tone(self):
+        from compare import CRS, description, stage_packet
+        desc = description(self.packet(
+            'c:ConvertToGrayscale="False" c:ShadowTint="2" c:Shadows2012="25" c:GrayMixerRed="35"',
+            '<c:Look><r:Description c:ConvertToGrayscale="True"/></c:Look>'))
+        profile = description(stage_packet(desc, "profile"))
+        self.assertEqual(profile.get(CRS + "ConvertToGrayscale"), "False")
+        self.assertIsNotNone(profile.find(CRS + "Look"))
+        tone = description(stage_packet(desc, "tone"))
+        self.assertEqual(tone.get(CRS + "Shadows2012"), "25")
+        colour = description(stage_packet(desc, "colour"))
+        for key in ("GrayMixerRed", "ShadowTint"):
+            self.assertNotIn(CRS + key, tone.attrib)
+            self.assertIn(CRS + key, colour.attrib)
+
+    def test_frozen_controls_ignore_order_but_preserve_previous_values(self):
+        from compare import description, frozen_controls
+        one = description(self.packet('c:Tint="5" c:Temperature="5500" c:Exposure2012="1"'))
+        two = description(self.packet('c:Temperature="5500" c:Tint="5" c:Exposure2012="2"'))
+        self.assertEqual(frozen_controls(one, "decode"), "")
+        self.assertEqual(frozen_controls(one, "wb"), frozen_controls(two, "wb"))
+        self.assertNotEqual(frozen_controls(one, "tone"), frozen_controls(two, "tone"))
+
+    def test_stages_reject_ambiguous_versions_and_embedded_develop(self):
+        settings = self.root / "private"
+        settings.mkdir()
+        packet = self.packet('c:RawFileName="negative.dng" c:Temperature="4200"')
+        for name in ("negative", "virtual", "embedded"):
+            (settings / f"{name}.xmp").write_bytes(packet)
+            self.photo.save(self.root / f"{name}.jpg", xmp=packet if name == "embedded" else b"")
+        pairs, skipped = prepare(self.root, self.root, self.root, sidecars=settings, stage="wb")
+        self.assertFalse(pairs)
+        self.assertEqual(skipped, {"ambiguous stage versions": 2, "embedded Develop XMP": 1})
+
+    def test_stages_require_both_trees(self):
+        import io
+        from unittest.mock import patch
+        from compare import main
+        with patch("sys.argv", ["compare.py", str(self.root), str(self.root), "--sidecars", str(self.root),
+                                 "--stages"]), patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(SystemExit):
+                main()
+            self.assertIn("Missing decode/", err.getvalue())
+
+    def test_stages_compare_corresponding_references_and_share_cohort(self):
+        from unittest.mock import patch
+        from compare import STAGES, staged_comparison
+        exports, settings = self.root / "exports", self.root / "settings"
+        (self.root / "other.dng").touch()
+        for i, stage in enumerate(STAGES):
+            (exports / stage).mkdir(parents=True)
+            (settings / stage).mkdir(parents=True)
+            for name in ("negative", "other"):
+                red = 0 if stage == "profile" and name == "negative" else i * 32
+                Image.new("RGB", (12, 8), (red, 64, 120)).save(
+                    exports / stage / f"{name}.jpg", icc_profile=self.profile)
+                (settings / stage / f"{name}.xmp").write_bytes(self.packet('c:CameraProfile="test" c:Tint="4"'))
+
+        def render_fixture(pairs, scratch):
+            for i, pair in enumerate(pairs):
+                source = Path(pair["reference"])
+                failed = source.stem == "other" and source.parent.name == "tone"
+                profile = dict(requested=["CameraProfile"], applied=[], nativeLook="Standard")
+                (scratch / f"{i}.json").write_text(json.dumps(
+                    dict(index=i, written=not failed, supported=[], unsupported=["CameraProfile"],
+                         profile=profile if source.parent.name != "decode" else None)))
+                if not failed:
+                    (scratch / str(i)).mkdir()
+                    (scratch / str(i) / "frame-0001.jpg").write_bytes(source.read_bytes())
+
+        with patch("compare.render", side_effect=render_fixture):
+            result = staged_comparison(self.root, exports, settings, self.root)
+        self.assertEqual(result["scored"], 1)
+        self.assertEqual(result["stages"]["profile"]["profile_vs_decode"],
+                         {"requested_pairs": 2, "byte_identical": 1})
+        for stage, report in result["stages"].items():
+            self.assertEqual(report["exact_full_size"], 1)
+            reason = "render failed" if stage == "tone" else "failed or absent at another stage"
+            self.assertEqual(report["excluded"], {reason: 1})
+            if stage != "decode":
+                self.assertEqual(report["train"]["change_from_previous"]["delta_e_00_mean"], 0)
+                self.assertEqual(report["train"]["by_camera"][".dng"]["change_from_previous"]["delta_e_00_mean"], 0)
+        (settings / "tone/negative.xmp").write_bytes(self.packet('c:CameraProfile="test" c:Tint="12"'))
+        rerun = self.root / "rerun"
+        rerun.mkdir()
+        with patch("compare.render", side_effect=render_fixture):
+            result = staged_comparison(self.root, exports, settings, rerun)
+        self.assertEqual(result["scored"], 0)
+        self.assertEqual(result["stages"]["tone"]["excluded"]["changed earlier controls"], 1)
+
+    def test_alignment_rejects_shifted_geometry(self):
+        from compare import aligned
+        import numpy as np
+        image = np.random.default_rng(17).integers(0, 256, size=(48, 64, 3), dtype=np.uint8)
+        self.assertTrue(aligned(image, image))
+        self.assertFalse(aligned(image, np.roll(image, 3, axis=1)))

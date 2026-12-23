@@ -1,7 +1,9 @@
-"""Compare local Lightroom JPEGs with Silvergrain renders from the same RAW and a common preset or embedded XMP."""
+"""Compare matched full-size Lightroom JPEGs with local Silvergrain RAW renders."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict, namedtuple
+import filecmp
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -12,55 +14,173 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 CRS = "{http://ns.adobe.com/camera-raw-settings/1.0/}"
+RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
+STAGES = ("decode", "profile", "wb", "tone", "colour", "mapped")
+LIMIT = 8 * 1024 * 1024
 
 
-def prepare(raw_dir, exports, scratch, preset=None):
-    raw = {}
+def description(packet):
+    """Read exactly one outer Camera Raw record, never a nested mask or look."""
+    if not packet or len(packet) > LIMIT or any(token in packet for token in (b"\0", b"<!DOCTYPE", b"<!ENTITY")):
+        raise ValueError
+    root = ET.fromstring(packet.decode("utf-8"))
+    if root.tag == "{adobe:ns:meta/}xmpmeta":
+        root, = root.findall(RDF + "RDF")
+    if root.tag != RDF + "RDF":
+        raise ValueError
+    desc, = [d for d in root.findall(RDF + "Description")
+             if any(k.startswith(CRS) for k in d.attrib) or any(c.tag.startswith(CRS) for c in d)]
+    seen = set(desc.attrib)
+    for child in list(desc):
+        if not child.tag.startswith(CRS):
+            continue
+        if child.tag in seen:
+            raise ValueError
+        seen.add(child.tag)
+        if len(child) or child.attrib:
+            if child.tag == CRS + "RawFileName" or child.tag == CRS + "HasCrop" or child.tag.startswith(CRS + "Crop"):
+                raise ValueError
+        else:
+            desc.set(child.tag, (child.text or "").strip())
+            desc.remove(child)
+    return desc
+
+
+def has_crop(desc):
+    flag = desc.get(CRS + "HasCrop", "false").strip().lower()
+    if flag not in ("true", "false", "0", "1"):
+        raise ValueError
+    cropped = flag in ("true", "1")
+    for key, default in (("Angle", 0), ("Left", 0), ("Top", 0), ("Right", 1), ("Bottom", 1)):
+        value = float(desc.get(CRS + "Crop" + key, default))
+        if not math.isfinite(value):
+            raise ValueError
+        cropped |= value != default
+    return cropped
+
+
+def control_stage(key):
+    if key == "LensProfileEnable":
+        return "decode"
+    # Keep the explicit treatment with Look. It takes precedence over a
+    # nested monochrome hint, independently of later grayscale mixer edits.
+    if key in ("CameraProfile", "CameraProfileDigest", "ProfileName", "Look", "ConvertToGrayscale"):
+        return "profile"
+    if key in ("WhiteBalance", "Tint", "Temperature", "IncrementalTemperature", "IncrementalTint"):
+        return "wb"
+    if key.startswith(("ToneCurve", "Parametric", "Exposure", "Contrast", "Highlights", "Shadows",
+                       "Whites", "Blacks", "Brightness", "FillLight")):
+        return "tone"
+    if key.startswith(("Hue", "Saturation", "Vibrance", "LuminanceAdjustment", "ColorGrade", "SplitToning",
+                       "Red", "Green", "Blue", "GrayMixer", "ShadowTint")):
+        return "colour"
+    return "mapped"
+
+
+def stage_packet(desc, stage):
+    """Keep cumulative controls, preserving the lens setting and complete RDF sequences."""
+    def include(key):
+        return key.startswith(CRS) and STAGES.index(control_stage(key[len(CRS):])) <= STAGES.index(stage)
+
+    root = ET.Element(RDF + "RDF")
+    out = ET.SubElement(root, RDF + "Description", {k: v for k, v in desc.items() if include(k)})
+    out.extend(c for c in desc if include(c.tag))
+    if not out.attrib and not len(out):
+        return None
+    return ET.tostring(root, encoding="utf-8")
+
+
+def frozen_controls(desc, stage):
+    """Ignore field order and whitespace, retaining order inside curve sequences."""
+    packet = stage_packet(desc, stage)
+    if not packet:
+        return ""
+    root = ET.fromstring(packet)
+    root[0][:] = sorted(root[0], key=lambda child: child.tag)
+    return ET.canonicalize(ET.tostring(root), strip_text=True)
+
+
+def prepare(raw_dir, exports, scratch, preset=None, sidecars=None, stage=None):
+    names, stems, files = defaultdict(list), defaultdict(list), defaultdict(list)
     for path in raw_dir.rglob("*"):
         if path.is_file() and path.suffix.lower() in {".cr3", ".cr2", ".dng", ".nef", ".arw", ".raf", ".orf", ".rw2"}:
-            key = path.stem if preset else path.name
-            raw.setdefault(key.casefold(), []).append(path.resolve())
+            names[path.name.casefold()].append(path.resolve())
+            stems[path.stem.casefold()].append(path.resolve())
+    if sidecars:
+        for path in sidecars.rglob("*"):
+            if path.suffix.lower() == ".xmp" and path.is_file():
+                files[str(path.relative_to(sidecars).with_suffix("")).casefold()].append(path)
     pairs, skipped = [], Counter()
     for path in sorted(exports.rglob("*")):
         if path.suffix.lower() not in {".jpg", ".jpeg"} or not path.is_file():
             continue
-        with Image.open(path) as image:
-            data = {}
-            if preset:
-                name = path.stem
-                settings = preset.resolve()
-            else:
+        try:
+            with Image.open(path) as image:
+                if image.format != "JPEG":
+                    raise ValueError
+                exif = image.getexif()
+                camera = exif.get(272)
+                time = exif.get_ifd(34665).get(36867, "")
                 packet = image.info.get("xmp", b"")
-                if not packet or len(packet) > 8 * 1024 * 1024 or b"<!DOCTYPE" in packet or b"<!ENTITY" in packet:
-                    skipped["no usable XMP"] += 1
+        except (OSError, ValueError, SyntaxError):
+            skipped["invalid JPEG"] += 1
+            continue
+        matches = stems[path.stem.casefold()]
+        crop, neutral = False, False
+        if preset:
+            settings = preset.resolve()
+        else:
+            if sidecars:
+                if stage and CRS[1:-1].encode() in packet:
+                    skipped["embedded Develop XMP"] += 1
+                    continue
+                sources = files[str(path.relative_to(exports).with_suffix("")).casefold()]
+                if len(sources) != 1:
+                    skipped["missing or ambiguous sidecar"] += 1
                     continue
                 try:
-                    description = ET.fromstring(packet).find(".//{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description")
-                except ET.ParseError:
-                    description = None
-                if description is None:
-                    skipped["invalid XMP"] += 1
+                    with sources[0].open("rb") as f:
+                        packet = f.read(LIMIT + 1)
+                except OSError:
+                    skipped["unreadable sidecar"] += 1
                     continue
-                data = description.attrib
-                name = data.get(CRS + "RawFileName", "")
-            matches = raw.get(name.casefold(), [])
-            if len(matches) != 1:
-                skipped["missing or ambiguous source"] += 1
+            if not packet:
+                skipped["no usable XMP"] += 1
                 continue
-            if not preset:
-                settings = scratch / f"{len(pairs)}.xmp"
+            try:
+                desc = description(packet)
+                crop = has_crop(desc)
+                name = desc.get(CRS + "RawFileName", "").strip()
+                if name or not sidecars:
+                    if sidecars and matches and name.casefold() not in {p.name.casefold() for p in matches}:
+                        skipped["conflicting source"] += 1
+                        continue
+                    matches = names[name.casefold()]
+                if stage:
+                    packet = stage_packet(desc, stage)
+                    neutral = packet is None
+            except (ET.ParseError, ValueError, RecursionError):
+                skipped["invalid XMP"] += 1
+                continue
+            settings = scratch / f"{stage or 'input'}-{len(pairs)}.xmp"
+            if not neutral:
                 settings.write_bytes(packet)
-            exif = image.getexif()
-            pairs.append(dict(raw=str(matches[0]), settings=str(settings), reference=str(path.resolve()),
-                              camera=exif.get(272, matches[0].suffix.lower()),
-                              time=exif.get_ifd(34665).get(36867, ""),
-                              crop=data.get(CRS + "HasCrop", "").lower() in ("true", "1")))
+        if len(matches) != 1:
+            skipped["missing or ambiguous source"] += 1
+            continue
+        pairs.append(dict(raw=str(matches[0]), settings=str(settings), reference=str(path.resolve()),
+                          camera=camera or matches[0].suffix.lower(), time=time, crop=crop, neutral=neutral))
+    if stage:
+        counts = Counter(p["raw"] for p in pairs)
+        unique = [p for p in pairs if counts[p["raw"]] == 1]
+        if len(unique) != len(pairs):
+            skipped["ambiguous stage versions"] += len(pairs) - len(unique)
+        pairs = unique
     return pairs, skipped
 
 
 def project_pairs(project, pairs, skipped):
     """Use saved edits, with no reapplication of reference XMP or presets."""
-    from collections import defaultdict
     from urllib.parse import unquote, urlsplit
     from catalogue import snapshot
 
@@ -76,9 +196,8 @@ def project_pairs(project, pairs, skipped):
         candidates = by_path[pair["raw"]]
         if len(candidates) > 1:
             # A colour and a B&W version can share a RAW. Never guess by file order.
-            root = ET.parse(pair["settings"])
-            rdf = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description"
-            desc = root.find(".//" + rdf)
+            rdf = RDF + "Description"
+            desc = description(Path(pair["settings"]).read_bytes())
             hint = desc.get(CRS + "ConvertToGrayscale")
             if hint is None:
                 node = desc.find(f"{CRS}Look/{rdf}/{CRS}Parameters/{rdf}")
@@ -103,7 +222,6 @@ def render(pairs, scratch):
 
 def validation_sources(pairs):
     """Reserve the last quarter of each camera's uncropped captures by time."""
-    from collections import defaultdict
     by_camera = defaultdict(dict)
     for row in pairs:
         if not row["crop"]:
@@ -122,7 +240,7 @@ def read_images(reference, candidate):
     import numpy as np
     from PIL import ImageChops, ImageCms
     with Image.open(reference) as ref, Image.open(candidate) as test:
-        if ref.size != test.size or ref.getexif().get(274, 1) != 1:
+        if ref.size != test.size or any(im.getexif().get(274, 1) != 1 for im in (ref, test)):
             return "geometry"
         for image in (ref, test):
             profile = image.info.get("icc_profile")
@@ -145,95 +263,212 @@ def read_images(reference, candidate):
         return np.array(test), np.array(ref), native_mae
 
 
-def evaluate(pairs, skipped, scratch):
+def aligned(a, b):
+    """Screen matched-stage previews for gross translations without registration."""
     import numpy as np
-    from metrics import measure
-    from calibrate import fit, apply
 
-    held = validation_sources(pairs)
-    rows, seen = [], set()
+    def edges(image):
+        return np.log1p(np.hypot(*np.gradient(image.astype(np.float32).mean(axis=2))))
+
+    def normalise(image):
+        image = image - image.mean()
+        return image / max(float(np.sqrt((image * image).sum())), 1e-12)
+
+    h, w = a.shape[:2]
+    if min(h, w) < 12:
+        return False
+    centre = normalise(edges(a)[4:-4, 4:-4])
+    target = edges(b)
+    scores = [(float((centre * normalise(target[4+y:h-4+y, 4+x:w-4+x])).sum()), max(abs(x), abs(y)))
+              for x in range(-4, 5) for y in range(-4, 5)]
+    baseline = scores[40][0]
+    best, distance = max(scores)
+    return baseline >= 0.22 and (distance <= 1 or best <= baseline + 0.015)
+
+
+Measurement = namedtuple("Measurement", "mae metrics jpeg requested")
+
+
+def measurements(pairs, skipped, scratch, start=0, staged=False):
+    from metrics import measure
+
+    rows = {}
     controls, unmapped = Counter(), Counter()
+    profiles = {key: Counter() for key in ("requested", "applied", "nativeLook")}
     rendered = 0
     crop_sizes = Counter()
-    for i, pair in enumerate(pairs):
+    for i, pair in enumerate(pairs, start):
         result = json.loads((scratch / f"{i}.json").read_text())
-        if not result["written"]:
+        if not result["written"] or result.get("index", i) != i:
             skipped["render failed"] += 1
             continue
         rendered += 1
         controls.update(result["supported"])
         unmapped.update(result["unsupported"])
-        if not result["supported"] and "record" not in pair and not pair.get("neutral"):
-            skipped["no mapped settings"] += 1
+        if result.get("profile"):
+            profile = result["profile"]
+            profiles["requested"].update(profile["requested"])
+            profiles["applied"].update(profile["applied"])
+            profiles["nativeLook"][profile["nativeLook"]] += 1
+        candidate_path = scratch / str(i) / "frame-0001.jpg"
+        try:
+            if pair["crop"]:
+                if "record" in pair:
+                    with Image.open(pair["reference"]) as ref, Image.open(candidate_path) as candidate:
+                        delta = max(abs(a - b) for a, b in zip(ref.size, candidate.size))
+                        crop_sizes["exact" if not delta else "one_pixel" if delta == 1 else "other"] += 1
+                skipped["cropped or straightened"] += 1
+                continue
+            if pair["raw"] in rows:
+                skipped["additional version of same RAW"] += 1
+                continue
+            if not staged and not result["supported"] and "record" not in pair and not pair.get("neutral"):
+                skipped["no mapped settings"] += 1
+                continue
+            matched = read_images(pair["reference"], candidate_path)
+        except (OSError, ValueError, SyntaxError):
+            skipped["invalid image or profile"] += 1
             continue
-        if pair["crop"]:
-            if "record" in pair:
-                with Image.open(pair["reference"]) as ref, Image.open(scratch / str(i) / "frame-0001.jpg") as candidate:
-                    delta = max(abs(a - b) for a, b in zip(ref.size, candidate.size))
-                    crop_sizes["exact" if not delta else "one_pixel" if delta == 1 else "other"] += 1
-            skipped["cropped or straightened"] += 1
-            continue
-        if pair["raw"] in seen:
-            skipped["additional version of same RAW"] += 1
-            continue
-        matched = read_images(pair["reference"], scratch / str(i) / "frame-0001.jpg")
         if isinstance(matched, str):
             skipped[matched] += 1
             continue
-        seen.add(pair["raw"])
         test, ref, native = matched
-        rows.append((pair["raw"] in held, pair["camera"], test, ref, native))
+        if staged and native != 0 and not aligned(test, ref):
+            skipped["alignment"] += 1
+            continue
+        rows[pair["raw"]] = Measurement(native, measure(test, ref), candidate_path,
+                                        bool(result.get("profile") and result["profile"]["requested"]))
 
-    train = [(a, b) for hold, _, a, b, _ in rows if not hold]
-    correction = fit(train) if train else None
-    report = dict(paired=len(pairs), rendered=rendered, scored=len(rows), excluded=dict(skipped),
-                  exact_full_size=sum(r[4] == 0 for r in rows), mapped_fields=len(controls),
-                  unmapped_fields=sorted(unmapped))
+    report = dict(paired=len(pairs), rendered=rendered, excluded=dict(skipped), mapped_fields=len(controls),
+                  unmapped_fields=sorted(unmapped), unmapped_counts=dict(unmapped))
+    if profiles["nativeLook"]:
+        report["profile"] = profiles
     if crop_sizes:
         report["crop_dimension_matches"] = dict(crop_sizes)
+    return report, rows
+
+
+def summarise(report, rows, cohort, held, cameras, previous=None):
+    import numpy as np
+
+    def mean(values):
+        return round(float(np.mean(values)), 5)
+
+    def metrics(group):
+        block = dict(count=len(group),
+                     native_mae_8bit=mean([rows[src].mae for src in group]),
+                     mapped={k: mean([rows[src].metrics[k] for src in group]) for k in rows[group[0]].metrics})
+        if previous is not None:
+            block["change_from_previous"] = dict(
+                native_mae_8bit=mean([rows[src].mae - previous[src].mae for src in group]),
+                delta_e_00_mean=mean([rows[src].metrics["delta_e_00_mean"] - previous[src].metrics["delta_e_00_mean"]
+                                      for src in group]))
+        return block
+
+    report.update(scored=len(cohort), exact_full_size=sum(rows[src].mae == 0 for src in cohort))
     for hold, title in [(False, "train"), (True, "validation")]:
-        group = [r for r in rows if r[0] == hold]
+        group = [src for src in sorted(cohort) if (src in held) == hold]
         if not group:
             continue
-        base = [measure(r[2], r[3]) for r in group]
-        adjusted = [measure(apply(r[2], correction), r[3]) for r in group] if correction else []
-        def summary(metrics):
-            return {key: round(float(np.mean([m[key] for m in metrics])), 5) for key in metrics[0]}
-        block = dict(count=len(group), cameras=dict(Counter(r[1] for r in group)),
-                     native_mae_8bit=round(float(np.mean([r[4] for r in group])), 5),
-                     mapped=summary(base))
-        if adjusted:
-            block.update(experimental=summary(adjusted), improved=sum(
-                new["mae_8bit"] < old["mae_8bit"] for old, new in zip(base, adjusted)))
-        report[title] = block
+        by_camera = defaultdict(list)
+        for src in group:
+            by_camera[cameras[src]].append(src)
+        report[title] = dict(metrics(group), cameras={k: len(v) for k, v in by_camera.items()},
+                             by_camera={k: metrics(v) for k, v in by_camera.items()})
     return report
+
+
+def evaluate(pairs, skipped, scratch):
+    report, rows = measurements(pairs, skipped, scratch)
+    return summarise(report, rows, set(rows), validation_sources(pairs), {p["raw"]: p["camera"] for p in pairs})
+
+
+def staged_comparison(raw, exports, sidecars, scratch):
+    # Every stage has its own reference JPEG and settings. A failed frame at
+    # any stage removes that RAW from all means, including the preceding ones.
+    batches = [prepare(raw, exports / stage, scratch, sidecars=sidecars / stage, stage=stage)
+               for stage in STAGES]
+    previous_controls = {}
+    for i, (pairs, skipped) in enumerate(batches):
+        current = {}
+        for pair in pairs:
+            src = pair["raw"]
+            desc = ET.Element("empty") if pair["neutral"] else description(Path(pair["settings"]).read_bytes())
+            if src in previous_controls and frozen_controls(desc, STAGES[i-1]) != previous_controls[src]:
+                skipped["changed earlier controls"] += 1
+                continue
+            current[src] = frozen_controls(desc, STAGES[i])
+        pairs[:] = [pair for pair in pairs if pair["raw"] in current]
+        previous_controls = current
+    jobs = [pair for pairs, _ in batches for pair in pairs]
+    if jobs:
+        render(jobs, scratch)
+    results = []
+    start = 0
+    for pairs, skipped in batches:
+        results.append(measurements(pairs, skipped, scratch, start, staged=True))
+        start += len(pairs)
+    cohort = set.intersection(*(set(rows) for _, rows in results))
+    baseline = batches[0][0]
+    cameras = {p["raw"]: p["camera"] for p in baseline}
+    held = validation_sources(baseline)
+    stages = {}
+    previous = None
+    for stage, (report, rows) in zip(STAGES, results):
+        if stage == "profile":
+            # Compare Silvergrain to its own decode, independently of changes
+            # between the two external references. Count requests before later
+            # stages or alignment failures in those stages shrink the cohort.
+            sources = [src for src in rows.keys() & previous.keys()
+                       if rows[src].requested]
+            identical = sum(filecmp.cmp(previous[src].jpeg, rows[src].jpeg, shallow=False) for src in sources)
+            report["profile_vs_decode"] = dict(requested_pairs=len(sources), byte_identical=identical)
+        if len(rows) > len(cohort):
+            report["excluded"]["failed or absent at another stage"] = len(rows) - len(cohort)
+        stages[stage] = summarise(report, rows, cohort, held, cameras, previous)
+        previous = rows
+    return dict(settings_source="matched stage sidecars", scored=len(cohort), stages=stages)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("raw", type=Path)
     parser.add_argument("exports", type=Path)
+    parser.add_argument("--sidecars", type=Path, help="XMP directory mirroring the JPEG tree by filename stem")
+    parser.add_argument("--stages", action="store_true",
+                        help=f"Compare matched references in subdirectories of exports and --sidecars: {', '.join(STAGES)}")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--project", type=Path, help="Use the edits saved in a separate Silvergrain project")
     source.add_argument("--neutral", action="store_true", help="Measure the default RAW rendering without edits")
     source.add_argument("--preset", type=Path, help="Shared XMP for uncropped JPEGs with matching RAW stems")
     args = parser.parse_args()
+    if args.sidecars and (args.preset or not args.sidecars.is_dir()):
+        parser.error("Choose a directory of sidecars or a shared preset.")
+    if args.stages and (not args.sidecars or args.project or args.neutral):
+        parser.error("--stages requires --sidecars and cannot use --project or --neutral.")
+    if args.stages:
+        for stage in STAGES:
+            if not (args.exports / stage).is_dir() or not (args.sidecars / stage).is_dir():
+                parser.error(f"Missing {stage}/ in exports or sidecars.")
     if args.preset and (not args.preset.is_file() or args.preset.suffix.lower() != ".xmp"):
         parser.error("Expected one .xmp preset file.")
     with tempfile.TemporaryDirectory(prefix="silvergrain-") as directory:
         scratch = Path(directory)
-        pairs, skipped = prepare(args.raw, args.exports, scratch, args.preset)
-        if args.project:
-            pairs = project_pairs(args.project, pairs, skipped)
-        elif args.neutral:
-            for row in pairs:
-                row["neutral"] = True
-        if not pairs:
-            parser.error(f"No unique RAW/XMP matches. {dict(skipped)}")
-        render(pairs, scratch)
-        report = evaluate(pairs, skipped, scratch)
-        report["settings_source"] = ("saved project" if args.project else "neutral" if args.neutral
-                                     else "shared preset" if args.preset else "embedded XMP")
+        if args.stages:
+            report = staged_comparison(args.raw, args.exports, args.sidecars, scratch)
+        else:
+            pairs, skipped = prepare(args.raw, args.exports, scratch, args.preset, args.sidecars)
+            if args.project:
+                pairs = project_pairs(args.project, pairs, skipped)
+            elif args.neutral:
+                for row in pairs:
+                    row["neutral"] = True
+            if pairs:
+                render(pairs, scratch)
+            report = evaluate(pairs, skipped, scratch)
+            report["settings_source"] = ("saved project" if args.project else "neutral" if args.neutral
+                                         else "shared preset" if args.preset else "per-image XMP" if args.sidecars
+                                         else "embedded XMP")
         print(json.dumps(report, indent=2))
         if not report["scored"]:
             raise SystemExit("No usable comparison pairs.")

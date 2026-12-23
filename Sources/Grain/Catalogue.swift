@@ -84,7 +84,7 @@ package struct Photo: Identifiable, Codable, Sendable {
         guard let virtualCopy else { return url.path }
         return "version:\(virtualCopy.utf8.count):\(virtualCopy):\(url.path)"
     }
-    package let url: URL
+    package fileprivate(set) var url: URL
     package let digest: String
     package let width, height: Int
     package let camera, lens, capture, settings: String
@@ -108,6 +108,26 @@ package struct Photo: Identifiable, Codable, Sendable {
         return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in
             fields.contains { $0.localizedCaseInsensitiveContains(String(word)) }
         }
+    }
+}
+
+// A scan only proposes candidates. Identical copies remain distinct choices.
+package struct RelinkIndex {
+    private var byDigest: [String: [URL]] = [:]
+
+    package init(files: [URL]) throws {
+        var seen = Set<URL>()
+        for file in files {
+            try Task.checkCancellation()
+            let url = file.standardizedFileURL.resolvingSymlinksInPath()
+            guard url.isFileURL, seen.insert(url).inserted,
+                  try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+            byDigest[try Imaging.digest(url), default: []].append(url)
+        }
+    }
+
+    package func matches(for photo: Photo) -> [URL] {
+        (byDigest[photo.digest] ?? []).filter { $0.pathExtension.uppercased() == photo.format }
     }
 }
 
@@ -208,6 +228,39 @@ package final class Catalogue {
             try check(sg_catalogue_put_photo(db, photo.id, json))
         }
         try check(sg_catalogue_commit(db))
+    }
+
+    // Re-check the chosen bytes at confirmation. Read versions from the project
+    // so a pending proposal cannot overwrite edits made after the scan.
+    @discardableResult
+    package func relink(_ photo: Photo, to file: URL) throws -> [Photo] {
+        let url = file.standardizedFileURL.resolvingSymlinksInPath()
+        guard url.isFileURL, url != photo.url, url.pathExtension.uppercased() == photo.format,
+              try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
+              try Imaging.digest(url) == photo.digest else {
+            throw Failure("The chosen file does not match the original.")
+        }
+        if FileManager.default.fileExists(atPath: photo.url.path),
+           try Imaging.digest(photo.url) == photo.digest {
+            throw Failure("The original is already available.")
+        }
+        try check(sg_catalogue_begin_relink(db))
+        defer { sg_catalogue_rollback(db) }
+        let records = try load()
+        var family = records.filter { $0.url == photo.url }
+        guard family.contains(where: { $0.id == photo.id }),
+              family.allSatisfy({ $0.digest == photo.digest }),
+              !records.contains(where: { $0.url == url }) else {
+            throw Failure("The original changed or the destination is already in this project.")
+        }
+        for i in family.indices {
+            try Task.checkCancellation()
+            let oldID = family[i].id
+            family[i].url = url
+            try check(sg_catalogue_relink_photo(db, oldID, family[i].id, url.absoluteString))
+        }
+        try check(sg_catalogue_commit(db))
+        return family
     }
 
     package func savedFilters() throws -> [SavedFilter] {

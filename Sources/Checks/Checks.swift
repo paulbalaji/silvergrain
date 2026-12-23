@@ -88,6 +88,7 @@ import UniformTypeIdentifiers
         try await shortcutChecks()
         try await previewIdentityChecks(root: root)
         try await identityReplayChecks(root: root)
+        try await shootReplayChecks(root: root)
         try await basicChecks(photo, engine: engine)
         try await importChecks(root: root, engine: engine)
         let plain = try await engine.ingest(flat)

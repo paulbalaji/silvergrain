@@ -185,6 +185,23 @@ pub export fn sg_catalogue_begin_photos(self: *Catalogue) i32 {
     ));
 }
 
+// Never upsert a move. A collision or a missing source invalidates the entire
+// group of versions. Updating in place also preserves the original import order.
+pub export fn sg_catalogue_begin_relink(self: *Catalogue) i32 {
+    // Replace only the file URL, including when a newer build has stored
+    // extra keys the current Swift model does not decode.
+    return status(self.begin(
+        \\UPDATE OR ABORT photos SET path=?, record=json_replace(record,'$.url',?)
+        \\WHERE path=? AND json_type(record,'$.url')='text'
+    ));
+}
+
+pub export fn sg_catalogue_relink_photo(self: *Catalogue, old: [*:0]const u8, new: [*:0]const u8, url: [*:0]const u8) i32 {
+    self.put(&.{ new, url, old }) catch return -1;
+    if (c.sqlite3_changes(self.db) != 1) return status(self.fail("The original is no longer in this catalogue."));
+    return 0;
+}
+
 pub export fn sg_catalogue_begin_filters(self: *Catalogue) i32 {
     return status(self.begin("INSERT OR REPLACE INTO saved_filters(id,record) VALUES(1,?)"));
 }
@@ -254,6 +271,29 @@ test "records round trip in insertion order and updates keep their place" {
         try testing.expectEqual(0, sg_catalogue_commit(self));
     }
     try expectRecords(sg_catalogue_query_filters(self), self, &.{"[1]"});
+}
+
+test "relink rejects stale keys and conflicts without losing versions or changing order" {
+    const self = try testOpen(":memory:", false, true);
+    defer sg_catalogue_close(self);
+    try testing.expectEqual(0, sg_catalogue_begin_photos(self));
+    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/a", "{\"url\":\"master\",\"extra\":1}"));
+    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", "{\"url\":\"other\",\"extra\":1}"));
+    try testing.expectEqual(0, sg_catalogue_put_photo(self, "v:/a", "{\"url\":\"copy\",\"extra\":1}"));
+    try testing.expectEqual(0, sg_catalogue_commit(self));
+    try testing.expectEqual(0, sg_catalogue_begin_relink(self));
+    try testing.expectEqual(-1, sg_catalogue_relink_photo(self, "/gone", "/new", "missing"));
+    sg_catalogue_rollback(self);
+    try testing.expectEqual(0, sg_catalogue_begin_relink(self));
+    try testing.expectEqual(0, sg_catalogue_relink_photo(self, "/a", "/new", "moved"));
+    try testing.expectEqual(-1, sg_catalogue_relink_photo(self, "v:/a", "/b", "conflict"));
+    sg_catalogue_rollback(self);
+    try expectRecords(sg_catalogue_query_photos(self), self, &.{ "{\"url\":\"master\",\"extra\":1}", "{\"url\":\"other\",\"extra\":1}", "{\"url\":\"copy\",\"extra\":1}" });
+    try testing.expectEqual(0, sg_catalogue_begin_relink(self));
+    try testing.expectEqual(0, sg_catalogue_relink_photo(self, "/a", "/new", "moved"));
+    try testing.expectEqual(0, sg_catalogue_relink_photo(self, "v:/a", "v:/new", "edited"));
+    try testing.expectEqual(0, sg_catalogue_commit(self));
+    try expectRecords(sg_catalogue_query_photos(self), self, &.{ "{\"url\":\"moved\",\"extra\":1}", "{\"url\":\"other\",\"extra\":1}", "{\"url\":\"edited\",\"extra\":1}" });
 }
 
 test "rollback discards the write, keeps the message and allows another write" {

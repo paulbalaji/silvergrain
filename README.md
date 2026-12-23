@@ -52,7 +52,18 @@ The filmstrip numbers follow the current sort and filters. The lightest tile is 
 
 When both files in a same-folder RAW and JPEG pair are selected, Silvergrain plans one delivery for matching stems and compatible capture metadata. It develops the JPEG unless only the RAW has edits. Repeated stems get numeric suffixes. Existing destination files are skipped.
 
-Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies. Folder watching and relinking are pending.
+Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies. Automatic folder watching is pending.
+
+### Locate a moved original
+
+Close the project first. The first command lists byte-identical candidates with the same file extension. The second updates the project in place for the file you choose. Use the absolute old path stored in the project. Folder watching and an in-app picker are still planned.
+
+```sh
+Scripts/zig.sh render -- --find-original Shoot.silvergrain /old/IMG_01.dng /new
+Scripts/zig.sh render -- --relink Shoot.silvergrain /old/IMG_01.dng /new/Selects/IMG_01.dng
+```
+
+Silvergrain rechecks the SHA-256 digest before changing the original and its virtual copies together. It refuses an occupied destination or an original that is still available. The files on disk stay in place.
 
 ## Review a shoot
 
@@ -104,15 +115,19 @@ See the [rendering research and proposed tests](docs/lightroom-rendering.md) for
 python3 -m venv .build/metrics-env
 .build/metrics-env/bin/python -m pip install 'numpy>=2,<3' 'Pillow>=11.1,<13'
 .build/metrics-env/bin/python Scripts/compare.py RAW Lightroom --preset Look.xmp
+.build/metrics-env/bin/python Scripts/compare.py RAW Lightroom --sidecars Settings
+.build/metrics-env/bin/python Scripts/compare.py RAW StagedJPEGs --sidecars StagedXMP --stages
 ```
 
-Omit `--preset` for existing Lightroom JPEGs containing the original RAW filename and Develop XMP. The script applies mapped settings to each RAW through the app’s export path at JPEG quality 92. A temporary catalogue, extracted packets and renders are deleted on normal exit. Keep the report local. It includes camera models and unmapped field names.
+For individual edits, mirror the JPEG folder tree in a separate XMP folder. Pair `Frame.jpg` with `Frame.xmp` and a unique RAW stem or an explicit `RawFileName`. For [six matched stages](docs/lightroom-rendering.md#matched-stage-exports), supply both trees with `--stages`. The report distinguishes requested and applied profile fields from the built-in Silvergrain look. Adobe camera and creative profiles remain unsupported.
+
+Omit both `--preset` and `--sidecars` for existing Lightroom JPEGs containing the original RAW filename and Develop XMP. The script applies mapped settings to each RAW through the app’s export path at JPEG quality 92. A temporary catalogue, extracted packets and renders are deleted on normal exit. Keep the report local. It includes camera models and unmapped field names.
 
 For the same embedded references, add `--neutral` to measure the default RAW rendering or `--project Projects/Shoot.silvergrain` to render saved edits directly. The project run uses the reference metadata for pairing. It checks the stored RAW digest at delivery, disambiguates colour and monochrome versions when possible, and skips ambiguous versions. One version per original enters the colour score. The report counts cropped dimensions separately, including one-pixel discrepancies. This tests output size only.
 
 Full-size RGB agreement and mean absolute error use decoded pixels. At a 512 px long edge the script also measures D65 CIEDE2000 and block luminance SSIM. Each frame has equal weight. Check exclusions and alignment before interpreting results. Matching dimensions alone cannot rule out different lens corrections, and JPEG encoding can affect every score.
 
-The last quarter of distinct uncropped sources per camera by capture time (path order for ties) is reserved before fitting bounded RGB curves. The experimental correction runs on reduced images only and never changes the app. Validate on new scenes and cameras before drawing conclusions. Run synthetic checks with `.build/metrics-env/bin/python -m unittest discover -s Scripts`.
+The last quarter of distinct uncropped sources per camera by capture time (path order for ties) is reported separately. When model metadata is absent, the report groups by RAW extension. No global colour correction is fitted or applied. Validate on a separate shoot and illuminant before drawing conclusions. Run synthetic checks with `.build/metrics-env/bin/python -m unittest discover -s Scripts`.
 
 ## Website
 

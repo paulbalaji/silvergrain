@@ -1,5 +1,6 @@
 import Foundation
 import Grain
+import ImageIO
 
 extension Checks {
     static func presetChecks(_ photo: Photo, engine: Imaging) async throws {
@@ -88,21 +89,41 @@ extension Checks {
             let plan = try options.plan([input])
             let report = try await engine.deliver(plan[0], folder: folder, options: options)
             guard let url = report.written.first else { throw Failure("Missing profile render") }
-            return try Data(contentsOf: url)
+            let bytes = try Data(contentsOf: url)
+            guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+                  let frame = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  frame.width == input.width, frame.height == input.height else {
+                throw Failure("Expected a full-size profile render")
+            }
+            return bytes
         }
-        let baseline = try await jpeg(photo, "baseline")
-        let unknown = try read(#"c:CameraProfile="Unknown Fixture""#)
-        var edited = photo
-        unknown.apply(to: &edited.edits)
-        let unchanged = try await jpeg(edited, "unsupported")
-        try expect(unknown.profileWarning?.contains("Unknown Fixture") == true &&
-                   unknown.unsupported == ["CameraProfile"] && unknown.supported.isEmpty &&
-                   edited.edits == photo.edits && unchanged == baseline,
-                   "unsupported profile is reported locally and leaves JPEG bytes unchanged")
+        var fixed = photo
+        fixed.edits.warmth = -450
+        fixed.edits.tint = 7
+        let baseline = try await jpeg(fixed, "baseline")
+        let cases = [
+            (#"c:CameraProfile="Unknown Fixture""#, ["CameraProfile"]),
+            (#"c:CameraProfileDigest="fixture-digest""#, ["CameraProfileDigest"]),
+            (#"c:CameraProfile="Vivid" c:CameraProfileDigest="fixture-digest""#, ["CameraProfile", "CameraProfileDigest"]),
+            (#"c:ProfileName="Unknown Fixture""#, ["ProfileName"])
+        ]
+        for (index, item) in cases.enumerated() {
+            let preset = try read(item.0)
+            var candidate = fixed
+            preset.apply(to: &candidate.edits)
+            let report = preset.profileReport(after: candidate.edits)
+            let output = try await jpeg(candidate, "unsupported-\(index)")
+            try expect(preset.profileWarning != nil && preset.unsupported == item.1 && preset.supported.isEmpty &&
+                       report.requested == item.1 && report.applied.isEmpty && report.nativeLook == "Standard" &&
+                       candidate.edits == fixed.edits && output == baseline,
+                       "unsupported \(item.1) preserves fixed white balance and full-size JPEG bytes")
+        }
+        var edited = fixed
         var basic = BasicEdits()
         basic.profile = .mono
         edited.edits.basic = basic
-        try expect(try await jpeg(edited, "native") != baseline, "native monochrome profile changes rendered JPEG")
+        let native = try await jpeg(edited, "native")
+        try expect(native != baseline, "native monochrome look changes rendered JPEG")
 
         let mixed = try read(#"c:Exposure2012="0.50" c:CameraProfileDigest="123""#,
                              "<c:CameraProfile>Vivid</c:CameraProfile>")
@@ -124,6 +145,14 @@ extension Checks {
         """
         var treatment = Edits()
         let monochrome = try read(#"c:CameraProfile="Unknown Fixture""#, parameters)
+        var hinted = fixed
+        monochrome.apply(to: &hinted.edits)
+        let report = monochrome.profileReport(after: hinted.edits)
+        let rendered = try await jpeg(hinted, "hinted")
+        try expect(report.requested == ["CameraProfile", "Look"] && report.applied.isEmpty &&
+                   report.nativeLook == "Monochrome" && hinted.edits.warmth == fixed.edits.warmth &&
+                   hinted.edits.tint == fixed.edits.tint && rendered == native,
+                   "monochrome hint matches the native render without applying the requested profiles")
         monochrome.apply(to: &treatment)
         try expect(monochrome.supported == ["ConvertToGrayscale"] && monochrome.unsupported == ["CameraProfile", "Look"] &&
                    monochrome.profileWarning?.contains("monochrome") == true && treatment.basic?.profile == .mono &&

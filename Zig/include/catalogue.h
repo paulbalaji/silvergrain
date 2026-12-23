@@ -42,6 +42,9 @@ void sg_catalogue_rows_close(sg_catalogue_rows *rows);
 // A failed begin or commit has already rolled back. After a failed put, or to
 // abandon a write, call rollback; it does nothing when no write is active.
 int32_t sg_catalogue_begin_photos(sg_catalogue *catalogue);
+int32_t sg_catalogue_begin_relink(sg_catalogue *catalogue);
+int32_t sg_catalogue_relink_photo(sg_catalogue *catalogue, const char *old_path,
+                                  const char *new_path, const char *url);
 int32_t sg_catalogue_begin_filters(sg_catalogue *catalogue);
 int32_t sg_catalogue_put_photo(sg_catalogue *catalogue, const char *path,
                                const char *record);

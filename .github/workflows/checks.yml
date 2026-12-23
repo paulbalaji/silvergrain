@@ -51,6 +51,7 @@ jobs:
           import subprocess
           import tempfile
           from pathlib import Path
+          from urllib.parse import unquote, urlsplit
           from PIL import Image
 
           with tempfile.TemporaryDirectory() as scratch:
@@ -82,6 +83,20 @@ jobs:
               assert records[0]["edits"]["exposure"] == 1
               assert records[1]["virtualCopy"] == "copy" and records[1]["edits"]["basic"]["profile"] == "Monochrome"
               assert source.read_bytes() == original and all(row["albums"] == ["Selects"] for row in records)
+              moved = root / "new location.jpg"
+              source.rename(moved)
+              locate = ["Scripts/zig.sh", "render", "--"]
+              matches = subprocess.check_output(locate + ["--find-original", project, source, root])
+              candidate, = json.loads(matches)
+              assert moved.samefile(candidate)
+              subprocess.run(locate + ["--relink", project, source, moved], check=True)
+              with sqlite3.connect(project) as db:
+                  updated = [json.loads(r[0]) for r in db.execute("SELECT record FROM photos ORDER BY rowid")]
+              target = updated[0]["url"]
+              assert moved.samefile(unquote(urlsplit(target).path))
+              assert updated == [dict(record, url=target) for record in records]
+              assert moved.read_bytes() == original
+              moved.rename(source)
               subprocess.run(["Scripts/zig.sh", "screenshots", "--", scratch, str(source)], check=True)
               for scene in ("develop", "library"):
                   with Image.open(root / f"{scene}.jpg") as frame:

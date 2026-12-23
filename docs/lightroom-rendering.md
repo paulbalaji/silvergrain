@@ -2,7 +2,26 @@
 
 Start with two separate questions. Do reset RAWs have the same colour and brightness? Given each engine’s own reset render, does one slider change the picture by the same amount? A difference in the camera profile can otherwise look like a failure in every preset.
 
-[The local comparison tool](../README.md#compare-with-lightroom-locally) checks decoded JPEGs and fits experimental curves on reduced images. The tests below need additional measurement work in [#40](https://github.com/paulbalaji/silvergrain/issues/40). They are proposals, not measurements of Silvergrain. Keep all source files, external presets, photos, paths and measured camera parameters local.
+[The local comparison tool](../README.md#compare-with-lightroom-locally) measures decoded JPEGs. Lossless TIFF controls remain in [#40](https://github.com/paulbalaji/silvergrain/issues/40). Keep all source files, external presets, photos, paths and measured camera parameters local.
+
+## Matched stage exports
+
+Export the same uncropped RAW once per row. Keep orientation, lens settings, dimensions and output space fixed. Save the recipe separately at each step. For example, use `StagedJPEGs/profile/Frame.jpg` and `StagedXMP/profile/Frame.xmp`. Both trees need all six folders. Use full-size, tagged sRGB images with no Develop metadata.
+
+| Folder | Add to the previous stage |
+| --- | --- |
+| `decode` | Reset rendering with fixed lens correction |
+| `profile` | Camera or creative profile and treatment |
+| `wb` | White balance and tint |
+| `tone` | Exposure, tonal controls and curves |
+| `colour` | Mixer, grading, calibration and saturation |
+| `mapped` | Remaining mapped controls |
+
+Use one version per RAW per stage. The tool compares earlier controls as text, so keep numeric formatting consistent. It reports exclusions and scores only the sources that pass all six stages. The alignment screen detects gross shifts and cannot rule out local warping. Check profiles first. An unsupported profile can leave the rendering unchanged even if a separate monochrome hint takes effect.
+
+The `profile_vs_decode` count compares Silvergrain’s JPEG bytes directly for profile requests that pass the first two stages, even if a later stage fails. A change can come from treatment alone. Check the applied fields before attributing it to a profile.
+
+Read per-camera full-size channel error and preview ΔE00 together. A negative change means the mismatch shrank relative to the preceding stage. Comparing every step to the same finished photograph cannot isolate which operation caused an error. Do not fit a global colour correction to these results. Reserve a separate session and a new light for independent validation.
 
 ## Test in this order
 

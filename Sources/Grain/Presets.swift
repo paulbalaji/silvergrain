@@ -14,7 +14,7 @@ package struct Preset: Identifiable, Sendable {
     package let name: String
     package let supported: [String]
     package let unsupported: [String]
-    // Local UI only. The renderer's diagnostic report must contain field names alone.
+    // Local UI only. Never include imported profile names or digests in diagnostics.
     package let profileWarning: String?
     private let controls: [String: Double]
     private let pointCurves: [Channel: PointCurve]
@@ -63,6 +63,21 @@ package struct Preset: Identifiable, Sendable {
     private static let crs = "http://ns.adobe.com/camera-raw-settings/1.0/"
     private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
     private static let grayscale = "ConvertToGrayscale"
+    private static let profileFields = ["CameraProfile", "CameraProfileDigest", "ProfileName", "Look"]
+
+    package struct ProfileReport: Encodable, Sendable {
+        package let requested, applied: [String]
+        package let nativeLook: String
+    }
+
+    // The effective Silvergrain look is separate from camera and creative profiles.
+    // For example, a monochrome hint can render even when its Look is unsupported.
+    package func profileReport(after edits: Edits) -> ProfileReport {
+        let requested = Self.profileFields.filter { supported.contains($0) || unsupported.contains($0) }
+        return ProfileReport(requested: requested, applied: requested.filter(supported.contains),
+                             nativeLook: (edits.basic?.profile ?? .standard).rawValue)
+    }
+
     private static let metadata: Set<String> = [
         "Name", "ShortName", "SortName", "Description", "Group", "Copyright", "UUID", "Version",
         "PresetType", "HasSettings", "Cluster", "ContactInfo"
@@ -243,14 +258,14 @@ package struct Preset: Identifiable, Sendable {
         // Camera Raw profiles are independent of our native looks and the lens
         // correction toggle. Even an identical display name cannot select one.
         let requested = ignored.contains("CameraProfile") ? nil : fields["CameraProfile"]
-        for key in ["CameraProfile", "CameraProfileDigest", "Look"] where fields[key] != nil { ignored.insert(key) }
+        for key in Self.profileFields where fields[key] != nil { ignored.insert(key) }
         let treatment = settings[Self.grayscale] == 1 ? "Silvergrain will approximate the monochrome treatment." :
             "Only supported settings will be applied."
         if ignored.contains("CameraProfile") || ignored.contains("CameraProfileDigest") {
             let name = (requested ?? "").prefix(120).split(whereSeparator: \.isWhitespace).joined(separator: " ")
             let label = name.isEmpty ? "" : " “\(name)”"
             profileWarning = "Unsupported camera profile\(label). \(treatment)"
-        } else if ignored.contains("Look") {
+        } else if ignored.contains("Look") || ignored.contains("ProfileName") {
             profileWarning = "Unsupported creative profile. \(treatment)"
         } else {
             profileWarning = nil
