@@ -9,6 +9,7 @@ comptime {
     _ = @import("selection.zig");
     _ = @import("capture.zig");
     _ = @import("recovery.zig");
+    _ = @import("folders.zig");
     _ = @import("focus.zig");
     _ = @import("colour.zig");
 }

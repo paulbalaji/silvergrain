@@ -62,6 +62,8 @@ struct Sidebar: View {
                         .font(.system(size: 12)).padding(.horizontal, 6).frame(height: 23)
                 }.buttonStyle(.plain)
                 Divider().padding(.vertical, 9)
+                FolderPanel(lib: lib)
+                Divider().padding(.vertical, 9)
                 HStack {
                     SectionTitle("Collections")
                     Spacer()
@@ -102,8 +104,10 @@ struct Sidebar: View {
                             Button("Remove collection") { lib.replaceCollection(name, with: nil) }
                         }
                 }
-                Divider().padding(.vertical, 9)
-                TrackedFolders(lib: lib)
+                if !lib.trackedFolders.isEmpty {
+                    Divider().padding(.vertical, 9)
+                    TrackedFolders(lib: lib)
+                }
                 Divider().padding(.vertical, 9)
                 SmartCollections(lib: lib)
                 Divider().padding(.vertical, 9)
@@ -172,26 +176,13 @@ private struct TrackedFolders: View {
                 if lib.scanningFolders {
                     Button("Stop", action: lib.stopFolderScan)
                         .help("Stop scanning tracked folders").accessibilityLabel("Stop scanning tracked folders")
-                } else if !lib.trackedFolders.isEmpty {
+                } else {
                     Button(action: lib.scanFolders) {
                         Image(systemName: "arrow.clockwise").frame(width: 20, height: 20).contentShape(Rectangle())
                     }
                     .help("Rescan tracked folders").accessibilityLabel("Rescan tracked folders")
                     .disabled(!lib.canUpdateOriginals)
                 }
-                Button(action: lib.chooseTrackedFolder) {
-                    Image(systemName: "plus").frame(width: 20, height: 20).contentShape(Rectangle())
-                }
-                .help("Track a folder for new photos and possible moves").accessibilityLabel("Track a folder")
-                .disabled(!lib.canUpdateOriginals || lib.scanningFolders)
-            }
-            if lib.trackedFolders.isEmpty {
-                Button(action: lib.chooseTrackedFolder) {
-                    Label("Track a folder…", systemImage: "folder.badge.plus")
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 5)
-                        .frame(height: 22).contentShape(Rectangle())
-                }
-                .foregroundStyle(.secondary).disabled(!lib.canUpdateOriginals || lib.scanningFolders)
             }
             ForEach(lib.trackedFolders, id: \.self) { url in
                 let offline = lib.offlineFolders.contains(url)

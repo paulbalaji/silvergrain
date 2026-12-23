@@ -10,6 +10,7 @@
 #include "selection.h"
 #include "capture.h"
 #include "recovery.h"
+#include "folders.h"
 #include "histogram.h"
 #include "render.h"
 #include "curve.h"

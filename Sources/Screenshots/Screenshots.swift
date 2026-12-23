@@ -31,7 +31,8 @@ enum Screenshots {
             // Refer to the cached preview under a fictional path. Keep body serials out of the inspector.
             let record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(original))
             guard var fields = record as? [String: Any] else { throw Failure("Invalid photo record.") }
-            fields["url"] = URL(fileURLWithPath: "/Pictures/Glacier").appending(path: url.lastPathComponent).absoluteString
+            fields["url"] = URL(filePath: "/Pictures/Glacier/Day \(index / 4 + 1)", directoryHint: .isDirectory)
+                .appending(path: url.lastPathComponent, directoryHint: .notDirectory).absoluteString
             fields["exif"] = nil
             fields["photographer"] = "National Park Service"
             var photo = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fields))

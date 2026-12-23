@@ -17,7 +17,7 @@ struct CollectionItem: Codable, Transferable {
 }
 
 enum Scope: Hashable {
-    case all, picks, rejects, duplicates, unavailable, album(String)
+    case all, picks, rejects, duplicates, unavailable, folder(String), album(String)
 
     var title: String {
         switch self {
@@ -26,6 +26,7 @@ enum Scope: Hashable {
         case .rejects: "Rejected"
         case .duplicates: "Duplicates"
         case .unavailable: "Unavailable"
+        case .folder(let path): FolderRow.label(path)
         case .album(let name): name
         }
     }
@@ -130,7 +131,39 @@ final class Library {
     }
 
     var job: Task<Void, Never>?
-    var scope = Scope.all { didSet { refresh() } }
+    @ObservationIgnored private var folders = FolderIndex()
+    private(set) var folderRows = [FolderRow]()
+    var includeSubfolders = true {
+        didSet {
+            folderRows = folders.rows(recursive: includeSubfolders)
+            if case .folder = scope { refresh() }
+        }
+    }
+    var scope = Scope.all {
+        didSet {
+            if case .folder(let path) = scope {
+                folders.reveal(path)
+                folderRows = folders.rows(recursive: includeSubfolders)
+            }
+            refresh()
+        }
+    }
+
+    var selectedFolder: String? {
+        if case .folder(let path) = scope { return path }
+        return nil
+    }
+
+    var hasNestedPhotos: Bool {
+        guard let path = selectedFolder else { return false }
+        return folders.range(path, recursive: true).count > 1
+    }
+
+    func toggleFolder(_ path: String) {
+        folders.toggle(path)
+        folderRows = folders.rows(recursive: includeSubfolders)
+    }
+
     private(set) var savedFilters: [SavedFilter]
     var filter = SavedFilter(name: "") { didSet { refresh() } }
     var metadata: MetadataFilter {
@@ -174,7 +207,21 @@ final class Library {
         }
     }
 
-    func index() {
+    func index(moved: Bool = false) {
+        if moved || folders.indexedCount != photos.count {
+            folders.update(photos, moved: moved)
+            if let path = selectedFolder { folders.reveal(path) }
+            folderRows = folders.rows(recursive: includeSubfolders)
+            if moved, let path = selectedFolder {
+                let range = folders.range(path, recursive: includeSubfolders)
+                if let slot = photos.firstIndex(where: { $0.id == current }),
+                   !folders.contains(slot: slot, in: range) {
+                    scope = .folder((photos[slot].url.path as NSString).deletingLastPathComponent)
+                } else if range.isEmpty {
+                    scope = .all
+                }
+            }
+        }
         var seen = Set<String>()
         duplicates = []
         for photo in photos where photo.virtualCopy == nil && !seen.insert(photo.digest).inserted {
@@ -215,23 +262,29 @@ final class Library {
         item.virtualCopy == nil && duplicates.contains(item.digest)
     }
 
-    private func inScope(_ item: Photo) -> Bool {
+    private func scopedPhotos(matching matches: (Photo) -> Bool) -> [Photo] {
+        let items = photos
         switch scope {
-        case .all: return true
-        case .picks: return item.flag == .pick
-        case .rejects: return item.flag == .reject
-        case .duplicates: return isDuplicate(item)
-        case .unavailable: return issue(for: item) != nil
-        case .album(let title): return item.albums.contains(title)
+        case .all: return items.filter(matches)
+        case .picks: return items.filter { $0.flag == .pick && matches($0) }
+        case .rejects: return items.filter { $0.flag == .reject && matches($0) }
+        case .duplicates: return items.filter { isDuplicate($0) && matches($0) }
+        case .unavailable: return items.filter { issue(for: $0) != nil && matches($0) }
+        case .album(let title): return items.filter { $0.albums.contains(title) && matches($0) }
+        case .folder(let path):
+            let range = folders.range(path, recursive: includeSubfolders)
+            return items.indices.compactMap { i in
+                folders.contains(slot: i, in: range) && matches(items[i]) ? items[i] : nil
+            }
         }
     }
 
     func counts(for field: MetadataField) -> [MetadataValue: Int] {
-        metadata.counts(for: field, in: photos.filter { inScope($0) && filter.matchesAttributes($0) })
+        metadata.counts(for: field, in: scopedPhotos(matching: filter.matchesAttributes))
     }
 
     func refresh() {
-        visible = photos.filter { inScope($0) && filter.matches($0) }
+        visible = scopedPhotos(matching: filter.matches)
         switch ordering {
         case .added: break
         case .focus: visible.sort { $0.focus > $1.focus }
@@ -435,7 +488,7 @@ final class Library {
         let remaining = originalIssues.filter { families[$0.key] == nil }
         if remaining.isEmpty && scope == .unavailable { scope = .all }
         showOriginalIssues(remaining)
-        index()
+        index(moved: true)
         if monitor != nil { startMonitoring() }
     }
 

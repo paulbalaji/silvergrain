@@ -33,6 +33,8 @@ import GrainZig
         try checkRelink(library.catalogue, root: root)
         print("PASS tracked folder review, cancellation and selection")
         print("PASS Locate Original preserves undo and redo across moves, reused paths and virtual copies")
+        try checkFolders(root: root)
+        print("PASS folder tree, scope filters, selection, verified moves and project isolation")
         print(try checkSliderMetal() ? "PASS Metal slider pixel readback" : "SKIP no Metal device")
         return 0
     } catch {
@@ -41,28 +43,29 @@ import GrainZig
     }
 }
 
+func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Photo {
+    let record: [String: Any] = [
+        "url": url.absoluteString, "digest": SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
+        "width": 1, "height": 1, "camera": camera, "lens": "", "capture": "2026:04:20 05:12:09", "settings": "",
+        "tags": [], "focus": 0, "correctable": false, "flag": "none", "rating": 0, "photographer": "",
+        "albums": ["Set"], "edits": try JSONSerialization.jsonObject(with: JSONEncoder().encode(Edits()))
+    ]
+    return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+}
+
 @MainActor private func checkRelink(_ catalogue: Catalogue, root: URL) throws {
     let missing = root.appending(path: "missing.dng")
     let moved = root.appending(path: "renamed.dng").resolvingSymlinksInPath()
     let final = root.appending(path: "final.dng").resolvingSymlinksInPath()
-    let capture = "2026:04:20 05:12:09"
     let data = Data("synthetic original".utf8)
     try data.write(to: moved)
-    func photo(_ url: URL, bytes: Data) throws -> Photo {
-        let record: [String: Any] = [
-            "url": url.absoluteString, "digest": SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
-            "width": 1, "height": 1, "camera": "", "lens": "", "capture": capture, "settings": "",
-            "tags": [], "focus": 0, "correctable": false, "flag": "none", "rating": 0, "photographer": "",
-            "albums": ["Set"], "edits": try JSONSerialization.jsonObject(with: JSONEncoder().encode(Edits()))
-        ]
-        return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
-    }
-    let master = try photo(missing, bytes: data)
+    let master = try workspacePhoto(missing, bytes: data)
+    let capture = master.capture
     var copy = master
     copy.virtualCopy = "proof"
-    var duplicate = try photo(root.appending(path: "second/missing.dng"), bytes: data)
+    var duplicate = try workspacePhoto(root.appending(path: "second/missing.dng"), bytes: data)
     duplicate.rating = 2
-    let other = try photo(root.appending(path: "other.dng"), bytes: Data("other".utf8))
+    let other = try workspacePhoto(root.appending(path: "other.dng"), bytes: Data("other".utf8))
     try catalogue.save([master, copy, duplicate, other])
     let library = try Library(catalogue: catalogue)
     let undo = UndoManager()
@@ -186,8 +189,13 @@ import GrainZig
         else { unsetenv("SILVERGRAIN_HOME") }
     }
     let projects = Projects(library: library)
+    library.scope = .folder(archive.deletingLastPathComponent().path)
+    library.includeSubfolders = false
     projects.open(nil)
-    guard projects.library?.photos.isEmpty == true, !undo.canUndo, !undo.canRedo else {
+    guard let next = projects.library, next.photos.isEmpty, !undo.canUndo, !undo.canRedo else {
         throw Failure("Relink history escaped the project")
+    }
+    guard next.scope == .all, next.includeSubfolders, next.folderRows.isEmpty, next.selected.isEmpty else {
+        throw Failure("Folder browser state escaped the project")
     }
 }

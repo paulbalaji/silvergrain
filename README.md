@@ -11,7 +11,7 @@ Early source preview. Keep a separate backup of your originals. The catalogue fo
 <details>
 <summary>Library view with ratings, collections and camera metadata</summary>
 
-[![Library workspace showing a grid of twelve photographs](website/screenshots/library.jpg)](website/screenshots/library.jpg)
+[![Library workspace with an expanded folder tree and a grid of twelve photographs](website/screenshots/library.jpg)](website/screenshots/library.jpg)
 
 </details>
 
@@ -60,9 +60,15 @@ When both files in a same-folder RAW and JPEG pair are selected, Silvergrain pla
 
 Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies.
 
+### Browse folders
+
+Expand **Folders** in the sidebar and select a folder to show its photos in the grid and filmstrip. The tree uses paths already in the catalogue, so you can browse offline drives. Hover over a folder to see its full path.
+
+**Include subfolders** is on by default. Turn it off to see only photos directly in the selected folder. The counts include virtual copies and follow this setting. Ratings, search and metadata filters narrow the view without changing those counts. After a verified move, the tree updates and follows the active photo if it leaves the selected folder.
+
 ### Track a shoot folder
 
-Choose **File → Track Folder…** or use **+** beside **Tracked folders** in the sidebar. Select a local folder to watch it and its subfolders. The project and its backups remember that choice. Importing from a card alone never adds it to the watch list.
+Choose **File → Track Folder…** or use **+** beside **Folders** in the sidebar. Select a local folder to watch it and its subfolders. The project and its backups remember that choice. Importing from a card alone never adds it to the watch list.
 
 - **Review new photos** opens the import grid in Add mode. Choose frames, set photographer credit and confirm the import. Unchecked photos remain available for later review.
 - **Possible moves** opens Find Originals for files whose contents match missing or replaced originals. Review the paths and reconnect verified matches. Cancelling leaves the catalogue untouched.

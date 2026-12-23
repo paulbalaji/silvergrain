@@ -61,6 +61,10 @@ struct Silvergrain: App {
     let library = try Library(catalogue: catalogue)
     library.thumbnail = 182
     if develop { library.send(.develop) }
+    else if let root = library.folderRows.first, root.hasChildren {
+        library.toggleFolder(root.path)
+        library.scope = .folder(root.path)
+    }
     return Workspace(lib: library, projects: Projects(library: library)).tint(.gray)
 }
 
@@ -250,6 +254,7 @@ struct Workspace: View {
 
     private var scopeTitle: String {
         if case .album(let name) = lib.scope { return "Collection · " + name }
+        if case .folder = lib.scope { return "Folder · " + lib.scope.title }
         return lib.scope.title
     }
 
@@ -280,6 +285,7 @@ struct Workspace: View {
             }
             Divider().frame(height: 16)
             Text(scopeTitle).lineLimit(1).truncationMode(.middle).padding(.trailing, 9)
+                .help(lib.selectedFolder ?? scopeTitle)
             Text("\(lib.visible.count) photos / \(lib.selected.count) selected").monospacedDigit().layoutPriority(1)
             if let photo = lib.active {
                 Text(photo.name).lineLimit(1).truncationMode(.middle).foregroundStyle(Color(white: 0.83))
@@ -416,6 +422,20 @@ struct Workspace: View {
                     }
                 }
             }
+        } else if let folder = lib.selectedFolder {
+            VStack(spacing: 12) {
+                Label("No matching photos in " + FolderRow.label(folder), systemImage: "folder")
+                    .font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                HStack {
+                    if !lib.includeSubfolders && lib.hasNestedPhotos {
+                        Button("Include subfolders") { lib.includeSubfolders = true }
+                    }
+                    if lib.filter != SavedFilter(name: "") {
+                        Button("Clear filters") { lib.clearFilters() }
+                    }
+                    Button("All photos") { lib.scope = .all }
+                }.buttonStyle(StudioButtonStyle())
+            }.padding(12)
         } else {
             ContentUnavailableView {
                 if lib.scope == .unavailable && lib.unavailableCount == 0 {
