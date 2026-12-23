@@ -1,0 +1,173 @@
+import CoreImage
+import CryptoKit
+import ImageIO
+import Vision
+
+extension Imaging {
+    package static let extensions = raw + ["jpg", "jpeg", "heic", "png", "tif", "tiff"]
+
+    package func files(in roots: [URL]) throws -> [URL] {
+        var paths = Set<URL>()
+        let manager = FileManager.default
+        func insert(_ url: URL) {
+            if Self.extensions.contains(url.pathExtension.lowercased()) {
+                paths.insert(url.standardizedFileURL.resolvingSymlinksInPath())
+            }
+        }
+        for root in roots {
+            if try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+                var failed: Error?
+                guard let entries = manager.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
+                                                       options: [.skipsHiddenFiles, .skipsPackageDescendants],
+                                                       errorHandler: { _, error in failed = error; return false }) else {
+                    throw Failure("Could not read \(root.lastPathComponent).")
+                }
+                for case let file as URL in entries {
+                    try Task.checkCancellation()
+                    if try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true { insert(file) }
+                }
+                if let failed { throw failed }
+            } else { insert(root) }
+        }
+        return paths.sorted { $0.path < $1.path }
+    }
+
+    static func digest(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let data = try handle.read(upToCount: 1 << 20), !data.isEmpty {
+            try Task.checkCancellation()
+            hash.update(data: data)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    package func ingest(_ input: URL, copyTo folder: URL? = nil, photographer: String = "") throws -> Photo {
+        let hash = try Self.digest(input)
+        return try read(input, digest: hash, copyTo: folder, photographer: photographer)
+    }
+
+    func read(_ input: URL, digest: String, copyTo folder: URL?, photographer: String) throws -> Photo {
+        try Task.checkCancellation()
+        guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
+            throw Failure("Invalid or unsupported image.")
+        }
+        let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        var settings = [String]()
+        if let mm = exif[kCGImagePropertyExifFocalLength] as? Double { settings.append(String(format: "%.0f mm", mm)) }
+        if let f = exif[kCGImagePropertyExifFNumber] as? Double { settings.append(String(format: "ƒ/%.1f", f)) }
+        if let s = exif[kCGImagePropertyExifExposureTime] as? Double, s > 0 {
+            settings.append(s < 1 ? String(format: "1/%.0f s", 1/s) : String(format: "%g s", s))
+        }
+        if let iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first { settings.append("ISO \(iso)") }
+
+        let image = try render(decode(input, edge: 2048, lens: true), edits: Edits(), edge: 2048)
+        let sample = try render(CIImage(cgImage: image), edits: Edits(), edge: 512)
+        let tags = Self.classify(sample)
+        let file = cache(digest, lens: true)
+        try jpeg(image, quality: 0.94).write(to: file, options: .atomic)
+
+        let url: URL
+        if let folder {
+            url = folder.appending(path: input.lastPathComponent)
+            // FileManager refuses an existing destination, including an existing original.
+            try FileManager.default.copyItem(at: input, to: url)
+        } else { url = input }
+        let raw = Self.raw.contains(input.pathExtension.lowercased())
+        var photo = Photo(url: url, digest: digest,
+                     width: properties[kCGImagePropertyPixelWidth] as? Int ?? image.width,
+                     height: properties[kCGImagePropertyPixelHeight] as? Int ?? image.height,
+                     camera: tiff[kCGImagePropertyTIFFModel] as? String ?? "",
+                     lens: exif[kCGImagePropertyExifLensModel] as? String ?? "",
+                     capture: exif[kCGImagePropertyExifDateTimeOriginal] as? String ?? "",
+                     settings: settings.joined(separator: "  ·  "), tags: tags, focus: Self.focus(sample),
+                     correctable: raw && CIRAWFilter(imageURL: input)?.isLensCorrectionSupported == true)
+        let credit = photographer.trimmingCharacters(in: .whitespacesAndNewlines)
+        photo.photographer = credit.isEmpty ? tiff[kCGImagePropertyTIFFArtist] as? String ?? "" : credit
+        return photo
+    }
+
+    static func classify(_ image: CGImage) -> [String] {
+        let request = VNClassifyImageRequest()
+        do {
+            try VNImageRequestHandler(cgImage: image).perform([request])
+        } catch {
+            // A missing Vision model must not block import.
+            return []
+        }
+        return (request.results ?? []).filter { $0.confidence >= 0.35 }.prefix(6)
+            .map { $0.identifier.replacingOccurrences(of: "_", with: " ") }
+    }
+
+    // Variance of the discrete Laplacian on a common preview size. Compare similar compositions.
+    package static func focus(_ image: CGImage) -> Double {
+        let w = image.width, h = image.height
+        guard w > 2, h > 2 else { return 0 }
+        var pixels = [UInt8](repeating: 0, count: w * h)
+        pixels.withUnsafeMutableBytes { bytes in
+            let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                    bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
+            context?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        var sum = 0.0, squared = 0.0
+        for y in 1..<(h-1) {
+            for x in 1..<(w-1) {
+                let i = y * w + x
+                let dx = Int(pixels[i-1]) + Int(pixels[i+1])
+                let dy = Int(pixels[i-w]) + Int(pixels[i+w])
+                let value = Double(dx + dy - 4 * Int(pixels[i]))
+                sum += value
+                squared += value * value
+            }
+        }
+        let n = Double((w-2) * (h-2))
+        return squared/n - pow(sum/n, 2)
+    }
+}
+
+// Rebuild the destination index for each import so external changes are visible.
+// Size is only a hint. Matching timestamps or camera counters cannot prove identity.
+package actor ImportBatch {
+    let engine: Imaging
+    let destination: URL?
+    let photographer: String
+    var known: Set<String>
+    var candidates = [Int: [URL]]()
+    var verified = Set<String>()
+
+    package init(engine: Imaging, destination: URL?, photographer: String, library: [Photo]) async throws {
+        self.engine = engine
+        self.destination = destination
+        self.photographer = photographer
+        known = Set(library.map(\.id))
+        if let destination {
+            for url in try await engine.files(in: [destination]) {
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                candidates[size, default: []].append(url)
+            }
+        }
+    }
+
+    package func add(_ url: URL) async throws -> Photo? {
+        if destination == nil && known.contains(url.path) { return nil }
+        let digest = try Imaging.digest(url)
+        if destination != nil {
+            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            if let files = candidates[size] {
+                for file in files { verified.insert(try Imaging.digest(file)) }
+                candidates[size] = nil
+            }
+            if verified.contains(digest) { return nil }
+            if let destination, known.contains(destination.appending(path: url.lastPathComponent).path) {
+                throw Failure("Another catalogue entry already uses this destination.")
+            }
+        }
+        let photo = try await engine.read(url, digest: digest, copyTo: destination, photographer: photographer)
+        known.insert(photo.id)
+        verified.insert(digest)
+        return photo
+    }
+}

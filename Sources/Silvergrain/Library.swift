@@ -1,0 +1,205 @@
+import SwiftUI
+import Grain
+
+enum Scope: Hashable {
+    case all, picks, rejects, duplicates, album(String)
+
+    var title: String {
+        switch self {
+        case .all: "All photos"
+        case .picks: "Picks"
+        case .rejects: "Rejected"
+        case .duplicates: "Duplicates"
+        case .album(let name): name
+        }
+    }
+}
+
+enum Ordering: String, CaseIterable {
+    case added = "Import order", time = "Capture time", focus = "Sharpest first", rating = "Highest rated"
+}
+
+enum Sheet: String, Identifiable {
+    case ingest, export, album, credit
+    var id: String { rawValue }
+}
+
+@MainActor @Observable
+final class Library {
+    let catalogue: Catalogue
+    let viewer: Imaging
+    let worker: Imaging
+    private(set) var photos: [Photo]
+    private(set) var visible = [Photo]()
+    var selected = Set<String>()
+    var current: String?
+    var develop = false
+    var before = false
+    var draft: Photo?
+
+    func previewPhoto(_ item: Photo) -> Photo {
+        if let draft, draft.id == item.id { return draft }
+        return item
+    }
+    var sheet: Sheet?
+    var status = "Ready"
+    var error: String?
+    var job: Task<Void, Never>?
+    var scope = Scope.all { didSet { refresh() } }
+    var search = "" { didSet { refresh() } }
+    var camera = "" { didSet { refresh() } }
+    var credit = "" { didSet { refresh() } }
+    var stars = 0 { didSet { refresh() } }
+    var ordering = Ordering.added { didSet { refresh() } }
+    var duplicates = Set<String>()
+    var albums = [String]()
+    var cameras = [String]()
+    var credits = [String]()
+    var active: Photo? { visible.first { $0.id == current } }
+    var selection: [Photo] { visible.filter { selected.contains($0.id) } }
+
+    init(root: URL) throws {
+        catalogue = try Catalogue(at: root)
+        viewer = Imaging(previews: catalogue.previews)
+        worker = Imaging(previews: catalogue.previews)
+        photos = try catalogue.load()
+        index()
+    }
+
+    func index() {
+        var seen = Set<String>()
+        duplicates = []
+        for photo in photos where !seen.insert(photo.digest).inserted { duplicates.insert(photo.digest) }
+        albums = Set(photos.flatMap(\.albums)).sorted()
+        cameras = Set(photos.map(\.camera)).subtracting([""]).sorted()
+        credits = Set(photos.map(\.photographer)).subtracting([""]).sorted()
+        refresh()
+    }
+
+    func clearFilters() {
+        search = ""
+        camera = ""
+        credit = ""
+        stars = 0
+    }
+
+    func refresh() {
+        visible = photos.filter { item in
+            guard item.rating >= stars, camera.isEmpty || camera == item.camera,
+                  credit.isEmpty || credit == item.photographer, search.isEmpty || item.matches(search) else { return false }
+            switch scope {
+            case .all: return true
+            case .picks: return item.flag == .pick
+            case .rejects: return item.flag == .reject
+            case .duplicates: return duplicates.contains(item.digest)
+            case .album(let title): return item.albums.contains(title)
+            }
+        }
+        switch ordering {
+        case .added: break
+        case .focus: visible.sort { $0.focus > $1.focus }
+        case .rating: visible.sort { $0.rating > $1.rating }
+        case .time: visible.sort { $0.capture < $1.capture }
+        }
+        selected.formIntersection(visible.map(\.id))
+        if current == nil || !selected.contains(current ?? "") {
+            current = visible.first(where: { selected.contains($0.id) })?.id ?? visible.first?.id
+            if let current { selected.insert(current) }
+        }
+        if visible.isEmpty { develop = false }
+    }
+
+    func select(_ photo: Photo, modifiers: NSEvent.ModifierFlags = []) {
+        if modifiers.contains(.shift), let start = visible.firstIndex(where: { $0.id == current }),
+           let end = visible.firstIndex(where: { $0.id == photo.id }) {
+            selected = Set(visible[min(start,end)...max(start,end)].map(\.id))
+        } else if modifiers.contains(.command) {
+            if selected.contains(photo.id), selected.count > 1 {
+                selected.remove(photo.id)
+                current = selected.first
+                return
+            }
+            selected.insert(photo.id)
+        } else { selected = [photo.id] }
+        current = photo.id
+        before = false
+    }
+
+    func step(_ amount: Int) {
+        guard let i = visible.firstIndex(where: { $0.id == current }), visible.indices.contains(i + amount) else { return }
+        select(visible[i + amount])
+    }
+
+    func change(_ targets: Set<String>? = nil, _ update: (inout Photo) -> Void) {
+        let ids = targets ?? selected
+        let indices = photos.indices.filter { ids.contains(photos[$0].id) }
+        let changed = indices.map { i in var p = photos[i]; update(&p); return p }
+        do {
+            try catalogue.save(changed)
+            for (i, p) in zip(indices, changed) { photos[i] = p }
+            if case .album(let title) = scope, !photos.contains(where: { $0.albums.contains(title) }) { scope = .all }
+            index()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func run(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard job == nil else { return }
+        job = Task {
+            defer { job = nil }
+            do { try await operation() }
+            catch is CancellationError { status = "Cancelled" }
+            catch { self.error = error.localizedDescription; status = "Stopped" }
+        }
+    }
+
+    func ingest(_ urls: [URL], destination: URL?, photographer: String) {
+        run { [self] in
+            status = "Reading folders…"
+            let files = try await worker.files(in: urls)
+            guard !files.isEmpty else { throw Failure("No supported photographs found.") }
+            let batch = try await ImportBatch(engine: worker, destination: destination, photographer: photographer, library: photos)
+            var added = 0, skipped = 0
+            var failures = [String]()
+            var first: Photo?
+            defer {
+                index()
+                if let first {
+                    clearFilters()
+                    scope = .all
+                    select(first)
+                }
+            }
+            for (i, file) in files.enumerated() {
+                try Task.checkCancellation()
+                status = "Importing \(i+1) of \(files.count)  ·  \(file.lastPathComponent)"
+                do {
+                    guard let photo = try await batch.add(file) else { skipped += 1; continue }
+                    try catalogue.save([photo])
+                    photos.append(photo)
+                    if first == nil { first = photo }
+                    added += 1
+                    if added == 1 || added % 25 == 0 { index() }
+                } catch is CancellationError { throw CancellationError() }
+                catch { failures.append("\(file.lastPathComponent) · \(error.localizedDescription)") }
+            }
+            status = "\(added) imported  ·  \(skipped) skipped  ·  \(failures.count) failed"
+            if !failures.isEmpty { error = failures.prefix(6).joined(separator: "\n") }
+        }
+    }
+
+    func export(to folder: URL, options: ExportOptions) {
+        let items = selection
+        run { [self] in
+            var failures = [String]()
+            for (i, item) in items.enumerated() {
+                try Task.checkCancellation()
+                status = "Exporting \(i+1) of \(items.count)"
+                do { _ = try await worker.export(item, folder: folder, options: options, index: i) }
+                catch is CancellationError { throw CancellationError() }
+                catch { failures.append("\(item.name) · \(error.localizedDescription)") }
+            }
+            status = "\(items.count - failures.count) exported  ·  \(failures.count) failed"
+            if !failures.isEmpty { error = failures.prefix(6).joined(separator: "\n") }
+        }
+    }
+}

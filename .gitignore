@@ -1,0 +1,17 @@
+.build/
+.swiftpm/
+.DS_Store
+*.app/
+*.sqlite*
+*.db*
+*.[dD][nN][gG]
+*.[cC][rR][23]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[hH][eE][iI][cC]
+*.xmp
+*.[nN][eE][fF]
+*.[aA][rR][wW]
+*.[rR][aA][fF]
+*.[oO][rR][fF]
+*.[rR][wW]2

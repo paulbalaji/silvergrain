@@ -1,0 +1,18 @@
+name: macOS
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: swift run Checks
+      - run: Scripts/package.sh
+      - run: codesign --verify --strict .build/Silvergrain.app
