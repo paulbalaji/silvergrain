@@ -157,9 +157,15 @@ package actor Imaging {
         try Self.planned(sg_render_fit_edge(&bounds, Int64(edge), &fit))
         image = image.transformed(by: CGAffineTransform(translationX: fit.translate_x, y: fit.translate_y))
         if fit.resize == 1 {
-            image = image.applyingFilter("CILanczosScaleTransform", parameters: [
-                kCIInputScaleKey: fit.scale, kCIInputAspectRatioKey: 1
-            ])
+            func scaled(_ input: CIImage) -> CIImage {
+                input.applyingFilter("CILanczosScaleTransform", parameters: [
+                    kCIInputScaleKey: fit.scale, kCIInputAspectRatioKey: 1
+                ])
+            }
+            // Ask Core Image for its rounded bounds, then extend edge pixels so
+            // the Lanczos kernel doesn't mix transparency into the JPEG border.
+            let extent = scaled(image).extent
+            image = scaled(image.clampedToExtent()).cropped(to: extent)
         }
         let size = image.extent.size
         var output = sg_render_rect()

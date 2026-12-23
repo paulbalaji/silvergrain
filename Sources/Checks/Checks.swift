@@ -209,6 +209,7 @@ import UniformTypeIdentifiers
         let dng = try standIn(jpeg, at: jpeg.url.deletingPathExtension().appendingPathExtension("DNG"))
         let cr3 = try standIn(plain, at: other.appending(path: "sample.CR3"))
         try await checkJPEGSize(engine: engine, jpeg: jpeg, dng: dng, folder: folder)
+        try await checkResizeBorders(engine: engine, flat: plain, folder: folder)
         var options = ExportOptions()
         options.format = .raw
         let rawPlan = try options.plan([plain, dng, cr3])
@@ -258,6 +259,34 @@ import UniformTypeIdentifiers
         options.prefix = "missing"
         let missing = try await engine.deliver(options.plan([cr3])[0], folder: folder, options: options)
         try expect(missing.failed.count == 2 && missing.written.isEmpty && missing.renderedJPEG == nil, "missing RAW fails both outputs")
+    }
+
+    static func checkResizeBorders(engine: Imaging, flat: Photo, folder: URL) async throws {
+        var options = ExportOptions()
+        var level: Int?
+        for edge in [900, 512, 1] {
+            options.prefix = "flat-\(edge)"
+            options.longEdge = edge
+            let report = try await engine.deliver(options.plan([flat])[0], folder: folder, options: options)
+            guard let url = report.written.first,
+                  let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                throw Failure("Expected a flat JPEG.")
+            }
+            let w = image.width, h = image.height
+            var pixels = [UInt8](repeating: 0, count: w * h)
+            try pixels.withUnsafeMutableBytes { buffer in
+                guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                              bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else {
+                    throw Failure("Cannot sample JPEG brightness.")
+                }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            let reference = level ?? Int(pixels[(h / 2) * w + w / 2])
+            level = reference
+            try expect(max(w, h) == edge && pixels.allSatisfy { abs(Int($0) - reference) <= 4 },
+                       "flat JPEG has no bright border at \(edge) px")
+        }
     }
 
     static func checkJPEGSize(engine: Imaging, jpeg: Photo, dng: Photo, folder: URL) async throws {
