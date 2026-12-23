@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Silvergrain is an open-source photography workstation for Mac. Import a shoot, pick your frames, develop photos and export JPEGs locally.">
+  <meta name="theme-color" content="#f6f4ef">
+  <title>Silvergrain · A local darkroom for Mac</title>
+  <link rel="canonical" href="https://silvergrain.cc/">
+  <link rel="icon" href="aperture.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <strong class="brand"><img src="aperture.svg" alt="" width="32" height="32">Silvergrain</strong>
+    <nav aria-label="Project">
+      <a href="https://github.com/paulbalaji/silvergrain/issues">Roadmap</a>
+      <a href="https://github.com/paulbalaji/silvergrain">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="title">
+      <div>
+        <p class="eyebrow"><span class="light"></span> Early source preview · macOS</p>
+        <h1 id="title">A darkroom<br> for <em>your</em> Mac.</h1>
+      </div>
+      <div class="intro">
+        <p>Silvergrain brings culling, RAW development and batch JPEG export into one open-source app. Your photos and edits stay on your Mac.</p>
+        <a class="button" href="#build">Build from source <span aria-hidden="true">↓</span></a>
+      </div>
+    </section>
+
+    <figure>
+      <fieldset>
+        <legend>Illustrative colour study</legend>
+        <input id="neutral" name="grade" type="radio">
+        <input id="warm" name="grade" type="radio" checked>
+        <input id="mono" name="grade" type="radio">
+        <div class="picture">
+          <img src="alpine.svg" width="1560" height="680" alt="An illustration of a small alpine refuge on a ridge beneath a sunlit mountain range">
+        </div>
+        <div class="strip">
+          <span class="frame">01 &nbsp; / &nbsp; Alpine refuge</span>
+          <div class="grades">
+            <label for="neutral">Neutral</label>
+            <label for="warm">Warm</label>
+            <label for="mono">Mono</label>
+          </div>
+          <span class="hint">Colour study</span>
+        </div>
+      </fieldset>
+    </figure>
+
+    <section class="workflow" aria-label="Workflow">
+      <div>
+        <span class="eyebrow">01 / Import</span>
+        <h2>Keep your folders.</h2>
+        <p>Reference existing photos in place or copy from a card. Assign photographer credits and catch identical files before copying.</p>
+      </div>
+      <div>
+        <span class="eyebrow">02 / Cull</span>
+        <h2>Find the keepers.</h2>
+        <p>Search subject labels generated on your Mac. Compare sharpness across similar frames, flag picks and rate them with the keyboard.</p>
+      </div>
+      <div>
+        <span class="eyebrow">03 / Develop</span>
+        <h2>Leave originals intact.</h2>
+        <p>Adjust exposure, colour and crop. Export a selection as JPEGs with your choice of size, quality and filenames.</p>
+      </div>
+    </section>
+
+    <section id="build" aria-labelledby="build-title">
+      <div>
+        <h2 id="build-title">Build Silvergrain.</h2>
+        <p>You’ll need macOS 14 or later, Git and Swift 6. Run these commands in Terminal. This early preview is available as source only.</p>
+        <p><a href="https://github.com/paulbalaji/silvergrain/issues/3">RAW camera testing is in progress <span aria-hidden="true">↗</span></a></p>
+      </div>
+      <pre tabindex="0" aria-label="Build commands"><code>git clone https://github.com/paulbalaji/silvergrain.git
+cd silvergrain
+Scripts/package.sh
+open .build/Silvergrain.app</code></pre>
+    </section>
+  </main>
+
+  <footer>
+    <strong class="brand"><img src="aperture.svg" alt="" width="24" height="24">Silvergrain</strong>
+    <span>Open source · MIT licence</span>
+  </footer>
+</body>
+</html>

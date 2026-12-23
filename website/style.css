@@ -1,0 +1,90 @@
+:root {
+  color-scheme: light;
+  --ink: #20211f;
+  --rule: #d3d0c8;
+  --paper: #f6f4ef;
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+* { box-sizing: border-box }
+body { width: min(89%, 1320px); margin: auto }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .25em }
+a:hover { color: #a3411e }
+header, nav, .brand, .hero, .strip, .grades, footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+header, footer { min-height: 84px; font-size: .925rem }
+header { border-bottom: 1px solid var(--rule) }
+.brand { gap: .5em; font-size: 1.25rem; letter-spacing: -.045em }
+nav { gap: clamp(1rem, 3vw, 2.5rem); font-weight: 500 }
+nav a, .button { text-decoration: none }
+.hero { padding: clamp(3rem, 5vw, 5rem) 0; align-items: flex-end; gap: 2rem }
+.eyebrow, .frame, .hint {
+  font: 500 .72rem/1.4 "SFMono-Regular", Menlo, monospace;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.eyebrow { color: #5a5953; margin: 0 0 1.65rem }
+.light { background: #df682d; width: 8px; height: 8px; display: inline-block; border-radius: 50%; margin-right: .5em }
+h1, h2 { font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif; font-weight: 400 }
+h1 { font-size: clamp(4rem, 8.8vw, 8.3rem); letter-spacing: -.064em; line-height: .91; margin: 0 }
+h1 em { color: #a84421 }
+.intro { width: min(36%, 420px); font-size: clamp(1rem, 1.55vw, 1.35rem); letter-spacing: -.02em }
+.intro p { margin: 0 0 1.7rem }
+.button { display: inline-flex; align-items: center; gap: 1.25rem; background: var(--ink); color: white; padding: .85em 1.4em; border-radius: 2rem; font-weight: 500; font-size: 1rem }
+.button span { color: #ffb27b }
+.button:hover { background: #413a33; color: white }
+
+figure, fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+figure { background: var(--ink); border-radius: 10px; overflow: hidden; color: var(--paper) }
+legend, input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden }
+.picture img { display: block; width: 100%; height: auto; object-fit: cover }
+#neutral:checked ~ .picture { filter: saturate(.55) hue-rotate(-12deg) brightness(.95) }
+#mono:checked ~ .picture { filter: grayscale(1) contrast(1.12) }
+.strip { padding: 14px 22px; gap: .7rem; flex-wrap: wrap }
+.frame, .hint { flex: 1; font-size: .67rem; color: #dfdcd4 }
+.hint { text-align: right }
+.grades { gap: 4px; font-size: .855rem }
+label { padding: .45rem .95rem; border-radius: 2rem; color: #d2cec3; cursor: pointer }
+label:hover { color: white; background: #393938 }
+#neutral:checked ~ .strip [for=neutral],
+#warm:checked ~ .strip [for=warm],
+#mono:checked ~ .strip [for=mono] { background: #ffb27b; color: #201b18 }
+#neutral:focus-visible ~ .strip [for=neutral],
+#warm:focus-visible ~ .strip [for=warm],
+#mono:focus-visible ~ .strip [for=mono] { outline: 2px solid white; outline-offset: 2px }
+
+.workflow, #build { display: grid; gap: 5vw; padding: clamp(3rem, 6vw, 6rem) 0; border-bottom: 1px solid var(--rule) }
+.workflow { grid-template-columns: repeat(3, 1fr) }
+h2 { line-height: 1.1; letter-spacing: -.04em; font-size: clamp(1.8rem, 2.5vw, 2.5rem); margin: .85rem 0 }
+.workflow p, #build p { color: #55534e; line-height: 1.6; margin: .8rem 0 0; max-width: 48ch }
+#build { grid-template-columns: 1fr minmax(0, 1.3fr); align-items: center }
+#build h2 { margin-top: 0; font-size: clamp(2.4rem, 4vw, 4rem) }
+pre { margin: 0; padding: clamp(1rem, 3vw, 2.5rem); border-radius: 8px; background: #eae7df; font: .88rem/2 Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere }
+footer { color: #565551 }
+footer .brand { font-size: 1rem }
+
+@media (max-width: 800px) {
+  .hero { align-items: flex-start; flex-direction: column; gap: 1.5rem }
+  h1 { font-size: clamp(3rem, 13.7vw, 6.5rem) }
+  .intro { width: min(100%, 49ch); font-size: 1.1rem }
+  .intro p { margin-bottom: 1.2rem }
+  .picture img { aspect-ratio: 1.35; object-position: 61% center }
+  .strip { justify-content: center; padding: 12px }
+  .hint { display: none }
+  .workflow, #build { grid-template-columns: minmax(0, 1fr); gap: 2rem }
+  .workflow p { max-width: none }
+}
+@media (max-width: 540px) {
+  header, footer { min-height: 68px; font-size: .8rem }
+  .brand { font-size: 1rem }
+  header img { width: 25px; height: 25px }
+  .frame { display: none }
+  .eyebrow { font-size: .65rem }
+  .hero { padding: 2.4rem 0 }
+  footer { flex-wrap: wrap; gap: .5rem }
+}
