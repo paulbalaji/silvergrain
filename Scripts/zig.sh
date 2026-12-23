@@ -40,7 +40,11 @@ key=$({
 } | shasum -a 256 | cut -c1-24)
 archive="$out/libgrain$key.a"
 mkdir -p "$out"
-"$zig" build-lib Zig/root.zig "${flags[@]}" -femit-bin="$archive"
+# Apple ld requires eight-byte alignment for each 64-bit Mach-O member.
+# Use the SDK archiver for both modes, including larger ReleaseSafe objects.
+object="$out/grain$key.o"
+"$zig" build-obj Zig/root.zig "${flags[@]}" -femit-bin="$object"
+xcrun libtool -static -o "$archive" "$object"
 
 build=(swift build --scratch-path "$out/swift" -c release)
 bin=$("${build[@]}" --show-bin-path)

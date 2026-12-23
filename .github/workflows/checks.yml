@@ -34,6 +34,7 @@ jobs:
         run: |
           python3 -m venv .build/zig-env
           .build/zig-env/bin/python -m pip install ziglang==0.15.2
+      - run: ZIG_OPTIMIZE=ReleaseSafe Scripts/zig.sh bench --check-only
       - run: Scripts/zig.sh check
       - run: Scripts/package.sh --zig
       - run: codesign --verify --strict .build/zig/Silvergrain.app
