@@ -58,6 +58,9 @@ import UniformTypeIdentifiers
         let files = try await engine.files(in: [root, input])
         try expect(files.count == 2, "recursive scan ignores unrelated files and overlapping paths")
         var photo = try await engine.ingest(input)
+        try timeChecks(photo)
+        try presetChecks()
+        try await importChecks(root: root, engine: engine)
         let plain = try await engine.ingest(flat)
         let person = out.appending(path: "Photographer")
         try manager.createDirectory(at: person, withIntermediateDirectories: true)
@@ -105,29 +108,85 @@ import UniformTypeIdentifiers
         var options = ExportOptions()
         options.prefix = "trip"
         options.longEdge = 300
-        let result = try await engine.export(photo, folder: out, options: options, index: 0)
+        func deliver(_ item: Photo, _ settings: ExportOptions) async throws -> DeliveryReport {
+            let plan = try settings.plan([item])
+            return try await engine.deliver(plan[0], folder: out, options: settings)
+        }
+        let initial = try await deliver(photo, options)
+        guard let result = initial.written.first else { throw Failure("Expected JPEG output") }
         let rendered = try await engine.ingest(result)
         try expect(result.lastPathComponent == "trip-0001.jpg" && rendered.width == 300 && rendered.height == 300,
                    "JPEG resize and numbered filename")
         try expect(rendered.camera.isEmpty, "export drops source metadata")
-        try await expectError("no overwrite") { _ = try await engine.export(photo, folder: out, options: options, index: 0) }
+        try expect(try await deliver(photo, options).skipped.count == 1, "no overwrite")
         options.prefix = "../escape"
-        try await expectError("no path traversal") { _ = try await engine.export(photo, folder: out, options: options, index: 1) }
+        try await expectError("no path traversal") { _ = try options.plan([photo]) }
         try expect(try Data(contentsOf: input) == original, "original bytes preserved")
         options = ExportOptions()
         photo.edits = Edits()
         photo.edits.turns = 1
-        let rotated = try await engine.export(photo, folder: out, options: options, index: 0)
+        guard let rotated = try await deliver(photo, options).written.first else { throw Failure("Expected rotated JPEG") }
         let rotatedPhoto = try await engine.ingest(rotated)
         try expect(rotatedPhoto.width == 600 && rotatedPhoto.height == 900, "full-size rotation")
+        try await checkDelivery(engine: engine, jpeg: photo, plain: plain, folder: out, other: other)
         try Data([1, 2]).write(to: flat)
-        try await expectError("changed source") { _ = try await engine.export(plain, folder: out, options: options, index: 0) }
+        try expect(try await deliver(plain, options).failed.count == 1, "changed source")
         try await expectError("invalid source") { _ = try await engine.ingest(flat) }
         try manager.removeItem(at: input)
         let cached = try await engine.preview(photo, edge: 300)
         try expect(cached.height == 300, "cached preview survives disconnected source")
         options.prefix = "offline"
-        try await expectError("missing original") { _ = try await engine.export(photo, folder: root, options: options, index: 0) }
+        try expect(try await deliver(photo, options).failed.count == 1, "missing original")
+    }
+
+    // Use opaque bytes under RAW extensions to exercise copying without claiming a RAW decode.
+    static func checkDelivery(engine: Imaging, jpeg: Photo, plain: Photo, folder: URL, other: URL) async throws {
+        func standIn(_ source: Photo, at url: URL) throws -> Photo {
+            try FileManager.default.copyItem(at: source.url, to: url)
+            let data = try JSONEncoder().encode(source)
+            guard var fields = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw Failure("Expected a photo record")
+            }
+            fields["url"] = url.absoluteString
+            return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+
+        let dng = try standIn(jpeg, at: jpeg.url.deletingPathExtension().appendingPathExtension("DNG"))
+        let cr3 = try standIn(plain, at: other.appending(path: "sample.CR3"))
+        var options = ExportOptions()
+        options.format = .raw
+        let rawPlan = try options.plan([plain, dng, cr3])
+        try expect(rawPlan.map(\.filenames) == [[], ["sample.DNG"], ["sample-2.CR3"]], "duplicate stems on two cards")
+        let skipped = try await engine.deliver(rawPlan[0], folder: folder, options: options)
+        try expect(skipped.skipped.count == 1 && skipped.written.isEmpty, "JPEG-only frame skipped in RAW mode")
+        let raw = try await engine.deliver(rawPlan[2], folder: folder, options: options)
+        try expect(try raw.written.count == 1 && Data(contentsOf: raw.written[0]) == Data(contentsOf: cr3.url),
+                   "unchanged CR3 stand-in")
+        options.format = .both
+        options.prefix = "pair"
+        options.longEdge = 360
+        let plan = try options.plan([dng, jpeg, plain])
+        try expect(plan.map(\.filenames) == [["pair-0001.jpg", "pair-0001.DNG"], ["pair-0002.jpg"]], "pair selected siblings once")
+        let pair = try await engine.deliver(plan[0], folder: folder, options: options)
+        try expect(try pair.written.count == 2 && Data(contentsOf: pair.written[1]) == Data(contentsOf: dng.url),
+                   "paired DNG stand-in unchanged")
+        let made = try await engine.ingest(pair.written[0])
+        try expect(made.width == 240 && made.height == 360, "paired JPEG retains rotation and resize")
+        let repeated = try await engine.deliver(plan[0], folder: folder, options: options)
+        try expect(repeated.skipped.count == 2 && repeated.written.isEmpty, "existing pair skipped")
+        let single = try await engine.deliver(plan[1], folder: folder, options: options)
+        try expect(single.written.count == 1 && single.skipped.count == 1, "JPEG-only capture in both mode")
+        options.prefix = "changed"
+        try Data([9]).write(to: dng.url)
+        let changed = try options.plan([jpeg, dng])
+        let partial = try await engine.deliver(changed[0], folder: folder, options: options)
+        try expect(partial.written.count == 1 && partial.failed.count == 1 &&
+                   !FileManager.default.fileExists(atPath: folder.appending(path: "changed-0001.DNG").path),
+                   "changed RAW fails independently without publishing bad bytes")
+        try FileManager.default.removeItem(at: cr3.url)
+        options.prefix = "missing"
+        let missing = try await engine.deliver(options.plan([cr3])[0], folder: folder, options: options)
+        try expect(missing.failed.count == 2 && missing.written.isEmpty, "missing RAW fails both outputs")
     }
 
     static func main() async {

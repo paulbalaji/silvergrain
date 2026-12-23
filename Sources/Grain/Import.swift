@@ -43,6 +43,21 @@ extension Imaging {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    // Copy beside the final path so the verified file can be renamed on the same volume.
+    static func copyVerified(_ source: URL, to destination: URL, expected: String) throws {
+        try Task.checkCancellation()
+        let manager = FileManager.default
+        let temporary = destination.deletingLastPathComponent().appending(path: ".\(UUID().uuidString)")
+        guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw Failure("Expected a regular file.")
+        }
+        try manager.copyItem(at: source, to: temporary)
+        defer { try? manager.removeItem(at: temporary) }
+        guard try digest(temporary) == expected else { throw Failure("Source changed. Copy discarded.") }
+        try Task.checkCancellation()
+        try manager.moveItem(at: temporary, to: destination)
+    }
+
     package func ingest(_ input: URL, copyTo folder: URL? = nil, photographer: String = "") throws -> Photo {
         let hash = try Self.digest(input)
         return try read(input, digest: hash, copyTo: folder, photographer: photographer)
@@ -73,8 +88,7 @@ extension Imaging {
         let url: URL
         if let folder {
             url = folder.appending(path: input.lastPathComponent)
-            // FileManager refuses an existing destination, including an existing original.
-            try FileManager.default.copyItem(at: input, to: url)
+            try Self.copyVerified(input, to: url, expected: digest)
         } else { url = input }
         let raw = Self.raw.contains(input.pathExtension.lowercased())
         var photo = Photo(url: url, digest: digest,
@@ -86,7 +100,8 @@ extension Imaging {
                      settings: settings.joined(separator: "  ·  "), tags: tags, focus: Self.focus(sample),
                      correctable: raw && CIRAWFilter(imageURL: input)?.isLensCorrectionSupported == true)
         let credit = photographer.trimmingCharacters(in: .whitespacesAndNewlines)
-        photo.photographer = credit.isEmpty ? tiff[kCGImagePropertyTIFFArtist] as? String ?? "" : credit
+        let artist = (tiff[kCGImagePropertyTIFFArtist] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        photo.photographer = credit.isEmpty ? artist ?? "" : credit
         return photo
     }
 
@@ -134,7 +149,8 @@ package actor ImportBatch {
     let engine: Imaging
     let destination: URL?
     let photographer: String
-    var known: Set<String>
+    var known = [String: String]()
+    var byDigest = [String: [URL]]()
     var candidates = [Int: [URL]]()
     var verified = Set<String>()
 
@@ -142,7 +158,10 @@ package actor ImportBatch {
         self.engine = engine
         self.destination = destination
         self.photographer = photographer
-        known = Set(library.map(\.id))
+        for photo in library {
+            known[photo.id] = photo.digest
+            if destination != nil { byDigest[photo.digest, default: []].append(photo.url) }
+        }
         if let destination {
             for url in try await engine.files(in: [destination]) {
                 let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -152,21 +171,34 @@ package actor ImportBatch {
     }
 
     package func add(_ url: URL) async throws -> Photo? {
-        if destination == nil && known.contains(url.path) { return nil }
         let digest = try Imaging.digest(url)
-        if destination != nil {
+        if let expected = known[url.path] {
+            guard digest == expected else {
+                throw Failure("The original at this path has changed. Existing edits were preserved.")
+            }
+            if destination == nil { return nil }
+        }
+        if let destination {
+            // A catalogue match may refer to an offline file, replaced bytes, or this
+            // very card. Only another readable copy is grounds to skip a transfer.
+            for match in byDigest[digest] ?? [] where match.path != url.path {
+                do {
+                    if try Imaging.digest(match) == digest { return nil }
+                } catch is CancellationError { throw CancellationError() }
+                catch { continue }
+            }
             let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             if let files = candidates[size] {
                 for file in files { verified.insert(try Imaging.digest(file)) }
                 candidates[size] = nil
             }
             if verified.contains(digest) { return nil }
-            if let destination, known.contains(destination.appending(path: url.lastPathComponent).path) {
+            if known[destination.appending(path: url.lastPathComponent).path] != nil {
                 throw Failure("Another catalogue entry already uses this destination.")
             }
         }
         let photo = try await engine.read(url, digest: digest, copyTo: destination, photographer: photographer)
-        known.insert(photo.id)
+        known[photo.id] = photo.digest
         verified.insert(digest)
         return photo
     }

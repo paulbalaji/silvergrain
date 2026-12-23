@@ -20,7 +20,7 @@ enum Ordering: String, CaseIterable {
 }
 
 enum Sheet: String, Identifiable {
-    case ingest, export, album, credit
+    case ingest, export, album, credit, time, rename
     var id: String { rawValue }
 }
 
@@ -49,6 +49,11 @@ final class Library {
     var search = "" { didSet { refresh() } }
     var camera = "" { didSet { refresh() } }
     var credit = "" { didSet { refresh() } }
+    var presets = [Preset]()
+    var presetFailures = [String]()
+    var scanning = false
+    var exact = false { didSet { refresh() } }
+    weak var undo: UndoManager?
     var stars = 0 { didSet { refresh() } }
     var ordering = Ordering.added { didSet { refresh() } }
     var duplicates = Set<String>()
@@ -66,6 +71,22 @@ final class Library {
         index()
     }
 
+    func loadPresets(adding urls: [URL] = []) {
+        guard !scanning else { return }
+        scanning = true
+        let key = "presetLocations"
+        let saved = UserDefaults.standard.stringArray(forKey: key) ?? []
+        let locations = Set(saved + urls.map(\.path)).sorted()
+        if !urls.isEmpty { UserDefaults.standard.set(locations, forKey: key) }
+        let roots = [Preset.adobeSettings] + locations.map { URL(fileURLWithPath: $0) }
+        Task {
+            let scan = await Task.detached(priority: .utility) { Preset.discover(in: roots) }.value
+            presets = scan.presets
+            presetFailures = scan.failures
+            scanning = false
+        }
+    }
+
     func index() {
         var seen = Set<String>()
         duplicates = []
@@ -73,6 +94,7 @@ final class Library {
         albums = Set(photos.flatMap(\.albums)).sorted()
         cameras = Set(photos.map(\.camera)).subtracting([""]).sorted()
         credits = Set(photos.map(\.photographer)).subtracting([""]).sorted()
+        if !credit.isEmpty && !credits.contains(credit) { credit = "" }
         refresh()
     }
 
@@ -80,12 +102,13 @@ final class Library {
         search = ""
         camera = ""
         credit = ""
+        exact = false
         stars = 0
     }
 
     func refresh() {
         visible = photos.filter { item in
-            guard item.rating >= stars, camera.isEmpty || camera == item.camera,
+            guard (exact ? item.rating == stars : item.rating >= stars), camera.isEmpty || camera == item.camera,
                   credit.isEmpty || credit == item.photographer, search.isEmpty || item.matches(search) else { return false }
             switch scope {
             case .all: return true
@@ -99,7 +122,7 @@ final class Library {
         case .added: break
         case .focus: visible.sort { $0.focus > $1.focus }
         case .rating: visible.sort { $0.rating > $1.rating }
-        case .time: visible.sort { $0.capture < $1.capture }
+        case .time: visible.sort { $0.displayCapture < $1.displayCapture }
         }
         selected.formIntersection(visible.map(\.id))
         if current == nil || !selected.contains(current ?? "") {
@@ -135,7 +158,15 @@ final class Library {
         let indices = photos.indices.filter { ids.contains(photos[$0].id) }
         let changed = indices.map { i in var p = photos[i]; update(&p); return p }
         do {
+            let prior = Dictionary(uniqueKeysWithValues: indices.map { (photos[$0].id, photos[$0]) })
             try catalogue.save(changed)
+            undo?.registerUndo(withTarget: self) { library in
+                MainActor.assumeIsolated {
+                    library.change(Set(prior.keys)) { item in
+                        if let old = prior[item.id] { item = old }
+                    }
+                }
+            }
             for (i, p) in zip(indices, changed) { photos[i] = p }
             if case .album(let title) = scope, !photos.contains(where: { $0.albums.contains(title) }) { scope = .all }
             index()
@@ -190,16 +221,38 @@ final class Library {
     func export(to folder: URL, options: ExportOptions) {
         let items = selection
         run { [self] in
-            var failures = [String]()
-            for (i, item) in items.enumerated() {
+            let plans = try options.plan(items)
+            var written = 0, skipped = [String](), failures = [String]()
+            for (i, plan) in plans.enumerated() {
                 try Task.checkCancellation()
-                status = "Exporting \(i+1) of \(items.count)"
-                do { _ = try await worker.export(item, folder: folder, options: options, index: i) }
-                catch is CancellationError { throw CancellationError() }
-                catch { failures.append("\(item.name) · \(error.localizedDescription)") }
+                status = "Exporting \(i+1) of \(plans.count)"
+                let report = try await worker.deliver(plan, folder: folder, options: options)
+                written += report.written.count
+                skipped += report.skipped
+                failures += report.failed
             }
-            status = "\(items.count - failures.count) exported  ·  \(failures.count) failed"
-            if !failures.isEmpty { error = failures.prefix(6).joined(separator: "\n") }
+            status = "\(written) exported  ·  \(skipped.count) skipped  ·  \(failures.count) failed"
+            if !failures.isEmpty || !skipped.isEmpty { error = (failures + skipped).prefix(8).joined(separator: "\n") }
         }
+    }
+
+    func addToCollection(_ name: String, dropped: [URL]) -> Bool {
+        let known = Set(photos.map(\.id))
+        let paths = Set(dropped.map(\.path)).intersection(known)
+        guard !paths.isEmpty else { return false }
+        let ids = paths.isSubset(of: selected) ? selected : paths
+        change(ids) { $0.albums.insert(name) }
+        guard error == nil else { return false }
+        status = "Added \(ids.count) to \(name)"
+        return true
+    }
+
+    func replaceCollection(_ title: String, with newTitle: String?) {
+        let ids = Set(photos.filter { $0.albums.contains(title) }.map(\.id))
+        change(ids) { photo in
+            photo.albums.remove(title)
+            if let newTitle { photo.albums.insert(newTitle) }
+        }
+        if let newTitle, albums.contains(newTitle) { scope = .album(newTitle) }
     }
 }

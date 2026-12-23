@@ -1,0 +1,101 @@
+import Foundation
+
+package enum ExportFormat: String, CaseIterable, Sendable {
+    case jpeg = "JPEG", raw = "Original RAW", both = "JPEG + RAW"
+}
+
+package struct Delivery: Sendable {
+    fileprivate struct Output: Sendable {
+        let source: Photo
+        let name: String
+        let original: Bool
+    }
+
+    fileprivate var outputs = [Output]()
+    fileprivate var missingRaw: String?
+    package var filenames: [String] { outputs.map(\.name) }
+}
+
+package struct DeliveryReport: Sendable {
+    package fileprivate(set) var written = [URL]()
+    package fileprivate(set) var skipped = [String]()
+    package fileprivate(set) var failed = [String]()
+}
+
+private extension Photo {
+    var isRaw: Bool { Imaging.raw.contains(url.pathExtension.lowercased()) }
+    var isJPEG: Bool { ["JPG", "JPEG"].contains(format) }
+}
+
+extension ExportOptions {
+    // Pair only selected siblings. Never pull an unselected file into a delivery.
+    package func plan(_ selection: [Photo]) throws -> [Delivery] {
+        let siblings = Dictionary(grouping: selection) { $0.url.deletingPathExtension() }
+        var seen = Set<String>()
+        var used = Set<String>()
+        var deliveries = [Delivery]()
+        var index = 0
+        for photo in selection where seen.insert(photo.id).inserted {
+            var raw: Photo? = photo.isRaw ? photo : nil
+            var render = photo
+            if let group = siblings[photo.url.deletingPathExtension()], group.count == 2,
+               let negative = group.first(where: \.isRaw), let jpeg = group.first(where: \.isJPEG),
+               negative.camera.isEmpty || jpeg.camera.isEmpty || negative.camera == jpeg.camera,
+               negative.capture.isEmpty || jpeg.capture.isEmpty || negative.capture == jpeg.capture {
+                raw = negative
+                render = jpeg.edits == Edits() && negative.edits != Edits() ? negative : jpeg
+                seen.insert(negative.id)
+                seen.insert(jpeg.id)
+            }
+
+            var item = Delivery()
+            if format != .jpeg, raw == nil { item.missingRaw = photo.name }
+            if format == .raw, raw == nil {
+                deliveries.append(item)
+                continue
+            }
+            let base = try stem(for: photo, index: index)
+            index += 1
+            var name = base
+            var suffix = 2
+            while !used.insert(name.lowercased()).inserted {
+                name = "\(base)-\(suffix)"
+                suffix += 1
+            }
+            if format != .raw {
+                item.outputs.append(.init(source: render, name: name + ".jpg", original: false))
+            }
+            if format != .jpeg, let raw {
+                item.outputs.append(.init(source: raw, name: name + "." + raw.url.pathExtension, original: true))
+            }
+            deliveries.append(item)
+        }
+        return deliveries
+    }
+}
+
+extension Imaging {
+    package func deliver(_ item: Delivery, folder: URL, options: ExportOptions) throws -> DeliveryReport {
+        try Task.checkCancellation()
+        var report = DeliveryReport()
+        if let name = item.missingRaw { report.skipped.append("\(name) · No RAW selected.") }
+        for output in item.outputs {
+            try Task.checkCancellation()
+            let destination = folder.appending(path: output.name)
+            if FileManager.default.fileExists(atPath: destination.path) {
+                report.skipped.append("\(output.name) · Already exists.")
+                continue
+            }
+            do {
+                if output.original {
+                    try Self.copyVerified(output.source.url, to: destination, expected: output.source.digest)
+                } else {
+                    try writeJPEG(output.source, to: destination, options: options)
+                }
+                report.written.append(destination)
+            } catch is CancellationError { throw CancellationError() }
+            catch { report.failed.append("\(output.name) · \(error.localizedDescription)") }
+        }
+        return report
+    }
+}

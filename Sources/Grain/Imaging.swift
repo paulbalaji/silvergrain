@@ -4,24 +4,26 @@ import Metal
 import UniformTypeIdentifiers
 
 package struct ExportOptions: Sendable {
+    package var format = ExportFormat.jpeg
     package var longEdge = 0
     package var quality = 0.92
     package var prefix = ""
     package init() {}
 
-    package func filename(for photo: Photo, index: Int) throws -> String {
+    func stem(for photo: Photo, index: Int) throws -> String {
         let stem = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !stem.contains("/"), !stem.contains(":"), !stem.utf8.contains(0) else {
             throw Failure("Choose a prefix without path separators.")
         }
-        if stem.isEmpty { return photo.url.deletingPathExtension().lastPathComponent + ".jpg" }
-        return stem + String(format: "-%04d.jpg", index + 1)
+        if stem.isEmpty { return photo.url.deletingPathExtension().lastPathComponent }
+        return stem + String(format: "-%04d", index + 1)
     }
 }
 
 package actor Imaging {
     private let context: CIContext
     let previews: URL
+    private var activePreview: (file: URL, frame: CGImage)?
     static let raw = ["dng", "cr3", "cr2", "nef", "arw", "raf", "orf", "rw2"]
     static let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
@@ -80,11 +82,14 @@ package actor Imaging {
         if edits.exposure != 0 {
             image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: edits.exposure])
         }
-        if edits.warmth != 0 {
+        if edits.warmth != 0 || (edits.tint ?? 0) != 0 {
             image = image.applyingFilter("CITemperatureAndTint", parameters: [
-                "inputNeutral": CIVector(x: 6500 + edits.warmth, y: 0),
+                "inputNeutral": CIVector(x: 6500 + edits.warmth, y: edits.tint ?? 0),
                 "inputTargetNeutral": CIVector(x: 6500, y: 0)
             ])
+        }
+        if let vibrance = edits.vibrance, vibrance != 0 {
+            image = image.applyingFilter("CIVibrance", parameters: ["inputAmount": vibrance])
         }
         if edits.saturation != 1 || edits.contrast != 1 {
             image = image.applyingFilter("CIColorControls", parameters: [
@@ -122,8 +127,12 @@ package actor Imaging {
         let edits = original ? Edits() : photo.edits
         let file = cache(photo.digest, lens: edits.lens)
         let source: CIImage
-        if let existing = CGImageSourceCreateWithURL(file as CFURL, nil),
+        // Keep one decoded Develop frame for slider changes. Grid thumbnails never evict it.
+        if edge == 2048, let activePreview, activePreview.file == file {
+            source = CIImage(cgImage: activePreview.frame)
+        } else if let existing = CGImageSourceCreateWithURL(file as CFURL, nil),
            let frame = Self.thumbnail(existing, edge: edge) {
+            if edge == 2048 { activePreview = (file, frame) }
             source = CIImage(cgImage: frame)
         } else {
             let frame = try render(decode(photo.url, edge: 2048, lens: edits.lens), edits: Edits(), edge: 2048)
@@ -134,12 +143,7 @@ package actor Imaging {
         return try render(source, edits: edits, edge: edge)
     }
 
-    package func export(_ photo: Photo, folder: URL, options: ExportOptions, index: Int) throws -> URL {
-        try Task.checkCancellation()
-        let destination = folder.appending(path: try options.filename(for: photo, index: index))
-        guard !FileManager.default.fileExists(atPath: destination.path) else {
-            throw Failure("\(destination.lastPathComponent) already exists.")
-        }
+    func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws {
         guard try Self.digest(photo.url) == photo.digest else {
             throw Failure("Original changed since import. Export skipped.")
         }
@@ -147,6 +151,5 @@ package actor Imaging {
         let result = try render(full, edits: photo.edits, edge: options.longEdge)
         try Task.checkCancellation()
         try jpeg(result, quality: options.quality).write(to: destination, options: .withoutOverwriting)
-        return destination
     }
 }

@@ -25,6 +25,8 @@ package struct Edits: Codable, Hashable, Sendable {
     package var contrast = 1.0
     package var saturation = 1.0
     package var warmth = 0.0
+    package var tint: Double?
+    package var vibrance: Double?
     package var crop = Crop.original
     package var centerX = 0.5
     package var centerY = 0.5
@@ -43,6 +45,8 @@ package struct Photo: Identifiable, Codable, Sendable {
     package let digest: String
     package let width, height: Int
     package let camera, lens, capture, settings: String
+    var correctedCapture: String?
+    package var displayCapture: String { correctedCapture ?? capture }
     package let tags: [String]
     package let focus: Double
     package let correctable: Bool
@@ -55,7 +59,7 @@ package struct Photo: Identifiable, Codable, Sendable {
     package var format: String { url.pathExtension.uppercased() }
 
     package func matches(_ query: String) -> Bool {
-        let fields = [name, camera, lens, capture, settings, photographer] + tags + albums
+        let fields = [name, camera, lens, displayCapture, settings, photographer] + tags + albums
         return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in
             fields.contains { $0.localizedCaseInsensitiveContains(String(word)) }
         }

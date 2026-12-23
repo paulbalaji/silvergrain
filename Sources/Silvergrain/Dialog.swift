@@ -11,12 +11,36 @@ struct Dialog: View {
     @ViewState private var copy = false
     @ViewState private var options = ExportOptions()
 
+    @ViewState private var mode = 0
+    @ViewState private var offset = "60"
+    @ViewState private var target = ""
+
+    var correction: TimeCorrection? {
+        switch mode {
+        case 0:
+            guard let minutes = Int(offset),
+                  (-5256000...5256000).contains(minutes) else { return nil }
+            return .shift(seconds: minutes * 60)
+        case 1: return TimeCorrection.align(from: lib.active?.displayCapture ?? "", to: target)
+        default: return .reset
+        }
+    }
+
+    var timePreview: [(String, String)] {
+        guard let correction else { return [] }
+        return lib.selection.compactMap { photo in
+            correction.preview(photo).map { (photo.displayCapture, $0) }
+        }
+    }
+
     var title: String {
         switch sheet {
         case .ingest: "Import photos"
         case .album: "New collection"
         case .credit: "Photographer"
-        case .export: "Export JPEGs"
+        case .export: "Export selection"
+        case .time: "Adjust capture time"
+        case .rename: "Rename collection"
         }
     }
 
@@ -36,24 +60,53 @@ struct Dialog: View {
                 }.pickerStyle(.segmented).labelsHidden()
                 if copy { folder }
                 TextField("Photographer · optional", text: $name)
-                Text(copy ? "Copies files into one folder. Identical files in the destination tree are skipped. Name conflicts are reported." :
+                Text(copy ? "Copies files into one folder. Skips identical files already available in the catalogue or destination tree. Name conflicts are reported." :
                         "References files in their current location. Choose Copy for a removable card.")
                     .font(.callout).foregroundStyle(.secondary)
             case .export:
                 folder
-                Picker("Long edge", selection: $options.longEdge) {
-                    Text("Full size").tag(0)
-                    ForEach([1280, 2048, 3000, 4096, 6000], id: \.self) { Text("\($0) px").tag($0) }
+                Picker("Format", selection: $options.format) {
+                    ForEach(ExportFormat.allCases, id: \.self) { Text($0.rawValue) }
                 }
-                Slider(value: $options.quality, in: 0.1...1, step: 0.01) {
-                    Text("Quality \(Int((options.quality * 100).rounded()))%").monospacedDigit()
+                if options.format != .raw {
+                    Picker("Long edge", selection: $options.longEdge) {
+                        Text("Full size").tag(0)
+                        ForEach([1280, 2048, 3000, 4096, 6000], id: \.self) { Text("\($0) px").tag($0) }
+                    }
+                    Slider(value: $options.quality, in: 0.1...1, step: 0.01) {
+                        Text("Quality \(Int((options.quality * 100).rounded()))%").monospacedDigit()
+                    }
                 }
                 TextField("Filename prefix · blank keeps original name", text: $options.prefix)
-                if let photo = lib.active {
-                    Text((try? options.filename(for: photo, index: 0)) ?? "Invalid prefix").foregroundStyle(.secondary)
+                let names = (try? options.plan(lib.selection).flatMap(\.filenames)) ?? []
+                Text(names.isEmpty ? "No matching outputs" : names.count == 1 ? names[0] : "\(names.count) files  ·  " + names.prefix(2).joined(separator: ", "))
+                    .foregroundStyle(.secondary).lineLimit(2)
+                Text("Existing files are skipped. JPEGs are sRGB without source EXIF.").font(.callout)
+                if options.format != .jpeg {
+                    Text("Only selected RAW files are included. They keep all original metadata, including location.").foregroundStyle(Color.amber)
                 }
-                Text("sRGB JPEG without source EXIF. Existing files are skipped.").font(.callout)
-            case .album: TextField("Collection name", text: $name)
+            case .album, .rename:
+                TextField("Collection name", text: $name)
+                    .onAppear { if sheet == .rename { name = lib.scope.title } }
+            case .time:
+                Picker("Change", selection: $mode) {
+                    Text("Offset").tag(0)
+                    Text("Set reference").tag(1)
+                    Text("Reset").tag(2)
+                }.pickerStyle(.segmented).labelsHidden()
+                if mode == 0 {
+                    TextField("Signed minutes", text: $offset)
+                    Text("Minutes to add or subtract, e.g. -330").font(.caption)
+                }
+                if mode == 1 {
+                    Text("Set the active photo’s time. The same shift applies to all selected photos.")
+                    TextField("yyyy:MM:dd HH:mm:ss", text: $target).onAppear { target = lib.active?.displayCapture ?? "" }
+                }
+                let preview = timePreview
+                if let first = preview.first {
+                    Text(first.0 + " → " + first.1).monospacedDigit()
+                }
+                Text("\(preview.count) will change. Original EXIF stays intact.").foregroundStyle(.secondary)
             case .credit:
                 TextField("Photographer · leave blank to remove", text: $name)
                     .onAppear { name = lib.active?.photographer ?? "" }
@@ -79,7 +132,9 @@ struct Dialog: View {
     var valid: Bool {
         switch sheet {
         case .ingest: !sources.isEmpty && (!copy || destination != nil)
-        case .export: destination != nil && !options.prefix.contains("/") && !options.prefix.contains(":")
+        case .export: destination != nil && (try? options.plan(lib.selection).contains { !$0.filenames.isEmpty }) == true
+        case .time: !timePreview.isEmpty
+        case .rename: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !lib.albums.contains(name.trimmingCharacters(in: .whitespacesAndNewlines))
         case .album: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .credit: true
         }
@@ -91,6 +146,8 @@ struct Dialog: View {
         switch sheet {
         case .ingest: lib.ingest(sources, destination: copy ? destination : nil, photographer: value)
         case .album: lib.change { $0.albums.insert(value) }
+        case .time: if let correction { lib.change { correction.apply(to: &$0) } }
+        case .rename: lib.replaceCollection(lib.scope.title, with: value)
         case .credit: lib.change { $0.photographer = value }
         case .export: if let destination { lib.export(to: destination, options: options) }
         }
