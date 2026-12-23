@@ -160,7 +160,7 @@ The importer maps supported Basic controls, parametric and RGB point curves, HSL
 - Set `SILVERGRAIN_HOME` to use a separate catalogue directory. Paths are absolute. Moving a source can leave a cached image visible while export fails. Export checks the source hash before rendering.
 - Zig owns the executable entry point, workspace decisions, layout, SQLite transactions, image kernels and render planning. SwiftUI and AppKit host the workspace. Metal draws Develop sliders and accelerates Core Image when available. Browsing uses cached JPEG previews up to 2048 px. A small in-memory cache keeps recent frames available and the previous edit stays visible while the next one renders. Export renders the original again, so RAW highlights and colour can differ from the preview.
 - Vision supplies local subject labels when available. Sharpness uses edge variance on a reduced image. Compare similar compositions. Texture and noise can score highly. The app never rejects a photo automatically.
-- RAW decoding depends on the installed macOS version. Leica Q3 DNG and Canon EOS R6 Mark III CR3 passed full-size decode and export on macOS 27.3. [Camera verification](https://github.com/paulbalaji/silvergrain/issues/3) continues for colour, lens correction and Nikon ZR NEF stills. No video workflow is included.
+- RAW decoding depends on the installed macOS version. On macOS 27.3, full-size exports passed for individual samples from the Leica Q3 (DNG), Canon EOS R6 Mark III (CR3), Sony α7 III–V and α7R III–VI (ARW), and Nikon ZR (lossless NEF). A ZR High Efficiency★ NEF failed. [Camera verification](https://github.com/paulbalaji/silvergrain/issues/3) continues for other compression modes, colour and lens correction. No video workflow is included.
 
 ## Check
 
@@ -187,6 +187,8 @@ Ordinary collections, ratings, flags, independent virtual versions and supported
 ## Compare with Lightroom locally
 
 [RAW profiles and lens corrections](docs/raw-profiles.md) documents the optional camera-space DCP probe, generated Bayer test chart and measured tone differences. The app keeps Apple correction enabled when an imported preset would disable a required DNG warp. Manual lens distortion and falloff use the original image centre before an imported crop.
+
+For a [lossless tone comparison](docs/lightroom-rendering.md#lossless-tone-controls), use `--tone-sweep` with three generated DNGs and full-size 16-bit sRGB TIFF references. TIFF output is currently limited to diagnostics.
 
 See the [rendering research and proposed tests](docs/lightroom-rendering.md) for the experimental design. For a controlled run, use a single preset on reset RAWs and export uncropped full-size sRGB JPEGs with matching filename stems and an sRGB profile. Turn off output sharpening and watermarks. Keep the preset separate so JPEGs can omit Camera Raw metadata. Use unique stems across the RAW directory. The script cannot detect per-photo overrides in stripped JPEGs.
 

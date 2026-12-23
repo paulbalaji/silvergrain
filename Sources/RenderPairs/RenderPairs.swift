@@ -9,6 +9,8 @@ import Grain
         let settings: String
         let record: Photo?
         let neutral: Bool?
+        let tiff: Bool?
+        let decoderExposure: Bool?
     }
 
     struct Result: Encodable {
@@ -79,7 +81,7 @@ import Grain
                     guard record.url.standardizedFileURL == source.standardizedFileURL else {
                         throw Failure("Project record does not match this RAW.")
                     }
-                    // Delivery verifies the stored source digest before rendering.
+                    // Export verifies the stored source digest before rendering.
                     photo = record
                     if photo.requiresLensWarp == nil {
                         photo.requiresLensWarp = Imaging.requiredLensWarp(source)
@@ -100,13 +102,21 @@ import Grain
                 let lens = Preset.LensReport(photo: photo, preset: preset, correctable: correctable,
                                              supported: &supported, unsupported: &unsupported)
                 let profile = preset?.profileReport(after: photo.edits)
-                var options = ExportOptions()
-                options.prefix = "frame"
-                let plan = try options.plan([photo])
                 let folder = root.appending(path: String(index))
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-                let report = try await engine.deliver(plan[0], folder: folder, options: options)
-                result = Result(index: index, written: report.written.count == 1,
+                let written: Bool
+                if pair.tiff == true {
+                    try await engine.writeComparisonTIFF(photo, to: folder.appending(path: "frame-0001.tif"),
+                                                         decoderExposure: pair.decoderExposure == true)
+                    written = true
+                } else {
+                    var options = ExportOptions()
+                    options.prefix = "frame"
+                    let plan = try options.plan([photo])
+                    let report = try await engine.deliver(plan[0], folder: folder, options: options)
+                    written = report.written.count == 1
+                }
+                result = Result(index: index, written: written,
                                 supported: supported, unsupported: unsupported, profile: profile, lens: lens)
             } catch {
                 result = Result(index: index, written: false)

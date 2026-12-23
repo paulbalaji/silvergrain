@@ -68,13 +68,17 @@ jobs:
               settings.write_text('''<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
                 <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
                   crs:Exposure2012="1.0"/></rdf:RDF>''')
-              (root / "inputs.json").write_text(json.dumps([{"raw": str(source), "settings": str(settings)}]))
+              pair = {"raw": str(source), "settings": str(settings)}
+              (root / "inputs.json").write_text(json.dumps([pair, dict(pair, tiff=True)]))
               subprocess.run(["Scripts/zig.sh", "render", "--", scratch], check=True)
               result = json.loads((root / "0.json").read_text())
               assert result["written"] and "Exposure2012" in result["supported"], result
               with Image.open(root / "0/frame-0001.jpg") as output:
                   assert output.size == (96, 64)
                   assert output.convert("RGB").getpixel((48, 32))[0] > 80
+              from Scripts.tone_metrics import read_tiff
+              rgb = read_tiff(root / "1/frame-0001.tif")
+              assert rgb.shape == (64, 96, 3) and rgb[32, 48, 0] > 80 * 257
               import sqlite3
               manifest = root / "manifest.json"
               row = dict(raw=str(source), albums=["Selects"], rating=4, flag="pick")

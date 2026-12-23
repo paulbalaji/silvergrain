@@ -515,7 +515,19 @@ def main():
     source.add_argument("--project", type=Path, help="Use the edits saved in a separate Silvergrain project")
     source.add_argument("--neutral", action="store_true", help="Measure the default RAW rendering without edits")
     source.add_argument("--preset", type=Path, help="Shared XMP for uncropped JPEGs with matching RAW stems")
+    source.add_argument("--tone-sweep", action="store_true", help="Measure fixed synthetic RGB16 TIFF controls")
     args = parser.parse_args()
+    if args.tone_sweep:
+        if args.sidecars or args.validation or args.stages:
+            parser.error("--tone-sweep uses fixed controls and cannot take sidecars, validation or stages")
+        from tone_sweep import sweep
+        with tempfile.TemporaryDirectory(prefix="silvergrain-tone-") as directory:
+            try:
+                report = sweep(args.raw, args.exports, Path(directory))
+            except (ValueError, OSError) as exc:
+                parser.error(f"Tone batch rejected, no scores emitted. {exc}")
+            print(json.dumps(report, allow_nan=False))
+        return
     if args.sidecars and (args.preset or not args.sidecars.is_dir()):
         parser.error("Choose a directory of sidecars or a shared preset.")
     if args.stages and (not args.sidecars or args.project or args.neutral):

@@ -2,7 +2,7 @@
 
 Start with two separate questions. Do reset RAWs have the same colour and brightness? Given each engine’s own reset render, does one slider change the picture by the same amount? A difference in the camera profile can otherwise look like a failure in every preset.
 
-[The local comparison tool](../README.md#compare-with-lightroom-locally) measures decoded JPEGs. Lossless TIFF controls remain in [#40](https://github.com/paulbalaji/silvergrain/issues/40). Keep all source files, external presets, photos, paths and measured camera parameters local.
+[The local comparison tool](../README.md#compare-with-lightroom-locally) measures decoded JPEGs and [lossless tone controls](#lossless-tone-controls). See [processing evidence](processing-evidence.md) for the papers, SDK code and independent experiments behind the tests. Keep all source files, external presets, photos, paths and measured camera parameters local.
 
 See the [camera profile probe, lens checks and synthetic RAW measurements](raw-profiles.md).
 
@@ -51,3 +51,52 @@ Use public implementations to design comparisons. These notes import no third-pa
 ## Decide whether a change transfers
 
 Measure decoded pixels at full resolution with a lossless path on each side. Saving an 8-bit buffer as a 16-bit TIFF cannot recover precision. Keep the existing JPEG path for delivery checks. Report sample count, exclusions, channel errors, clipping, neutral and skin patch colour differences, and edge behaviour per camera. Freeze a split by scene, body and lighting before fitting. Compare a new candidate with the unchanged renderer on the same inputs. Reject changes that improve only the fitted scene or hide a large regression on one camera.
+
+## Lossless tone controls
+
+Use the [comparison environment](../README.md#compare-with-lightroom-locally) and a new directory. Generate these files with the same Python environment you will use to compare them. The runner checks their bytes and renders freshly generated copies.
+
+```sh
+mkdir -p .build/tone/refs
+python=.build/metrics-env/bin/python
+"$python" Scripts/synthetic_dng.py .build/tone/Chart.dng
+"$python" Scripts/synthetic_dng.py .build/tone/Left.dng --surround left-dark
+"$python" Scripts/synthetic_dng.py .build/tone/Right.dng --surround right-dark
+```
+
+Use a disposable Lightroom catalogue with automatic XMP writing off. Set process version 15.4, Embedded profile, no creative look and As Shot WB. Reset the six tone controls to zero. Turn off sharpening, noise reduction, automatic chromatic aberration and lens correction. Keep the original framing and all other adjustments fixed. Record the settings read back from Lightroom separately. The comparison cannot verify slider positions from stripped TIFFs.
+
+For each row, start from that reset and export all three images to the named folder under `refs`. Use the original stems, for example `refs/start/Chart.tif`. Export uncompressed, full-size 16-bit sRGB TIFFs with the ICC profile, copyright only, no Develop XMP, output sharpening, watermark or post-processing.
+
+| Folder | Single change |
+| --- | --- |
+| start | Reset |
+| plus | Exposure +1 EV |
+| minus | Exposure −1 EV |
+| highlights | Highlights −50 |
+| shadows | Shadows +50 |
+| contrast | Contrast +50 |
+| whites | Whites −50 |
+| blacks | Blacks +50 |
+| end | Reset again |
+
+```sh
+"$python" Scripts/compare.py .build/tone .build/tone/refs --tone-sweep > .build/tone/report.json
+```
+
+The runner generates separate XMP controls and compares 24 pairs, reserving three more for exact reset checks. It checks dimensions, chart identity, orientation, depth, colour space and gross translation. It rejects the batch if either renderer changes any reset pixel. Review `unsupported` before interpreting differences. The app still uses the system profile and processing defaults. The diagnostic TIFF path renders directly to RGBA16 and bypasses JPEG compression.
+
+`native` measures log₂ luminance differences. `change` subtracts the same difference at reset. Stop metrics exclude any channel at either rail and linear luminance below 0.001 in the relevant images. The report includes counts, D65 Lab residuals, patch centres and a horizontal edge profile. `gain` tests two simple exposure models against each renderer’s own ramp.
+
+### Exposure and local tone findings
+
+The separate `exposure_order` trial repeats the Chart reset, ±1 EV and final reset using Core Image’s RAW exposure instead of the later exposure step. It requires identical reset pixels and compares both methods on the same usable pixels of the 1,916,928-pixel chart. A macOS 27.3 run measured the following mean absolute errors in the change from reset.
+
+| Exposure | Current (stops) | Decoder trial (stops) | Common pixels |
+| --- | ---: | ---: | ---: |
+| +1 EV | 0.300 | 0.075 | 286,733 |
+| −1 EV | 0.422 | 0.100 | 650,989 |
+
+Clipping still differed. At −1 EV both Silvergrain variants had zero channels at the white rail while Lightroom retained clipped whites. The editor and batch exporter keep their existing behaviour pending real-camera validation.
+
+Left and Right have identical RAW histograms. At the 5% patch, both Lightroom reset renders had linear luminance 0.0722. Shadows +50 gave 0.3747 on black and 0.2256 on white. Silvergrain went from 0.0644 to 0.0926 in both cases. A global curve alone cannot reproduce this difference. See [processing evidence](processing-evidence.md) and [the validation issue](https://github.com/paulbalaji/silvergrain/issues/40).

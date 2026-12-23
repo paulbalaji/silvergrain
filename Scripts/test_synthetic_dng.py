@@ -49,6 +49,26 @@ class SyntheticDNGChecks(unittest.TestCase):
         np.testing.assert_array_equal(raw[704, 192::256], [512, 671, 1306, 3369, 8448, 16383])
         np.testing.assert_array_equal(raw[900, 60:69], [512] * 4 + [16383] * 4 + [512])
 
+    def test_surrounds_swap_with_fixed_steps_and_histograms(self):
+        with tempfile.TemporaryDirectory() as folder:
+            left, right = (Path(folder) / name for name in ("left.dng", "right.dng"))
+            write_target(left, surround="left-dark")
+            write_target(right, surround="right-dark")
+            a, b = tifffile.imread(left), tifffile.imread(right)
+
+        np.testing.assert_array_equal(a[:320], b[:320])
+        np.testing.assert_allclose(a[192, 64:1600], np.linspace(512, 16383, 1536), rtol=0, atol=.5)
+        for raw, left_field, right_field in ((a, 512, 16383), (b, 16383, 512)):
+            for i, step in enumerate([512, 671, 1306, 3369, 8448, 16383]):
+                x = 192 + i * 256
+                expected = np.full((768, 256), left_field if i < 3 else right_field, dtype=np.uint16)
+                expected[320:448, 64:192] = step
+                np.testing.assert_array_equal(raw[320:1088, x - 128:x + 128], expected)
+        for y in range(2):
+            for x in range(2):
+                np.testing.assert_array_equal(np.bincount(a[y::2, x::2].ravel()),
+                                              np.bincount(b[y::2, x::2].ravel()))
+
     def test_warp_changes_only_metadata(self):
         with tempfile.TemporaryDirectory() as folder:
             baseline = Path(folder) / "plain.dng"

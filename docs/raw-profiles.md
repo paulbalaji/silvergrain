@@ -28,6 +28,8 @@ Supply the illuminant temperature in kelvin. It only weights the two calibration
 
 Exit codes distinguish unreadable or unrecognised profiles (1), wrong camera (2), unsupported pipeline (3) and input or decode errors (4). The supported path assumes a three-colour SDR mosaic, unity analog balance, identity camera calibration and matching forward matrices. It omits baseline exposure, custom tone curves, separate XMP looks and lens processing. Never apply a camera-space matrix to Core Image’s developed RGB. The [reference renderer task](https://github.com/paulbalaji/silvergrain/issues/107) tracks the missing stages.
 
+The Zig reader accepts SDR profiles that reach white before the final input, consistent with the DNG SDK curve validator. Of 4,451 local DCP files, 4,413 parsed after this change (4,312 previously). The same 30 dynamic range and 8 matrix cases remain unsupported. Parsing a profile establishes neither camera compatibility nor a match to a rendered look.
+
 ## Repeat the control experiment
 
 1. After the [comparison tools setup](../README.md), run `.build/metrics-env/bin/python Scripts/synthetic_dng.py .build/Target.dng`. This writes a new 1664 × 1152 Bayer DNG with a ramp, six colour patches, six neutral steps and a grid. A second run refuses to overwrite it.

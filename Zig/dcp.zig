@@ -109,7 +109,9 @@ const Entry = struct {
             const y = float(self.bytes[i * 8 + 4 ..], self.endian);
             if (!(x > previous and x <= 1 and y >= 0 and y <= 1)) return error.InvalidCurve;
             if (i == 0 and (x != 0 or y != 0)) return error.InvalidCurve;
-            if (i + 1 == self.bytes.len / 8 and (x != 1 or y != 1)) return error.InvalidCurve;
+            // DNG 1.7.1 specifies (1, 1) for SDR. Some standalone profiles
+            // reach white earlier, which dng_tone_curve::IsValid permits.
+            if (i + 1 == self.bytes.len / 8 and y != 1) return error.InvalidCurve;
             previous = x;
         }
     }
@@ -288,6 +290,23 @@ test "DCP reads both byte orders, signed matrices, independent encodings and sat
     }
 }
 
+test "DCP accepts early white only with a complete output range and increasing inputs" {
+    for ([_]Endian{ .little, .big }) |endian| {
+        var bytes = fixture(endian);
+        put(&bytes, 408, @bitCast(@as(f32, 0.75)), endian);
+        try std.testing.expect((try parse(&bytes)).has_curve);
+        for ([_]usize{ 400, 404, 412 }) |offset| {
+            var bad = bytes;
+            put(&bad, offset, @bitCast(@as(f32, 0.5)), endian);
+            try std.testing.expectError(error.InvalidCurve, parse(&bad));
+        }
+        for ([_]f32{ 0, 1.25, std.math.nan(f32) }) |x| {
+            put(&bytes, 408, @bitCast(x), endian);
+            try std.testing.expectError(error.InvalidCurve, parse(&bytes));
+        }
+    }
+}
+
 test "DCP single matrix with no optional fields" {
     var bytes = fixture(.little);
     std.mem.writeInt(u16, bytes[8..10], 1, .little);
@@ -322,7 +341,6 @@ test "DCP rejects truncation, bad offsets and counts, invalid numbers and unsupp
         .{ .offset = 300, .value = 0x7fc00000, .expected = error.InvalidTable },
         .{ .offset = 304, .value = 0x7f800000, .expected = error.InvalidTable },
         .{ .offset = 308, .value = 0, .expected = error.InvalidTable },
-        .{ .offset = 408, .value = 0, .expected = error.InvalidCurve },
     };
     for (cases) |case| {
         var bad = bytes;

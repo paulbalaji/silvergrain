@@ -69,11 +69,12 @@ package actor Imaging {
         ] as CFDictionary)
     }
 
-    func decode(_ url: URL, edge: Int, lens: Bool) throws -> CIImage {
+    func decode(_ url: URL, edge: Int, lens: Bool, exposure: Double = 0) throws -> CIImage {
         let failed = Failure("Cannot decode \(url.lastPathComponent) on this Mac.")
         if Self.raw.contains(url.pathExtension.lowercased()) {
             guard let filter = CIRAWFilter(imageURL: url) else { throw failed }
             if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = lens }
+            if exposure != 0 { filter.exposure += Float(exposure) }
             if edge > 0 {
                 filter.scaleFactor = Float(min(1, CGFloat(edge) / max(filter.nativeSize.width, filter.nativeSize.height)))
             }
@@ -113,7 +114,8 @@ package actor Imaging {
             .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
     }
 
-    package func render(_ source: CIImage, edits: Edits, edge: Int, geometryOnly: Bool = false) throws -> CGImage {
+    package func render(_ source: CIImage, edits: Edits, edge: Int, geometryOnly: Bool = false,
+                        format: CIFormat = .RGBA8) throws -> CGImage {
         // Zig decides each step. Swift supplies the extents only Core Image knows, then executes.
         var settings = sg_render_settings(
             turns: Int64(edits.turns), exposure: edits.exposure, contrast: edits.contrast,
@@ -178,20 +180,24 @@ package actor Imaging {
         var output = sg_render_rect()
         try Self.planned(sg_render_output(size.width, size.height, &output))
         let rect = CGRect(x: output.x, y: output.y, width: output.width, height: output.height)
-        guard let result = context.createCGImage(image, from: rect, format: .RGBA8, colorSpace: Self.rgb) else {
+        guard let result = context.createCGImage(image, from: rect, format: format, colorSpace: Self.rgb) else {
             throw Failure("Could not render image.")
         }
         return result
     }
 
     func jpeg(_ image: CGImage, quality: Double) throws -> Data {
+        try encode(image, type: .jpeg, properties: [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+    }
+
+    private func encode(_ image: CGImage, type: UTType, properties: CFDictionary?) throws -> Data {
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw Failure("Cannot create JPEG.")
+        guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
+            throw Failure("Cannot create image destination.")
         }
         // Encode rendered pixels only. Never pass through source EXIF or Develop XMP.
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw Failure("Cannot encode JPEG.") }
+        CGImageDestinationAddImage(destination, image, properties)
+        guard CGImageDestinationFinalize(destination) else { throw Failure("Cannot encode image.") }
         return data as Data
     }
 
@@ -271,13 +277,35 @@ package actor Imaging {
         return try render(source, edits: edits, edge: edge, geometryOnly: geometryOnly)
     }
 
+    private func exportFrame(_ photo: Photo, edge: Int, format: CIFormat,
+                             decoderExposure: Bool = false) throws -> CGImage {
+        try Task.checkCancellation()
+        guard try Self.digest(photo.url) == photo.digest else {
+            throw Failure("Original changed since import. Export skipped.")
+        }
+        var edits = photo.edits
+        let delta = decoderExposure ? edits.exposure : 0
+        if decoderExposure {
+            guard Self.raw.contains(photo.url.pathExtension.lowercased()) else { throw Failure("Expected RAW.") }
+            edits.exposure = 0
+        }
+        let full = try decode(photo.url, edge: 0, lens: edits.lens, exposure: delta)
+        return try render(full, edits: edits, edge: edge, format: format)
+    }
+
+    package func writeComparisonTIFF(_ photo: Photo, to destination: URL, decoderExposure: Bool) throws {
+        try autoreleasepool {
+            let result = try exportFrame(photo, edge: 0, format: .RGBA16, decoderExposure: decoderExposure)
+            try Task.checkCancellation()
+            let data = try encode(result, type: .tiff, properties: nil)
+            try Task.checkCancellation()
+            try data.write(to: destination, options: .withoutOverwriting)
+        }
+    }
+
     func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws {
         try autoreleasepool {
-            guard try Self.digest(photo.url) == photo.digest else {
-                throw Failure("Original changed since import. Export skipped.")
-            }
-            let full = try decode(photo.url, edge: 0, lens: photo.edits.lens)
-            let result = try render(full, edits: photo.edits, edge: options.longEdge)
+            let result = try exportFrame(photo, edge: options.longEdge, format: .RGBA8)
             try Task.checkCancellation()
             let data = try exportJPEG(result, options: options)
             try Task.checkCancellation()
