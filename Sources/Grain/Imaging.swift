@@ -36,6 +36,9 @@ package struct ExportOptions: Sendable {
 package actor Imaging {
     let context: CIContext
     let previews: URL
+    // The actor owns one RAW decoder. Changing exposure must never bake
+    // the new value into the shared, exposure-neutral JPEG on disk.
+    private var activeRAW: (digest: String, stamp: FileStamp, url: URL, filter: CIRAWFilter, base: Float)?
     private var activePreview: (file: URL, frame: CGImage)?
     // Share finished pixels across SwiftUI views, including when zoom or a
     // workspace switch recreates the view. Never hold the lock during rendering.
@@ -73,12 +76,8 @@ package actor Imaging {
         let failed = Failure("Cannot decode \(url.lastPathComponent) on this Mac.")
         if Self.raw.contains(url.pathExtension.lowercased()) {
             guard let filter = CIRAWFilter(imageURL: url) else { throw failed }
-            if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = lens }
             if exposure != 0 { filter.exposure += Float(exposure) }
-            if edge > 0 {
-                filter.scaleFactor = Float(min(1, CGFloat(edge) / max(filter.nativeSize.width, filter.nativeSize.height)))
-            }
-            guard let output = filter.outputImage else { throw failed }
+            guard let output = Self.rawFrame(filter, edge: edge, lens: lens) else { throw failed }
             return output
         }
         if edge > 0 {
@@ -88,6 +87,30 @@ package actor Imaging {
         }
         guard let image = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else { throw failed }
         return image
+    }
+
+    private static func rawFrame(_ filter: CIRAWFilter, edge: Int, lens: Bool) -> CIImage? {
+        let longest = max(filter.nativeSize.width, filter.nativeSize.height)
+        guard longest > 0 else { return nil }
+        if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = lens }
+        if edge > 0 { filter.scaleFactor = Float(min(1, CGFloat(edge) / longest)) }
+        guard let frame = filter.outputImage, !frame.extent.isEmpty else { return nil }
+        return frame
+    }
+
+    private func exposedPreview(_ photo: Photo) throws -> CIImage? {
+        guard let stamp = try? FileStamp(photo.url), !stamp.placeholder else { return nil }
+        if activeRAW?.digest != photo.digest || activeRAW?.stamp != stamp || activeRAW?.url != photo.url {
+            activeRAW = nil
+            guard try stamp.verifiedDigest(photo.url) == photo.digest else {
+                throw Failure("Original changed since import. Preview skipped.")
+            }
+            guard let filter = CIRAWFilter(imageURL: photo.url) else { return nil }
+            activeRAW = (photo.digest, stamp, photo.url, filter, filter.exposure)
+        }
+        guard let activeRAW else { return nil }
+        activeRAW.filter.exposure = activeRAW.base + Float(photo.edits.exposure)
+        return Self.rawFrame(activeRAW.filter, edge: 2048, lens: photo.edits.lens)
     }
 
     private static func planned(_ status: Int32) throws {
@@ -180,6 +203,9 @@ package actor Imaging {
         var output = sg_render_rect()
         try Self.planned(sg_render_output(size.width, size.height, &output))
         let rect = CGRect(x: output.x, y: output.y, width: output.width, height: output.height)
+        // CIColorCurves can round opaque alpha down one half-float step.
+        // The comparison format measures RGB on an opaque canvas.
+        if format == .RGBA16 { image = image.settingAlphaOne(in: rect) }
         guard let result = context.createCGImage(image, from: rect, format: format, colorSpace: Self.rgb) else {
             throw Failure("Could not render image.")
         }
@@ -235,11 +261,25 @@ package actor Imaging {
         let display = !geometryOnly && (edge == 640 || edge == 512 || edge == 2048)
         if display, let image = cachedPreview(photo, edge: edge, original: original) { return image }
         // Keep the returned image and active frame, release temporary filter graphs per edit.
+        var cacheable = display
         let image = try autoreleasepool {
-            try makePreview(photo, edge: edge, original: original, geometryOnly: geometryOnly)
+            // Filmstrip and grid keep using small cached proxies. Develop,
+            // Navigator and the histogram share the original's exposure stage.
+            if !original, photo.isRaw, photo.edits.exposure != 0, edge == 2048 || edge == 512 {
+                if let source = try exposedPreview(photo) {
+                    try Task.checkCancellation()
+                    var remaining = photo.edits
+                    remaining.exposure = 0
+                    return try render(source, edits: remaining, edge: edge, geometryOnly: geometryOnly)
+                }
+                // A disconnected source can still use a neutral proxy. Retry
+                // the original on the next request after reconnection.
+                cacheable = false
+            }
+            return try makePreview(photo, edge: edge, original: original, geometryOnly: geometryOnly)
         }
         try Task.checkCancellation()
-        if display {
+        if cacheable {
             let frame = Frame(digest: photo.digest, edits: original ? Edits() : photo.edits, image: image)
             frames.withLock { cache in
                 let limit = edge == 640 ? 24 : 2
@@ -278,7 +318,7 @@ package actor Imaging {
     }
 
     private func exportFrame(_ photo: Photo, edge: Int, format: CIFormat,
-                             decoderExposure: Bool = false) throws -> CGImage {
+                             decoderExposure: Bool) throws -> CGImage {
         try Task.checkCancellation()
         guard try Self.digest(photo.url) == photo.digest else {
             throw Failure("Original changed since import. Export skipped.")
@@ -286,7 +326,7 @@ package actor Imaging {
         var edits = photo.edits
         let delta = decoderExposure ? edits.exposure : 0
         if decoderExposure {
-            guard Self.raw.contains(photo.url.pathExtension.lowercased()) else { throw Failure("Expected RAW.") }
+            guard photo.isRaw else { throw Failure("Expected RAW.") }
             edits.exposure = 0
         }
         let full = try decode(photo.url, edge: 0, lens: edits.lens, exposure: delta)
@@ -305,7 +345,7 @@ package actor Imaging {
 
     func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws {
         try autoreleasepool {
-            let result = try exportFrame(photo, edge: options.longEdge, format: .RGBA8)
+            let result = try exportFrame(photo, edge: options.longEdge, format: .RGBA8, decoderExposure: photo.isRaw)
             try Task.checkCancellation()
             let data = try exportJPEG(result, options: options)
             try Task.checkCancellation()

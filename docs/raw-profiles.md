@@ -60,3 +60,13 @@ Replaying the complete As Shot recipes should reproduce the same Silvergrain out
 - [Adobe’s built-in corrections](https://helpx.adobe.com/x-productkb/multi/lens-profile-support.html) and [Apple’s adjustable lens correction](https://developer.apple.com/documentation/coreimage/cirawfilter/islenscorrectionsupported) have different controls. For a Q3, compare a three-plane warp against grid displacement per channel. For a Canon CR3, isolate distortion, corner gain and red/blue displacement relative to green. Verify active area and crop before scoring colour.
 - Evaluate [Lensfun’s correction order](https://lensfun.github.io/manual/latest/corrections.html), [RawTherapee’s LCP reader](https://github.com/RawTherapee/RawTherapee/blob/dev/rtengine/lcp.cc) and [darktable’s lens module](https://github.com/darktable-org/darktable/blob/master/src/iop/lens.cc) as external calibration references. Use one source per correction. Require camera, lens and capture metadata matches before applying an external model.
 - [Nikon ZR](https://onlinemanual.nikonimglib.com/zr/en/15-08.html) needs real NEF controls for each compression mode. A matching DCP alone cannot validate decoding.
+
+## Nikon ZR decode check
+
+The optional offline probe uses the pinned LibRaw build above. Supply a ZR lossless or High Efficiency★ NEF and a new file for the full-size RGB16 sRGB TIFF. The JSON on stdout includes the decoder, crop, levels and camera white balance. The probe rejects unknown combinations. It does not install a decoder or apply lens profiles.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/zr-probe.sh Sample.NEF .build/Probe.tif
+```
+
+Two public NEFs produced 6048 × 4032 frames from 6064 × 4040 mosaics. The HE★ crop aligned with the lens-disabled Lightroom reference in all 25 checked tiles. The lossless file still showed position-dependent shifts. Colour differed on both files. The app continues to use Core Image. See [#108](https://github.com/paulbalaji/silvergrain/issues/108) for sample links and outstanding checks.

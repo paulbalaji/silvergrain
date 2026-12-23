@@ -90,13 +90,44 @@ The runner generates separate XMP controls and compares 24 pairs, reserving thre
 
 ### Exposure and local tone findings
 
-The separate `exposure_order` trial repeats the Chart reset, ±1 EV and final reset using Core Image’s RAW exposure instead of the later exposure step. It requires identical reset pixels and compares both methods on the same usable pixels of the 1,916,928-pixel chart. A macOS 27.3 run measured the following mean absolute errors in the change from reset.
+The `exposure_order` trial compares the production RAW decoder (`decoder`) to the previous post-decode exposure step (`late`) on the Chart reset, ±1 EV and final reset. It requires identical reset pixels and compares both methods on the same usable pixels of the 1,916,928-pixel chart. A macOS 27.3 run measured the following mean absolute errors in the change from reset.
 
-| Exposure | Current (stops) | Decoder trial (stops) | Common pixels |
+| Exposure | Late gain (stops) | Decoder (stops) | Common pixels |
 | --- | ---: | ---: | ---: |
 | +1 EV | 0.300 | 0.075 | 286,733 |
 | −1 EV | 0.422 | 0.100 | 650,989 |
 
-Clipping still differed. At −1 EV both Silvergrain variants had zero channels at the white rail while Lightroom retained clipped whites. The editor and batch exporter keep their existing behaviour pending real-camera validation.
+Clipping still differed. At −1 EV both Silvergrain variants had zero channels at the white rail while Lightroom retained clipped whites. The real-camera checks below determined which path to use in the editor and exporter.
 
 Left and Right have identical RAW histograms. At the 5% patch, both Lightroom reset renders had linear luminance 0.0722. Shadows +50 gave 0.3747 on black and 0.2256 on white. Silvergrain went from 0.0644 to 0.0926 in both cases. A global curve alone cannot reproduce this difference. See [processing evidence](processing-evidence.md) and [the validation issue](https://github.com/paulbalaji/silvergrain/issues/40).
+
+## Real-camera exposure
+
+For each uniquely named RAW, export Lightroom references to `start`, `plus`, `minus`, `plus2`, `minus2` and `end` beneath a reference directory. Use the original stem with a lowercase `.tif`. The two resets bracket +1, −1, +2 and −2 EV. Use the lossless settings above except for Adobe Standard with Adobe Color, As Shot and lens profile correction enabled. Verify settings independently. The comparison lists unsupported fields, including profile and creative look. Keep separate camera or profile groups for incompatible controls.
+
+```sh
+.build/metrics-env/bin/python Scripts/exposure_sweep.py RAW Refs > .build/exposure.json
+```
+
+Each source uses a temporary catalogue and twelve full-resolution renders. The anonymous source index follows case-insensitive filename order. Check rejected rows before comparing scores. The script rejects changed resets, dimension differences and failed translation checks. It does not correct local lens distortion or prove exact registration. `change_mae_stops` uses the same unclipped pixels across both exposure paths and both resets. `all_change_mae_stops` also counts clipped and dark pixels, flooring linear Y at 0.001 before taking logarithms. Per-channel disagreement counts include both missing and additional clipped samples.
+
+On macOS 27.3 four of eight public camera samples passed. The α7 IV and α7R V failed the Lightroom reset check twice. The α7 III at −2 EV and α7R VI at reset failed registration screening. The α7 V, α7R III, α7R IV and ZR lossless NEF passed, one scene each. All 16 accepted adjustments reduced both the common-mask error and the all-pixel error. These means give each image and exposure equal weight.
+
+| Measure | Late gain | Decoder |
+| --- | ---: | ---: |
+| All-pixel change MAE (stops) | 0.539 | 0.276 |
+| Common-mask change MAE (stops) | 0.677 | 0.320 |
+| Mean absolute L* difference | 7.05 | 4.33 |
+| Disagreeing black or white rail events per 100 RGB channel samples | 20.95 | 8.23 |
+
+This tests exposure placement on individual scenes. Other cameras, lighting, mixed edits and full profile reproduction need separate checks. Re-export a sample before delivering a project developed with an earlier build. Exposure values in saved edits are unchanged.
+
+## Local tone experiment
+
+The Zig luminance prototype is offline. Compare a single adjustment with both resets using the original full-size registered sRGB16 files, followed by Highlights and Shadows in the range −100 to 100.
+
+```sh
+.build/metrics-env/bin/python Scripts/local_tone.py SG-reset.tif SG-edit.tif LR-reset.tif LR-edit.tif -50 0
+```
+
+On the same ZR scene, Shadows +50 reduced native mean absolute linear Y error from 0.03954 to 0.03314. Highlights −50 improved the change from reset but increased native error from 0.02825 to 0.03312. [Edge behaviour and colour validation](https://github.com/paulbalaji/silvergrain/issues/110) remain open.

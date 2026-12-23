@@ -107,7 +107,7 @@ import Grain
                 let written: Bool
                 if pair.tiff == true {
                     try await engine.writeComparisonTIFF(photo, to: folder.appending(path: "frame-0001.tif"),
-                                                         decoderExposure: pair.decoderExposure == true)
+                                                         decoderExposure: pair.decoderExposure ?? photo.isRaw)
                     written = true
                 } else {
                     var options = ExportOptions()

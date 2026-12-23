@@ -33,7 +33,9 @@ jobs:
           .build/toolchain/bin/python -m pip install ziglang==0.17.1 'numpy>=2,<3' 'Pillow>=11.1,<13' 'tifffile>=2024.1'
           .build/toolchain/bin/python-zig version
       - name: Test the Zig core, rendering parity and Swift integration
-        run: Scripts/zig.sh test
+        run: |
+          .build/toolchain/bin/python Scripts/synthetic_dng.py "$RUNNER_TEMP/Chart.dng"
+          SILVERGRAIN_TEST_DNG="$RUNNER_TEMP/Chart.dng" Scripts/zig.sh test
       - name: Package and verify the macOS app
         run: |
           SILVERGRAIN_INSTALL_DIR="$(mktemp -d)"
@@ -118,3 +120,4 @@ jobs:
                   assert asset in Path("website/index.html").read_text()
                   assert "website/" + asset in Path("README.md").read_text()
           PY
+          RENDER_PAIRS="$(swift build -c release --show-bin-path)/RenderPairs" .build/toolchain/bin/python -W error -m unittest Scripts.test_raw_exposure -v

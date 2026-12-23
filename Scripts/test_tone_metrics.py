@@ -18,18 +18,18 @@ class ToneMetricsTests(unittest.TestCase):
     def test_exposure_compares_only_common_pixels(self):
         zero = np.full((1, 4, 3), 20000, dtype=np.uint16)
         target = zero * 2
-        current = zero.copy()
+        late = zero.copy()
         trial = target.copy()
-        current[0, 1, 2] = 0
+        late[0, 1, 2] = 0
         trial[0, 2, 1] = 65535
         target[0, 3] = 3
-        result = compare_exposure(current, trial, target, zero, zero)
+        result = compare_exposure(late, trial, target, zero, zero)
         self.assertEqual(result["common_pixels"], 1)
         self.assertEqual(result["decoder"]["high_rgb"], [0, 1, 0])
         self.assertEqual(result["decoder"]["change_mae_stops"], 0)
-        self.assertGreater(result["current"]["change_mae_stops"], 1)
+        self.assertGreater(result["late"]["change_mae_stops"], 1)
         with self.assertRaisesRegex(ValueError, "No common"):
-            compare_exposure(current, trial, target, zero * 0, zero)
+            compare_exposure(late, trial, target, zero * 0, zero)
 
     def test_tiff(self):
         rgb = np.arange(60, dtype=np.uint16).reshape(4, 5, 3)

@@ -43,9 +43,9 @@ package struct DeliveryReport: Sendable {
     package fileprivate(set) var failed = [String]()
 }
 
-private extension Photo {
-    var isRaw: Bool { Imaging.raw.contains(url.pathExtension.lowercased()) }
-    var isJPEG: Bool { ["JPG", "JPEG"].contains(format) }
+extension Photo {
+    package var isRaw: Bool { Imaging.raw.contains(url.pathExtension.lowercased()) }
+    fileprivate var isJPEG: Bool { ["JPG", "JPEG"].contains(format) }
 }
 
 extension ExportOptions {

@@ -87,12 +87,12 @@ def compare_chart(name, frames):
 
 def sweep(raw, refs, scratch):
     pairs = prepare(raw, refs, scratch)
-    # Replay the ramp with gain inside CIRAWFilter. Keep this out of normal exports.
+    # Compare the production RAW decoder with the former post-decode exposure stage.
     trial = {}
     for i, stage in enumerate(STEPS):
         if not STEPS[stage] or "Exposure2012" in STEPS[stage]:
             trial[stage] = len(pairs)
-            pairs.append(dict(pairs[i], decoderExposure=True))
+            pairs.append(dict(pairs[i], decoderExposure=False))
     render(pairs, scratch)
     charts = {}
     unsupported = set()
@@ -119,12 +119,12 @@ def sweep(raw, refs, scratch):
         frame = candidate(idx)
         if not STEPS[stage]:
             if not np.array_equal(frame, zero):
-                raise ValueError("Decoder trial changed reset pixels")
+                raise ValueError("Late gain control changed reset pixels")
             continue
-        current = candidate(list(STEPS).index(stage))
-        if not aligned(check_frame("Chart", frame), check_frame("Chart", current)):
-            raise ValueError("Decoder trial registration failed")
-        order[stage] = compare_exposure(current, frame, read_tiff(refs / stage / "Chart.tif"),
+        decoder = candidate(list(STEPS).index(stage))
+        if not aligned(check_frame("Chart", frame), check_frame("Chart", decoder)):
+            raise ValueError("Late gain control registration failed")
+        order[stage] = compare_exposure(frame, decoder, read_tiff(refs / stage / "Chart.tif"),
                                         zero, reference_zero)
     return dict(exposure_order=order, scored=sum(map(len, charts.values())), exact_reset_pairs=len(charts),
                 unsupported=sorted(unsupported), controls=controls(), charts=charts)

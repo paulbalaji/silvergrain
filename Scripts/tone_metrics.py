@@ -18,7 +18,7 @@ _LINEAR = np.where(_code <= 0.04045, _code / 12.92, ((_code + 0.055) / 1.055) **
 _MIN_Y = 0.001
 
 
-def read_tiff(path):
+def read_tiff(path, *, mmap=False):
     """Read a single upright, uncompressed sRGB TIFF without applying edits."""
     with tifffile.TiffFile(path) as tiff:
         page, = tiff.pages
@@ -26,7 +26,7 @@ def read_tiff(path):
                 or page.dtype != np.uint16 or page.bitspersample != 16
                 or page.tags.valueof(274, default=1) != 1):
             raise ValueError("Expected a single upright uncompressed RGB16 TIFF")
-        if page.samplesperpixel != 3 and page.extrasamples not in ((1,), (2,)):
+        if page.samplesperpixel != 3 and not (page.samplesperpixel == 4 and page.extrasamples in ((1,), (2,))):
             raise ValueError("Expected RGB or RGBA")
         if CRS[1:-1].encode() in page.tags.valueof(700, default=b""):
             raise ValueError("Embedded Camera Raw settings")
@@ -47,24 +47,41 @@ def read_tiff(path):
         converted = ImageCms.profileToProfile(Image.fromarray(probe), profile, ImageCms.createProfile("sRGB"))
         if np.abs(np.asarray(converted).astype(int) - probe).max() > 1:
             raise ValueError("TIFF profile does not match sRGB")
-        rgb = page.asarray()
+        # Keep the TIFF byte order for mapped files. Lookup tables accept
+        # either endianness without materialising a native copy of the frame.
+        rgb = page.asarray(out="memmap" if mmap else None)
         if page.planarconfig == 2:
             rgb = np.moveaxis(rgb, 0, -1)
-        if rgb.shape[-1] == 4 and not np.all(rgb[..., 3] == 65535):
+        if rgb.shape[-1] == 4 and rgb[..., 3].min() != 65535:
             raise ValueError("Nonopaque TIFF")
         return rgb[..., :3]
 
 
+def _linear_rgb(rgb):
+    return tuple(_LINEAR[c] for c in np.moveaxis(rgb, -1, 0))
+
+
+def _component(linear, i):
+    r, g, b = linear
+    red, green, blue = _XYZ[i]
+    return (r * red + g * green + b * blue) / _D65[i]
+
+
 def _y(rgb):
-    return np.einsum("...c,c->...", _LINEAR[rgb], _XYZ[1]) / _D65[1]
+    return _component(_linear_rgb(rgb), 1)
+
+
+def _lab_channels(linear, luminance):
+    # Share the 16-bit transfer and luminance with the exposure comparison.
+    d = 6 / 29
+    xyz = _component(linear, 0), luminance, _component(linear, 2)
+    x, y, z = (np.where(v > d**3, np.cbrt(v), v / (3 * d**2) + 4 / 29) for v in xyz)
+    return 116 * y - 16, 500 * (x - y), 200 * (y - z)
 
 
 def _lab(rgb):
-    # metrics._lab uses an 8-bit lookup table. Keep all 16 bits here.
-    xyz = np.einsum("...c,dc->...d", _LINEAR[rgb], _XYZ) / _D65
-    d = 6 / 29
-    x, y, z = np.moveaxis(np.where(xyz > d**3, np.cbrt(xyz), xyz / (3 * d**2) + 4 / 29), -1, 0)
-    return np.stack((116 * y - 16, 500 * (x - y), 200 * (y - z)), axis=-1)
+    linear = _linear_rgb(rgb)
+    return np.stack(_lab_channels(linear, _component(linear, 1)), axis=-1)
 
 
 def _samples(images, x, columns):
@@ -180,23 +197,67 @@ def measure(candidate, reference, candidate_zero, reference_zero):
     }
 
 
-def compare_exposure(current, decoder, reference, zero, reference_zero):
-    """Use exactly the same pixels for both exposure orders, including the reset mask."""
-    images = current, decoder, reference, zero, reference_zero
-    valid = np.ones(zero.shape[:2], dtype=bool)
-    for rgb in images:
-        valid &= ((rgb > 0) & (rgb < 65535)).all(axis=2) & (_y(rgb) >= _MIN_Y)
-    count = int(valid.sum())
+def compare_exposure(late, decoder, reference, zero, reference_zero):
+    """Compare orders on a shared valid mask and all pixels with Y floored at 0.001.
+
+    Lab and channel rail counts use every pixel. Disagreements count pixels
+    where exactly one of candidate or reference hits that channel's rail.
+    """
+    images = late, decoder, reference, zero, reference_zero
+    if any(image.shape != zero.shape for image in images):
+        raise ValueError("Exposure dimensions differ")
+    pixels = zero.shape[0] * zero.shape[1]
+    count = 0
+    stops = np.zeros((2, 2))
+    all_stops = np.zeros_like(stops)
+    disagreements = np.zeros((2, 2, 3), dtype=np.int64)
+    lab = np.zeros((2, 3))
+    clips = np.zeros((3, 2, 3), dtype=np.int64)
+    for top in range(0, zero.shape[0], 32):
+        rows = [rgb[top:top + 32] for rgb in images]
+        labs = []
+        valid = np.ones(rows[0].shape[:2], dtype=bool)
+        values = []
+        for i, rgb in enumerate(rows):
+            linear = _linear_rgb(rgb)
+            y = _component(linear, 1)
+            values.append(np.log2(np.maximum(y, _MIN_Y)))
+            valid &= y >= _MIN_Y
+            for c in range(3):
+                for j, limit in enumerate((0, 65535)):
+                    clipped = rgb[..., c] == limit
+                    valid &= ~clipped
+                    if i < 3:
+                        clips[i, j, c] += np.count_nonzero(clipped)
+                    if i < 2:
+                        reference_clip = rows[2][..., c] == limit
+                        disagreements[i, j, c] += np.count_nonzero(clipped != reference_clip)
+            if i < 3:
+                labs.append(_lab_channels(linear, y))
+        count += int(valid.sum())
+        base = values[3] - values[4]
+        for i in range(2):
+            for c in range(3):
+                lab[i, c] += np.abs(labs[i][c] - labs[2][c]).sum()
+            error = values[i] - values[2]
+            for j, residual in enumerate((error, error - base)):
+                absolute = np.abs(residual)
+                stops[i, j] += absolute[valid].sum()
+                all_stops[i, j] += absolute.sum()
     if not count:
         raise ValueError("No common exposure samples")
-    base = np.log2(_y(zero[valid]) / _y(reference_zero[valid]))
-    target = _y(reference[valid])
 
-    def score(rgb):
-        error = np.log2(_y(rgb[valid]) / target)
-        return dict(native_mae_stops=float(np.abs(error).mean()),
-                    change_mae_stops=float(np.abs(error - base).mean()),
-                    high_rgb=(rgb == 65535).sum(axis=(0, 1)).tolist(),
-                    low_rgb=(rgb == 0).sum(axis=(0, 1)).tolist())
+    def score(i):
+        result = dict(low_rgb=clips[i, 0].tolist(), high_rgb=clips[i, 1].tolist())
+        if i < 2:
+            result.update(native_mae_stops=float(stops[i, 0] / count),
+                          change_mae_stops=float(stops[i, 1] / count),
+                          all_native_mae_stops=float(all_stops[i, 0] / pixels),
+                          all_change_mae_stops=float(all_stops[i, 1] / pixels),
+                          low_disagreement_rgb=disagreements[i, 0].tolist(),
+                          high_disagreement_rgb=disagreements[i, 1].tolist(),
+                          lab_mae=(lab[i] / pixels).tolist())
+        return result
 
-    return dict(common_pixels=count, current=score(current), decoder=score(decoder))
+    return dict(pixels=pixels, common_pixels=count, all_y_floor=_MIN_Y,
+                late=score(0), decoder=score(1), reference=score(2))

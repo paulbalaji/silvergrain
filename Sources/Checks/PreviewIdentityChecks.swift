@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import Grain
 
@@ -57,5 +58,78 @@ extension Checks {
         try bytes.write(to: source)
         let regenerated = try await engine.preview(photo, edge: 300)
         try expect(regenerated.width == 300, "matching original can regenerate a missing preview")
+
+        if let path = ProcessInfo.processInfo.environment["SILVERGRAIN_TEST_DNG"] {
+            guard path.hasPrefix("/") else { throw Failure("Use an absolute synthetic DNG path.") }
+            try await rawPreviewChecks(input: URL(fileURLWithPath: path), folder: folder)
+        }
+    }
+
+    private static func rawPreviewChecks(input: URL, folder: URL) async throws {
+        let manager = FileManager.default
+        let cache = folder.appending(path: "RawCache")
+        try manager.createDirectory(at: cache, withIntermediateDirectories: false)
+        let source = folder.appending(path: "Chart.dng")
+        let bytes = try Data(contentsOf: input)
+        try bytes.write(to: source, options: .withoutOverwriting)
+        let engine = Imaging(previews: cache)
+        let neutral = try await engine.ingest(source)
+        guard neutral.camera == "Silvergrain Synthetic Bayer 1" else {
+            throw Failure("Use a chart from Scripts/synthetic_dng.py.")
+        }
+
+        func proxies() throws -> [String: Data] {
+            let files = try manager.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)
+            return try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+        }
+        func pixels(_ image: CGImage) throws -> Data {
+            guard let data = image.dataProvider?.data else { throw Failure("Missing preview pixels.") }
+            return data as Data
+        }
+
+        let initial = try proxies()
+        try expect(initial.count == 1, "RAW import creates one neutral proxy")
+        let baseline = Imaging(previews: cache)
+        var edited = neutral
+        for ev in [1.0, -1.0] {
+            edited.edits.exposure = ev
+            for edge in [2048, 512] {
+                let expected = try await rawReference(engine: engine, photo: edited, edge: edge)
+                let actual = try await engine.preview(edited, edge: edge)
+                try expect(try pixels(actual) == pixels(expected),
+                           "RAW preview applies \(ev) EV once at decode for edge \(edge)")
+                let before = try await engine.preview(edited, edge: edge, original: true)
+                let reset = try await baseline.preview(neutral, edge: edge)
+                try expect(try pixels(before) == pixels(reset) && pixels(before) != pixels(actual),
+                           "Before stays neutral at edge \(edge)")
+            }
+        }
+        try expect(try proxies() == initial, "exposed RAW previews leave the neutral JPEG cache untouched")
+
+        try manager.removeItem(at: source)
+        let cold = Imaging(previews: cache)
+        for edge in [2048, 512] {
+            let fallback = try await cold.preview(edited, edge: edge)
+            let before = try await cold.preview(edited, edge: edge, original: true)
+            try expect(try pixels(fallback) != pixels(before) && cold.cachedPreview(edited, edge: edge) == nil,
+                       "offline RAW exposure remains visible without caching a substitute at edge \(edge)")
+        }
+        try bytes.write(to: source, options: .withoutOverwriting)
+        for edge in [2048, 512] {
+            let restored = try await cold.preview(edited, edge: edge)
+            let expected = try await rawReference(engine: cold, photo: edited, edge: edge)
+            try expect(try pixels(restored) == pixels(expected) && cold.cachedPreview(edited, edge: edge) === restored,
+                       "reconnected RAW replaces the offline approximation at edge \(edge)")
+        }
+        try expect(try proxies() == initial, "reconnecting preserves the neutral RAW proxy")
+    }
+
+    private static func rawReference(engine: isolated Imaging, photo: Photo, edge: Int) throws -> CGImage {
+        guard let filter = CIRAWFilter(imageURL: photo.url) else { throw Failure("Cannot open test DNG.") }
+        filter.exposure += Float(photo.edits.exposure)
+        if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = photo.edits.lens }
+        guard let output = filter.outputImage else { throw Failure("Cannot develop test DNG.") }
+        // The synthetic chart fits inside the 2048-pixel Develop frame.
+        return try engine.render(output, edits: Edits(), edge: edge)
     }
 }
