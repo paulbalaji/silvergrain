@@ -147,6 +147,46 @@ extension Checks {
                        offline.edits.exposure == 0.75 && off.conflictsWithWarp(on: offline),
                        "legacy offline DNG preserves its lens choice while other controls apply")
         }
+        fixture["url"] = folder.appending(path: "offline.NEF").absoluteString
+        fixture["requiresLensWarp"] = false
+        fixture["camera"] = "NIKON ZR"
+        var zr = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fixture))
+        try expect(off.conflictsWithWarp(on: zr), "legacy NEF placeholder is unknown before preset application")
+        for prior in [true, false] {
+            zr.edits.lens = prior
+            off.apply(to: &zr)
+            try expect(zr.requiresLensWarp == nil && zr.edits.lens == prior && zr.edits.exposure == 0.75,
+                       "legacy offline ZR retains its lens choice and accepts other controls")
+        }
+        var replaced = zr
+        replaced.edits.lens = true
+        try Data("replacement".utf8).write(to: replaced.url)
+        off.apply(to: &replaced)
+        try expect(replaced.requiresLensWarp == nil && replaced.edits.lens && off.conflictsWithWarp(on: replaced),
+                   "a different file at the original path cannot supply lens metadata")
+        try FileManager.default.removeItem(at: replaced.url)
+        try FileManager.default.copyItem(at: photo.url, to: replaced.url)
+        off.apply(to: &replaced)
+        try expect(replaced.requiresLensWarp == false && !replaced.edits.lens && !off.conflictsWithWarp(on: replaced),
+                   "the original bytes are inspected when restored")
+        try FileManager.default.removeItem(at: replaced.url)
+        zr.requiresLensWarp = true
+        off.apply(to: &zr)
+        try expect(zr.edits.lens && off.conflictsWithWarp(on: zr), "known required ZR warp survives disconnection")
+        zr.edits.lens = false
+        tone.apply(to: &zr)
+        try expect(!zr.edits.lens, "manual ZR override survives unrelated presets")
+        fixture["nefWarpChecked"] = true
+        var optional = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fixture))
+        optional.edits.lens = true
+        off.apply(to: &optional)
+        try expect(!optional.edits.lens && !off.conflictsWithWarp(on: optional), "checked ZR without required warp allows disable")
+        fixture.removeValue(forKey: "nefWarpChecked")
+        fixture["camera"] = "NIKON Z 8"
+        var other = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fixture))
+        other.edits.lens = true
+        off.apply(to: &other)
+        try expect(!other.edits.lens, "legacy non-ZR NEF still maps lens disable offline")
         var unavailable = photo
         unavailable.requiresLensWarp = true
         for prior in [true, false] {

@@ -1,4 +1,4 @@
-// Detect mandatory DNG geometry without decoding pixels. Only visit IFD0
+// Detect mandatory DNG or NEF geometry without decoding pixels. Only visit IFD0
 // and its direct SubIFDs, never follow arbitrary directory chains.
 const std = @import("std");
 const Endian = std.lang.Endian;
@@ -58,10 +58,47 @@ fn required(list: []const u8, planes: usize) !bool {
     return found and rest.len == 0;
 }
 
-fn directory(data: []const u8, order: Endian, offset: usize, comptime root: bool) !bool {
+fn byteOrder(bytes: []const u8) !Endian {
+    if (bytes.len >= 8) {
+        if (std.mem.eql(u8, bytes[0..4], "II*\x00")) return .little;
+        if (std.mem.eql(u8, bytes[0..4], "MM\x00*")) return .big;
+    }
+    return error.InvalidHeader;
+}
+
+fn entries(data: []const u8, order: Endian, offset: usize) ![]const [12]u8 {
     const count: usize = short(try region(data, offset, 2), order);
     if (count > 1024) return error.InvalidDirectory;
     const ifd = try region(data, offset, 6 + count * 12);
+    return std.mem.bytesAsSlice([12]u8, ifd[2 .. ifd.len - 4]);
+}
+
+// ExifTool Nikon::NEFInfo tag 5, DistortionInfo version 0100.
+// The inner TIFF has its own byte order and offsets relative to its header.
+// 1 is optional, 2 is off. Only 3 requires the built-in correction.
+fn nikonRequired(info: []const u8) !bool {
+    if (!std.mem.startsWith(u8, info, "Nikon\x00\x01\x03\x00\x00")) return false;
+    const tiff = info[10..];
+    const order = try byteOrder(tiff);
+    var previous: u16 = 0;
+    var found = false;
+    for (try entries(tiff, order, word(tiff[4..], order))) |*row| {
+        const tag = short(row, order);
+        if (tag <= previous) return error.InvalidDirectory;
+        previous = tag;
+        if (tag != 5) continue;
+        if (short(row[2..], order) != 7 or word(row[4..], order) != 84) return false;
+        const distortion = try region(tiff, word(row[8..], order), 84);
+        found = std.mem.startsWith(u8, distortion, "0100\x03");
+    }
+    return found;
+}
+
+const Format = enum { dng, nef };
+
+fn directory(data: []const u8, order: Endian, offset: usize, comptime root: bool, comptime format: Format) !bool {
+    var zr = false;
+    var info: ?[]const u8 = null;
     var dng = false;
     var full = true;
     var photo: u16 = 0;
@@ -70,8 +107,7 @@ fn directory(data: []const u8, order: Endian, offset: usize, comptime root: bool
     var list: ?[]const u8 = null;
     var children: []const u8 = &.{};
     var previous: u16 = 0;
-    for (0..count) |i| {
-        const row = ifd[2 + i * 12 ..][0..12];
+    for (try entries(data, order, offset)) |*row| {
         const tag = short(row, order);
         if (tag <= previous) return error.InvalidDirectory;
         previous = tag;
@@ -84,24 +120,37 @@ fn directory(data: []const u8, order: Endian, offset: usize, comptime root: bool
                 if (kind != 3 or n != 1) return error.InvalidDirectory;
                 if (tag == 262) photo = short(value, order) else samples = short(value, order);
             },
+            272 => if (root and format == .nef and kind == 2 and n == 9) {
+                zr = std.mem.eql(u8, try region(data, word(value, order), n), "NIKON ZR\x00");
+            },
             330 => if (root) {
                 if ((kind != 4 and kind != 13) or n == 0 or n > 32) return error.InvalidDirectory;
                 children = if (n == 1) value else try region(data, word(value, order), 4 * n);
             },
             50706 => dng = kind == 1 and n == 4 and value[0] == 1,
-            50710 => {
+            50710 => if (format == .dng) {
                 if (kind != 1 or n == 0 or n > 4) return error.InvalidDirectory;
                 colors = n;
             },
-            51022 => {
+            51022 => if (format == .dng) {
                 if (kind != 7 or n < 4) return error.InvalidList;
                 list = if (n == 4) value else try region(data, word(value, order), n);
+            },
+            0xc7d5 => if (!root and format == .nef and kind == 7) {
+                info = try region(data, word(value, order), n);
             },
             else => {},
         }
     }
-    if (root and !dng) return false;
-    if (full and (photo == 32803 or photo == 34892)) {
+    if (root) switch (format) {
+        .dng => if (!dng) return false,
+        .nef => if (dng or !zr) return false,
+    };
+    if (format == .nef) {
+        if (full and photo == 32803) {
+            if (info) |bytes| return nikonRequired(bytes);
+        }
+    } else if (full and (photo == 32803 or photo == 34892)) {
         if (list) |bytes| {
             const planes = if (photo == 32803) colors else samples;
             if (planes == 0 or planes > 4) return error.InvalidDirectory;
@@ -110,21 +159,20 @@ fn directory(data: []const u8, order: Endian, offset: usize, comptime root: bool
     }
     if (root) {
         for (0..children.len / 4) |i| {
-            if (try directory(data, order, word(children[4 * i ..], order), false)) return true;
+            if (try directory(data, order, word(children[4 * i ..], order), false, format)) return true;
         }
     }
     return false;
 }
 
 pub export fn sg_dng_requires_warp(bytes: [*]const u8, len: usize) bool {
-    if (len < 8) return false;
-    const order: Endian = if (std.mem.eql(u8, bytes[0..4], "II*\x00"))
-        .little
-    else if (std.mem.eql(u8, bytes[0..4], "MM\x00*"))
-        .big
-    else
-        return false;
-    return directory(bytes[0..len], order, word(bytes[4..8], order), true) catch false;
+    const order = byteOrder(bytes[0..len]) catch return false;
+    return directory(bytes[0..len], order, word(bytes[4..8], order), true, .dng) catch false;
+}
+
+pub export fn sg_nef_requires_warp(bytes: [*]const u8, len: usize) bool {
+    const order = byteOrder(bytes[0..len]) catch return false;
+    return directory(bytes[0..len], order, word(bytes[4..8], order), true, .nef) catch false;
 }
 
 fn put(data: []u8, offset: usize, value: u32, order: Endian) void {
@@ -222,4 +270,58 @@ test "DNG follows a SubIFD array and skips preceding opcodes for linear raw" {
     put(&bytes, 100, 1, .big);
     @memcpy(bytes[108..192], original[92..]);
     try std.testing.expect(sg_dng_requires_warp(&bytes, bytes.len));
+}
+
+fn nefFixture(order: Endian, nested: Endian) [244]u8 {
+    var data: [244]u8 = @splat(0);
+    @memcpy(data[0..4], if (order == .little) "II*\x00" else "MM\x00*");
+    put(&data, 4, 8, order);
+    std.mem.writeInt(u16, data[8..10], 2, order);
+    field(&data, 10, order, 272, 2, 9, 38);
+    field(&data, 22, order, 330, 4, 2, 56);
+    @memcpy(data[38..47], "NIKON ZR\x00");
+    put(&data, 56, 64, order);
+    put(&data, 60, 82, order);
+    std.mem.writeInt(u16, data[64..66], 1, order);
+    field(&data, 66, order, 254, 4, 1, 1);
+    std.mem.writeInt(u16, data[82..84], 3, order);
+    field(&data, 84, order, 254, 4, 1, 0);
+    field(&data, 96, order, 262, 3, 1, 0);
+    std.mem.writeInt(u16, data[104..106], 32803, order);
+    field(&data, 108, order, 0xc7d5, 7, 120, 124);
+    @memcpy(data[124..134], "Nikon\x00\x01\x03\x00\x00");
+    const inner = data[134..];
+    @memcpy(inner[0..4], if (nested == .little) "II*\x00" else "MM\x00*");
+    put(inner, 4, 8, nested);
+    std.mem.writeInt(u16, inner[8..10], 1, nested);
+    field(inner, 10, nested, 5, 7, 84, 26);
+    @memcpy(inner[26..31], "0100\x03");
+    return data;
+}
+
+test "Nikon ZR only requires a warp for mandatory NEF distortion correction" {
+    for ([_]Endian{ .little, .big }) |order| {
+        for ([_]Endian{ .little, .big }) |nested| {
+            var bytes = nefFixture(order, nested);
+            try std.testing.expect(sg_nef_requires_warp(&bytes, bytes.len));
+            try std.testing.expect(!sg_dng_requires_warp(&bytes, bytes.len));
+            for (0..bytes.len) |n| try std.testing.expect(!sg_nef_requires_warp(&bytes, n));
+            for ([_]u8{ 0, 1, 2, 4, 255 }) |flag| {
+                bytes[164] = flag;
+                try std.testing.expect(!sg_nef_requires_warp(&bytes, bytes.len));
+            }
+        }
+    }
+}
+
+test "NEF rejects other models, previews, unsupported versions and invalid nested offsets" {
+    const original = nefFixture(.little, .little);
+    for ([_]usize{ 45, 60, 92, 104, 110, 112, 116, 124, 131, 134, 138, 142, 144, 146, 148, 152, 160 }) |i| {
+        var bytes = original;
+        bytes[i] ^= 0xff;
+        try std.testing.expect(!sg_nef_requires_warp(&bytes, bytes.len));
+    }
+    var truncated = original;
+    put(&truncated, 112, 119, .little); // Last byte lies outside NEFInfo but inside the file.
+    try std.testing.expect(!sg_nef_requires_warp(&truncated, truncated.len));
 }

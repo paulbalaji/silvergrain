@@ -25,6 +25,9 @@ extern "C" {
 // True when a DNG declares a mandatory full-resolution rectilinear warp.
 bool sg_dng_requires_warp(const uint8_t *bytes, size_t len);
 
+// True only for a recognized Nikon ZR NEF declaring required distortion correction.
+bool sg_nef_requires_warp(const uint8_t *bytes, size_t len);
+
 // Synchronous calls, no allocation and no retained pointers. Caller owns
 // aligned, non-overlapping buffers. 0 = success, 1 = invalid arguments.
 int32_t sg_focus(const uint8_t *pixels, size_t byte_count, size_t width,

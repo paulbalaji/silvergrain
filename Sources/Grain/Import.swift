@@ -4,6 +4,23 @@ import GrainZig
 import ImageIO
 import Vision
 
+extension Photo {
+    // Older imports recorded false for every NEF without inspecting its metadata.
+    // An offline ZR with that placeholder must retain its existing lens setting.
+    var unresolvedWarp: Bool {
+        if format == "DNG" { return requiresLensWarp == nil }
+        guard format == "NEF", requiresLensWarp != true, nefWarpChecked != true else { return false }
+        let model = camera.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return model.isEmpty || model == "NIKON ZR"
+    }
+
+    package mutating func resolveLensWarp() {
+        guard requiresLensWarp == nil || unresolvedWarp else { return }
+        requiresLensWarp = Imaging.requiredLensWarp(url, expected: digest)
+        if format == "NEF", requiresLensWarp != nil { nefWarpChecked = true }
+    }
+}
+
 extension Imaging {
     package static let extensions = raw + ["jpg", "jpeg", "heic", "png", "tif", "tiff"]
 
@@ -11,14 +28,21 @@ extension Imaging {
         raw.contains(url.pathExtension.lowercased()) && CIRAWFilter(imageURL: url)?.isLensCorrectionSupported == true
     }
 
-    // ImageIO's DNG dictionary omits OpcodeList3. Only touch the directories
-    // and opcode headers in the mapped source. Keep offline state unknown.
-    package static func requiredLensWarp(_ url: URL) -> Bool? {
-        guard url.pathExtension.lowercased() == "dng" else { return false }
-        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
+    // Inspect only the required metadata in the mapped source. An unavailable
+    // source leaves the result unknown.
+    fileprivate static func requiredLensWarp(_ url: URL, expected: String?) -> Bool? {
+        let format = url.pathExtension.lowercased()
+        guard format == "dng" || format == "nef" else { return false }
+        guard let stamp = try? FileStamp(url), !stamp.placeholder,
+              let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
+        // Only cache metadata for a legacy record if these are still its original bytes.
+        if let expected {
+            let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            guard actual == expected else { return nil }
+        }
         return data.withUnsafeBytes { bytes in
             guard let base = bytes.bindMemory(to: UInt8.self).baseAddress else { return false }
-            return sg_dng_requires_warp(base, bytes.count)
+            return format == "nef" ? sg_nef_requires_warp(base, bytes.count) : sg_dng_requires_warp(base, bytes.count)
         }
     }
 
@@ -160,7 +184,9 @@ extension Imaging {
                      settings: settings.joined(separator: "  ·  "), tags: tags, focus: sharpness,
                      correctable: Self.supportsLensCorrection(input))
         photo.exif = metadata
-        photo.requiresLensWarp = Self.requiredLensWarp(input)
+        // Ingest has already verified the original and any destination copy.
+        photo.requiresLensWarp = Self.requiredLensWarp(url, expected: nil)
+        if photo.format == "NEF", photo.requiresLensWarp != nil { photo.nefWarpChecked = true }
         let credit = photographer.trimmingCharacters(in: .whitespacesAndNewlines)
         let artist = (tiff[kCGImagePropertyTIFFArtist] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         photo.photographer = credit.isEmpty ? artist ?? "" : credit

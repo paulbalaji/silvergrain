@@ -83,9 +83,7 @@ import Grain
                     }
                     // Export verifies the stored source digest before rendering.
                     photo = record
-                    if photo.requiresLensWarp == nil {
-                        photo.requiresLensWarp = Imaging.requiredLensWarp(source)
-                    }
+                    photo.resolveLensWarp()
                 } else {
                     photo = try await engine.ingest(source)
                     if pair.neutral != true {
