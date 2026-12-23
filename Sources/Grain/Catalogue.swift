@@ -240,7 +240,9 @@ package final class Catalogue {
     // Keep file reads off the workspace actor. Only that actor uses its open
     // connection, including edits saved while the replacement is being checked.
     @MainActor package func relinkInWorkspace(_ photo: Photo, to file: URL) async throws -> [Photo] {
-        let check = Task.detached(priority: .userInitiated) { try Self.verifyRelink(photo, to: file) }
+        let check = Task.detached(priority: .userInitiated) { @Sendable [photo, file] in
+            try Catalogue.verifyRelink(photo, to: file)
+        }
         let url = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
         try Task.checkCancellation()
         return try commitRelink(photo, to: url)

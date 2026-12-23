@@ -5,3 +5,4 @@
 - After visible app changes, run `Scripts/screenshots.sh`, inspect both captures and refresh the shared assets when the pictured UI changes. Follow [the capture guide](docs/screenshots.md). Keep personal photographs, catalogue data, paths and presets out of public assets.
 - Check website changes on laptop, short, tablet and phone viewports. Verify both workspace choices, full-size links and build steps. Publish site changes when authorised and verify the live assets.
 - On Paul's development Mac, update the installed app with `Scripts/install.sh` after local tests pass for an app change. Leave running sessions and user data intact.
+- Track the Silvergrain processes you start during testing. Close them as soon as their checks finish, remove disposable catalogues and verify cleanup. Preserve any instances the user started.
