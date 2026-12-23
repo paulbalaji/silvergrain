@@ -372,10 +372,9 @@ struct Inspector: View {
             }.frame(height: 28).foregroundStyle(Color(white: 0.75))
             if histogramOpen {
                 Histogram(viewer: lib.viewer, photo: displayed).frame(height: layout.histogram).border(.black)
-                if !photo.settings.isEmpty {
-                    Text(photo.settings).lineLimit(1).minimumScaleFactor(0.8).monospacedDigit().frame(height: 22)
-                        .help(photo.settings)
-                }
+                // Keep the same slider under the pointer when the next frame lacks EXIF.
+                Text(photo.settings).lineLimit(1).minimumScaleFactor(0.8).monospacedDigit().frame(height: 22)
+                    .accessibilityHidden(photo.settings.isEmpty).help(photo.settings)
             }
             if !lib.develop { rating.padding(.top, 6) }
         }.padding(.leading, layout.leading).padding(.trailing, layout.trailing).padding(.bottom, 6)

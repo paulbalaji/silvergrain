@@ -108,7 +108,8 @@ For [Basic](https://github.com/paulbalaji/silvergrain/issues/102), use a 276 pt 
 1. Click Exposure, then click Tone without a modifier. Neither value should move.
 2. Option-click Tone. Exposure and Contrast return to their defaults. White balance, profile and Presence remain unchanged. Press + to confirm Exposure still receives the next adjustment.
 3. With two selected photos, give only the second one a Shadows adjustment. Enable Auto Sync and Option-click Tone. Check both photos, undo once and redo once. Repeat with Presence, keeping Tone intact. A second reset of a neutral group must leave Undo alone.
-4. Run `Scripts/zig.sh test` and the packaged executable with `--check-workspace`. Check both demo scenes with [the capture guide](screenshots.md). Use [paired exports](lightroom-rendering.md) for colour and tone evaluation.
+4. Leave the histogram open. Point at Contrast and switch from a photo with capture settings to one without. The metadata row should stay blank at the same height. Click without moving the pointer and press minus. Contrast should change by 5 and Highlights should stay put.
+5. Run `Scripts/zig.sh test` and the packaged executable with `--check-workspace`. Check both demo scenes with [the capture guide](screenshots.md). Use [paired exports](lightroom-rendering.md) for colour and tone evaluation.
 
 ### Verification and repeatable checks
 
