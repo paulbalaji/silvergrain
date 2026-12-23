@@ -29,7 +29,10 @@ esac
 
 "${build[@]}" --product SilvergrainMac
 app=.build/Silvergrain.app
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+xcrun swift Scripts/icon.swift .build/Silvergrain.iconset
+iconutil --convert icns .build/Silvergrain.iconset --output .build/Silvergrain.icns
+cp .build/Silvergrain.icns "$app/Contents/Resources/Silvergrain.icns"
 xcrun swiftc -target arm64-apple-macosx14.0 "$1" "$bin/libSilvergrainMac.a" "$engine" \
     -lsqlite3 -framework Metal -framework AppKit \
     -o "$app/Contents/MacOS/Silvergrain"
@@ -41,6 +44,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>com.paulbalaji.Silvergrain</string>
   <key>CFBundleName</key><string>Silvergrain</string>
   <key>CFBundleExecutable</key><string>Silvergrain</string>
+  <key>CFBundleIconFile</key><string>Silvergrain.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>UTExportedTypeDeclarations</key>
   <array><dict>

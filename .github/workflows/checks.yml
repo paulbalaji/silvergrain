@@ -41,6 +41,13 @@ jobs:
           Scripts/install.sh
           Scripts/install.sh
           codesign --verify --strict "$SILVERGRAIN_INSTALL_DIR/Silvergrain.app"
+          contents="$SILVERGRAIN_INSTALL_DIR/Silvergrain.app/Contents"
+          icon=$(plutil -extract CFBundleIconFile raw "$contents/Info.plist")
+          iconutil -c iconset "$contents/Resources/$icon" -o "$SILVERGRAIN_INSTALL_DIR/App.iconset"
+          for size in 16 32 128 256 512; do
+            test -s "$SILVERGRAIN_INSTALL_DIR/App.iconset/icon_${size}x${size}.png"
+            test -s "$SILVERGRAIN_INSTALL_DIR/App.iconset/icon_${size}x${size}@2x.png"
+          done
           "$SILVERGRAIN_INSTALL_DIR/Silvergrain.app/Contents/MacOS/Silvergrain" --check-workspace
       - name: Check comparison metrics on synthetic data
         run: .build/toolchain/bin/python -W error -m unittest discover -s Scripts -p 'test_*.py' -v
