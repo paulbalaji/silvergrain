@@ -67,4 +67,8 @@ Full-size RGB agreement and mean absolute error use decoded pixels. At a 512 px 
 
 The last quarter of distinct uncropped sources per camera by capture time (path order for ties) is reserved before fitting bounded RGB curves. The experimental correction runs on reduced images only and never changes the app. Validate on new scenes and cameras before drawing conclusions. Run synthetic checks with `.build/metrics-env/bin/python -m unittest discover -s Scripts`.
 
+## Website
+
+[Silvergrain.cc](https://silvergrain.cc/) serves only the four static files in `website/`. Preview with `python3 -m http.server 8080 --directory website --bind 127.0.0.1`. The Cloudflare Worker configuration lives in `wrangler.jsonc`. Check the upload with `npx --yes wrangler@4.177.0 deploy --dry-run`. An authorised maintainer can publish the same directory by omitting `--dry-run`.
+
 [Project tracker](https://github.com/paulbalaji/silvergrain/issues) · [Shoot workflow](https://github.com/paulbalaji/silvergrain/issues/9) · [MIT licence](LICENSE)

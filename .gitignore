@@ -19,3 +19,4 @@ __pycache__/
 *.lrcat*
 *.acr
 *.[xX][mM][pP]
+.wrangler/
