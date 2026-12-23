@@ -36,7 +36,7 @@ The script makes an ad hoc signed local build. There is no notarised distributio
 
 Start in the default catalogue or use **File → New Project** (⌘N) for a separate `.silvergrain` file. Switch with ⌘O or the project menu in the header. Each project saves edits, ratings, credits, time corrections and collections independently. Two projects can reference the same original. The app saves changes as you work. Close the project before moving it. Keep its linked originals in place. A change from another writer blocks further saves until you reopen.
 
-Choose **File → Back Up Catalogue…** to save the default catalogue or current project as a new `.silvergrain` file. Silvergrain checks the SQLite copy and reads its photo records and saved filters before saving it. The copy includes edits, collections and private paths, even for offline photos. **Back up the original photographs separately.**
+Choose **File → Back Up Catalogue…** to save the default catalogue or current project as a new `.silvergrain` file. Silvergrain checks the SQLite copy and reads its photo records, tracked folders and saved filters before saving it. The copy includes edits, collections and private paths, even for offline photos. **Back up the original photographs separately.**
 
 To recover, choose **File → Restore Catalogue…**, select the backup, then choose a new project name. Silvergrain opens the restored project and leaves the backup and existing catalogues in place. Opening a backup directly with ⌘O would edit that copy.
 
@@ -58,13 +58,23 @@ The filmstrip numbers follow the current sort and filters. The lightest tile is 
 
 When both files in a same-folder RAW and JPEG pair are selected, Silvergrain plans one delivery for matching stems and compatible capture metadata. It develops the JPEG unless only the RAW has edits. Repeated stems get numeric suffixes. Existing destination files are skipped.
 
-Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies. Automatic folder watching is pending.
+Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies.
+
+### Track a shoot folder
+
+Choose **File → Track Folder…** or use **+** beside **Tracked folders** in the sidebar. Select a local folder to watch it and its subfolders. The project and its backups remember that choice. Importing from a card alone never adds it to the watch list.
+
+- **Review new photos** opens the import grid in Add mode. Choose frames, set photographer credit and confirm the import. Unchecked photos remain available for later review.
+- **Possible moves** opens Find Originals for files whose contents match missing or replaced originals. Review the paths and reconnect verified matches. Cancelling leaves the catalogue untouched.
+- Click the refresh arrow to rescan or right-click a folder and choose **Stop Tracking**. This removes the watch and keeps imported photos and their edits.
+
+Silvergrain checks again when you reopen the project. A new file must stay unchanged across two scans before review. Finish copying files before importing, since a paused transfer can also look stable. Hidden files, symbolic links and cloud-only placeholders are skipped.
 
 ### Locate a moved original
 
 Silvergrain checks linked originals when you open a project, return to the app, reconnect a drive or change files in a watched folder. The **Unavailable** filter counts affected frames, including virtual copies. **Offline** means a file is missing or stored only in the cloud. **Changed** means its contents differ from the imported file. **Unreadable** means Silvergrain could not verify it. A cached preview may still be visible in all three cases.
 
-The first check reads each locally available original in the background. Later checks reuse file identity, size and timestamps to avoid rereading unchanged files. Choose **File → Check Originals** for a fresh content check or **Stop Checking Originals** to cancel the current pass. Checks leave files and catalogue links untouched. Adding new files to a folder still requires an import.
+The first check reads each locally available original in the background. Later checks reuse file identity, size and timestamps to avoid rereading unchanged files. Choose **File → Check Originals** for a fresh content check or **Stop Checking Originals** to cancel the current pass. Checks leave files and catalogue links untouched.
 
 Right-click a thumbnail and choose **Locate Original…** or use the File menu for the active frame. Pick the moved file and choose **Reconnect**. Silvergrain verifies the file in the background. The original and its virtual copies keep their edits and Develop history. Undo and Redo still apply to the same photos after a move, even if another file takes the old path. Switching projects clears that session’s Undo history.
 

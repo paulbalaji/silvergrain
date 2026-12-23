@@ -222,6 +222,7 @@ package final class Catalogue {
             }
         }
         _ = try savedFilters()
+        _ = try trackedFolders()
     }
 
     package struct Snapshot: Codable {
@@ -338,5 +339,31 @@ package final class Catalogue {
         defer { sg_catalogue_rollback(db) }
         try check(sg_catalogue_put_filters(db, json))
         try check(sg_catalogue_commit(db))
+    }
+
+    package func trackedFolders() throws -> [URL] {
+        guard let rows = sg_catalogue_query_tracked_folders(db) else { throw failure() }
+        defer { sg_catalogue_rows_close(rows) }
+        guard let data = try next(rows) else { return [] }
+        let folders = try JSONDecoder().decode([URL].self, from: data)
+        try validateFolders(folders)
+        return folders
+    }
+
+    package func saveTrackedFolders(_ folders: [URL]) throws {
+        try validateFolders(folders)
+        let json = String(decoding: try JSONEncoder().encode(folders), as: UTF8.self)
+        try check(sg_catalogue_save_tracked_folders(db, json))
+    }
+
+    // A volume can be offline while the project is opened or restored.
+    private func validateFolders(_ folders: [URL]) throws {
+        for folder in folders {
+            guard folder.isFileURL, (folder.host ?? "").isEmpty,
+                  folder.path.hasPrefix("/"), !folder.path.utf8.contains(0),
+                  folder.query == nil, folder.fragment == nil else {
+                throw Failure("Tracked folders must be local file URLs.")
+            }
+        }
     }
 }

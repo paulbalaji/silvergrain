@@ -12,6 +12,7 @@ struct ImportWorkspace: View {
     @ViewState private var byPhotographer = false
     @ViewState private var message: String?
     @ViewState private var dropping = false
+    @ViewState private var reviewing = false
 
     private var target: URL? {
         guard copy, let destination else { return nil }
@@ -31,7 +32,7 @@ struct ImportWorkspace: View {
             VStack(spacing: 1) {
                 HStack {
                     Image(systemName: "square.and.arrow.down")
-                    Text("Import photos").font(.system(size: 16, weight: .medium))
+                    Text(reviewing ? "Review new photos" : "Import photos").font(.system(size: 16, weight: .medium))
                     Spacer()
                     mode("Copy", enabled: true)
                     mode("Add", enabled: false)
@@ -84,6 +85,10 @@ struct ImportWorkspace: View {
         .buttonStyle(StudioButtonStyle()).textFieldStyle(StudioFieldStyle())
         .toggleStyle(StudioToggleStyle()).font(.system(size: 12))
         .onAppear {
+            if !lib.reviewAdditions.isEmpty {
+                select(lib.reviewAdditions, review: true)
+                return
+            }
             guard let card = lib.offeredCard else { return }
             guard let folder = CardImport.cameraFolder(on: card) else {
                 message = "Card unavailable. Choose another source."
@@ -104,8 +109,9 @@ struct ImportWorkspace: View {
             .help(enabled ? "Copy selected photos into a folder" : "Reference originals in place")
     }
 
-    private func select(_ roots: [URL]) {
+    private func select(_ roots: [URL], review: Bool = false) {
         guard let first = roots.first else { return }
+        reviewing = review
         source = first.hasDirectoryPath ? first : first.deletingLastPathComponent()
         let folders = Set(roots.map { $0.hasDirectoryPath ? $0 : $0.deletingLastPathComponent() })
         let cards = Set(folders.compactMap { CardImport.volume(containing: $0) })
@@ -113,6 +119,12 @@ struct ImportWorkspace: View {
         lib.offeredCard = nil
         lib.importCards = cards
         message = nil
+        if review {
+            copy = false
+            byPhotographer = false
+            selection.review(roots, folderCount: folders.count)
+            return
+        }
         if !cards.isEmpty {
             copy = true
             byPhotographer = true
@@ -151,7 +163,7 @@ struct ImportWorkspace: View {
             }
         }
         lib.ingest(selection.selectedFiles, destination: folder,
-                   photographer: name.trimmingCharacters(in: .whitespacesAndNewlines))
+                   photographer: name.trimmingCharacters(in: .whitespacesAndNewlines), reviewing: reviewing)
         lib.sheet = nil
     }
 }

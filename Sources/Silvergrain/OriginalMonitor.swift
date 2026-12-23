@@ -6,7 +6,11 @@ extension Library {
 
     func startMonitoring() {
         stopMonitoring()
-        guard !photos.isEmpty else { return }
+        newPhotos = []
+        possibleMoves = []
+        moveCandidates = []
+        offlineFolders = []
+        guard !photos.isEmpty || !trackedFolders.isEmpty else { return }
         monitor = OriginalMonitor(self)
         monitor?.request()
     }
@@ -20,6 +24,9 @@ extension Library {
 @MainActor final class OriginalMonitor {
     private weak var library: Library?
     private let audit: OriginalAudit
+    let discovery: FolderDiscovery
+    private var folderTask: Task<Void, Never>?
+    private var pendingDiscovery = false
     private var events: FolderEvents?
     private var task: Task<Void, Never>?
     private var pending = false
@@ -27,6 +34,7 @@ extension Library {
 
     init(_ library: Library) {
         self.library = library
+        discovery = FolderDiscovery(excluding: library.catalogue.previews)
         audit = OriginalAudit(cache: library.catalogue.previews, project: library.catalogue.projectURL)
         watchFolders()
     }
@@ -34,11 +42,12 @@ extension Library {
     func watchFolders() {
         guard let library else { return }
         let folders = Set(library.photos.lazy.map { $0.url.deletingLastPathComponent() })
-        events = FolderEvents(folders: folders) { [weak self] in self?.request() }
+        events = FolderEvents(folders: folders, trees: library.trackedFolders) { [weak self] in self?.request() }
     }
 
     func stop() {
         events?.stop()
+        cancelDiscovery()
         cancel()
     }
 
@@ -52,12 +61,60 @@ extension Library {
 
     // A burst of writes during a long audit needs just one follow-up pass.
     func request(verifyAll: Bool = false) {
-        pending = true
+        if !verifyAll { pendingDiscovery = true }
+        pending = library?.photos.isEmpty == false
         force = force || verifyAll
         resume()
     }
 
+    func requestDiscovery() {
+        pendingDiscovery = true
+        resumeDiscovery()
+    }
+
+    func cancelDiscovery() {
+        folderTask?.cancel()
+        folderTask = nil
+        pendingDiscovery = false
+        library?.scanningFolders = false
+    }
+
+    private func resumeDiscovery() {
+        guard pendingDiscovery, folderTask == nil, let library, !library.trackedFolders.isEmpty,
+              library.canUpdateOriginals else { return }
+        pendingDiscovery = false
+        library.scanningFolders = true
+        folderTask = Task(priority: .utility) { [weak self, roots = library.trackedFolders, photos = library.photos, discovery] in
+            defer {
+                if !Task.isCancelled, let self {
+                    folderTask = nil
+                    self.library?.scanningFolders = false
+                    resumeDiscovery()
+                }
+            }
+            do {
+                while !Task.isCancelled {
+                    let changes = try await discovery.scan(roots: roots, photos: photos)
+                    guard !Task.isCancelled, let self, let library = self.library else { return }
+                    guard library.canUpdateOriginals else { pendingDiscovery = true; return }
+                    library.newPhotos = changes.additions
+                    library.possibleMoves = changes.possibleMoves
+                    library.moveCandidates = changes.moveCandidates
+                    library.offlineFolders = changes.offline
+                    if !changes.settling { return }
+                    // The final write may already have fired its only notification.
+                    try await Task.sleep(for: .seconds(2))
+                    guard library.canUpdateOriginals else { pendingDiscovery = true; return }
+                    pendingDiscovery = false
+                }
+            } catch {
+                if !Task.isCancelled { self?.library?.status = error.localizedDescription }
+            }
+        }
+    }
+
     func resume() {
+        resumeDiscovery()
         guard pending, task == nil, let library, library.canUpdateOriginals else { return }
         pending = false
         let verifyAll = force

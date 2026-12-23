@@ -21,6 +21,19 @@ package enum FolderRecovery {
     // within this scan, including originals found again in the search folder.
     package static func scan(_ selection: [Photo], in folder: URL, catalogue: [Photo],
                              viewer: Imaging) async throws -> [FolderMatch] {
+        try await scan(selection, catalogue: catalogue) {
+            guard folder.isFileURL, try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+            else { throw Failure("Choose a folder to search.") }
+            return try await viewer.files(in: [folder])
+        }
+    }
+
+    package static func scan(_ selection: [Photo], candidates: [URL], catalogue: [Photo]) async throws -> [FolderMatch] {
+        try await scan(selection, catalogue: catalogue) { candidates }
+    }
+
+    private static func scan(_ selection: [Photo], catalogue: [Photo],
+                             files: @Sendable () async throws -> [URL]) async throws -> [FolderMatch] {
         try Task.checkCancellation()
         var hashes = [FileStamp: String]()
         func digest(_ url: URL, _ stamp: FileStamp) throws -> String {
@@ -63,12 +76,10 @@ package enum FolderRecovery {
         var groups = Array(repeating: sg_recovery_group(), count: indices.count)
         var candidates = Array(repeating: [URL](), count: indices.count)
         if !wanted.isEmpty {
-            guard folder.isFileURL, try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
-            else { throw Failure("Choose a folder to search.") }
             var paths = [String: Int]()
             var folded = Set<String>()
             var owners = [FileStamp.Identity: Int]()
-            for url in try await viewer.files(in: [folder]) {
+            for url in try await files() {
                 try Task.checkCancellation()
                 let format = url.pathExtension.uppercased()
                 guard formats.contains(format) else { continue }

@@ -5,6 +5,8 @@ const c = @import("sqlite");
 const application_id = 0x5347524E; // SGRN
 const photos_schema = "CREATE TABLE IF NOT EXISTS photos(path TEXT PRIMARY KEY, record TEXT NOT NULL)";
 const filters_schema = "CREATE TABLE IF NOT EXISTS saved_filters(id INTEGER PRIMARY KEY, record TEXT NOT NULL)";
+const metadata_schema = "CREATE TABLE IF NOT EXISTS catalogue_metadata(key TEXT PRIMARY KEY, record TEXT NOT NULL)";
+const settings_schema = filters_schema ++ ";" ++ metadata_schema;
 const project_schema = std.fmt.comptimePrint("PRAGMA application_id = {d}; {s}", .{ application_id, photos_schema });
 const open_failure = "Cannot open the Silvergrain catalogue.";
 
@@ -71,7 +73,7 @@ const Catalogue = struct {
         } else {
             try self.validate();
         }
-        try self.exec(filters_schema);
+        try self.exec(settings_schema);
         self.version = try self.dataVersion();
     }
 
@@ -186,6 +188,10 @@ pub export fn sg_catalogue_backup(source: ?[*:0]const u8, project: bool, tempora
             \\       OR (EXISTS(SELECT 1 FROM pragma_table_info('saved_filters') WHERE name='id' AND type='INTEGER' AND pk=1)
             \\       AND EXISTS(SELECT 1 FROM pragma_table_info('saved_filters') WHERE name='record' AND type='TEXT' AND pk=0)
             \\       AND NOT EXISTS(SELECT 1 FROM pragma_table_info('saved_filters') WHERE pk>1)))
+            \\   AND (NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='catalogue_metadata')
+            \\       OR (EXISTS(SELECT 1 FROM pragma_table_info('catalogue_metadata') WHERE name='key' AND type='TEXT' AND pk=1)
+            \\       AND EXISTS(SELECT 1 FROM pragma_table_info('catalogue_metadata') WHERE name='record' AND type='TEXT' AND pk=0)
+            \\       AND NOT EXISTS(SELECT 1 FROM pragma_table_info('catalogue_metadata') WHERE pk>1)))
         , "1")) return -1;
 
     var dst: ?*c.sqlite3 = null;
@@ -198,9 +204,9 @@ pub export fn sg_catalogue_backup(source: ?[*:0]const u8, project: bool, tempora
     if (c.sqlite3_exec(src, "COMMIT", null, null, null) != c.SQLITE_OK) return -1;
 
     // A WAL source must still yield one movable file. Only the copy gets a
-    // project identifier and the missing table from pre-filter catalogues.
+    // project identifier and any settings tables missing in older catalogues.
     if (!scalarEquals(dst, "PRAGMA journal_mode=DELETE", "delete") or
-        c.sqlite3_exec(dst, project_schema ++ ";" ++ filters_schema, null, null, null) != c.SQLITE_OK or
+        c.sqlite3_exec(dst, project_schema ++ ";" ++ settings_schema, null, null, null) != c.SQLITE_OK or
         !scalarEquals(dst, "PRAGMA integrity_check", "ok")) return -1;
     return 0;
 }
@@ -223,6 +229,20 @@ pub export fn sg_catalogue_photo_matches(rows: *Rows, key: [*:0]const u8) bool {
 
 pub export fn sg_catalogue_query_filters(self: *Catalogue) ?*Rows {
     return self.prepare("SELECT record FROM saved_filters WHERE id = 1") catch null;
+}
+
+pub export fn sg_catalogue_query_tracked_folders(self: *Catalogue) ?*Rows {
+    return self.prepare("SELECT record FROM catalogue_metadata WHERE key='tracked_folders'") catch null;
+}
+
+pub export fn sg_catalogue_save_tracked_folders(self: *Catalogue, record: [*:0]const u8) i32 {
+    self.begin(
+        \\INSERT INTO catalogue_metadata(key,record) VALUES('tracked_folders',?)
+        \\ON CONFLICT(key) DO UPDATE SET record=excluded.record
+    ) catch return -1;
+    defer self.rollback();
+    self.put(&.{record}) catch return -1;
+    return status(self.commit());
 }
 
 pub export fn sg_catalogue_next(self: *Catalogue, rows: *Rows, record: *[*c]const u8, length: *usize) i32 {
@@ -383,10 +403,13 @@ test "backup snapshots committed WAL rows, preserves unknown data and opens as a
         \\PRAGMA journal_mode=WAL;
         \\INSERT INTO photos VALUES('/offline','{"extra":true}');
         \\INSERT INTO saved_filters VALUES(1,'[1]');
+        \\INSERT INTO catalogue_metadata VALUES('future','other');
         \\CREATE TABLE future(data BLOB);
         \\INSERT INTO future VALUES(x'1234');
     );
     live.version = try live.dataVersion(); // Switching journal mode changes data_version.
+    const folders = "[\"file:///offline/\"]";
+    try testing.expectEqual(0, sg_catalogue_save_tracked_folders(live, folders));
     try testing.expectEqual(0, sg_catalogue_begin_photos(live));
     try testing.expectEqual(0, sg_catalogue_put_photo(live, "/offline", "unfinished"));
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "copy", .data = "" });
@@ -396,6 +419,8 @@ test "backup snapshots committed WAL rows, preserves unknown data and opens as a
     defer sg_catalogue_close(restored);
     try expectRecords(sg_catalogue_query_photos(restored), restored, &.{"{\"extra\":true}"});
     try expectRecords(sg_catalogue_query_filters(restored), restored, &.{"[1]"});
+    try expectRecords(sg_catalogue_query_tracked_folders(restored), restored, &.{folders});
+    try testing.expect(scalarEquals(restored.db, "SELECT record FROM catalogue_metadata WHERE key='future'", "other"));
     try testing.expect(scalarEquals(restored.db, "SELECT hex(data) FROM future", "1234"));
     try testing.expect(scalarEquals(restored.db, "PRAGMA journal_mode", "delete"));
     try testing.expectEqual(0, sg_catalogue_commit(live));
@@ -404,7 +429,7 @@ test "backup snapshots committed WAL rows, preserves unknown data and opens as a
     try expectRecords(sg_catalogue_query_photos(restored), restored, &.{"{\"extra\":true}"});
 }
 
-test "backup upgrades only the copy of a default catalogue without saved filters" {
+test "backup upgrades only the copy of a default catalogue without settings tables" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     const source = try testPath(&tmp, "source");
@@ -413,7 +438,7 @@ test "backup upgrades only the copy of a default catalogue without saved filters
     defer testing.allocator.free(copy);
     const live = try testOpen(source, false, true);
     defer sg_catalogue_close(live);
-    try live.exec("DROP TABLE saved_filters; INSERT INTO photos VALUES('/b','two'),('/a','one')");
+    try live.exec("DROP TABLE saved_filters; DROP TABLE catalogue_metadata; INSERT INTO photos VALUES('/b','two'),('/a','one')");
     try testing.expectEqual(-1, sg_catalogue_backup(source, false, copy));
     try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "copy", .{}));
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "copy", .data = "x" });
@@ -423,11 +448,12 @@ test "backup upgrades only the copy of a default catalogue without saved filters
     try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
     try testing.expectEqual(0, sg_catalogue_backup(source, false, copy));
     try testing.expect(scalarEquals(live.db, "PRAGMA application_id", "0"));
-    try testing.expect(scalarEquals(live.db, "SELECT count(*) FROM sqlite_schema WHERE name='saved_filters'", "0"));
+    try testing.expect(scalarEquals(live.db, "SELECT count(*) FROM sqlite_schema WHERE name IN ('saved_filters','catalogue_metadata')", "0"));
     const restored = try testOpen(copy, true, false);
     defer sg_catalogue_close(restored);
     try expectRecords(sg_catalogue_query_photos(restored), restored, &.{ "two", "one" });
     try expectRecords(sg_catalogue_query_filters(restored), restored, &.{});
+    try expectRecords(sg_catalogue_query_tracked_folders(restored), restored, &.{});
 }
 
 test "backup refuses missing, foreign, malformed and integrity-failing sources" {
@@ -450,7 +476,9 @@ test "backup refuses missing, foreign, malformed and integrity-failing sources" 
     try live.exec("DROP TABLE photos;" ++ photos_schema ++ "; DROP TABLE saved_filters; CREATE TABLE saved_filters(bad TEXT)");
     try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
     try testing.expectEqual(0, (try tmp.dir.statFile(testing.io, "copy", .{})).size);
-    try live.exec("DROP TABLE saved_filters; CREATE TABLE invalid(x CHECK(x>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO invalid VALUES(-1)");
+    try live.exec("DROP TABLE saved_filters; DROP TABLE catalogue_metadata; CREATE TABLE catalogue_metadata(key TEXT, record TEXT)");
+    try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
+    try live.exec("DROP TABLE catalogue_metadata; CREATE TABLE invalid(x CHECK(x>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO invalid VALUES(-1)");
     try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
 }
 
@@ -471,6 +499,8 @@ test "a commit from another connection blocks later writes" {
     }
     try testing.expectEqual(-1, sg_catalogue_begin_photos(first));
     try expectMessage("The catalogue changed elsewhere. Reopen it before saving.", first);
+    try testing.expectEqual(-1, sg_catalogue_save_tracked_folders(first, "[]"));
+    try expectRecords(sg_catalogue_query_tracked_folders(first), first, &.{});
     // The rejected write released its lock.
     try testing.expectEqual(0, sg_catalogue_begin_filters(second));
     sg_catalogue_rollback(second);

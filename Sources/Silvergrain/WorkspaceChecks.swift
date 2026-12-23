@@ -31,6 +31,7 @@ import GrainZig
               sg_mark_selection(library.workspace), !library.send(.copy) else { throw Failure("Grid") }
         print("PASS packaged Zig workspace, macOS shortcuts and temporary SQLite catalogue")
         try checkRelink(library.catalogue, root: root)
+        print("PASS tracked folder review, cancellation and selection")
         print("PASS Locate Original preserves undo and redo across moves, reused paths and virtual copies")
         print(try checkSliderMetal() ? "PASS Metal slider pixel readback" : "SKIP no Metal device")
         return 0
@@ -66,6 +67,23 @@ import GrainZig
     let library = try Library(catalogue: catalogue)
     let undo = UndoManager()
     library.undo = undo
+    let initialSelection = library.selected
+    library.newPhotos = [moved]
+    library.reviewNewPhotos()
+    let grid = ImportSelection()
+    grid.review(library.reviewAdditions, folderCount: 1)
+    guard library.sheet == .ingest, grid.selectedFiles == [moved] else { throw Failure("Review new photos") }
+    library.cancelPresentation()
+    library.possibleMoves = [master]
+    library.moveCandidates = [moved]
+    library.reviewMoves()
+    guard library.sheet == .findOriginals, library.reviewingMoves, library.reviewAdditions.isEmpty else {
+        throw Failure("Review possible moves")
+    }
+    library.cancelPresentation()
+    guard !library.reviewingMoves, library.selected == initialSelection, !undo.canUndo else {
+        throw Failure("Cancelled folder review changed the workspace")
+    }
     library.showOriginalIssues([missing: .offline, other.url: .changed])
     library.scope = .unavailable
     guard library.unavailableCount == 3, library.visible.map(\.id) == [master.id, copy.id, other.id],

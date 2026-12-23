@@ -1,5 +1,34 @@
 const std = @import("std");
 
+const Discovery = enum(u8) { skip, settle, compare, add, move };
+
+// Existing paths belong to the original audit, even if their bytes changed.
+pub export fn sg_discovery_file(known: bool, placeholder: bool, empty: bool, stable: bool, known_format: bool) Discovery {
+    if (known or placeholder or empty) return .skip;
+    if (!stable) return .settle;
+    return if (known_format) .compare else .add;
+}
+
+// The new file already matches this master's expected digest and format.
+// A second copy beside an online original is an independent import choice.
+pub export fn sg_discovery_source(missing: bool, placeholder: bool, same_digest: bool) Discovery {
+    if (placeholder) return .skip;
+    return if (missing or !same_digest) .move else .add;
+}
+
+test "discovery waits for stable local bytes and separates recovery from additions" {
+    try std.testing.expectEqual(Discovery.skip, sg_discovery_file(true, false, false, true, true));
+    try std.testing.expectEqual(Discovery.skip, sg_discovery_file(false, true, false, true, true));
+    try std.testing.expectEqual(Discovery.skip, sg_discovery_file(false, false, true, true, true));
+    try std.testing.expectEqual(Discovery.settle, sg_discovery_file(false, false, false, false, true));
+    try std.testing.expectEqual(Discovery.compare, sg_discovery_file(false, false, false, true, true));
+    try std.testing.expectEqual(Discovery.add, sg_discovery_file(false, false, false, true, false));
+    try std.testing.expectEqual(Discovery.move, sg_discovery_source(true, false, false));
+    try std.testing.expectEqual(Discovery.move, sg_discovery_source(false, false, false));
+    try std.testing.expectEqual(Discovery.add, sg_discovery_source(false, false, true));
+    try std.testing.expectEqual(Discovery.skip, sg_discovery_source(false, true, false));
+}
+
 const OriginalAction = enum(u8) { offline = 0, hash = 1, available = 2, changed = 3 };
 
 // Never hydrate a cloud placeholder just to display a badge. A full check

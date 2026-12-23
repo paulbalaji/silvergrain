@@ -37,6 +37,7 @@ const char *sg_catalogue_error(const sg_catalogue *catalogue);
 // Return NULL on failure. The caller closes the rows exactly once.
 sg_catalogue_rows *sg_catalogue_query_photos(sg_catalogue *catalogue);
 sg_catalogue_rows *sg_catalogue_query_filters(sg_catalogue *catalogue);
+sg_catalogue_rows *sg_catalogue_query_tracked_folders(sg_catalogue *catalogue);
 // 1 = row, 0 = done, -1 = failure. The record is borrowed until the next call
 // on these rows, and its length excludes the terminator.
 int32_t sg_catalogue_next(sg_catalogue *catalogue, sg_catalogue_rows *rows,
@@ -44,6 +45,9 @@ int32_t sg_catalogue_next(sg_catalogue *catalogue, sg_catalogue_rows *rows,
 // Compare the current photo row's stored key with the decoded record's ID.
 bool sg_catalogue_photo_matches(sg_catalogue_rows *rows, const char *key);
 void sg_catalogue_rows_close(sg_catalogue_rows *rows);
+
+// Atomically replace only the tracked folders JSON array.
+int32_t sg_catalogue_save_tracked_folders(sg_catalogue *catalogue, const char *record);
 
 // Begin takes the write lock and rejects changes made by other connections.
 // A failed begin or commit has already rolled back. After a failed put, or to

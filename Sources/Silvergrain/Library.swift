@@ -96,7 +96,20 @@ final class Library {
         else { sheet = nil }
     }
 
-    var sheet: Sheet?
+    var sheet: Sheet? {
+        didSet {
+            if sheet != .ingest { reviewAdditions = [] }
+            if sheet != .findOriginals { reviewingMoves = false }
+        }
+    }
+    var trackedFolders: [URL]
+    var offlineFolders = [URL]()
+    var scanningFolders = false
+    var newPhotos = [URL]()
+    var possibleMoves = [Photo]()
+    var moveCandidates = [URL]()
+    var reviewAdditions = [URL]()
+    var reviewingMoves = false
     var offeredCard: URL?
     var importCards = Set<URL>()
     var lastCardDestination: URL?
@@ -140,6 +153,7 @@ final class Library {
         viewer = Imaging(previews: catalogue.previews)
         worker = Imaging(previews: catalogue.previews)
         photos = try catalogue.load()
+        trackedFolders = try catalogue.trackedFolders()
         savedFilters = try catalogue.savedFilters()
         index()
     }
@@ -425,7 +439,9 @@ final class Library {
         if monitor != nil { startMonitoring() }
     }
 
-    func ingest(_ files: [URL], destination: URL?, photographer: String) {
+    func ingest(_ files: [URL], destination: URL?, photographer: String, reviewing: Bool = false) {
+        let discovery = reviewing ? monitor?.discovery : nil
+        guard !reviewing || discovery != nil else { error = "Rescan tracked folders before importing."; return }
         run { [self] in
             status = "Preparing import…"
             guard !files.isEmpty else { throw Failure("No supported photographs found.") }
@@ -446,7 +462,10 @@ final class Library {
                 try Task.checkCancellation()
                 status = "Importing \(i+1) of \(files.count)  ·  \(file.lastPathComponent)"
                 do {
+                    try await discovery?.validateAddition(file)
                     guard let photo = try await batch.add(file) else { skipped += 1; continue }
+                    try await discovery?.validateAddition(file)
+                    try Task.checkCancellation()
                     try catalogue.save([photo])
                     photos.append(photo)
                     if first == nil { first = photo }

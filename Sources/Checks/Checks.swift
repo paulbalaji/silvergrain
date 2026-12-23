@@ -91,6 +91,7 @@ import UniformTypeIdentifiers
         try await previewIdentityChecks(root: root)
         try await identityReplayChecks(root: root)
         try await originalAuditChecks(root: root)
+        try await discoveryChecks(root: root)
         try await folderRecoveryChecks(photo, root: root)
         try await shootReplayChecks(root: root)
         try await basicChecks(photo, engine: engine)

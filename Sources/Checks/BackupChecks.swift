@@ -25,6 +25,14 @@ extension Checks {
         copy.albums = ["Proofs"]
         copy.edits.exposure = -0.5
         let filters = [SavedFilter(name: "Top", credit: "Test", stars: 5, exact: true)]
+        let tracked = [folder.appending(path: "Offline café", directoryHint: .isDirectory), originals]
+        try expect(try library.trackedFolders().isEmpty, "new catalogues start without tracked folders")
+        try library.saveTrackedFolders(tracked)
+        try await expectError("tracking rejects non-file URLs") {
+            try library.saveTrackedFolders([URL(string: "https://example.invalid/photos")!])
+        }
+        try expect(try Catalogue(at: folder.appending(path: "Default")).trackedFolders() == tracked,
+                   "tracked folders preserve order and offline paths on reopen")
         try library.save([master, copy])
         try library.saveFilters(filters)
         try manager.removeItem(at: source)
@@ -38,17 +46,24 @@ extension Checks {
         try await library.backup(to: snapshot)
         try library.save([newer])
         try library.saveFilters([])
+        try library.saveTrackedFolders([])
         let project = try Catalogue.project(snapshot, cache: cache)
+        try expect(try project.trackedFolders() == tracked && library.trackedFolders().isEmpty,
+                   "clearing tracked folders leaves the default catalogue backup unchanged")
         try expect(try project.load().first?.rating == 5 && project.savedFilters() == filters,
                    "default backup opens independently and contains only committed changes")
 
         let backup = folder.appending(path: "Backup.silvergrain")
         try await project.backup(to: backup)
+        try project.saveTrackedFolders([originals])
         try project.save([newer])
         let bytes = try Data(contentsOf: backup)
         let restored = folder.appending(path: "Recovered.silvergrain")
         try await Catalogue.restore(from: backup, to: restored)
         let recovered = try Catalogue.project(restored, cache: cache)
+        try expect(try recovered.trackedFolders() == tracked &&
+                   Catalogue.project(snapshot, cache: cache).trackedFolders() == [originals],
+                   "restored folder roots are independent of the live project")
         let photos = try recovered.load()
         try expect(photos.map(\.id) == [master.id, copy.id] && photos.map(\.edits) == [master.edits, copy.edits]
                    && photos.map(\.albums) == [master.albums, copy.albums] && photos.allSatisfy {
@@ -96,7 +111,9 @@ extension Checks {
         for (problem, sql) in [("unrelated application ID", "PRAGMA application_id = 123"),
                                ("mismatched photo identity", "UPDATE photos SET path = path || '-other'"),
                                ("incomplete photo record", "UPDATE photos SET record = '{}'"),
-                               ("malformed filter JSON", "UPDATE saved_filters SET record = 'broken'")] {
+                               ("malformed filter JSON", "UPDATE saved_filters SET record = 'broken'"),
+                               ("malformed roots", "UPDATE catalogue_metadata SET record = '{}' WHERE key='tracked_folders'"),
+                               ("remote root", "UPDATE catalogue_metadata SET record = '[\"file://server/share\"]' WHERE key='tracked_folders'")] {
             try bytes.write(to: damaged)
             try modifyBackup(damaged, sql)
             let original = try Data(contentsOf: damaged)
@@ -109,13 +126,18 @@ extension Checks {
 
         let old = folder.appending(path: "Older.silvergrain")
         try bytes.write(to: old)
-        try modifyBackup(old, "DROP TABLE saved_filters")
+        try modifyBackup(old, "DROP TABLE saved_filters; DROP TABLE catalogue_metadata")
         let legacy = try Data(contentsOf: old)
         try await Catalogue.restore(from: old, to: target)
         let migrated = try Catalogue.project(target, cache: cache)
         try expect(try migrated.load().map(\.edits) == [master.edits, copy.edits] &&
-                   migrated.savedFilters().isEmpty && Data(contentsOf: old) == legacy,
-                   "restore upgrades a pre-filter project only in the new destination")
+                   migrated.savedFilters().isEmpty && migrated.trackedFolders().isEmpty && Data(contentsOf: old) == legacy,
+                   "restore adds missing settings only in the new destination")
+        try migrated.saveTrackedFolders(tracked)
+        try expect(try Catalogue.project(target, cache: cache).trackedFolders() == tracked,
+                   "a restored older project can save tracked folders")
+        try expect(try Catalogue.project(old, cache: cache).trackedFolders().isEmpty,
+                   "an older project can also open directly without tracked folders")
     }
 
     // Construct legacy and structurally valid but unreadable databases from scratch copies.

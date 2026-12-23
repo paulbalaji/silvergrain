@@ -148,6 +148,7 @@ struct ProjectActions: View {
         Button("Restore Catalogue…") { projects.restore() }
         Divider()
         if let library = projects.library {
+            Button("Track Folder…") { library.chooseTrackedFolder() }
             Button(library.checkingOriginals ? "Stop Checking Originals" : "Check Originals") {
                 if library.checkingOriginals { library.monitor?.cancel() }
                 else { library.monitor?.request(verifyAll: true) }

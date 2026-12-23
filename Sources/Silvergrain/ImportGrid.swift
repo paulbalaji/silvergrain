@@ -42,13 +42,25 @@ final class ImportSelection {
 
     deinit { task?.cancel() }
 
-    func scan(_ roots: [URL]) {
+    private func reset(sourceCount: Int) {
         cancel()
         files = []
         error = nil
         previews = ImportPreviews()
         selectAll(true)
-        sourceCount = roots.count
+        self.sourceCount = sourceCount
+    }
+
+    // A tracked-folder review is a fixed list of files. Never expand a path
+    // into new descendants if it has become a directory since the scan.
+    func review(_ additions: [URL], folderCount: Int) {
+        reset(sourceCount: folderCount)
+        var seen = Set<URL>()
+        files = additions.filter { seen.insert($0).inserted }
+    }
+
+    func scan(_ roots: [URL]) {
+        reset(sourceCount: roots.count)
         guard !roots.isEmpty else { return }
         guard roots.allSatisfy(\.isFileURL) else {
             error = "Choose local files or folders."

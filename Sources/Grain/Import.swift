@@ -35,6 +35,10 @@ extension Imaging {
     static func digest(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        return try digest(handle)
+    }
+
+    static func digest(_ handle: FileHandle) throws -> String {
         var hash = SHA256()
         while let data = try handle.read(upToCount: 1 << 20), !data.isEmpty {
             try Task.checkCancellation()

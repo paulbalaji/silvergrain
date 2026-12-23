@@ -28,6 +28,17 @@ typedef enum sg_original_action : uint8_t {
 
 sg_original_action sg_check_original(bool placeholder, bool force, bool cached, bool matches);
 
+typedef enum sg_discovery_action : uint8_t {
+    SG_DISCOVERY_SKIP = 0,
+    SG_DISCOVERY_SETTLE = 1,
+    SG_DISCOVERY_COMPARE = 2,
+    SG_DISCOVERY_ADD = 3,
+    SG_DISCOVERY_MOVE = 4
+} sg_discovery_action;
+
+sg_discovery_action sg_discovery_file(bool known, bool placeholder, bool empty, bool stable, bool known_format);
+sg_discovery_action sg_discovery_source(bool missing, bool placeholder, bool same_digest);
+
 // One row per selected original path. Group by expected digest and format.
 typedef struct {
     size_t group;

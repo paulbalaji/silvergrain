@@ -48,6 +48,8 @@ struct Sidebar: View {
                     }
                 }
                 SectionTitle("Library").padding(.top, 16)
+                review("Review new photos", count: lib.newPhotos.count, action: lib.reviewNewPhotos)
+                review("Possible moves", count: lib.possibleMoves.count, action: lib.reviewMoves)
                 row(.all, "square.grid.2x2")
                 row(.picks, "flag")
                 row(.rejects, "xmark.circle")
@@ -101,6 +103,8 @@ struct Sidebar: View {
                         }
                 }
                 Divider().padding(.vertical, 9)
+                TrackedFolders(lib: lib)
+                Divider().padding(.vertical, 9)
                 SmartCollections(lib: lib)
                 Divider().padding(.vertical, 9)
                 HStack {
@@ -139,6 +143,93 @@ struct Sidebar: View {
                 .background(lib.scope == scope ? Color(white: 0.36) : .clear)
                 .foregroundStyle(lib.scope == scope ? Color.white : Color(white: 0.8))
         }.buttonStyle(.plain).help(hint)
+    }
+    @ViewBuilder private func review(_ title: String, count: Int, action: @escaping () -> Void) -> some View {
+        if count > 0 {
+            Button(action: action) {
+                HStack(spacing: 4) {
+                    Text(title).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(String(count)).monospacedDigit().fixedSize()
+                    Image(systemName: "chevron.right").font(.system(size: 9))
+                }
+                .font(.system(size: 11.5)).padding(.horizontal, 6).frame(height: 23)
+                .background(Color.white.opacity(0.08)).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(!lib.canUpdateOriginals || lib.scanningFolders).accessibilityLabel("\(title), \(count)")
+        }
+    }
+}
+
+private struct TrackedFolders: View {
+    let lib: Library
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                SectionTitle("Tracked folders")
+                Spacer(minLength: 0)
+                if lib.scanningFolders {
+                    Button("Stop", action: lib.stopFolderScan)
+                        .help("Stop scanning tracked folders").accessibilityLabel("Stop scanning tracked folders")
+                } else if !lib.trackedFolders.isEmpty {
+                    Button(action: lib.scanFolders) {
+                        Image(systemName: "arrow.clockwise").frame(width: 20, height: 20).contentShape(Rectangle())
+                    }
+                    .help("Rescan tracked folders").accessibilityLabel("Rescan tracked folders")
+                    .disabled(!lib.canUpdateOriginals)
+                }
+                Button(action: lib.chooseTrackedFolder) {
+                    Image(systemName: "plus").frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .help("Track a folder for new photos and possible moves").accessibilityLabel("Track a folder")
+                .disabled(!lib.canUpdateOriginals || lib.scanningFolders)
+            }
+            if lib.trackedFolders.isEmpty {
+                Button(action: lib.chooseTrackedFolder) {
+                    Label("Track a folder…", systemImage: "folder.badge.plus")
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 5)
+                        .frame(height: 22).contentShape(Rectangle())
+                }
+                .foregroundStyle(.secondary).disabled(!lib.canUpdateOriginals || lib.scanningFolders)
+            }
+            ForEach(lib.trackedFolders, id: \.self) { url in
+                let offline = lib.offlineFolders.contains(url)
+                HStack(spacing: 6) {
+                    Image(systemName: offline ? "externaldrive.badge.xmark" : "folder").frame(width: 16)
+                    Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if offline { Text("Offline").foregroundStyle(.orange).font(.caption).fixedSize() }
+                }
+                .padding(.horizontal, 5).frame(height: 22).contentShape(Rectangle())
+                .help(url.path).accessibilityElement(children: .ignore)
+                .accessibilityLabel(offline ? "Offline folder, " + url.path : url.path)
+                .contextMenu {
+                    Button("Rescan Tracked Folders", action: lib.scanFolders)
+                        .disabled(!lib.canUpdateOriginals || lib.scanningFolders)
+                    Button("Stop Tracking") { lib.stopTracking(url) }
+                        .disabled(!lib.canUpdateOriginals)
+                }
+            }
+            if lib.scanningFolders {
+                Text("Scanning folders…").font(.caption).foregroundStyle(.secondary)
+            }
+        }.buttonStyle(.plain).font(.system(size: 12))
+    }
+}
+
+extension Library {
+    func chooseTrackedFolder() {
+        guard canUpdateOriginals, !scanningFolders else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Track Folder"
+        panel.prompt = "Track"
+        panel.message = "Choose a local folder. Review new photos and possible moves before updating the catalogue."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        if panel.runModal() == .OK, let url = panel.url { trackFolder(url) }
     }
 }
 

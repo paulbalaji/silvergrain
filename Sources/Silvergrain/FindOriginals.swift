@@ -11,34 +11,44 @@ struct FindOriginals: View {
     @ViewState private var checked = Set<URL>()
 
     var body: some View {
-        StudioPresentation { space in
-            let width = min(space.width, 1080)
+        GeometryReader { area in
+            let width = min(max(1, area.size.width - 24), 1080)
             VStack(spacing: 1) {
                 HStack(spacing: 10) {
                     Image(systemName: "folder")
                     Text("Find Originals").font(.system(size: 16, weight: .medium))
                     Spacer()
-                    Text("\(lib.selected.count) selected").foregroundStyle(.secondary).monospacedDigit()
+                    if lib.reviewingMoves {
+                        Text("Originals  \(lib.possibleMoves.count)  ·  Candidates  \(lib.moveCandidates.count)")
+                    } else {
+                        Text("\(lib.selected.count) selected").foregroundStyle(.secondary).monospacedDigit()
+                    }
                 }.padding(.horizontal, 14).frame(height: 42).background(Color(white: 0.10))
                 HStack(spacing: 1) {
-                    ImportBrowser(folder: Binding(get: { folder }, set: { path in
-                        if path != folder { clear(); folder = path }
-                    }), title: "Folder").frame(width: max(210, width * 0.25))
+                    if !lib.reviewingMoves {
+                        ImportBrowser(folder: Binding(get: { folder }, set: { path in
+                            if path != folder { clear(); folder = path }
+                        }), title: "Folder").frame(width: max(210, width * 0.25))
+                    }
                     VStack(spacing: 0) {
                         HStack {
-                            Text(folder.path).lineLimit(1).truncationMode(.middle).help(folder.path)
+                            if lib.reviewingMoves {
+                                Text("Possible moves in tracked folders")
+                            } else {
+                                Text(folder.path).lineLimit(1).truncationMode(.middle).help(folder.path)
+                            }
                             Spacer(minLength: 4)
                             if scan != nil {
                                 Button("Stop", action: clear)
                             } else {
-                                Button("Search Folder", action: search)
-                                    .disabled(lib.job != nil || lib.selected.isEmpty)
+                                Button(lib.reviewingMoves ? "Check Again" : "Search Folder", action: search)
+                                    .disabled(lib.job != nil || (!lib.reviewingMoves && lib.selected.isEmpty))
                             }
                         }.padding(.horizontal, 12).frame(height: 40).background(Color.panel)
                         review.frame(maxWidth: .infinity, maxHeight: .infinity)
                         if !results.isEmpty {
                             HStack {
-                                Text("\(eligible.count) verified  ·  \(results.count) originals").monospacedDigit()
+                                Text("Verified  \(eligible.count)  ·  Originals  \(results.count)").monospacedDigit()
                                 Spacer()
                                 Button("All") { checked = eligible }.disabled(checked.count == eligible.count)
                                 Button("None") { checked.removeAll() }.disabled(checked.isEmpty)
@@ -56,10 +66,12 @@ struct FindOriginals: View {
                         .disabled(checked.isEmpty || scan != nil || lib.job != nil)
                 }.padding(.horizontal, 14).frame(height: 46).background(Color.panel)
             }
-            .frame(width: width, height: min(space.height, 680))
+            .frame(width: width, height: min(max(1, area.size.height - 28), 680))
             .background(.black).border(.black).contentShape(Rectangle())
             .buttonStyle(StudioButtonStyle()).toggleStyle(StudioToggleStyle()).font(.system(size: 12))
+            .position(x: area.size.width / 2, y: area.size.height / 2)
         }
+        .onAppear { if lib.reviewingMoves { search() } }
         .onDisappear { scan?.cancel() }
     }
 
@@ -74,7 +86,7 @@ struct FindOriginals: View {
         } else if results.isEmpty {
             VStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 28))
-                Text("Choose a folder, then click Search Folder.").fontWeight(.medium)
+                Text(lib.reviewingMoves ? "Click Check Again to verify possible moves." : "Choose a folder, then click Search Folder.").fontWeight(.medium)
                 Text("Review matches before updating the catalogue.").foregroundStyle(.secondary)
             }.multilineTextAlignment(.center).padding()
         } else {
@@ -139,8 +151,14 @@ struct FindOriginals: View {
         scan = Task { [folder] in
             defer { if !Task.isCancelled { scan = nil } }
             do {
-                let matches = try await FolderRecovery.scan(lib.selection, in: folder, catalogue: lib.photos,
+                let matches: [FolderMatch]
+                if lib.reviewingMoves {
+                    matches = try await FolderRecovery.scan(lib.possibleMoves, candidates: lib.moveCandidates,
+                                                            catalogue: lib.photos)
+                } else {
+                    matches = try await FolderRecovery.scan(lib.selection, in: folder, catalogue: lib.photos,
                                                             viewer: lib.worker)
+                }
                 try Task.checkCancellation()
                 results = matches
                 eligible = Set(matches.filter(\.canReconnect).map(\.photo.url))
