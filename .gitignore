@@ -9,9 +9,13 @@
 *.[jJ][pP][gG]
 *.[jJ][pP][eE][gG]
 *.[hH][eE][iI][cC]
-*.xmp
 *.[nN][eE][fF]
 *.[aA][rR][wW]
 *.[rR][aA][fF]
 *.[oO][rR][fF]
 *.[rR][wW]2
+__pycache__/
+.venv/
+*.lrcat*
+*.acr
+*.[xX][mM][pP]

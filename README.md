@@ -20,10 +20,10 @@ The script makes an ad hoc signed local build. There is no notarised distributio
 ## First shoot
 
 1. Press ⌘I. Choose files or folders. Reference a library in place or copy a mounted card to a folder you choose. Set a photographer for the batch or leave the field blank to use the embedded artist.
-2. Click a thumbnail. Use ← and → to navigate, 1 to 5 to rate, 0 to clear, P to pick, X to reject and U to unflag. Space switches between Library and Develop. G opens the grid, D opens Develop, F toggles both panels, Z zooms the preview and B compares the original in Develop.
+2. Click a thumbnail. Use ← and → to navigate, 1 to 5 to rate, 0 to clear, P to pick, X to reject and U to unflag. G opens the grid, E opens Loupe and D opens Develop. Space zooms a single frame. F toggles the full view, Tab hides the side panels and F5 through F8 toggle individual panels.
 3. Filter by rating, camera or photographer. Search filenames, EXIF, collections and suggested tags. Use Command-click, Shift-click or ⌘A to select multiple frames. Use the + beside Collections to group them or drag the selection into a collection. Click Capture in Metadata to shift the selection by a signed number of minutes or align it to a reference time.
-4. Adjust exposure, contrast, saturation, vibrance, warmth, tint, rotation and crop on the active frame. Double-click a slider to reset it. Lens correction is available when the RAW decoder exposes it. Toggle Original to compare. Ratings, flags and photographer changes apply to the selection.
-5. Press ⌘E to deliver JPEGs, unchanged original RAWs or both. Choose quality, maximum long edge and an optional numbered prefix. JPEGs are sRGB without source EXIF. RAWs retain original metadata, including location. Only selected files are included. To deliver picks, open Picks and press ⌘A first.
+4. Use R for crop, W for white balance, J for clipping, V for monochrome, `\` for the original and Y for a side-by-side comparison. Double-click a slider to reset it. Copy and paste settings with ⇧⌘C and ⇧⌘V. Auto Sync applies changed controls to the selection. Ratings, flags and photographer changes apply to the selection.
+5. Press ⌘E to deliver JPEGs, unchanged original RAWs or both. Choose quality, maximum long edge and an optional numbered prefix. Silvergrain keeps Develop settings in its catalogue. It writes no sidecars and omits source EXIF and Develop XMP from rendered sRGB JPEGs. RAW delivery is a byte-for-byte copy, including any embedded edits and location already in the file. Only selected files are included. To deliver picks, open Picks and press ⌘A first.
 
 When both files in a same-folder RAW and JPEG pair are selected, Silvergrain plans one delivery for matching stems and compatible capture metadata. It develops the JPEG unless only the RAW has edits. Repeated stems get numeric suffixes. Existing destination files are skipped.
 
@@ -33,7 +33,7 @@ Copy mode flattens folders into the chosen destination. It checks sizes and SHA-
 
 Develop scans `~/Library/Application Support/Adobe/CameraRaw/Settings` for XMP presets. Use + under Presets to add files or folders. Refresh rescans all locations. Pick a preset, review its unmapped controls and apply it to the selection. ⌘Z undoes the change.
 
-The current mappings cover exposure, contrast, saturation, vibrance, temperature, tint and lens correction where available. These are approximations using Core Image. Unsupported controls are listed and skipped. [Lightroom compatibility](https://github.com/paulbalaji/silvergrain/issues/25) remains in progress, including legacy `.lrtemplate` files, profiles and tone curves.
+The importer maps supported Basic controls, parametric and RGB point curves, HSL, grading, calibration, sharpening, manual noise reduction, lens and transform adjustments, vignette and grain. Silvergrain approximates these controls using Core Image. The temperature scale uses a 6500 K reference. Adobe profiles, local masks and exact Lightroom crop geometry are unsupported. See [preset compatibility](https://github.com/paulbalaji/silvergrain/issues/25) and the [Develop roadmap](https://github.com/paulbalaji/silvergrain/issues/28).
 
 ## Data and processing
 
@@ -41,7 +41,7 @@ The current mappings cover exposure, contrast, saturation, vibrance, temperature
 - Set `SILVERGRAIN_HOME` to use a separate catalogue directory. Paths are absolute. Moving a source can leave a cached image visible while export fails. Export checks the source hash before rendering.
 - SwiftUI and AppKit provide the UI. Core Image uses Metal when available. Browsing uses cached JPEG previews up to 2048 px. Export renders the original again, so RAW highlights and colour can differ from the preview.
 - Vision supplies local subject labels when available. Sharpness uses edge variance on a reduced image. Compare similar compositions. Texture and noise can score highly. The app never rejects a photo automatically.
-- RAW decoding depends on the installed macOS version. Leica Q3 DNG, Canon EOS R6 Mark III CR3 and Nikon ZR NEF stills need [real camera verification](https://github.com/paulbalaji/silvergrain/issues/3). No video workflow is included.
+- RAW decoding depends on the installed macOS version. Leica Q3 DNG and Canon EOS R6 Mark III CR3 passed full-size decode and export on macOS 27.3. [Camera verification](https://github.com/paulbalaji/silvergrain/issues/3) continues for colour, lens correction and Nikon ZR NEF stills. No video workflow is included.
 
 ## Check
 
@@ -50,5 +50,21 @@ swift run Checks
 ```
 
 The executable creates temporary fixtures, checks the catalogue, image processing, copy and export paths, and exits nonzero on failure. Pass local image paths after `Checks` for additional decode and classification smoke tests. Keep camera files and personal catalogues out of git.
+
+## Compare with Lightroom locally
+
+For a controlled run, use a single preset on reset RAWs and export uncropped full-size sRGB JPEGs with matching filename stems and an sRGB profile. Turn off output sharpening and watermarks. Keep the preset separate so JPEGs can omit Camera Raw metadata. Use unique stems across the RAW directory. The script cannot detect per-photo overrides in stripped JPEGs.
+
+```sh
+python3 -m venv .build/metrics-env
+.build/metrics-env/bin/python -m pip install 'numpy>=2,<3' 'Pillow>=11.1,<13'
+.build/metrics-env/bin/python Scripts/compare.py RAW Lightroom --preset Look.xmp
+```
+
+Omit `--preset` for existing Lightroom JPEGs containing the original RAW filename and Develop XMP. The script applies mapped settings to each RAW through the app’s export path at JPEG quality 92. A temporary catalogue, extracted packets and renders are deleted on normal exit. Keep the report local. It includes camera models and unmapped field names.
+
+Full-size RGB agreement and mean absolute error use decoded pixels. At a 512 px long edge the script also measures D65 CIEDE2000 and block luminance SSIM. Each frame has equal weight. Check exclusions and alignment before interpreting results. Matching dimensions alone cannot rule out different lens corrections, and JPEG encoding can affect every score.
+
+The last quarter of distinct uncropped sources per camera by capture time (path order for ties) is reserved before fitting bounded RGB curves. The experimental correction runs on reduced images only and never changes the app. Validate on new scenes and cameras before drawing conclusions. Run synthetic checks with `.build/metrics-env/bin/python -m unittest discover -s Scripts`.
 
 [Project tracker](https://github.com/paulbalaji/silvergrain/issues) · [Shoot workflow](https://github.com/paulbalaji/silvergrain/issues/9) · [MIT licence](LICENSE)

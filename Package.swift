@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "Grain"),
+        .executableTarget(name: "RenderPairs", dependencies: ["Grain"]),
         .executableTarget(name: "Silvergrain", dependencies: ["Grain"]),
         .executableTarget(name: "Checks", dependencies: ["Grain"])
     ]

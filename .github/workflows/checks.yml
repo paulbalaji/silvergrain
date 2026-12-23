@@ -16,3 +16,9 @@ jobs:
       - run: swift run Checks
       - run: Scripts/package.sh
       - run: codesign --verify --strict .build/Silvergrain.app
+      - run: swift build --product RenderPairs
+      - name: Check comparison metrics on synthetic data
+        run: |
+          python3 -m venv .build/metrics-env
+          .build/metrics-env/bin/python -m pip install 'numpy>=2,<3' 'Pillow>=11.1,<13'
+          .build/metrics-env/bin/python -W error -m unittest discover -s Scripts -p 'test_*.py' -v
