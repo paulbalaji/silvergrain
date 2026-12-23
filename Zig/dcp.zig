@@ -17,6 +17,7 @@ pub const Profile = struct {
     map2: ?Table = null,
     look: ?Table = null,
     curve: ?Curve = null,
+    disable_black: bool = false,
     exposure_offset: f64 = 0, // BaselineExposureOffset in EV, separate from the RAW baseline.
 };
 
@@ -87,7 +88,7 @@ const Entry = struct {
         return light;
     }
 
-    fn encoding(self: Entry) !bool {
+    fn binaryFlag(self: Entry) !bool {
         if (self.kind != 4 or self.bytes.len != 4) return error.InvalidEncoding;
         return switch (int(u32, self.bytes, self.endian)) {
             0 => false,
@@ -218,12 +219,13 @@ pub fn parse(data: []const u8) !Profile {
             50965 => result.forward2 = try entry.matrix(),
             50981 => looks = try entry.dimensions(),
             50982 => look = entry,
-            51107 => map_srgb = try entry.encoding(),
-            51108 => look_srgb = try entry.encoding(),
+            51107 => map_srgb = try entry.binaryFlag(),
+            51108 => look_srgb = try entry.binaryFlag(),
             51109 => {
                 if (kind != 10 or length != 8) return error.InvalidRational;
                 result.exposure_offset = try entry.signedRational(0);
             },
+            51110 => result.disable_black = try entry.binaryFlag(),
             52529, 52531, 52532, 52537 => return error.UnsupportedThirdIlluminant,
             52551 => {
                 if (kind != 7 or length != 8 or int(u16, bytes, endian) != 1 or int(u16, bytes[2..], endian) != 0)

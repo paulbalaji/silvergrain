@@ -60,6 +60,68 @@ Use `--reference-dng` only with a lossless mosaic conversion of **the same expos
 
 No default Adobe tone curve, enhanced XMP Look, lens warp, sharpening or noise reduction is applied. Compare only accepted profile requests. Confirm the baseline by repeating it. Check geometry first on full-size sRGB16 TIFFs. The nine tiles in `registration.py` measure local displacement in pixels, positive right and down for the candidate. A null offset means the match could not be trusted. The script never shifts the image. Exclude misregistered pairs from colour fitting.
 
+## Compare baseline exposure
+
+Use a fresh directory and the same Python environment as above. Generate 11 matched Bayer charts and standalone test profiles. Keep these profiles separate from installed profiles. Import just the DNGs in a temporary catalogue with automatic XMP writes disabled.
+
+```sh
+lab=.build/baselines
+.build/metrics-env/bin/python Scripts/baseline_controls.py "$lab"
+```
+
+Use each embedded SG profile, As Shot WB, no creative Look, zero Basic adjustments, lens profile and CA correction off, no sharpening or noise reduction. Record process version and read back the profile, WB and controls. Export upright, uncompressed, full-size sRGB RGB16 TIFFs without Camera Raw metadata, resizing or output sharpening. Store recipes separately. Keep the input stem and use the extension `.tif`.
+
+| Folder under `refs/` | Charts | Develop exposure (EV) |
+| --- | --- | ---: |
+| `base` | All 11 | 0 |
+| `minus` | Default0, Identity0, Tables0 | −1 |
+| `plus` | Default0, Identity0, Tables0 | +1 |
+| `opp` | All M1 charts | +1 |
+| `opp` | All P1 charts | −1 |
+| `base2` | All 11 after resetting | 0 |
+
+Default omits the curve and uses automatic black rendering. Identity uses a linear curve and disables automatic black. Tables adds asymmetric HueSat and Look tables to Identity. Offset moves the exposure from BaselineExposure to BaselineExposureOffset. Compare the six colour patch deltas and inspect readback separately. Repeatability alone cannot establish that the renderer used a profile.
+
+```sh
+.build/metrics-env/bin/python Scripts/baseline_metrics.py "$lab/refs"
+```
+
+Optionally build `dng_validate` from [Adobe’s SDK](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html) and put it on PATH. Run the same zero-edit DNGs through its SDR renderer. The validator appends the TIFF extension.
+
+```sh
+mkdir "$lab/sdk"
+for input in "$lab"/chart/*.dng; do
+  name=$(basename "$input" .dng)
+  dng_validate -16 -cs1 -tif "$lab/sdk/$name" "$input" || exit 1
+done
+.build/metrics-env/bin/python Scripts/baseline_metrics.py "$lab/refs" --sdk "$lab/sdk"
+```
+
+At process 15.4, all 11 Lightroom repeats, eight tag versus slider pairs, eight cancellations and two profile offset versus baseline pairs matched exactly over 1,916,928 pixels each. With Identity, the 50% patch and 1,504 ramp columns gave these results in linear sRGB luminance. The SDK column uses build 2835.
+
+| Baseline (EV) | SDK patch Y | Lightroom patch Y | Ramp mean absolute Y error |
+| ---: | ---: | ---: | ---: |
+| −1 | 0.305595 | 0.275479 | 0.044756 |
+| 0 | 0.500032 | 0.500566 | 0.000346 |
+| +1 | 1.000000 | 0.754037 | 0.082786 |
+
+This run preceded the addition of a two-pixel reflected sensor border outside the default crop. All 11 revised DNGs passed SDK validation without edge warnings. Their SDK pixels matched the earlier SDK renders inside a 16-pixel inset. Repeat the Lightroom captures when changing the generator.
+
+### Test an experimental response
+
+Use the frame and matching DCP from the stage test above. Each option can be tried independently.
+
+```sh
+.build/metrics-env/bin/python Scripts/profile_render.py .build/camera-frame Camera.dcp .build/experiment.tif \
+  --stage tone --reference-dng Frame.dng --measured-tone "$lab/refs" --linear-gain --smooth-chroma
+```
+
+- `--measured-tone` estimates the combined default tone and black treatment from the repeated Identity0 and Default0 neutral ramps. It requires the tone stage, a missing profile curve and automatic black rendering. The local response has 4,097 samples.
+- `--linear-gain` applies both signs of exposure before the LookTable. This replaces the negative exposure shoulder for this test.
+- `--smooth-chroma` uses a 5 × 5 camera-space mean scaled to local brightness before the matrix transform. Verify fine coloured edges separately.
+
+On one Adobe Standard frame per Sony α7 III–V and α7R III–V, the three options together reduced mean ΔE00 from 3.491 in the app at `65a3fa7` to 2.296 offline. We sampled 15,755,928 pixels across four stride-eight grids starting at each combination of x and y in {4, 5}. Each of the 24 frame and grid combinations carries equal weight. No registration shift was applied. Differences include geometry, demosaicing and the missing colour-plane warp. These six scenes are exploratory. The fraction reaching 65,535 in any channel rose from 0.604% to 0.668%, and α7 V p95 error increased on three grids. Keep the app decoder until independent scenes pass tail, clipping, detail and export checks.
+
 ## Repeat the control experiment
 
 1. After the [comparison tools setup](../README.md), run `.build/metrics-env/bin/python Scripts/synthetic_dng.py .build/Target.dng`. This writes a new 1664 × 1152 Bayer DNG with a ramp, six colour patches, six neutral steps and a grid. A second run refuses to overwrite it.

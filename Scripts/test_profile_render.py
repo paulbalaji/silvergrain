@@ -3,14 +3,17 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import tifffile
 
 if __package__:
+    from . import baseline_metrics
     from .profile_render import render
     from .tone_metrics import read_tiff
 else:
+    import baseline_metrics
     from profile_render import render
     from tone_metrics import read_tiff
 
@@ -44,6 +47,10 @@ class ProfileRenderTests(unittest.TestCase):
         for dims, table in ((50937, 50938), (50981, 50982)):
             tags.extend([(dims, "I", 3, (1, 2, 1), False),
                          (table, "f", 6, (120, 1, 1) * 2, False)])
+        self.tags = tags
+        self.write_profile(tags)
+
+    def write_profile(self, tags):
         tifffile.imwrite(self.profile, np.zeros((1, 1), np.uint8), byteorder="<", metadata=None, extratags=tags)
         with self.profile.open("r+b") as f:
             f.write(b"IIRC")
@@ -121,6 +128,64 @@ class ProfileRenderTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             render(self.root, self.profile, output)
         self.assertEqual(output.read_bytes(), before)
+
+    def test_chroma_halo_across_rotated_strip_boundary(self):
+        # Red and green have equal luminance after white balance. The first
+        # strip ends at row 127 and the final strip contains just two rows.
+        rgb = np.zeros((3, 130, 3), dtype="<u2")
+        rgb[:, :128, 0] = 12000
+        rgb[:, 128:, 1] = 18000
+        rgb.tofile(self.root / "camera.bin")
+        meta = dict(self.meta, width=130, height=3, crop=[0, 0, 130, 3])
+        (self.root / "meta.json").write_text(json.dumps(meta))
+        output = self.root / "halo.npy"
+        info = render(self.root, self.profile, output, stage="matrix", smooth_chroma=True)
+        self.assertTrue(info["smoothChroma"])
+        # In ProPhoto the fixture swaps red and blue. The truncated windows
+        # at 128 and 129 still need both rows of halo from the previous strip.
+        green = np.array([0, 1/5, 2/5, 2/4, 2/3])
+        expected = np.column_stack([np.zeros(5), 18000 * green, 36000 * (1 - green)]) / 65535
+        np.testing.assert_allclose(np.load(output)[125:, 1], expected, atol=2e-6)
+
+    def test_linear_gain_precedes_look_table(self):
+        # Double saturated values in the LookTable. At -1 EV a full-scale
+        # primary is restored to full scale only if the gain comes first.
+        look = (50982, "f", 6, (120, 1, 1, 120, 1, 2), False)
+        self.write_profile([look if tag[0] == 50982 else tag for tag in self.tags])
+        output = self.root / "gain.npy"
+        info = render(self.root, self.profile, output, stage="look", baseline=-0.5, linear_gain=True)
+        self.assertTrue(info["linearGain"])
+        pixels = np.load(output)
+        np.testing.assert_allclose(pixels[2, 0], 0.5, atol=2e-6)
+        np.testing.assert_allclose(pixels[:, 1].max(axis=1), 1, atol=2e-6)
+        with self.assertRaisesRegex(ValueError, "Gain"):
+            render(self.root, self.profile, self.root / "matrix.npy", stage="matrix", linear_gain=True)
+
+    def test_measured_tone_requires_missing_curve_and_default_black(self):
+        output = self.root / "measured.npy"
+        plain = [t for t in self.tags if t[0] != 50940]
+        black_none = (51110, "I", 1, 1, False)
+        samples = np.linspace(0, 1, 4097) ** 2
+        options = dict(measured_tone=self.root, baseline=-0.5, linear_gain=True)
+        with patch.object(baseline_metrics, "measured_response", return_value=samples):
+            for tags in (self.tags, plain + [black_none]):
+                self.write_profile(tags)
+                with self.assertRaisesRegex(ValueError, "missing curve"):
+                    render(self.root, self.profile, output, **options)
+                self.assertFalse(output.exists())
+            self.write_profile(plain)
+            with self.assertRaisesRegex(ValueError, "tone stage"):
+                render(self.root, self.profile, output, stage="look", **options)
+            info = render(self.root, self.profile, output, **options)
+            self.assertTrue(info["measuredTone"])
+            self.assertFalse(info["hasCurve"])
+            # Gain halves the neutral inputs before the measured square ramp.
+            expected = np.repeat([[0], [0.01], [0.25]], 3, axis=1)
+            np.testing.assert_allclose(np.load(output)[:, 0], expected, atol=2e-6)
+            before = output.read_bytes()
+            with self.assertRaises(FileExistsError):
+                render(self.root, self.profile, output, **options)
+            self.assertEqual(output.read_bytes(), before)
 
     def test_invalid_input_leaves_no_output(self):
         output = self.root / "bad.npy"

@@ -186,7 +186,7 @@ Ordinary collections, ratings, flags, independent virtual versions and supported
 
 ## Compare with Lightroom locally
 
-[RAW profiles and lens corrections](docs/raw-profiles.md) documents the optional camera-space DCP renderer, generated Bayer test chart and measured tone differences. RAW exposure now runs inside the decoder in Develop, Navigator, the histogram and JPEG export. Saved exposure values stay unchanged, but photographs with nonzero RAW exposure may render differently. Grid, filmstrip and offline previews approximate exposure from the neutral cached JPEG. Rendered inputs such as JPEG retain their existing exposure adjustment.
+[RAW profiles and lens corrections](docs/raw-profiles.md) documents the optional camera-space DCP renderer, generated Bayer test chart and measured tone differences. The [baseline experiment](docs/raw-profiles.md#compare-baseline-exposure) compares clean Lightroom exports with Adobe’s DNG SDK and tests missing profile curves, exposure placement and camera-space chroma smoothing offline. RAW exposure now runs inside the decoder in Develop, Navigator, the histogram and JPEG export. Saved exposure values stay unchanged, but photographs with nonzero RAW exposure may render differently. Grid, filmstrip and offline previews approximate exposure from the neutral cached JPEG. Rendered inputs such as JPEG retain their existing exposure adjustment.
 
 When an imported preset disables lens correction, Silvergrain keeps supported Apple correction on for mandatory DNG warps and Nikon ZR NEFs that explicitly require distortion correction. You can still override this manually. Existing edits are unchanged. Manual lens distortion and falloff use the original image centre before an imported crop.
 

@@ -8,6 +8,29 @@ const RGB = probe.RGB;
 const wb = @import("dcp_neutral.zig");
 const Stage = enum(u8) { matrix, map, look, tone };
 
+const Response = [4097]f64;
+
+fn lookup(samples: *const Response, x: f64) f64 {
+    const position = x * 4096;
+    const i: usize = @intFromFloat(position);
+    if (i >= 4096) return samples[4096];
+    const fraction = position - @as(f64, @floatFromInt(i));
+    return samples[i] + (samples[i + 1] - samples[i]) * fraction;
+}
+
+export fn sg_camera_chroma(
+    input: [*]const [3]u16,
+    input_count: usize,
+    output: [*][3]u16,
+    output_count: usize,
+    width: usize,
+    top: usize,
+    neutral: *const RGB,
+) c_int {
+    @import("camera_chroma.zig").smooth(input[0..input_count], output[0..output_count], width, top, neutral.*) catch return 4;
+    return 0;
+}
+
 // DNG SDK dng_render.cpp applies positive gain before LookTable and
 // negative compensation as part of the hue-preserving tone operation.
 // Assume zero shadow lift and an identity curve if ProfileToneCurve is absent.
@@ -38,6 +61,8 @@ export fn sg_profile_render(
     count: usize,
     output: [*]RGB,
     info: *[7]f64,
+    linear_gain: bool,
+    response: ?*const Response,
 ) c_int {
     if (count == 0 or count > std.math.maxInt(usize) / @sizeOf(RGB) or stage_id > @backingInt(Stage.tone)) return 4;
     const stage: Stage = @fromBackingInt(@intCast(stage_id));
@@ -62,14 +87,24 @@ export fn sg_profile_render(
     };
     const ev = baseline + profile.exposure_offset;
     if (!std.math.isFinite(ev) or @abs(ev) > 32) return 4;
-    const ramp = @exp2(@max(0, ev));
+    // The measured ramp includes the black treatment of the default chart.
+    // An explicit profile curve or a different black policy needs its own control.
+    if (response) |samples| {
+        if (stage != .tone or profile.curve != null or profile.disable_black) return 5;
+        var last: f64 = 0;
+        for (samples) |v| {
+            if (!std.math.isFinite(v) or v < last or v > 1) return 4;
+            last = v;
+        }
+    }
+    const ramp = @exp2(if (linear_gain) ev else @max(0, ev));
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)
         curves.Curve.init(allocator, profile.curve.?) catch return 3
     else
         null;
     defer if (curve) |c| c.deinit(allocator);
-    const tone = Tone{ .slope = @exp2(@min(0, ev)), .curve = curve };
+    const tone = Tone{ .slope = if (linear_gain) 1 else @exp2(@min(0, ev)), .curve = curve };
     info.* = .{
         transform.kelvin,
         transform.share,
@@ -91,7 +126,10 @@ export fn sg_profile_render(
             for (&rgb) |*v| v.* = @min(1, v.* * ramp);
             if (profile.look) |table| rgb = maps.apply(table, rgb);
         }
-        if (stage == .tone and (curve != null or ev < 0)) rgb = curves.applyTone(rgb, tone, Tone.evaluate);
+        if (stage == .tone) {
+            if (curve != null or (ev < 0 and !linear_gain)) rgb = curves.applyTone(rgb, tone, Tone.evaluate);
+            if (response) |samples| rgb = curves.applyTone(rgb, samples, lookup);
+        }
         for (rgb) |v| if (!std.math.isFinite(v)) return 4;
         dst.* = rgb;
     }

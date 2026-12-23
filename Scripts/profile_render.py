@@ -26,15 +26,23 @@ def _kernel():
         lib = Path(tmp) / "profile.dylib"
         subprocess.run([zig, "build-lib", ROOT / "Zig/profile_render.zig", "-dynamic",
                         "-O", "ReleaseSafe", f"-femit-bin={lib}"], check=True)
-        kernel = ct.CDLL(str(lib)).sg_profile_render
+        library = ct.CDLL(str(lib))
+        kernel = library.sg_profile_render
+        smooth = library.sg_camera_chroma
     kernel.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_double,
                        np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"),
                        ct.c_char_p, np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"),
                        ct.c_uint8, ct.c_double, np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"),
                        ct.c_size_t, np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
-                       np.ctypeslib.ndpointer(np.float64, shape=(7,), flags="C_CONTIGUOUS,WRITEABLE")]
+                       np.ctypeslib.ndpointer(np.float64, shape=(7,), flags="C_CONTIGUOUS,WRITEABLE"),
+                       ct.c_bool, ct.POINTER(ct.c_double)]
+    smooth.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"), ct.c_size_t,
+                       np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
+                       ct.c_size_t, ct.c_size_t, ct.c_size_t,
+                       np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS")]
+    smooth.restype = ct.c_int
     kernel.restype = ct.c_int
-    return kernel
+    return kernel, smooth
 
 
 def _frame(folder, meta):
@@ -78,7 +86,8 @@ def _srgb(linear):
     return np.rint(encoded * 65535).astype(np.uint16)
 
 
-def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, reference_dng=None):
+def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, reference_dng=None,
+           measured_tone=None, linear_gain=False, smooth_chroma=False):
     """Write a new upright sRGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if not 0 < profile.stat().st_size <= 64 << 20:
         raise ValueError("Invalid DCP size")
@@ -99,22 +108,46 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     rgb, model, neutral = _frame(folder, meta)
     info = np.empty(7)
     index = STAGES.index(stage)
-    kernel = _kernel()
+    if linear_gain and stage not in ("look", "tone"):
+        raise ValueError("Gain only applies at the look and tone stages")
+    response = None
+    if measured_tone is not None:
+        if __package__:
+            from .baseline_metrics import measured_response
+        else:
+            from baseline_metrics import measured_response
+        if stage != "tone":
+            raise ValueError("Measured response requires the tone stage")
+        samples = np.ascontiguousarray(measured_response(measured_tone), dtype=np.float64)
+        if samples.shape != (4097,):
+            raise ValueError("Expected a 4097-entry transfer curve")
+        response = samples.ctypes.data_as(ct.POINTER(ct.c_double))
+    kernel, smooth = _kernel()
     linear = output.suffix.lower() == ".npy"
     if not linear and output.suffix.lower() not in (".tif", ".tiff"):
         raise ValueError("Expected a .tif or .npy output")
     # Bound temporary buffers to one strip, even for transposed portrait frames.
     def strips():
         for y in range(0, len(rgb), 128):
-            src = np.ascontiguousarray(rgb[y:y+128], dtype=np.uint16)
+            end = min(y + 128, len(rgb))
+            halo = 2 if smooth_chroma else 0
+            start = max(0, y - halo)
+            src = np.ascontiguousarray(rgb[start:end+halo], dtype=np.uint16)
             if scale != 1:
                 src = np.rint(np.minimum(src * float(scale), 65535)).astype(np.uint16)
+            if smooth_chroma:
+                filtered = np.empty((end - y, rgb.shape[1], 3), np.uint16)
+                if smooth(src, src.size // 3, filtered, filtered.size // 3,
+                          rgb.shape[1], y - start, neutral / neutral.max()):
+                    raise ValueError("Invalid chroma input")
+                src = filtered
             dst = np.empty(src.shape, np.float64)
             code = kernel(data, len(data), model, kelvin, neutral, signature, diagonal, index, baseline,
-                          src, src.size // 3, dst, info)
+                          src, src.size // 3, dst, info, linear_gain, response)
             if code:
                 raise ValueError({1: "Invalid DCP", 2: "Camera model mismatch",
-                                  3: "Unsupported calibration or curve", 4: "Invalid input"}[code])
+                                  3: "Unsupported calibration or curve", 4: "Invalid input",
+                                  5: "Measured tone requires a missing curve and default black rendering"}[code])
             yield dst.astype("<f4") if linear else _srgb(dst)
 
     with output.open("xb") as f:
@@ -133,6 +166,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     return dict(stage=stage, width=rgb.shape[1], height=rgb.shape[0], kelvin=float(info[0]),
                 firstWeight=float(info[1]), baselineEV=baseline, profileOffsetEV=float(info[2]),
                 referenceScale=scale, calibrationApplied=bool(info[6]),
+                measuredTone=measured_tone is not None, linearGain=linear_gain, smoothChroma=smooth_chroma,
                 hasMap=bool(info[3]), hasLookTable=bool(info[4]), hasCurve=bool(info[5]))
 
 
@@ -145,4 +179,7 @@ if __name__ == "__main__":
     parser.add_argument("--kelvin", type=float, default=0, help="Calibration temperature, 0 derives it from camera neutral")
     parser.add_argument("--reference-dng", type=Path, help="Lossless DNG conversion of this same capture")
     parser.add_argument("--baseline", type=float, default=0, help="RAW baseline EV before profile offset")
+    parser.add_argument("--measured-tone", type=Path, help="Paired baseline chart TIFF directory for missing curves")
+    parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
+    parser.add_argument("--smooth-chroma", action="store_true", help="Test camera chroma smoothing before the matrix")
     print(json.dumps(render(**vars(parser.parse_args())), allow_nan=False))
