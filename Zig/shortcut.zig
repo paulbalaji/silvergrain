@@ -44,6 +44,7 @@ pub const Action = enum(u8) {
     sync_settings = 39,
     paste_previous = 40,
     auto_sync = 41,
+    sync_immediate = 42,
     _,
 };
 
@@ -82,6 +83,7 @@ pub fn resolve(scalar: u32, input: Input) Command {
             return .{ .action = switch (key) {
                 '1' => .loupe,
                 '2' => .develop,
+                's' => if (input.develop) .sync_immediate else .none,
                 'v' => if (input.develop) .paste_previous else .none,
                 else => .none,
             } };
@@ -250,6 +252,7 @@ test "sync and previous settings require Develop and exact command modifiers" {
         var both = option;
         both.shift = true;
         try expectKey('S', shifted, .{ .action = if (develop) .sync_settings else .none });
+        try expectKey('s', option, .{ .action = if (develop) .sync_immediate else .none });
         try expectKey('v', option, .{ .action = if (develop) .paste_previous else .none });
         try expectKey('A', both, .{ .action = if (develop) .auto_sync else .none });
         try expectKey('v', shifted, .{ .action = .paste });

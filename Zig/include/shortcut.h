@@ -51,7 +51,8 @@ typedef enum sg_action : uint8_t {
     SG_ACTION_ADJUST = 38,
     SG_ACTION_SYNC_SETTINGS = 39,
     SG_ACTION_PASTE_PREVIOUS = 40,
-    SG_ACTION_AUTO_SYNC = 41
+    SG_ACTION_AUTO_SYNC = 41,
+    SG_ACTION_SYNC_IMMEDIATE = 42
 } sg_action;
 
 typedef struct {

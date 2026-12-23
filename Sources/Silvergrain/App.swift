@@ -572,6 +572,7 @@ struct Workspace: View {
         case .mono: lib.monochrome()
         case .copy: lib.beginSettings(.copySettings)
         case .syncSettings: lib.beginSettings(.syncSettings)
+        case .syncImmediate: lib.syncImmediately()
         case .pastePrevious: lib.applyPrevious()
         case .autoSync: if lib.selected.count > 1 { lib.autoSync = true }
         case .paste: lib.paste()

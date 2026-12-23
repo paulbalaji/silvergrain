@@ -175,6 +175,22 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
         lib.confirmSettings([.whiteBalance])
     }, expected: [source.edits, b, c])
     guard lib.copyGroups == [.whiteBalance], lib.sheet == nil else { throw Failure("Remember Sync choices") }
+    undo.undo()
+    // Immediate Sync reads the active photo and last confirmed selection of
+    // fields, independent of both the clipboard and a cancelled picker.
+    lib.current = sibling.id
+    lib.beginSettings(.syncSettings)
+    lib.cancelPresentation()
+    var fromSibling = source.edits, second = target.edits
+    fromSibling.warmth = 250
+    fromSibling.tint = nil
+    second.warmth = 250
+    try checkBatch(lib.syncImmediately, expected: [fromSibling, second, sibling.edits])
+    guard lib.sheet == nil, lib.copied?.groups == [.exposure] else { throw Failure("Immediate Sync clipboard") }
+    undo.undo()
+    lib.select(source)
+    lib.selected = [source.id, target.id, sibling.id]
+    try checkBatch(lib.syncImmediately, expected: [source.edits, b, c])
     lib.select(target)
     lib.selected.insert(sibling.id)
     b.exposure = 1
@@ -186,6 +202,9 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
     undo.undo()
     lib.autoSync = false
     lib.send(.grid)
+    let gridEdits = lib.photos.map(\.edits)
+    lib.syncImmediately()
+    guard lib.photos.map(\.edits) == gridEdits else { throw Failure("Immediate Sync outside Develop") }
     try checkBatch(lib.paste, expected: [source.edits, b, c])
     lib.select(sibling)
     lib.select(source)

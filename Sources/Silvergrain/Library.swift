@@ -426,9 +426,22 @@ final class Library {
         change(sg_mark_selection(workspace) ? selected : [current], update)
     }
 
+    private var canSync: Bool {
+        develop && selected.count > 1 && current.map(selected.contains) == true
+    }
+
+    func syncImmediately() {
+        guard !presenting, canSync, WorkspaceKeys.finishEntry(), draft == nil, let active else { return }
+        syncSettings(from: active, groups: copyGroups)
+    }
+
+    private func syncSettings(from source: Photo, groups: Set<EditGroup>) {
+        updateEdits(selected.subtracting([source.id])) { $0.apply(source.edits, groups: groups) }
+    }
+
     func beginSettings(_ action: Sheet) {
         guard !presenting, WorkspaceKeys.finishEntry(), draft == nil, let active,
-              action == .copySettings || (action == .syncSettings && develop && selected.count > 1 && selected.contains(active.id)) else { return }
+              action == .copySettings || (action == .syncSettings && canSync) else { return }
         pendingSettings = (active.id, active.edits, selected)
         sheet = action
     }
@@ -444,7 +457,7 @@ final class Library {
         if sheet == .copySettings {
             copied = (active.edits, groups)
         } else {
-            updateEdits(selected.subtracting([active.id])) { $0.apply(active.edits, groups: groups) }
+            syncSettings(from: active, groups: groups)
             guard error == nil else { return }
         }
         copyGroups = groups

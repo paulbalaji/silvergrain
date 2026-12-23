@@ -6,7 +6,7 @@ package enum WorkspaceShortcut: Equatable {
     case navigate(Int, extend: Bool), space, panels(all: Bool), escape, header, strip, sidebar, inspector, toolbar
     case rate(Int, advance: Bool), flag(Flag, advance: Bool), star(Int), rotate(Int)
     case selectAll, copy, paste, reset, ingest, export, auto(whiteBalance: Bool), reveal
-    case syncSettings, pastePrevious, autoSync
+    case syncSettings, syncImmediate, pastePrevious, autoSync
     case resize(Int), magnify(Int), adjust(Int, coarse: Bool, fine: Bool)
 
     // AppKit remaps arrows and function keys to control characters when stripping
@@ -73,6 +73,7 @@ package enum WorkspaceShortcut: Equatable {
         case SG_ACTION_COPY: self = .copy
         case SG_ACTION_PASTE: self = .paste
         case SG_ACTION_SYNC_SETTINGS: self = .syncSettings
+        case SG_ACTION_SYNC_IMMEDIATE: self = .syncImmediate
         case SG_ACTION_PASTE_PREVIOUS: self = .pastePrevious
         case SG_ACTION_AUTO_SYNC: self = .autoSync
         case SG_ACTION_RESET: self = .reset
@@ -124,6 +125,7 @@ package enum WorkspaceShortcut: Equatable {
         case .copy: return make(SG_ACTION_COPY)
         case .paste: return make(SG_ACTION_PASTE)
         case .syncSettings: return make(SG_ACTION_SYNC_SETTINGS)
+        case .syncImmediate: return make(SG_ACTION_SYNC_IMMEDIATE)
         case .pastePrevious: return make(SG_ACTION_PASTE_PREVIOUS)
         case .autoSync: return make(SG_ACTION_AUTO_SYNC)
         case .reset: return make(SG_ACTION_RESET)

@@ -52,14 +52,6 @@ To recover, choose **File → Restore Catalogue…**, select the backup, then ch
 
 Press Esc or click the dimmed workspace to cancel an open Silvergrain dialog. **Choose files** and **Choose other folder** open the macOS picker for individual files, multiple locations, new folders and access grants.
 
-### Share Develop settings
-
-- **Copy…** (⇧⌘C) takes a snapshot of the checked settings. **Paste** (⇧⌘V) applies them to the selection in Grid or the active photo in Develop and Loupe. Auto Sync extends Paste to the selection.
-- **Sync…** (⇧⌘S) sends the active photo’s checked settings to the other selected photos. Check the source and recipient count before syncing. Unchecked settings stay intact. A checked setting also transfers zeroes and resets. Undo once to restore the batch.
-- **Modified** selects settings that differ from Silvergrain’s defaults. **Default** checks 23 of 28 settings and leaves lens corrections, transform, crop and rotation alone. Copy and Sync remember the last confirmed choices for the open project. Sync leaves your copied settings available for Paste.
-- **Previous** (⌥⌘V) applies all settings, including crop, from the last different photo you viewed in Develop. Select just one photo to use it.
-- **Auto Sync** applies subsequent adjustments as you make them. Select multiple photos in Develop and use the checkbox or Command-click Sync to toggle it. ⌥⇧⌘A enables it. Click the Auto Sync indicator above the filmstrip to turn it off.
-
 Option-click **Tone** or **Presence** in Basic to reset that group. With Auto Sync enabled, each selected photo keeps its other adjustments. One Undo restores the batch. The last slider label you clicked still controls + and −.
 
 The RGB histogram uses the edited sRGB preview. Its shared square-root scale keeps shadows and highlights readable. The edge bars show levels 0 and 255 separately so clipping cannot flatten the rest of the graph. Hover for the percentage of each channel at those levels. Display smoothing leaves counts and exported pixels unchanged.
@@ -69,6 +61,14 @@ The filmstrip numbers follow the current sort and filters. The lightest tile is 
 When both files in a same-folder RAW and JPEG pair are selected, Silvergrain plans one delivery for matching stems and compatible capture metadata. It develops the JPEG unless only the RAW has edits. Repeated stems get numeric suffixes. Existing destination files are skipped.
 
 Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies.
+
+### Share Develop settings
+
+- **Copy…** (⇧⌘C) takes a snapshot of the checked settings. **Paste** (⇧⌘V) applies them to the selection in Grid or the active photo in Develop and Loupe. Auto Sync extends Paste to the selection.
+- **Sync…** (⇧⌘S) sends the active photo’s checked settings to the other selected photos. Check the source and recipient count before syncing. ⌥⌘S skips the dialog and applies the last confirmed field selection from the current photo. Unchecked settings stay intact. A checked setting also transfers zeroes and resets. Undo once to restore the batch.
+- **Modified** selects settings that differ from Silvergrain’s defaults. **Default** checks 23 of 28 settings and leaves lens corrections, transform, crop and rotation alone. Copy and Sync remember the last confirmed choices for the open project. Sync leaves your copied settings available for Paste.
+- **Previous** (⌥⌘V) applies all settings, including crop, from the last different photo you viewed in Develop. Select just one photo to use it.
+- **Auto Sync** applies subsequent adjustments as you make them. Select multiple photos in Develop and use the checkbox or Command-click Sync to toggle it. ⌥⇧⌘A enables it. Click the Auto Sync indicator above the filmstrip to turn it off.
 
 ### Name, size and post-process exports
 
