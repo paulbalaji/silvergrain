@@ -226,7 +226,8 @@ struct Workspace: View {
                     Button("FIT") { lib.send(.magnify(-1)) }.foregroundStyle(!state.zoom ? .primary : .secondary)
                     Button("2×") { lib.send(.magnify(1)) }.foregroundStyle(state.zoom ? .primary : .secondary)
                 }.font(.caption).buttonStyle(.plain).padding(.horizontal, 10).frame(height: 29)
-                FrameView(engine: lib.viewer, photo: lib.cropPreview(photo), edge: 512, before: lib.before)
+                FrameView(engine: lib.viewer, photo: lib.cropPreview(photo), edge: 512,
+                          originalRevision: lib.originalRevision, before: lib.before)
                     .padding(8).frame(maxWidth: .infinity).frame(height: layout.navigator)
                     .background(Color(white: 0.15)).border(.black.opacity(0.7)).padding(.horizontal, 6)
                     .onTapGesture { lib.send(.space) }
@@ -414,7 +415,8 @@ struct Workspace: View {
                                 .frame(maxWidth: .infinity, maxHeight: .infinity).overlay(alignment: .topLeading) { Text("Before").padding(4).background(.black.opacity(0.6)) }
                         }
                         let frame = FrameView(engine: lib.viewer, photo: lib.cropPreview(photo, showFullFrame: true), edge: 2048,
-                                              before: lib.before && !lib.compare, clipping: lib.clipping,
+                                              originalRevision: lib.originalRevision, before: lib.before && !lib.compare,
+                                              clipping: lib.clipping,
                                               cropEditor: lib.cropTool ? lib : nil,
                                               sampling: lib.sampling ? { point in lib.autoAdjust(photo, whiteBalance: true, point: point) } : nil)
                         Group {

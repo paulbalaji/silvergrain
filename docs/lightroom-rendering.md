@@ -115,10 +115,12 @@ On macOS 27.3 four of eight public camera samples passed. The α7 IV and α7R V 
 
 | Measure | Late gain | Decoder |
 | --- | ---: | ---: |
-| All-pixel change MAE (stops) | 0.539 | 0.276 |
+| All-pixel change MAE (stops) | 0.5387 | 0.2755 |
 | Common-mask change MAE (stops) | 0.677 | 0.320 |
 | Mean absolute L* difference | 7.05 | 4.33 |
 | Disagreeing black or white rail events per 100 RGB channel samples | 20.95 | 8.23 |
+
+A separate colour check sampled every eighth pixel on both axes starting at (4, 4). Across 9,970,104 samples, mean ΔE00 fell from 6.72 to 4.55. On 1,957,536 reference neutrals (C* ≤ 5 and L* from 10 to 90), mean distance in the a*b* plane rose from 2.21 to 2.28. These means weight each sampled pixel equally. The change improves overall exposure response while leaving a measurable neutral colour error.
 
 This tests exposure placement on individual scenes. Other cameras, lighting, mixed edits and full profile reproduction need separate checks. Re-export a sample before delivering a project developed with an earlier build. Exposure values in saved edits are unchanged.
 

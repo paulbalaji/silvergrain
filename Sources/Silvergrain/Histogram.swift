@@ -3,14 +3,15 @@ import Grain
 import GrainZig
 
 struct Histogram: View {
-    let viewer: Imaging
+    let lib: Library
     let photo: Photo
     var curveBackground = false
     @ViewState private var plotted: (key: HistogramKey, plot: HistogramPlot)?
     @ViewState private var failed: HistogramKey?
 
     var body: some View {
-        let key = HistogramKey(digest: photo.digest, edits: photo.edits)
+        let key = HistogramKey(url: photo.url, originalRevision: photo.isRaw && photo.edits.exposure != 0 ? lib.originalRevision : 0,
+                               digest: photo.digest, edits: photo.edits)
         let plot = plotted?.key.digest == key.digest ? plotted?.plot : nil
         Canvas { context, size in
             if !curveBackground {
@@ -67,7 +68,7 @@ struct Histogram: View {
             failed = nil
             if plotted?.key == key { return }
             do {
-                let result = try await HistogramCache.shared.channels(for: photo, viewer: viewer, editing: plot != nil)
+                let result = try await HistogramCache.shared.channels(for: photo, key: key, viewer: lib.viewer, editing: plot != nil)
                 try Task.checkCancellation()
                 plotted = (key, result)
             } catch {
@@ -78,6 +79,8 @@ struct Histogram: View {
 }
 
 private struct HistogramKey: Hashable {
+    let url: URL
+    let originalRevision: Int
     let digest: String
     let edits: Edits
 }
@@ -108,8 +111,7 @@ private actor HistogramCache {
     static let shared = HistogramCache()
     private var entries = [HistogramKey: HistogramPlot]()
 
-    func channels(for photo: Photo, viewer: Imaging, editing: Bool) async throws -> HistogramPlot {
-        let key = HistogramKey(digest: photo.digest, edits: photo.edits)
+    func channels(for photo: Photo, key: HistogramKey, viewer: Imaging, editing: Bool) async throws -> HistogramPlot {
         if let cached = entries[key] { return cached }
         // Coalesce scrubbing, but don't delay cached results or a new selection.
         if editing {
@@ -135,9 +137,12 @@ private actor HistogramCache {
             guard status == 0 else { throw Failure("Could not build the histogram.") }
             initialized = output.count
         }
-        if entries.count >= 64, let victim = entries.keys.first { entries.removeValue(forKey: victim) }
         let plot = try HistogramPlot(bins: bins, pixels: width * height)
-        entries[key] = plot
+        // Imaging leaves offline approximations uncached. Their clipping can differ after reconnect.
+        if viewer.cachedPreview(photo, edge: 512) === image {
+            if entries.count >= 64, let victim = entries.keys.first { entries.removeValue(forKey: victim) }
+            entries[key] = plot
+        }
         return plot
     }
 }

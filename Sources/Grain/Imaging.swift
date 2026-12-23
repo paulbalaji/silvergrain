@@ -38,7 +38,15 @@ package actor Imaging {
     let previews: URL
     // The actor owns one RAW decoder. Changing exposure must never bake
     // the new value into the shared, exposure-neutral JPEG on disk.
-    private var activeRAW: (digest: String, stamp: FileStamp, url: URL, filter: CIRAWFilter, base: Float)?
+    private struct RawPreview {
+        let digest: String
+        let stamp: FileStamp
+        let url: URL
+        let filter: CIRAWFilter
+        let base: Float
+        var decoded: (exposure: Double, lens: Bool, frame: CIImage)?
+    }
+    private var activeRAW: RawPreview?
     private var activePreview: (file: URL, frame: CGImage)?
     // Share finished pixels across SwiftUI views, including when zoom or a
     // workspace switch recreates the view. Never hold the lock during rendering.
@@ -102,15 +110,31 @@ package actor Imaging {
         guard let stamp = try? FileStamp(photo.url), !stamp.placeholder else { return nil }
         if activeRAW?.digest != photo.digest || activeRAW?.stamp != stamp || activeRAW?.url != photo.url {
             activeRAW = nil
-            guard try stamp.verifiedDigest(photo.url) == photo.digest else {
+            // A mounted volume can still be unreadable. A verified digest
+            // mismatch is different: never develop a replacement file.
+            guard let digest = try? stamp.verifiedDigest(photo.url) else {
+                try Task.checkCancellation()
+                return nil
+            }
+            guard digest == photo.digest else {
                 throw Failure("Original changed since import. Preview skipped.")
             }
             guard let filter = CIRAWFilter(imageURL: photo.url) else { return nil }
-            activeRAW = (photo.digest, stamp, photo.url, filter, filter.exposure)
+            activeRAW = RawPreview(digest: photo.digest, stamp: stamp, url: photo.url,
+                                   filter: filter, base: filter.exposure)
         }
-        guard let activeRAW else { return nil }
-        activeRAW.filter.exposure = activeRAW.base + Float(photo.edits.exposure)
-        return Self.rawFrame(activeRAW.filter, edge: 2048, lens: photo.edits.lens)
+        guard let raw = activeRAW else { return nil }
+        let edits = photo.edits
+        if let decoded = raw.decoded, decoded.exposure == edits.exposure, decoded.lens == edits.lens {
+            return decoded.frame
+        }
+        raw.filter.exposure = raw.base + Float(edits.exposure)
+        guard let source = Self.rawFrame(raw.filter, edge: 2048, lens: edits.lens) else { return nil }
+        // Reuse the demosaiced pixels across the histogram, Navigator and
+        // downstream slider edits. Only the last exposure is retained.
+        let frame = source.insertingIntermediate(cache: true)
+        activeRAW?.decoded = (edits.exposure, edits.lens, frame)
+        return frame
     }
 
     private static func planned(_ status: Int32) throws {

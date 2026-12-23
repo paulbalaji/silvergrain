@@ -26,7 +26,7 @@ private enum CurveMode: String, CaseIterable {
 struct CurvePanel: View {
     @Environment(\.inspectorLayout) private var layout
     @Binding var value: CurveEdits
-    let viewer: Imaging
+    let lib: Library
     let photo: Photo
     @Environment(\.finishEdit) private var finishEdit
     @ViewState private var mode = CurveMode.region
@@ -81,7 +81,7 @@ struct CurvePanel: View {
         GeometryReader { geo in
             ZStack {
                 Color(white: 0.12)
-                Histogram(viewer: viewer, photo: photo, curveBackground: true).saturation(0).opacity(0.58)
+                Histogram(lib: lib, photo: photo, curveBackground: true).saturation(0).opacity(0.58)
                 Canvas { context, size in
                     let current = curve
                     let w = size.width, h = size.height

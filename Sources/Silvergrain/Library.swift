@@ -208,10 +208,14 @@ final class Library {
     private(set) var originalIssues = [URL: OriginalIssue]()
     private(set) var unavailableCount = 0
     var checkingOriginals = false
+    private(set) var originalRevision = 0
 
     func issue(for photo: Photo) -> OriginalIssue? { originalIssues[photo.url] }
 
     func showOriginalIssues(_ issues: [URL: OriginalIssue]) {
+        // A drive can go offline and return during one edit, while the
+        // monitor is paused. Retry provisional RAW frames even then.
+        originalRevision &+= 1
         guard issues != originalIssues else { return }
         originalIssues = issues
         unavailableCount = photos.lazy.filter { issues[$0.url] != nil }.count

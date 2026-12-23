@@ -386,7 +386,7 @@ struct Inspector: View {
                 }
             }.frame(height: 28).foregroundStyle(Color(white: 0.75))
             if histogramOpen {
-                Histogram(viewer: lib.viewer, photo: displayed).frame(height: layout.histogram).border(.black)
+                Histogram(lib: lib, photo: displayed).frame(height: layout.histogram).border(.black)
                 // Keep the same slider under the pointer when the next frame lacks EXIF.
                 Text(photo.settings).lineLimit(1).minimumScaleFactor(0.8).monospacedDigit().frame(height: 22)
                     .accessibilityHidden(photo.settings.isEmpty).help(photo.settings)
@@ -432,12 +432,12 @@ struct Inspector: View {
         VStack(spacing: 0) {
             section("Basic", open: true) { basic(inset: layout.panelInset) }
             section("Tone Curve") {
-                CurvePanel(value: staged(\.curves, CurveEdits()), viewer: lib.viewer, photo: displayed)
+                CurvePanel(value: staged(\.curves, CurveEdits()), lib: lib, photo: displayed)
             }
             section("Color Mixer") { MixerPanel(value: staged(\.colour, ColourEdits())) }
             section("Color Grading") { GradingPanel(value: staged(\.colour, ColourEdits())) }
             section("Detail") {
-                DetailPanel(value: staged(\.finishing, FinishingEdits()), viewer: lib.viewer, photo: displayed)
+                DetailPanel(value: staged(\.finishing, FinishingEdits()), lib: lib, photo: displayed)
             }
             section("Lens Corrections") {
                 LensPanel(value: staged(\.finishing, FinishingEdits()), lens: setting(\.lens), photo: photo)

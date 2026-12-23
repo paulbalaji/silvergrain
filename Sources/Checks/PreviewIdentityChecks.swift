@@ -87,6 +87,23 @@ extension Checks {
             return data as Data
         }
 
+        func matches(_ actual: CGImage, _ expected: CGImage) throws -> Bool {
+            guard actual.width == expected.width, actual.height == expected.height,
+                  actual.bitsPerPixel == 32, expected.bitsPerPixel == 32 else { return false }
+            let a = try pixels(actual), b = try pixels(expected)
+            var maximum = 0, sum = 0
+            for y in 0..<actual.height {
+                for x in 0..<(actual.width * 4) {
+                    let delta = abs(Int(a[y * actual.bytesPerRow + x]) - Int(b[y * expected.bytesPerRow + x]))
+                    maximum = max(maximum, delta)
+                    sum += delta
+                }
+            }
+            // The cached half-float intermediate adds a rounding step before
+            // conversion to display RGB. No channel may move by more than one code.
+            return maximum <= 1 && Double(sum) <= 0.1 * Double(actual.width * actual.height * 3)
+        }
+
         let initial = try proxies()
         try expect(initial.count == 1, "RAW import creates one neutral proxy")
         let baseline = Imaging(previews: cache)
@@ -96,8 +113,14 @@ extension Checks {
             for edge in [2048, 512] {
                 let expected = try await rawReference(engine: engine, photo: edited, edge: edge)
                 let actual = try await engine.preview(edited, edge: edge)
-                try expect(try pixels(actual) == pixels(expected),
+                try expect(try matches(actual, expected),
                            "RAW preview applies \(ev) EV once at decode for edge \(edge)")
+                var contrast = edited
+                contrast.edits.contrast = 1.25
+                let adjusted = try await engine.preview(contrast, edge: edge)
+                let fresh = try await rawReference(engine: engine, photo: contrast, edge: edge)
+                try expect(try matches(adjusted, fresh) && pixels(adjusted) != pixels(actual),
+                           "downstream edits reuse the correct RAW exposure at edge \(edge)")
                 let before = try await engine.preview(edited, edge: edge, original: true)
                 let reset = try await baseline.preview(neutral, edge: edge)
                 try expect(try pixels(before) == pixels(reset) && pixels(before) != pixels(actual),
@@ -118,7 +141,7 @@ extension Checks {
         for edge in [2048, 512] {
             let restored = try await cold.preview(edited, edge: edge)
             let expected = try await rawReference(engine: cold, photo: edited, edge: edge)
-            try expect(try pixels(restored) == pixels(expected) && cold.cachedPreview(edited, edge: edge) === restored,
+            try expect(try matches(restored, expected) && cold.cachedPreview(edited, edge: edge) === restored,
                        "reconnected RAW replaces the offline approximation at edge \(edge)")
         }
         try expect(try proxies() == initial, "reconnecting preserves the neutral RAW proxy")
@@ -130,6 +153,8 @@ extension Checks {
         if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = photo.edits.lens }
         guard let output = filter.outputImage else { throw Failure("Cannot develop test DNG.") }
         // The synthetic chart fits inside the 2048-pixel Develop frame.
-        return try engine.render(output, edits: Edits(), edge: edge)
+        var remaining = photo.edits
+        remaining.exposure = 0
+        return try engine.render(output, edits: remaining, edge: edge)
     }
 }

@@ -6,6 +6,7 @@ struct FrameView: View {
     let engine: Imaging
     let photo: Photo
     let edge: Int
+    var originalRevision = 0
     var before = false
     var clipping = false
     var cropEditor: Library?
@@ -17,16 +18,34 @@ struct FrameView: View {
     private struct Request: Equatable {
         let path, digest: String
         let edge: Int
+        let originalRevision: Int
         let before: Bool
-        let edits: Edits
+        var edits: Edits
 
         func sameSource(as other: Request) -> Bool {
             path == other.path && digest == other.digest && before == other.before && edge == other.edge
         }
     }
 
+    // A RAW exposure decode may take longer than the interval between
+    // pointer events. Keep that task alive until it publishes a frame.
+    // Its completion starts only the latest pending exposure. All other
+    // changes (including switching photographs) still cancel immediately.
+    private enum Work: Equatable {
+        case frame(Request)
+        case exposure(Request, completed: Request?, failed: Request?)
+    }
+
+    private func work(_ request: Request, ready: Bool) -> Work {
+        guard !ready, photo.isRaw, edge == 2048, request.edits.exposure != 0 else { return .frame(request) }
+        var base = request
+        base.edits.exposure = 0
+        return .exposure(base, completed: rendered?.request, failed: failure?.request)
+    }
+
     var body: some View {
         let request = Request(path: photo.id, digest: photo.digest, edge: edge,
+                              originalRevision: photo.isRaw && !before && photo.edits.exposure != 0 ? originalRevision : 0,
                               before: before, edits: before ? Edits() : photo.edits)
         let ready = rendered?.request == request ? rendered?.image
             : engine.cachedPreview(photo, edge: edge, original: before)
@@ -75,14 +94,21 @@ struct FrameView: View {
                     .padding(4).background(.black.opacity(0.65)).help(error)
             }
         }
-        .task(id: request, priority: edge == 2048 ? .userInitiated : .medium) {
-            failure = nil
+        .task(id: work(request, ready: ready != nil), priority: edge == 2048 ? .userInitiated : .medium) {
+            guard error == nil, rendered?.request != request else { return }
             loading = nil
             do {
                 let result: CGImage
                 if let ready { result = ready }
-                else { result = try await engine.preview(photo, edge: edge, original: before) }
+                else {
+                    // Keep Navigator from starting a second RAW decode during a drag.
+                    if edge == 512, photo.isRaw, request.edits.exposure != 0, retained != nil {
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                    result = try await engine.preview(photo, edge: edge, original: before)
+                }
                 try Task.checkCancellation()
+                failure = nil
                 rendered = (request, result)
             } catch {
                 if !Task.isCancelled { failure = (request, error.localizedDescription) }

@@ -4,7 +4,7 @@ import Grain
 struct DetailPanel: View {
     @Environment(\.inspectorLayout) private var layout
     @Binding var value: FinishingEdits
-    let viewer: Imaging
+    let lib: Library
     let photo: Photo
     @ViewState private var zoom = true
     @ViewState private var noise = true
@@ -21,7 +21,7 @@ struct DetailPanel: View {
             if zoom {
                 Color(white: 0.13).aspectRatio(1, contentMode: .fit)
                     .overlay {
-                        FrameView(engine: viewer, photo: photo, edge: 2048)
+                        FrameView(engine: lib.viewer, photo: photo, edge: 2048, originalRevision: lib.originalRevision)
                             .frame(width: layout.detailMagnified, height: layout.detailMagnified)
                     }
                     .clipped().border(.black).padding(.horizontal, layout.detailInset).padding(.bottom, 10)
