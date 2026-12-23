@@ -10,6 +10,8 @@ package struct ExportOptions: Sendable {
     package var longEdge = 0
     package var quality = 0.92
     package var prefix = ""
+    package var startNumber = 1
+    package var padSequence = true
     package init() {}
 
     func stem(for photo: Photo, index: Int) throws -> String {
@@ -18,7 +20,10 @@ package struct ExportOptions: Sendable {
             throw Failure("Choose a prefix without path separators.")
         }
         if stem.isEmpty { return photo.url.deletingPathExtension().lastPathComponent }
-        return stem + String(format: "-%04d", index + 1)
+        var digits = [UInt8](repeating: 0, count: 19)
+        let count = sg_delivery_sequence(Int64(startNumber), index, padSequence, &digits, 19)
+        guard count > 0 else { throw Failure("Choose a positive start number that fits the whole sequence.") }
+        return stem + "-" + String(decoding: digits.prefix(count), as: UTF8.self)
     }
 }
 

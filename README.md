@@ -60,6 +60,14 @@ When both files in a same-folder RAW and JPEG pair are selected, Silvergrain pla
 
 Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies.
 
+### Name and post-process exports
+
+Open **Export** (⇧⌘E) and choose a destination. Under **File Naming**, enter a prefix and a positive starting number. Turn off **Pad to four digits** for names such as `concert-1.jpg` instead of `concert-0001.jpg`. A selected JPEG and RAW pair shares one number. Leave the prefix blank to keep original stems.
+
+**After Export** defaults to **Do Nothing**. If macOS detects JPEGmini Pro, choose **Open in JPEGmini Pro** once. Silvergrain remembers the choice when you export and sends only newly rendered JPEGs at the end of a completed batch. It excludes skipped files, RAW copies and failed outputs. Cancel before handoff to keep completed files in place without opening them.
+
+**Check JPEGmini’s save settings first.** It may replace the exported JPEGs or create smaller copies. Silvergrain reports the handoff and cannot confirm compression or cancel work already sent. JPEGmini is optional and installed separately.
+
 ### Change the canvas background
 
 In Library Loupe (E) or Develop (D), right-click or Control-click the photo canvas. Under **Background Color**, choose White, Light Gray, Medium Gray (default), Dark Gray, Darker Gray or Black. The same shade surrounds both images in Before/After (Y).

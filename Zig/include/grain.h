@@ -11,6 +11,7 @@
 #include "capture.h"
 #include "recovery.h"
 #include "folders.h"
+#include "delivery.h"
 #include "histogram.h"
 #include "render.h"
 #include "curve.h"

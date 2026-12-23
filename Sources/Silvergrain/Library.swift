@@ -532,20 +532,30 @@ final class Library {
         }
     }
 
-    func export(to folder: URL, options: ExportOptions) {
+    func export(to folder: URL, options: ExportOptions, openInJPEGmini: Bool = false) {
         let items = selection
         run { [self] in
             let plans = try options.plan(items)
             var written = 0, skipped = [String](), failures = [String]()
+            var rendered = [RenderedJPEG]()
             for (i, plan) in plans.enumerated() {
                 try Task.checkCancellation()
                 status = "Exporting \(i+1) of \(plans.count)"
                 let report = try await worker.deliver(plan, folder: folder, options: options)
+                if openInJPEGmini, let jpeg = report.renderedJPEG { rendered.append(jpeg) }
                 written += report.written.count
                 skipped += report.skipped
                 failures += report.failed
             }
             status = "\(written) exported  ·  \(skipped.count) skipped  ·  \(failures.count) failed"
+            if !rendered.isEmpty {
+                try Task.checkCancellation()
+                do {
+                    try await JPEGmini.open(rendered)
+                    status += "  ·  Sent \(rendered.count) to JPEGmini"
+                } catch is CancellationError { throw CancellationError() }
+                catch { failures.insert("JPEGmini handoff failed. \(error.localizedDescription)", at: 0) }
+            }
             if !failures.isEmpty || !skipped.isEmpty { error = (failures + skipped).prefix(8).joined(separator: "\n") }
         }
     }

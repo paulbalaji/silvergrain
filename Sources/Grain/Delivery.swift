@@ -16,7 +16,28 @@ package struct Delivery: Sendable {
     package var filenames: [String] { outputs.map(\.name) }
 }
 
+// Only the rendering branch can create a handoff. Recheck the output after
+// the entire batch, since another app may replace an early file meanwhile.
+package struct RenderedJPEG: Sendable {
+    private let url: URL
+    private let stamp: FileStamp?
+
+    fileprivate init(_ output: URL) {
+        url = output
+        stamp = try? FileStamp(output)
+    }
+
+    package func verifiedURL() throws -> URL {
+        guard let stamp, !stamp.placeholder, try FileStamp(url) == stamp,
+              url.standardizedFileURL.resolvingSymlinksInPath() == url.standardizedFileURL else {
+            throw Failure("The exported file \(url.lastPathComponent) changed. Post-processing stopped.")
+        }
+        return url
+    }
+}
+
 package struct DeliveryReport: Sendable {
+    package fileprivate(set) var renderedJPEG: RenderedJPEG?
     package fileprivate(set) var written = [URL]()
     package fileprivate(set) var skipped = [String]()
     package fileprivate(set) var failed = [String]()
@@ -91,6 +112,7 @@ extension Imaging {
                     try Self.copyVerified(output.source.url, to: destination, expected: output.source.digest)
                 } else {
                     try writeJPEG(output.source, to: destination, options: options)
+                    report.renderedJPEG = RenderedJPEG(destination)
                 }
                 report.written.append(destination)
             } catch is CancellationError { throw CancellationError() }

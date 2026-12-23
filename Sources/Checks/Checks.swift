@@ -222,26 +222,41 @@ import UniformTypeIdentifiers
         options.longEdge = 360
         let plan = try options.plan([dng, jpeg, plain])
         try expect(plan.map(\.filenames) == [["pair-0001.jpg", "pair-0001.DNG"], ["pair-0002.jpg"]], "pair selected siblings once")
+        var numbering = options
+        numbering.padSequence = false
+        numbering.startNumber = 9
+        try expect(try numbering.plan([dng, jpeg, plain]).map(\.filenames) ==
+                   [["pair-9.jpg", "pair-9.DNG"], ["pair-10.jpg"]], "custom sequence advances once per delivery")
+        numbering.startNumber = 0
+        try await expectError("reject zero start number") { _ = try numbering.plan([plain]) }
+        numbering.startNumber = .max
+        try await expectError("reject batch sequence overflow") { _ = try numbering.plan([jpeg, plain]) }
         let pair = try await engine.deliver(plan[0], folder: folder, options: options)
+        try expect(try raw.renderedJPEG == nil && pair.renderedJPEG?.verifiedURL() == pair.written[0],
+                   "only the rendered JPEG in a pair can be opened after export")
         try expect(try pair.written.count == 2 && Data(contentsOf: pair.written[1]) == Data(contentsOf: dng.url),
                    "paired DNG stand-in unchanged")
         let made = try await engine.ingest(pair.written[0])
         try expect(made.width == 240 && made.height == 360, "paired JPEG retains rotation and resize")
         let repeated = try await engine.deliver(plan[0], folder: folder, options: options)
-        try expect(repeated.skipped.count == 2 && repeated.written.isEmpty, "existing pair skipped")
+        try expect(repeated.skipped.count == 2 && repeated.written.isEmpty && repeated.renderedJPEG == nil,
+                   "existing pairs stay out of post-processing")
         let single = try await engine.deliver(plan[1], folder: folder, options: options)
         try expect(single.written.count == 1 && single.skipped.count == 1, "JPEG-only capture in both mode")
+        guard let rendered = single.renderedJPEG else { throw Failure("Missing rendered JPEG") }
+        try Data([5]).write(to: single.written[0], options: .atomic)
+        try await expectError("a replaced JPEG is never sent to a post-processor") { _ = try rendered.verifiedURL() }
         options.prefix = "changed"
         try Data([9]).write(to: dng.url)
         let changed = try options.plan([jpeg, dng])
         let partial = try await engine.deliver(changed[0], folder: folder, options: options)
-        try expect(partial.written.count == 1 && partial.failed.count == 1 &&
+        try expect(try partial.renderedJPEG?.verifiedURL() == partial.written.first && partial.written.count == 1 && partial.failed.count == 1 &&
                    !FileManager.default.fileExists(atPath: folder.appending(path: "changed-0001.DNG").path),
                    "changed RAW fails independently without publishing bad bytes")
         try FileManager.default.removeItem(at: cr3.url)
         options.prefix = "missing"
         let missing = try await engine.deliver(options.plan([cr3])[0], folder: folder, options: options)
-        try expect(missing.failed.count == 2 && missing.written.isEmpty, "missing RAW fails both outputs")
+        try expect(missing.failed.count == 2 && missing.written.isEmpty && missing.renderedJPEG == nil, "missing RAW fails both outputs")
     }
 
     static func main() async {

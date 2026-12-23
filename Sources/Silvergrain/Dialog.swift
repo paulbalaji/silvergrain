@@ -6,7 +6,6 @@ struct Dialog: View {
     let sheet: Sheet
     @ViewState private var name = ""
     @ViewState private var destination: URL?
-    @ViewState private var options = ExportOptions()
 
     private enum ClockMode: String, CaseIterable {
         case offset = "Offset", reference = "Set reference", events = "Shared events", reset = "Reset"
@@ -51,10 +50,9 @@ struct Dialog: View {
 
     var title: String {
         switch sheet {
-        case .ingest, .statistics, .findOriginals: ""
+        case .ingest, .statistics, .findOriginals, .export: ""
         case .album: "New collection"
         case .credit: "Photographer"
-        case .export: "Export selection"
         case .time: "Adjust capture time"
         case .rename: "Rename collection"
         }
@@ -62,7 +60,8 @@ struct Dialog: View {
 
     var body: some View {
         let plan = timePlan
-        return StudioPresentation { space in
+        return GeometryReader { area in
+            let space = CGSize(width: max(1, area.size.width - 24), height: max(1, area.size.height - 28))
             let compact = sheet == .album || sheet == .rename || sheet == .credit
             let normal = min(compact ? 420 : 580, max(390, space.width * 0.47))
             let width = min(space.width, sheet == .time && mode == .events ? 580 : normal)
@@ -71,22 +70,26 @@ struct Dialog: View {
                     ImportBrowser(folder: Binding(get: { destination ?? .picturesDirectory },
                                                   set: { destination = $0 }), title: "Destination")
                         .frame(width: 225)
+                    ExportPanel(lib: lib, destination: destination)
+                        .frame(width: min(580, max(1, space.width - 226)))
+                } else {
+                    VStack(alignment: .leading, spacing: 13) {
+                        Text(title).font(.system(size: 16, weight: .medium))
+                        Divider()
+                        StudioForm { fields }
+                        Divider()
+                        if sheet == .time { timeSummary(plan) }
+                        actions(plan)
+                    }
+                    .padding(space.height < 400 ? 12 : 20)
+                    .frame(width: width)
                 }
-                VStack(alignment: .leading, spacing: 13) {
-                    Text(title).font(.system(size: 16, weight: .medium))
-                    Divider()
-                    StudioForm { fields }
-                    Divider()
-                    if sheet == .time { timeSummary(plan) }
-                    actions(plan)
-                }
-                .padding(space.height < 400 ? 12 : 20)
-                .frame(width: width)
             }
             .font(.system(size: 12)).buttonStyle(StudioButtonStyle())
             .textFieldStyle(StudioFieldStyle()).toggleStyle(StudioToggleStyle())
-            .frame(height: sheet == .export ? min(550, space.height) : nil)
+            .frame(height: sheet == .export ? min(630, space.height) : nil)
             .background(Color.panel).border(.black).contentShape(Rectangle())
+            .position(x: area.size.width / 2, y: area.size.height / 2)
         }
     }
 
@@ -95,7 +98,7 @@ struct Dialog: View {
             Text("\(lib.selected.count) selected").foregroundStyle(.secondary)
             Spacer()
             Button("Cancel") { lib.sheet = nil }.keyboardShortcut(.cancelAction)
-            Button(sheet == .export ? "Export" : "Save") {
+            Button("Save") {
                 submit(plan)
             }.buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction).disabled(!valid(plan))
         }
@@ -126,37 +129,7 @@ struct Dialog: View {
     private var fields: some View {
         VStack(alignment: .leading, spacing: 13) {
             switch sheet {
-            case .ingest, .statistics, .findOriginals: EmptyView()
-            case .export:
-                Text(destination?.path ?? "Select a destination on the left")
-                    .lineLimit(2).truncationMode(.middle).foregroundStyle(.secondary)
-                HStack {
-                    Text("Format").frame(width: 79, alignment: .trailing)
-                    StudioPicker("Format", selection: $options.format, options: ExportFormat.allCases, title: { $0.rawValue })
-                }
-                if options.format != .raw {
-                    HStack {
-                        Text("Long edge").frame(width: 79, alignment: .trailing)
-                        StudioPicker("Long edge", selection: $options.longEdge,
-                                     options: [0, 1280, 2048, 3000, 4096, 6000]) {
-                            $0 == 0 ? "Full size" : "\($0) px"
-                        }
-                    }
-                    HStack {
-                        Text("Quality").frame(width: 79, alignment: .trailing)
-                        DevelopRail("Quality", value: $options.quality, range: 0.1...1, neutral: 0.92, digits: 2)
-                        Text(options.quality, format: .percent.precision(.fractionLength(0)))
-                            .monospacedDigit().frame(width: 40, alignment: .trailing)
-                    }
-                }
-                TextField("Filename prefix · blank keeps original name", text: $options.prefix)
-                let names = (try? options.plan(lib.selection).flatMap(\.filenames)) ?? []
-                Text(names.isEmpty ? "No matching outputs" : names.count == 1 ? names[0] : "\(names.count) files  ·  " + names.prefix(2).joined(separator: ", "))
-                    .foregroundStyle(.secondary).lineLimit(2)
-                Text("Existing files are skipped. JPEGs omit source EXIF and Develop settings.").font(.callout)
-                if options.format != .jpeg {
-                    Text("Selected RAWs are exact copies. They retain any existing location and embedded edits.").foregroundStyle(Color.selectionInk)
-                }
+            case .ingest, .statistics, .findOriginals, .export: EmptyView()
             case .album, .rename:
                 TextField("Collection name", text: $name)
                     .onAppear { if sheet == .rename { name = lib.scope.title } }
@@ -185,8 +158,7 @@ struct Dialog: View {
 
     private func valid(_ plan: TimePlan?) -> Bool {
         switch sheet {
-        case .ingest, .statistics, .findOriginals: false
-        case .export: destination != nil && (try? options.plan(lib.selection).contains { !$0.filenames.isEmpty }) == true
+        case .ingest, .statistics, .findOriginals, .export: false
         case .time: plan != nil
         case .rename: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !lib.albums.contains(name.trimmingCharacters(in: .whitespacesAndNewlines))
         case .album: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -198,13 +170,184 @@ struct Dialog: View {
         lib.sheet = nil
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         switch sheet {
-        case .ingest, .statistics, .findOriginals: break
+        case .ingest, .statistics, .findOriginals, .export: break
         case .album: lib.change { $0.albums.insert(value) }
         case .time:
             if let plan { lib.change(plan.targets) { plan.correction.apply(to: &$0) } }
         case .rename: lib.replaceCollection(lib.scope.title, with: value)
         case .credit: lib.change { $0.photographer = value }
-        case .export: if let destination { lib.export(to: destination, options: options) }
         }
+    }
+}
+
+private struct ExportPanel: View {
+    let lib: Library
+    let destination: URL?
+    @ViewState private var options = ExportOptions()
+    @ViewState private var start = "1"
+    @ViewState private var collapsed = Set<String>()
+    @AppStorage("openExportsInJPEGmini") private var rememberJPEGmini = false
+    @ViewState private var jpegminiAvailable = false
+    @ViewState private var openInJPEGmini = false
+
+    private var renaming: Bool { !options.prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var includesJPEG: Bool { options.format != .raw }
+    private var sendJPEGs: Bool { includesJPEG && jpegminiAvailable && openInJPEGmini }
+
+    private var preview: (text: String, options: ExportOptions?) {
+        var export = options
+        if renaming {
+            guard let number = Int(start) else { return ("Enter a valid starting number.", nil) }
+            export.startNumber = number
+        }
+        do {
+            let names = try export.plan(lib.selection).flatMap(\.filenames)
+            guard let first = names.first else { return ("No matching outputs", nil) }
+            let label = names.count == 1 ? first : "\(names.count) files  ·  " + names.prefix(2).joined(separator: ", ")
+            return (label, export)
+        } catch {
+            return (error.localizedDescription, nil)
+        }
+    }
+
+    var body: some View {
+        let plan = preview
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Export selection").font(.system(size: 16, weight: .medium))
+            ScrollView {
+                VStack(spacing: 1) {
+                    section("Export Location") {
+                        row("Folder") {
+                            Text(destination?.path ?? "Select a destination on the left")
+                                .lineLimit(2).truncationMode(.middle).help(destination?.path ?? "Choose a folder")
+                        }
+                        row("Existing files") { Text("Skip").foregroundStyle(.secondary) }
+                    }
+                    section("File Naming") {
+                        row("Prefix") {
+                            TextField("Leave blank to keep original names", text: $options.prefix)
+                                .accessibilityLabel("Filename prefix")
+                        }
+                        if renaming {
+                            row("Start number") {
+                                TextField("1", text: $start).frame(width: 90)
+                                    .monospacedDigit().accessibilityLabel("Start number")
+                                Toggle("Pad to four digits", isOn: $options.padSequence)
+                            }
+                        }
+                        row("Example") {
+                            Text(plan.text).lineLimit(2).truncationMode(.middle).help(plan.text)
+                                .foregroundStyle(plan.options == nil ? Color.selectionInk : Color.secondary)
+                        }
+                    }
+                    fileSettings
+                    postProcessing
+                }.fixedSize(horizontal: false, vertical: true)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            Divider()
+            if sendJPEGs {
+                Text("JPEGmini Pro may replace exported JPEGs depending on its settings.")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Color.selectionInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Text("\(lib.selected.count) selected").foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { lib.sheet = nil }.keyboardShortcut(.cancelAction)
+                Button("Export") {
+                    guard let destination, let export = plan.options else { return }
+                    if includesJPEG && jpegminiAvailable { rememberJPEGmini = openInJPEGmini }
+                    lib.sheet = nil
+                    lib.export(to: destination, options: export, openInJPEGmini: sendJPEGs)
+                }
+                .buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction)
+                .disabled(destination == nil || plan.options == nil)
+            }
+        }
+        .padding(14)
+        .onAppear {
+            jpegminiAvailable = JPEGmini.application != nil
+            openInJPEGmini = jpegminiAvailable && rememberJPEGmini
+        }
+    }
+
+    @ViewBuilder private var fileSettings: some View {
+        section("File Settings") {
+            row("Format") {
+                StudioPicker("Format", selection: $options.format, options: ExportFormat.allCases) { $0.rawValue }
+            }
+            if includesJPEG {
+                row("JPEG quality") {
+                    DevelopRail("Quality", value: $options.quality, range: 0.1...1, neutral: 0.92, digits: 2)
+                    Text(options.quality, format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit().frame(width: 40, alignment: .trailing)
+                }
+            }
+        }
+        if includesJPEG {
+            section("Image Sizing") {
+                row("Long edge") {
+                    StudioPicker("Long edge", selection: $options.longEdge, options: [0, 1280, 2048, 3000, 4096, 6000]) {
+                        $0 == 0 ? "Full size" : "\($0) px"
+                    }
+                }
+            }
+        }
+        section("Metadata") {
+            if includesJPEG {
+                row("JPEG") { Text("Omit source EXIF and Develop settings.") }
+            }
+            if options.format != .jpeg {
+                row("Original RAW") {
+                    Text("Exact copies retain location data and embedded edits.").foregroundStyle(Color.selectionInk)
+                }
+            }
+        }
+    }
+
+    private var postProcessing: some View {
+        let available = includesJPEG && jpegminiAvailable
+        return section("Post-Processing") {
+            row("After Export") {
+                StudioPicker("After Export", selection: available ? $openInJPEGmini : .constant(false),
+                             options: [false, true]) { $0 ? "Open in JPEGmini Pro" : "Do Nothing" }
+                    .disabled(!available).opacity(available ? 1 : 0.6)
+                if !available {
+                    Text(includesJPEG ? "JPEGmini Pro was not found." : "JPEGmini Pro requires JPEGs.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize()
+                }
+            }
+        }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        let open = !collapsed.contains(title)
+        return VStack(spacing: 0) {
+            Button {
+                if open { collapsed.insert(title) } else { collapsed.remove(title) }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: open ? "arrowtriangle.down.fill" : "arrowtriangle.right.fill")
+                        .font(.system(size: 9)).frame(width: 10).accessibilityHidden(true)
+                    Text(title).fontWeight(.semibold)
+                    Spacer()
+                }
+                .padding(.horizontal, 8).frame(height: 23).background(Color(white: 0.29))
+                .overlay(alignment: .top) { Color.white.opacity(0.11).frame(height: 1) }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
+            if open {
+                VStack(alignment: .leading, spacing: 6) { content() }
+                    .padding(.vertical, 7).padding(.horizontal, 10)
+            }
+        }.background(.black.opacity(0.10))
+    }
+
+    private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            Text(label).foregroundStyle(.secondary).frame(width: 96, alignment: .trailing)
+            content()
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
