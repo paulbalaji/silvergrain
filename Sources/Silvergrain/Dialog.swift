@@ -81,9 +81,9 @@ struct Dialog: View {
                 let names = (try? options.plan(lib.selection).flatMap(\.filenames)) ?? []
                 Text(names.isEmpty ? "No matching outputs" : names.count == 1 ? names[0] : "\(names.count) files  ·  " + names.prefix(2).joined(separator: ", "))
                     .foregroundStyle(.secondary).lineLimit(2)
-                Text("Existing files are skipped. JPEGs are sRGB without source EXIF.").font(.callout)
+                Text("Existing files are skipped. JPEGs omit source EXIF and Develop settings.").font(.callout)
                 if options.format != .jpeg {
-                    Text("Only selected RAW files are included. They keep all original metadata, including location.").foregroundStyle(Color.amber)
+                    Text("Selected RAWs are exact copies. They retain any existing location and embedded edits.").foregroundStyle(Color.amber)
                 }
             case .album, .rename:
                 TextField("Collection name", text: $name)

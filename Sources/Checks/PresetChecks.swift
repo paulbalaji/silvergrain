@@ -30,15 +30,15 @@ extension Checks {
         let scan = Preset.discover(in: [root, fixture])
         try expect(scan.presets.count == 1 && scan.failures.isEmpty, "discover nested XMP once across overlapping inputs")
         guard let preset = scan.presets.first else { throw Failure("Expected a preset") }
-        try expect(preset.name == "Test & Verify" && preset.supported.count == 7 &&
-                   preset.unsupported == ["Clarity2012", "MaskGroupBasedCorrections", "ProcessVersion", "ToneCurvePV2012"],
+        try expect(preset.name == "Test & Verify" && preset.supported.count == 8 &&
+                   preset.unsupported == ["MaskGroupBasedCorrections", "ProcessVersion", "ToneCurvePV2012"],
                    "XMP names, namespaces and unsupported controls")
         var edits = Edits()
         edits.crop = .wide
         preset.apply(to: &edits)
         try expect(edits.exposure == 0.7 && edits.contrast == 1.1 && edits.saturation == 0.75 &&
                    edits.warmth == -4500 && edits.tint == -9 && edits.vibrance == 0.35 &&
-                   !edits.lens && edits.crop == .wide, "apply global controls only and preserve unrelated edits")
+                   !edits.lens && edits.crop == .wide && edits.basic?.clarity == 10, "apply global controls only and preserve unrelated edits")
         try expect(try Data(contentsOf: fixture) == Data(xml.utf8), "preset source bytes unchanged")
         let changed = xml.replacingOccurrences(of: "+0.70", with: "nan")
             .replacingOccurrences(of: "2000", with: "1e999")
@@ -59,9 +59,64 @@ extension Checks {
         auto?.apply(to: &existing)
         try expect(auto?.unsupported.contains("WhiteBalance") == true && existing.warmth == 3500,
                    "white balance modes remain distinct from raw temperature and tint values")
+        try pointPresetChecks(fixture)
         let external = "<!DOCTYPE x [<!ENTITY sample SYSTEM 'file:///never-read'>]>" + xml
         try Data(external.utf8).write(to: fixture)
         let failed = Preset.discover(in: [fixture])
         try expect(failed.presets.isEmpty && failed.failures.count == 1, "reject XML document types before parsing")
+    }
+
+    private static func pointPresetChecks(_ fixture: URL) throws {
+        func read(_ content: String) throws -> Preset {
+            let xml = """
+            <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+              <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/">
+                \(content)
+              </r:Description>
+            </r:RDF>
+            """
+            try Data(xml.utf8).write(to: fixture)
+            guard let preset = Preset.discover(in: [fixture]).presets.first else { throw Failure("Missing curve preset") }
+            return preset
+        }
+        func curve(_ suffix: String, _ middle: String) -> String {
+            """
+            <c:ToneCurvePV2012\(suffix)>
+              <r:Seq><r:li>0, 8</r:li>\(middle)<r:li>255, 247</r:li></r:Seq>
+            </c:ToneCurvePV2012\(suffix)>
+            """
+        }
+        let red = curve("Red", "<r:li>127, 81</r:li><r:li>128, 84</r:li>")
+        let rgb = curve("", "<r:li>128,135</r:li>")
+        let original = try read(red + rgb + curve("Blue", "<r:li>128, 113</r:li>") + curve("Green", ""))
+        var edits = Edits()
+        original.apply(to: &edits)
+        guard let curves = edits.curves else { throw Failure("No point curves applied") }
+        try expect(original.unsupported.isEmpty && original.supported.count == 4 &&
+                   curves.red.points.count == 4 && curves.red.points[2].y == 84.0/255 &&
+                   curves.composite.points[1].y == 135.0/255 && curves.blue.points[1].y == 113.0/255 &&
+                   curves.green.points.first?.y == 8.0/255, "XMP composite and RGB point curves with adjacent knots")
+        let partial = try read(curve("Green", "<r:li>80, 60</r:li>") + "<c:ParametricLights>12</c:ParametricLights>" +
+                               "<c:MaskGroupBasedCorrections><r:Description>\(red)</r:Description></c:MaskGroupBasedCorrections>")
+        edits.curves?.highlights = 45
+        partial.apply(to: &edits)
+        try expect(partial.supported == ["ParametricLights", "ToneCurvePV2012Green"] &&
+                   partial.unsupported == ["MaskGroupBasedCorrections"] && edits.curves?.highlights == 45 &&
+                   edits.curves?.lights == 12 && edits.curves?.green.points.count == 3 &&
+                   edits.curves?.red == curves.red && edits.curves?.blue == curves.blue && edits.curves?.composite == curves.composite,
+                   "XMP merges only supplied curves and skips nested masks")
+        let invalid = [red + red, red.replacingOccurrences(of: "r:Seq", with: "r:Bag"),
+                       red.replacingOccurrences(of: "0, 8", with: "4, 8"),
+                       red.replacingOccurrences(of: "255, 247", with: "250, 247"),
+                       red.replacingOccurrences(of: "127, 81", with: "<r:Description>127, 81</r:Description>"),
+                       curve("Red", "<r:li>128, 12</r:li><r:li>40, 1</r:li>"),
+                       curve("Red", "<r:li>128, 256</r:li>"), curve("Red", "<r:li>120,,44</r:li>")]
+        let skipped = try invalid.allSatisfy { content in
+            let malformed = try read(content + rgb)
+            malformed.apply(to: &edits)
+            return malformed.supported == ["ToneCurvePV2012"] && malformed.unsupported == ["ToneCurvePV2012Red"] &&
+                  edits.curves?.red == curves.red
+        }
+        try expect(skipped, "XMP rejects malformed, repeated and nested point lists without discarding valid channels")
     }
 }

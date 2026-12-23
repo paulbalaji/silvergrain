@@ -21,7 +21,7 @@ package struct ExportOptions: Sendable {
 }
 
 package actor Imaging {
-    private let context: CIContext
+    let context: CIContext
     let previews: URL
     private var activePreview: (file: URL, frame: CGImage)?
     static let raw = ["dng", "cr3", "cr2", "nef", "arw", "raf", "orf", "rw2"]
@@ -68,8 +68,9 @@ package actor Imaging {
         return image
     }
 
-    func render(_ source: CIImage, edits: Edits, edge: Int) throws -> CGImage {
+    func render(_ source: CIImage, edits: Edits, edge: Int, geometryOnly: Bool = false) throws -> CGImage {
         var image = source.oriented([.up, .right, .down, .left][edits.turns % 4])
+        if let finishing = edits.finishing { image = finishing.geometry(image) }
         if let ratio = edits.crop.ratio {
             let rect = image.extent
             let w = floor(min(rect.width, rect.height * ratio))
@@ -96,6 +97,10 @@ package actor Imaging {
                 kCIInputContrastKey: edits.contrast, kCIInputSaturationKey: edits.saturation
             ])
         }
+        if let basic = edits.basic { image = basic.apply(image) }
+        if let curves = edits.curves { image = curves.apply(image) }
+        if let colour = edits.colour { image = colour.apply(image) }
+        if !geometryOnly, let finishing = edits.finishing { image = finishing.apply(image) }
         let bounds = image.extent
         image = image.transformed(by: CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
         let longest = max(bounds.width, bounds.height)
@@ -117,12 +122,13 @@ package actor Imaging {
         guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw Failure("Cannot create JPEG.")
         }
+        // Encode rendered pixels only. Never pass through source EXIF or Develop XMP.
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw Failure("Cannot encode JPEG.") }
         return data as Data
     }
 
-    package func preview(_ photo: Photo, edge: Int, original: Bool = false) throws -> CGImage {
+    package func preview(_ photo: Photo, edge: Int, original: Bool = false, geometryOnly: Bool = false) throws -> CGImage {
         try Task.checkCancellation()
         let edits = original ? Edits() : photo.edits
         let file = cache(photo.digest, lens: edits.lens)
@@ -140,7 +146,7 @@ package actor Imaging {
             source = CIImage(cgImage: frame)
         }
         try Task.checkCancellation()
-        return try render(source, edits: edits, edge: edge)
+        return try render(source, edits: edits, edge: edge, geometryOnly: geometryOnly)
     }
 
     func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws {

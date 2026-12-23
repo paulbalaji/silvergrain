@@ -34,6 +34,14 @@ final class Library {
     var selected = Set<String>()
     var current: String?
     var develop = false
+    var loupe = false
+    var cropTool = false
+    var sampling = false
+    var clipping = false
+    var autoSync = false
+    var copied: Edits?
+    var compare = false
+    var history = [String: [Edits]]()
     var before = false
     var draft: Photo?
 
@@ -129,7 +137,7 @@ final class Library {
             current = visible.first(where: { selected.contains($0.id) })?.id ?? visible.first?.id
             if let current { selected.insert(current) }
         }
-        if visible.isEmpty { develop = false }
+        if visible.isEmpty { develop = false; loupe = false }
     }
 
     func select(_ photo: Photo, modifiers: NSEvent.ModifierFlags = []) {
@@ -146,6 +154,52 @@ final class Library {
         } else { selected = [photo.id] }
         current = photo.id
         before = false
+    }
+
+    func commit(_ photo: Photo, _ edits: Edits, reset: Bool = false) {
+        draft = nil
+        before = false
+        let sync = autoSync && selected.contains(photo.id)
+        change(sync ? selected : [photo.id]) { item in
+            if item.id == photo.id || reset { item.edits = edits }
+            else { item.edits.sync(from: photo.edits, to: edits) }
+        }
+    }
+
+    func monochrome() {
+        guard let active else { return }
+        var edits = active.edits
+        var basic = edits.basic ?? BasicEdits()
+        basic.profile = basic.profile == .mono ? .standard : .mono
+        edits.basic = basic == BasicEdits() ? nil : basic
+        commit(active, edits)
+    }
+
+    func setBalance(_ photo: Photo, warmth: Double, tint: Double) {
+        var edits = photo.edits
+        edits.warmth = warmth
+        edits.tint = tint == 0 ? nil : tint
+        commit(photo, edits)
+    }
+
+    func autoAdjust(_ photo: Photo, whiteBalance: Bool, point: CGPoint? = nil) {
+        sampling = false
+        Task {
+            do {
+                let reading = try await viewer.meter(photo, point: point)
+                guard let active, photo.id == active.id, active.edits == photo.edits else { return }
+                if whiteBalance { setBalance(photo, warmth: reading.warmth, tint: reading.tint) }
+                else {
+                    var edits = active.edits
+                    edits.exposure = (reading.exposure * 100).rounded() / 100
+                    commit(photo, edits)
+                }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func paste() {
+        if let copied { change { $0.edits = copied }; before = false }
     }
 
     func step(_ amount: Int) {
@@ -167,7 +221,12 @@ final class Library {
                     }
                 }
             }
-            for (i, p) in zip(indices, changed) { photos[i] = p }
+            for (i, p) in zip(indices, changed) {
+                if photos[i].edits != p.edits, p.id == current {
+                    history[p.id] = Array(([photos[i].edits] + (history[p.id] ?? [])).prefix(20))
+                }
+                photos[i] = p
+            }
             if case .album(let title) = scope, !photos.contains(where: { $0.albums.contains(title) }) { scope = .all }
             index()
         } catch { self.error = error.localizedDescription }

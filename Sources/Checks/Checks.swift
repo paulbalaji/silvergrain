@@ -49,7 +49,22 @@ import UniformTypeIdentifiers
         let flat = card.appending(path: "plain.jpg")
         try fixture(at: input, stripes: true)
         try fixture(at: flat, stripes: false)
-        let original = try Data(contentsOf: input)
+        // Simulate a Lightroom JPEG with a Camera Raw packet in APP1.
+        let packet = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Exposure2012="+1.23"/>
+        </rdf:RDF></x:xmpmeta>
+        """
+        let payload = Data(("http://ns.adobe.com/xap/1.0/\0" + packet).utf8)
+        var original = try Data(contentsOf: input)
+        let header = Data([0xff, 0xe1, UInt8((payload.count + 2) >> 8), UInt8(truncatingIfNeeded: payload.count + 2)])
+        original.insert(contentsOf: header + payload, at: 2)
+        try original.write(to: input)
+        let tagged = CGImageSourceCreateWithURL(input as CFURL, nil)!
+        try expect(CGImageSourceCopyMetadataAtIndex(tagged, 0, nil).flatMap {
+            CGImageMetadataCopyStringValueWithPath($0, nil, "crs:Exposure2012" as CFString)
+        } != nil, "fixture contains readable Develop metadata")
         for path in CommandLine.arguments.dropFirst() {
             let sample = try await engine.ingest(URL(fileURLWithPath: path))
             print("Sample", sample.format, sample.width, sample.height, sample.tags)
@@ -60,6 +75,11 @@ import UniformTypeIdentifiers
         var photo = try await engine.ingest(input)
         try timeChecks(photo)
         try presetChecks()
+        try curveChecks()
+        try colourChecks()
+        try finishingChecks()
+        try syncChecks()
+        try await basicChecks(photo, engine: engine)
         try await importChecks(root: root, engine: engine)
         let plain = try await engine.ingest(flat)
         let person = out.appending(path: "Photographer")
@@ -118,7 +138,25 @@ import UniformTypeIdentifiers
         try expect(result.lastPathComponent == "trip-0001.jpg" && rendered.width == 300 && rendered.height == 300,
                    "JPEG resize and numbered filename")
         try expect(rendered.camera.isEmpty, "export drops source metadata")
+        let encoded = try Data(contentsOf: result)
+        try expect(encoded.range(of: Data("camera-raw-settings".utf8)) == nil &&
+                   encoded.range(of: Data("Exposure2012".utf8)) == nil, "JPEG omits embedded Develop settings")
+        let siblings = try manager.contentsOfDirectory(at: card, includingPropertiesForKeys: nil)
+        try expect(!siblings.contains { ["xmp", "acr"].contains($0.pathExtension.lowercased()) },
+                   "catalogue edits create no sidecars")
         try expect(try await deliver(photo, options).skipped.count == 1, "no overwrite")
+        var curved = photo
+        var curve = CurveEdits()
+        curve.composite.place(CurvePoint(0.5, 0.85))
+        curved.edits.curves = curve
+        try expect(try await engine.preview(curved, edge: 500).dataProvider?.data != preview.dataProvider?.data,
+                   "point curve changes preview")
+        var curveOptions = options
+        curveOptions.prefix = "curve"
+        guard let curveFile = try await deliver(curved, curveOptions).written.first else {
+            throw Failure("Expected curve export")
+        }
+        try expect(try Data(contentsOf: curveFile) != encoded, "point curve changes JPEG export")
         options.prefix = "../escape"
         try await expectError("no path traversal") { _ = try options.plan([photo]) }
         try expect(try Data(contentsOf: input) == original, "original bytes preserved")

@@ -12,6 +12,14 @@ package struct Preset: Identifiable, Sendable {
     package let supported: [String]
     package let unsupported: [String]
     private let controls: [String: Double]
+    private let pointCurves: [Channel: PointCurve]
+
+    private enum Channel: String, Sendable {
+        case composite = "ToneCurvePV2012"
+        case red = "ToneCurvePV2012Red"
+        case green = "ToneCurvePV2012Green"
+        case blue = "ToneCurvePV2012Blue"
+    }
 
     package static func discover(in roots: [URL] = [adobeSettings]) -> PresetScan {
         let files = FileManager.default
@@ -54,6 +62,36 @@ package struct Preset: Identifiable, Sendable {
         "PresetType", "HasSettings", "Cluster", "ContactInfo"
     ]
 
+    // Accept only one ordered RDF sequence of 8-bit input/output pairs.
+    // Never flatten a nested mask or part of a malformed curve into a global edit.
+    private static func pointCurve(_ node: XMLNode) -> PointCurve? {
+        func children(_ element: XMLElement) -> [XMLNode] {
+            (element.children ?? []).filter {
+                $0.kind != .text || $0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) != ""
+            }
+        }
+        guard let property = node as? XMLElement, property.attributes?.isEmpty != false else { return nil }
+        let content = children(property)
+        guard content.count == 1, let sequence = content.first as? XMLElement,
+              sequence.uri == rdf, sequence.localName == "Seq", sequence.attributes?.isEmpty != false else { return nil }
+        let items = children(sequence)
+        guard (2...256).contains(items.count) else { return nil }
+        var result = PointCurve()
+        var previous = -1
+        for item in items {
+            guard let entry = item as? XMLElement, entry.uri == rdf, entry.localName == "li",
+                  entry.attributes?.isEmpty != false, entry.children?.allSatisfy({ $0.kind == .text }) == true,
+                  let pair = entry.stringValue?.split(separator: ",", omittingEmptySubsequences: false),
+                  pair.count == 2, let x = UInt8(pair[0].trimmingCharacters(in: .whitespacesAndNewlines)),
+                  let y = UInt8(pair[1].trimmingCharacters(in: .whitespacesAndNewlines)),
+                  previous == -1 ? x == 0 : Int(x) > previous else { return nil }
+            result.place(CurvePoint(Double(x) / 255, Double(y) / 255))
+            previous = Int(x)
+        }
+        guard previous == 255, result.points.count == items.count else { return nil }
+        return result
+    }
+
     private init(url: URL) throws {
         let invalid = Failure("Invalid or unsupported XMP.")
         let limit = 8 * 1024 * 1024
@@ -78,11 +116,21 @@ package struct Preset: Identifiable, Sendable {
         // Only the outer Description contains global controls. Masks and profiles
         // may contain nested descriptions with identical field names.
         var fields = [String: String]()
+        var curves = [Channel: PointCurve]()
         var ignored = Set<String>()
         var title: String?
         for description in rdf.elements(forLocalName: "Description", uri: Self.rdf) {
             for node in (description.attributes ?? []) + (description.children ?? []) {
                 guard node.uri == Self.crs, let key = node.localName else { continue }
+                if let channel = Channel(rawValue: key) {
+                    guard curves[channel] == nil, !ignored.contains(key), let curve = Self.pointCurve(node) else {
+                        curves[channel] = nil
+                        ignored.insert(key)
+                        continue
+                    }
+                    curves[channel] = curve
+                    continue
+                }
                 let text = node.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if key == "Name" {
                     let alt = (node as? XMLElement)?.elements(forLocalName: "Alt", uri: Self.rdf).first
@@ -103,29 +151,59 @@ package struct Preset: Identifiable, Sendable {
         for (key, text) in fields where !ignored.contains(key) && key != "WhiteBalance" {
             guard let value = Double(text), value.isFinite else { ignored.insert(key); continue }
             switch key {
-            case "Exposure2012" where (-4...4).contains(value): settings[key] = value
+            case "Exposure2012" where (-5...5).contains(value): settings[key] = value
             case "Contrast2012" where (-100...100).contains(value): settings[key] = 1 + value / 200
             case "Saturation" where (-100...100).contains(value): settings[key] = 1 + value / 100
             case "Vibrance" where (-100...100).contains(value): settings[key] = value / 100
             case "Temperature" where (2000...10000).contains(value): settings[key] = value - 6500
             case "Tint" where (-150...150).contains(value): settings[key] = value
             case "LensProfileEnable" where value == 0 || value == 1: settings[key] = value
-            default: ignored.insert(key)
+            default:
+                var sample = Edits()
+                if Self.applyExtra(key, value, to: &sample) { settings[key] = value }
+                else { ignored.insert(key) }
             }
         }
         if let mode = fields["WhiteBalance"],
            mode != "Custom" || settings["Temperature"] == nil || settings["Tint"] == nil {
             ignored.insert("WhiteBalance")
         }
-        guard !settings.isEmpty || !ignored.isEmpty else { throw invalid }
+        guard !settings.isEmpty || !curves.isEmpty || !ignored.isEmpty else { throw invalid }
         id = url
         name = title.flatMap { $0.isEmpty ? nil : $0 } ?? url.deletingPathExtension().lastPathComponent
         controls = settings
-        supported = settings.keys.sorted()
+        pointCurves = curves
+        supported = (Array(settings.keys) + curves.keys.map(\.rawValue)).sorted()
         unsupported = ignored.sorted()
     }
 
+    private static func applyExtra(_ key: String, _ value: Double, to edits: inout Edits) -> Bool {
+        var basic = edits.basic ?? BasicEdits()
+        var curves = edits.curves ?? CurveEdits()
+        var colour = edits.colour ?? ColourEdits()
+        var finishing = edits.finishing ?? FinishingEdits()
+        if basic.setXMP(key, value: value) { edits.basic = basic }
+        else if curves.setXMP(key, value: value) { edits.curves = curves }
+        else if colour.setXMP(key, value: value) { edits.colour = colour }
+        else if finishing.setXMP(key, value: value) { edits.finishing = finishing }
+        else { return false }
+        return true
+    }
+
     package func apply(to edits: inout Edits) {
+        for (key, value) in controls { _ = Self.applyExtra(key, value, to: &edits) }
+        if !pointCurves.isEmpty {
+            var curves = edits.curves ?? CurveEdits()
+            for (channel, curve) in pointCurves {
+                switch channel {
+                case .composite: curves.composite = curve
+                case .red: curves.red = curve
+                case .green: curves.green = curve
+                case .blue: curves.blue = curve
+                }
+            }
+            edits.curves = curves
+        }
         if let value = controls["Exposure2012"] { edits.exposure = value }
         if let value = controls["Contrast2012"] { edits.contrast = value }
         if let value = controls["Saturation"] { edits.saturation = value }
