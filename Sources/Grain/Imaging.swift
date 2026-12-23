@@ -113,7 +113,7 @@ package actor Imaging {
             .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
     }
 
-    func render(_ source: CIImage, edits: Edits, edge: Int, geometryOnly: Bool = false) throws -> CGImage {
+    package func render(_ source: CIImage, edits: Edits, edge: Int, geometryOnly: Bool = false) throws -> CGImage {
         // Zig decides each step. Swift supplies the extents only Core Image knows, then executes.
         var settings = sg_render_settings(
             turns: Int64(edits.turns), exposure: edits.exposure, contrast: edits.contrast,
@@ -124,9 +124,16 @@ package actor Imaging {
         var steps = sg_render_steps()
         try Self.planned(sg_render_plan(&settings, &steps))
         let orientations: [CGImagePropertyOrientation] = [.up, .right, .down, .left]
-        let framed = edits.framing.map { Self.framed(source, $0) } ?? source
-        var image = framed.oriented(orientations[Int(steps.quarter_turns)])
-        if let finishing = edits.finishing { image = finishing.geometry(image) }
+        let orientation = orientations[Int(steps.quarter_turns)]
+        var image: CIImage
+        if let framing = edits.framing {
+            let corrected = edits.finishing?.optics(source) ?? source
+            image = Self.framed(corrected, framing).oriented(orientation)
+        } else {
+            image = source.oriented(orientation)
+            if let finishing = edits.finishing { image = finishing.optics(image) }
+        }
+        if let finishing = edits.finishing { image = finishing.projection(image) }
         if edits.framing == nil, let ratio = edits.crop.ratio {
             var extent = Self.extent(image), crop = sg_render_rect()
             try Self.planned(sg_render_crop(&extent, ratio, edits.centerX, edits.centerY, &crop))

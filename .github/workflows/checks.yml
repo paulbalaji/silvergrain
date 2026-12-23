@@ -30,7 +30,7 @@ jobs:
         run: |
           swift --version
           python3 -m venv .build/toolchain
-          .build/toolchain/bin/python -m pip install ziglang==0.17.1 'numpy>=2,<3' 'Pillow>=11.1,<13'
+          .build/toolchain/bin/python -m pip install ziglang==0.17.1 'numpy>=2,<3' 'Pillow>=11.1,<13' 'tifffile>=2024.1'
           .build/toolchain/bin/python-zig version
       - name: Test the Zig core, rendering parity and Swift integration
         run: Scripts/zig.sh test

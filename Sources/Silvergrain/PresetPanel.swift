@@ -29,7 +29,9 @@ struct PresetPanel: View {
                     if let chosen, labels[chosen] == nil { self.chosen = nil }
                 }
                 if let preset = lib.presets.first(where: { $0.id == chosen }) {
-                    let unavailable = preset.unsupported + (preset.supported.contains("LensProfileEnable") && lib.selection.contains { !$0.correctable } ? ["Lens profile on some frames"] : [])
+                    let missingLens = preset.supported.contains("LensProfileEnable") &&
+                        lib.selection.contains { !$0.correctable || preset.conflictsWithWarp(on: $0) }
+                    let unavailable = preset.unsupported + (missingLens ? ["Lens profile on some frames"] : [])
                     if let warning = preset.profileWarning {
                         Text(warning).foregroundStyle(Color.selectionInk).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -41,7 +43,7 @@ struct PresetPanel: View {
                     Button("Apply to \(lib.selected.count) selected") {
                         lib.draft = nil
                         lib.before = false
-                        lib.change { preset.apply(to: &$0.edits) }
+                        lib.change { preset.apply(to: &$0) }
                     }.disabled(preset.supported.isEmpty || lib.current == nil)
                     Text("Approximate · " + preset.supported.joined(separator: ", ")).foregroundStyle(.secondary)
                 }

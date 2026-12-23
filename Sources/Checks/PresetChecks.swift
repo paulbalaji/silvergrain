@@ -97,6 +97,60 @@ extension Checks {
             }
             return bytes
         }
+        let lens = try read(#"c:LensProfileEnable="1" c:LensProfileName="Private lens" c:LensProfileDigest="secret" c:EmbeddedLensProfileName="Private embedded" c:Exposure2012="1""#)
+        try expect(!photo.correctable && !Imaging.supportsLensCorrection(photo.url), "JPEG has no RAW lens switch")
+        for available in [false, true] {
+            var supported = lens.supported, unsupported = lens.unsupported
+            let report = Preset.LensReport(photo: photo, preset: lens, correctable: available,
+                                           supported: &supported, unsupported: &unsupported)
+            let identities = ["EmbeddedLensProfileName", "LensProfileDigest", "LensProfileName"]
+            let expected = identities + ["LensProfileEnable"]
+            try expect(report.appleToggleAvailable == available && report.appleToggleMapped == available &&
+                       !report.profileApplied && !report.pixelEffectVerified && report.requested.sorted() == expected.sorted() &&
+                       supported == (available ? ["Exposure2012", "LensProfileEnable"] : ["Exposure2012"]) &&
+                       unsupported == (available ? identities : expected.sorted()),
+                       "lens capability only maps the vendor switch on a supported frame")
+            let encoded = String(decoding: try JSONEncoder().encode(report), as: UTF8.self)
+            try expect(!encoded.contains("Private") && !encoded.contains("secret"), "lens report omits names and digests")
+        }
+        let off = try read(#"c:LensProfileEnable="0" c:Exposure2012="0.75""#)
+        var fixture = try JSONSerialization.jsonObject(with: JSONEncoder().encode(photo)) as? [String: Any] ?? [:]
+        fixture["correctable"] = true
+        var frame = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fixture))
+        frame.requiresLensWarp = true
+        frame.edits.lens = false
+        off.apply(to: &frame)
+        var mapped = off.supported, unmapped = off.unsupported
+        let warp = Preset.LensReport(photo: frame, preset: off, correctable: frame.correctable,
+                                     supported: &mapped, unsupported: &unmapped)
+        try expect(frame.edits.lens && frame.edits.exposure == 0.75 && warp.embeddedWarpRequired &&
+                   warp.appleToggleAvailable && !warp.appleToggleMapped && mapped == ["Exposure2012"] &&
+                   unmapped == ["LensProfileEnable"], "mandatory DNG warp keeps Apple corrections on and reports the conflict")
+        frame.edits.lens = false
+        let tone = try read(#"c:Exposure2012="0.5""#)
+        tone.apply(to: &frame)
+        try expect(!frame.edits.lens, "a tone preset preserves an explicit native lens choice")
+        lens.apply(to: &frame)
+        try expect(frame.edits.lens && !lens.conflictsWithWarp(on: frame), "explicit lens enable agrees with mandatory warp")
+        frame.requiresLensWarp = nil
+        lens.apply(to: &frame)
+        try expect(frame.requiresLensWarp == nil, "lens enable does not inspect a legacy record")
+        off.apply(to: &frame)
+        try expect(frame.requiresLensWarp == false && !frame.edits.lens, "lens disable resolves a legacy non-DNG once")
+        var unavailable = photo
+        unavailable.requiresLensWarp = true
+        for prior in [true, false] {
+            unavailable.edits.lens = prior
+            off.apply(to: &unavailable)
+            try expect(unavailable.edits.lens == prior, "warp conflict without a vendor switch preserves the existing choice")
+        }
+        let invalidLens = try read(#"c:LensProfileEnable="9""#)
+        var supported = invalidLens.supported, unsupported = invalidLens.unsupported
+        let rejected = Preset.LensReport(photo: photo, preset: invalidLens, correctable: true,
+                                         supported: &supported, unsupported: &unsupported)
+        try expect(!rejected.appleToggleMapped && unsupported == ["LensProfileEnable"],
+                   "available Apple corrections cannot validate an invalid request")
+
         var fixed = photo
         fixed.edits.warmth = -450
         fixed.edits.tint = 7

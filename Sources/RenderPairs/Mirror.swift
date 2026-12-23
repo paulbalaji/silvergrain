@@ -25,6 +25,7 @@ enum ProjectMirror {
         let id: String
         var supported = [String]()
         var unsupported = [String]()
+        var lens: Preset.LensReport?
         var success = false
         var error: String?
     }
@@ -96,12 +97,14 @@ enum ProjectMirror {
             }
             if input.master != nil { photo.virtualCopy = input.id }
             var result = results[index]
+            var applied: Preset?
             if let path = input.settings {
                 let file = URL(fileURLWithPath: path, relativeTo: base).standardizedFileURL
                 if !path.utf8.contains(0), file.pathExtension.lowercased() == "xmp",
                    (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
                    let preset = Preset.discover(in: [file]).presets.first {
-                    preset.apply(to: &photo.edits)
+                    applied = preset
+                    preset.apply(to: &photo)
                     result.supported = preset.supported
                     result.unsupported = preset.unsupported
                 } else { result.unsupported.append("settings") }
@@ -137,6 +140,8 @@ enum ProjectMirror {
             else { result.unsupported.append("flag") }
             if let albums = input.albums { photo.albums = Set(albums) }
             else { result.unsupported.append("albums") }
+            result.lens = Preset.LensReport(photo: photo, preset: applied, correctable: photo.correctable,
+                                            supported: &result.supported, unsupported: &result.unsupported)
             photos.append(photo)
             result.supported.sort()
             result.unsupported = Set(result.unsupported).sorted()

@@ -113,6 +113,7 @@ package struct Photo: Identifiable, Codable, Sendable {
     package let tags: [String]
     package let focus: Double
     package let correctable: Bool
+    package var requiresLensWarp: Bool?
     package var edits = Edits()
     package var flag = Flag.none
     package var rating = 0

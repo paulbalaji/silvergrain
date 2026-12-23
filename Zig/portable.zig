@@ -1,6 +1,7 @@
 comptime {
     _ = @import("histogram.zig");
     _ = @import("render.zig");
+    _ = @import("dng_warp.zig");
     _ = @import("curve.zig");
     _ = @import("shortcut.zig");
     _ = @import("layout.zig");
@@ -13,4 +14,8 @@ comptime {
     _ = @import("delivery.zig");
     _ = @import("focus.zig");
     _ = @import("colour.zig");
+}
+
+test {
+    _ = @import("profile_probe.zig");
 }

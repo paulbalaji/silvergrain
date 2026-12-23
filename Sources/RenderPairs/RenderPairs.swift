@@ -17,6 +17,7 @@ import Grain
         var supported = [String]()
         var unsupported = [String]()
         var profile: Preset.ProfileReport?
+        var lens: Preset.LensReport?
     }
 
     private static func locate(_ arguments: [String], commit: Bool) async throws {
@@ -73,7 +74,7 @@ import Grain
                 let source = URL(fileURLWithPath: pair.raw)
                 var photo: Photo
                 var supported = [String](), unsupported = [String]()
-                var profile: Preset.ProfileReport?
+                var preset: Preset?
                 if let record = pair.record {
                     guard record.url.standardizedFileURL == source.standardizedFileURL else {
                         throw Failure("Project record does not match this RAW.")
@@ -84,13 +85,18 @@ import Grain
                     photo = try await engine.ingest(source)
                     if pair.neutral != true {
                         let presets = Preset.discover(in: [URL(fileURLWithPath: pair.settings)])
-                        guard let preset = presets.presets.first else { throw Failure("No preset") }
-                        preset.apply(to: &photo.edits)
+                        preset = presets.presets.first
+                        guard let preset else { throw Failure("No preset") }
+                        preset.apply(to: &photo)
                         supported = preset.supported
                         unsupported = preset.unsupported
-                        profile = preset.profileReport(after: photo.edits)
                     }
                 }
+                // A project may have been imported under a different system decoder.
+                let correctable = pair.record == nil ? photo.correctable : Imaging.supportsLensCorrection(source)
+                let lens = Preset.LensReport(photo: photo, preset: preset, correctable: correctable,
+                                             supported: &supported, unsupported: &unsupported)
+                let profile = preset?.profileReport(after: photo.edits)
                 var options = ExportOptions()
                 options.prefix = "frame"
                 let plan = try options.plan([photo])
@@ -98,7 +104,7 @@ import Grain
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
                 let report = try await engine.deliver(plan[0], folder: folder, options: options)
                 result = Result(index: index, written: report.written.count == 1,
-                                supported: supported, unsupported: unsupported, profile: profile)
+                                supported: supported, unsupported: unsupported, profile: profile, lens: lens)
             } catch {
                 result = Result(index: index, written: false)
             }

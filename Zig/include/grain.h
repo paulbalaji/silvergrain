@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include "shortcut.h"
 #include "layout.h"
 #include "slider.h"
@@ -20,6 +21,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// True when a DNG declares a mandatory full-resolution rectilinear warp.
+bool sg_dng_requires_warp(const uint8_t *bytes, size_t len);
 
 // Synchronous calls, no allocation and no retained pointers. Caller owns
 // aligned, non-overlapping buffers. 0 = success, 1 = invalid arguments.

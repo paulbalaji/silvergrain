@@ -239,6 +239,23 @@ class PairTests(unittest.TestCase):
         self.assertEqual(result["profile"], dict(requested={"CameraProfile": 2}, applied={}, nativeLook={"Standard": 2}))
         self.assertEqual(result["unmapped_counts"], {"CameraProfile": 2})
 
+    def test_lens_counts_cover_rendered_frames_before_scoring(self):
+        from compare import measurements
+        pairs = [dict(raw=str(i), crop=True) for i in range(3)]
+        for i in range(3):
+            lens = dict(requested=["LensProfileEnable", "EmbeddedLensProfileName"], appleToggleAvailable=True, embeddedWarpRequired=i != 0,
+                        appleToggleMapped=i == 0, profileApplied=False, pixelEffectVerified=False, name="Private")
+            result = dict(written=i != 2, supported=["LensProfileEnable"] if not i else [],
+                          unsupported=["EmbeddedLensProfileName"] + (["LensProfileEnable"] if i else []), lens=lens)
+            (self.root / f"{i}.json").write_text(json.dumps(result))
+        report, rows = measurements(pairs, Counter(), self.root)
+        self.assertFalse(rows)
+        self.assertEqual(report["lens"], dict(frames=2, requested={"LensProfileEnable": 2, "EmbeddedLensProfileName": 2},
+                                              appleToggleAvailable=2, appleToggleMapped=1, embeddedWarpRequired=1,
+                                              profileApplied=0, pixelEffectVerified=0))
+        self.assertEqual(report["unmapped_counts"], {"LensProfileEnable": 1, "EmbeddedLensProfileName": 2})
+        self.assertNotIn("Private", json.dumps(report))
+
     def test_stage_controls_preserve_curves_without_promoting_masks(self):
         from compare import CRS, STAGES, description, stage_packet
         desc = description(self.packet(

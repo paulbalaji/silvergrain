@@ -75,8 +75,8 @@ package struct FinishingEdits: Codable, Hashable, Sendable {
         return true
     }
 
-    // Lens falloff and perspective are relative to the uncropped frame.
-    package func geometry(_ input: CIImage) -> CIImage {
+    // Lens corrections use the optical centre of the uncropped frame.
+    package func optics(_ input: CIImage) -> CIImage {
         let r = input.extent
         var image = input
         if lensAmount != 0 {
@@ -89,6 +89,12 @@ package struct FinishingEdits: Codable, Hashable, Sendable {
                 kCIInputScaleKey: -distortion / 180
             ]).cropped(to: r)
         }
+        return image
+    }
+
+    package func projection(_ input: CIImage) -> CIImage {
+        let r = input.extent
+        var image = input
         if vertical != 0 || horizontal != 0 {
             // Expand one side of the frame per axis so the corrected image still covers the crop.
             let top = r.width * max(0, vertical) / 300

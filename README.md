@@ -186,11 +186,13 @@ Ordinary collections, ratings, flags, independent virtual versions and supported
 
 ## Compare with Lightroom locally
 
+[RAW profiles and lens corrections](docs/raw-profiles.md) documents the optional camera-space DCP probe, generated Bayer test chart and measured tone differences. The app keeps Apple correction enabled when an imported preset would disable a required DNG warp. Manual lens distortion and falloff use the original image centre before an imported crop.
+
 See the [rendering research and proposed tests](docs/lightroom-rendering.md) for the experimental design. For a controlled run, use a single preset on reset RAWs and export uncropped full-size sRGB JPEGs with matching filename stems and an sRGB profile. Turn off output sharpening and watermarks. Keep the preset separate so JPEGs can omit Camera Raw metadata. Use unique stems across the RAW directory. The script cannot detect per-photo overrides in stripped JPEGs.
 
 ```sh
 python3 -m venv .build/metrics-env
-.build/metrics-env/bin/python -m pip install 'numpy>=2,<3' 'Pillow>=11.1,<13'
+.build/metrics-env/bin/python -m pip install 'numpy>=2,<3' 'Pillow>=11.1,<13' 'tifffile>=2024.1'
 .build/metrics-env/bin/python Scripts/compare.py RAW Lightroom --preset Look.xmp
 .build/metrics-env/bin/python Scripts/compare.py RAW Lightroom --sidecars Settings
 .build/metrics-env/bin/python Scripts/compare.py RAW StagedJPEGs --sidecars StagedXMP --stages

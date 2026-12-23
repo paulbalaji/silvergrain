@@ -350,6 +350,8 @@ def measurements(pairs, skipped, scratch, start=0, staged=False):
     rows = {}
     controls, unmapped = Counter(), Counter()
     profiles = {key: Counter() for key in ("requested", "applied", "nativeLook")}
+    lens = dict(frames=0, requested=Counter(), appleToggleAvailable=0, appleToggleMapped=0, embeddedWarpRequired=0,
+                profileApplied=0, pixelEffectVerified=0)
     rendered = 0
     crop_sizes = Counter()
     for i, pair in enumerate(pairs, start):
@@ -360,6 +362,12 @@ def measurements(pairs, skipped, scratch, start=0, staged=False):
         rendered += 1
         controls.update(result["supported"])
         unmapped.update(result["unsupported"])
+        if result.get("lens"):
+            frame = result["lens"]
+            lens["frames"] += 1
+            lens["requested"].update(frame["requested"])
+            for key in ("appleToggleAvailable", "appleToggleMapped", "embeddedWarpRequired", "profileApplied", "pixelEffectVerified"):
+                lens[key] += int(frame[key])
         if result.get("profile"):
             profile = result["profile"]
             profiles["requested"].update(profile["requested"])
@@ -396,6 +404,8 @@ def measurements(pairs, skipped, scratch, start=0, staged=False):
 
     report = dict(paired=len(pairs), rendered=rendered, excluded=dict(skipped), mapped_fields=len(controls),
                   unmapped_fields=sorted(unmapped), unmapped_counts=dict(unmapped))
+    if lens["frames"]:
+        report["lens"] = lens
     if profiles["nativeLook"]:
         report["profile"] = profiles
     if crop_sizes:

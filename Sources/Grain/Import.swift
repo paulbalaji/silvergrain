@@ -1,10 +1,26 @@
 import CoreImage
 import CryptoKit
+import GrainZig
 import ImageIO
 import Vision
 
 extension Imaging {
     package static let extensions = raw + ["jpg", "jpeg", "heic", "png", "tif", "tiff"]
+
+    package static func supportsLensCorrection(_ url: URL) -> Bool {
+        raw.contains(url.pathExtension.lowercased()) && CIRAWFilter(imageURL: url)?.isLensCorrectionSupported == true
+    }
+
+    // ImageIO's DNG dictionary omits OpcodeList3. Only touch the directories
+    // and opcode headers in the mapped source. Keep offline state unknown.
+    static func requiredLensWarp(_ url: URL) -> Bool? {
+        guard url.pathExtension.lowercased() == "dng" else { return false }
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
+        return data.withUnsafeBytes { bytes in
+            guard let base = bytes.bindMemory(to: UInt8.self).baseAddress else { return false }
+            return sg_dng_requires_warp(base, bytes.count)
+        }
+    }
 
     package func files(in roots: [URL]) throws -> [URL] {
         var paths = Set<URL>()
@@ -135,7 +151,6 @@ extension Imaging {
             url = folder.appending(path: input.lastPathComponent)
             try Self.copyVerified(input, to: url, expected: digest)
         } else { url = input }
-        let raw = Self.raw.contains(input.pathExtension.lowercased())
         var photo = Photo(url: url, digest: digest,
                      width: properties[kCGImagePropertyPixelWidth] as? Int ?? image.width,
                      height: properties[kCGImagePropertyPixelHeight] as? Int ?? image.height,
@@ -143,8 +158,9 @@ extension Imaging {
                      lens: exif[kCGImagePropertyExifLensModel] as? String ?? aux[kCGImagePropertyExifAuxLensModel] as? String ?? "",
                      capture: exif[kCGImagePropertyExifDateTimeOriginal] as? String ?? "",
                      settings: settings.joined(separator: "  ·  "), tags: tags, focus: sharpness,
-                     correctable: raw && CIRAWFilter(imageURL: input)?.isLensCorrectionSupported == true)
+                     correctable: Self.supportsLensCorrection(input))
         photo.exif = metadata
+        photo.requiresLensWarp = Self.requiredLensWarp(input)
         let credit = photographer.trimmingCharacters(in: .whitespacesAndNewlines)
         let artist = (tiff[kCGImagePropertyTIFFArtist] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         photo.photographer = credit.isEmpty ? artist ?? "" : credit

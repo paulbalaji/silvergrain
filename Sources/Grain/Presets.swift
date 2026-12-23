@@ -65,6 +65,30 @@ package struct Preset: Identifiable, Sendable {
     private static let grayscale = "ConvertToGrayscale"
     private static let profileFields = ["CameraProfile", "CameraProfileDigest", "ProfileName", "Look"]
 
+    // Apple exposes one vendor correction switch, independent of Adobe profile identity.
+    // Mapping the switch proves neither profile selection nor a change to pixels.
+    package struct LensReport: Encodable, Sendable {
+        package let requested: [String]
+        package let appleToggleAvailable, appleToggleMapped, embeddedWarpRequired: Bool
+        package let profileApplied = false
+        package let pixelEffectVerified = false
+
+        package init(photo: Photo, preset: Preset?, correctable: Bool, supported: inout [String], unsupported: inout [String]) {
+            let toggle = "LensProfileEnable"
+            let fields = [toggle, "LensProfileName", "LensProfileDigest", "LensProfileFilename",
+                          "LensProfileSetup", "LensProfileIsEmbedded", "EmbeddedLensProfileName",
+                          "EmbeddedLensProfileDigest", "EmbeddedLensProfileSetup"]
+            requested = fields.filter { supported.contains($0) || unsupported.contains($0) }
+            appleToggleAvailable = correctable
+            embeddedWarpRequired = photo.requiresLensWarp == true
+            appleToggleMapped = correctable && supported.contains(toggle) && preset?.conflictsWithWarp(on: photo) != true
+            if !appleToggleMapped, let index = supported.firstIndex(of: toggle) {
+                unsupported.append(supported.remove(at: index))
+                unsupported.sort()
+            }
+        }
+    }
+
     package struct ProfileReport: Encodable, Sendable {
         package let requested, applied: [String]
         package let nativeLook: String
@@ -316,6 +340,23 @@ package struct Preset: Identifiable, Sendable {
         else if finishing.setXMP(key, value: value) { edits.finishing = finishing }
         else { return false }
         return true
+    }
+
+    // Lightroom can disable a separate profile while retaining a mandatory DNG warp.
+    // Apple's single switch cannot express those choices independently.
+    package func conflictsWithWarp(on photo: Photo) -> Bool {
+        photo.requiresLensWarp == true && controls["LensProfileEnable"] == 0
+    }
+
+    package func apply(to photo: inout Photo) {
+        if controls["LensProfileEnable"] == 0, photo.requiresLensWarp == nil {
+            photo.requiresLensWarp = Imaging.requiredLensWarp(photo.url)
+        }
+        let prior = photo.edits.lens
+        apply(to: &photo.edits)
+        if conflictsWithWarp(on: photo) {
+            photo.edits.lens = photo.correctable || prior
+        }
     }
 
     package func apply(to edits: inout Edits) {

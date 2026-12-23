@@ -1,0 +1,165 @@
+// DNG 1.7.1, pp. 63–65 and 103. SDR HueSatMap and LookTable use the
+// same lookup in linear ProPhoto RGB. Table dimensions are validated on load.
+const std = @import("std");
+
+fn unit(x: f64) f64 {
+    return @min(1, @max(0, x));
+}
+
+fn encode(v: f64) f64 {
+    return if (v <= 0.0031308) 12.92 * v else 1.055 * std.math.pow(f64, v, 1.0 / 2.4) - 0.055;
+}
+
+fn decode(v: f64) f64 {
+    return if (v <= 0.04045) v / 12.92 else std.math.pow(f64, (v + 0.055) / 1.055, 2.4);
+}
+
+const Axis = struct {
+    lo: usize,
+    hi: usize,
+    t: f64,
+
+    fn index(x: f64, count: usize, comptime circular: bool) Axis {
+        const position = x * @as(f64, @floatFromInt(if (circular) count else count - 1));
+        const lo = @min(@as(usize, @intFromFloat(position)), count - 1);
+        const hi = if (lo + 1 < count) lo + 1 else if (circular) 0 else lo;
+        return .{ .lo = lo, .hi = hi, .t = position - @as(f64, @floatFromInt(lo)) };
+    }
+};
+
+fn mix(a: [3]f64, b: [3]f64, t: f64) [3]f64 {
+    var out: [3]f64 = undefined;
+    inline for (0..3) |i| out[i] = a[i] + t * (b[i] - a[i]);
+    return out;
+}
+
+const Lookup = struct {
+    h: Axis,
+    s: Axis,
+    v: Axis,
+
+    fn slice(self: Lookup, table: anytype, v: usize) [3]f64 {
+        const h = self.h;
+        const s = self.s;
+        const a = mix(table.at(h.lo, s.lo, v), table.at(h.lo, s.hi, v), s.t);
+        const b = mix(table.at(h.hi, s.lo, v), table.at(h.hi, s.hi, v), s.t);
+        return mix(a, b, h.t);
+    }
+
+    fn sample(self: Lookup, table: anytype) [3]f64 {
+        const a = self.slice(table, self.v.lo);
+        if (self.v.lo == self.v.hi) return a;
+        return mix(a, self.slice(table, self.v.hi), self.v.t);
+    }
+};
+
+pub fn apply(table: anytype, rgb: [3]f64) [3]f64 {
+    return applyDual(table, table, 1, rgb);
+}
+
+pub fn applyDual(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f64) [3]f64 {
+    const r = unit(rgb[0]);
+    const g = unit(rgb[1]);
+    const b = unit(rgb[2]);
+    const peak = @max(r, g, b);
+    const chroma = peak - @min(r, g, b);
+    // DNG requires unit value scale at zero saturation.
+    if (chroma == 0) return .{ r, g, b };
+    const sector = if (peak == r) (g - b) / chroma else if (peak == g) 2 + (b - r) / chroma else 4 + (r - g) / chroma;
+    const hue = if (sector < 0) sector + 6 else sector;
+    const sat = chroma / peak;
+    const encoded = first.vals > 1 and first.srgb;
+    const value = if (encoded) encode(peak) else peak;
+    const lookup = Lookup{
+        .h = Axis.index(hue / 6, first.hues, true),
+        .s = Axis.index(sat, first.sats, false),
+        .v = Axis.index(value, first.vals, false),
+    };
+    const adjustment = if (weightFirst >= 1)
+        lookup.sample(first)
+    else if (weightFirst <= 0)
+        lookup.sample(second)
+    else
+        mix(lookup.sample(second), lookup.sample(first), weightFirst);
+
+    // Hue is in sixths of a turn, profile offsets are degrees.
+    const shifted = hue + adjustment[0] / 60;
+    const h = shifted - 6 * @floor(shifted / 6);
+    const s = unit(sat * adjustment[1]);
+    const scaled = unit(value * adjustment[2]);
+    const v = if (encoded) decode(scaled) else scaled;
+    return .{
+        v * (1 - s * unit(2 - @abs(h - 3))),
+        v * (1 - s * unit(@abs(h - 2) - 1)),
+        v * (1 - s * unit(@abs(h - 4) - 1)),
+    };
+}
+
+const Table = struct {
+    hues: usize = 1,
+    sats: usize = 2,
+    vals: usize = 1,
+    srgb: bool = false,
+    entries: []const [3]f64,
+
+    fn at(self: Table, h: usize, s: usize, v: usize) [3]f64 {
+        return self.entries[(v * self.hues + h) * self.sats + s];
+    }
+};
+
+const identity = [3]f64{ 0, 1, 1 };
+
+fn expectRGB(expected: [3]f64, actual: [3]f64) !void {
+    for (expected, actual) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-12);
+}
+
+test "identity preserves all hue sectors and neutral pixels" {
+    const table = Table{ .entries = &.{ identity, identity } };
+    for ([_][3]f64{
+        .{ 0, 0, 0 },     .{ 1, 1, 1 },
+        .{ 1, 0.4, 0.2 }, .{ 0.4, 1, 0.2 },
+        .{ 0.2, 1, 0.4 }, .{ 0.2, 0.4, 1 },
+        .{ 0.4, 0.2, 1 }, .{ 1, 0.2, 0.4 },
+    }) |rgb| {
+        try expectRGB(rgb, apply(table, rgb));
+    }
+    const color = Table{ .entries = &.{ .{ 45, 2, 1 }, .{ 90, 2, 0.5 } } };
+    try expectRGB(.{ 0.3, 0.3, 0.3 }, apply(color, .{ 0.3, 0.3, 0.3 }));
+}
+
+test "2.5D wraps hue at red and interpolates saturation without sRGB encoding" {
+    const table = Table{ .hues = 3, .srgb = true, .entries = &.{
+        identity, .{ -60, 1, 0.5 },
+        identity, identity,
+        identity, .{ 180, 1, 0.5 },
+    } };
+    try expectRGB(.{ 0.5, 0, 0 }, apply(table, .{ 1, 0, 1 }));
+    try expectRGB(.{ 0.5, 0, 0.5 }, apply(table, .{ 1, 0, 0 }));
+    try expectRGB(.{ 0.75, 0.375, 0.5625 }, apply(table, .{ 1, 0.5, 0.5 }));
+}
+
+test "3D interpolates all eight neighbours" {
+    var entries: [12][3]f64 = @splat(identity);
+    entries[9] = .{ 120, 3, 1 };
+    const table = Table{ .hues = 3, .vals = 2, .entries = &entries };
+    // At the cell centre the one changed corner contributes 15 degrees and +0.25 saturation scale.
+    try expectRGB(.{ 0.421875, 0.5, 0.1875 }, apply(table, .{ 0.5, 0.5, 0.25 }));
+}
+
+test "3D indexes and scales encoded value only" {
+    var table = Table{ .vals = 2, .entries = &.{ identity, identity, identity, .{ 120, 1, 0.5 } } };
+    try expectRGB(.{ 0.375, 0.375, 0 }, apply(table, .{ 0.5, 0, 0 }));
+    table.srgb = true;
+    // sRGB 0.5 indexes halfway. Scaling to 0.375 precedes decoding.
+    const mid: f64 = 0.21404114048223255;
+    try expectRGB(.{ 0.11601613423276605, 0.11601613423276605, 0 }, apply(table, .{ mid, 0, 0 }));
+    const scaled = 0.16068267771848727;
+    try expectRGB(.{ scaled, scaled * 0.75, scaled * 0.5 }, apply(table, .{ mid, mid / 2, mid / 2 }));
+}
+
+test "dual illuminants blend adjustments before clipping and conversion" {
+    const first = Table{ .entries = &.{ identity, .{ 120, 1, 2 } } };
+    const second = Table{ .entries = &.{ identity, identity } };
+    try expectRGB(.{ 1, 0.5, 0 }, applyDual(first, second, 0.25, .{ 0.8, 0, 0 }));
+    try expectRGB(.{ 0.8, 0, 0 }, applyDual(first, second, 0, .{ 0.8, 0, 0 }));
+}

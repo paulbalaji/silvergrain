@@ -4,6 +4,8 @@ Start with two separate questions. Do reset RAWs have the same colour and bright
 
 [The local comparison tool](../README.md#compare-with-lightroom-locally) measures decoded JPEGs. Lossless TIFF controls remain in [#40](https://github.com/paulbalaji/silvergrain/issues/40). Keep all source files, external presets, photos, paths and measured camera parameters local.
 
+See the [camera profile probe, lens checks and synthetic RAW measurements](raw-profiles.md).
+
 ## Matched stage exports
 
 Export the same uncropped RAW once per row. Keep orientation, lens settings, dimensions and output space fixed. Save the recipe separately at each step. For example, use `StagedJPEGs/profile/Frame.jpg` and `StagedXMP/profile/Frame.xmp`. Both trees need all six folders. Use full-size, tagged sRGB images with no Develop metadata.

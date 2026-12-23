@@ -83,7 +83,7 @@ import UniformTypeIdentifiers
         try await presetChecks(photo, engine: engine)
         try curveChecks()
         try colourChecks()
-        try finishingChecks()
+        try await finishingChecks(engine: engine)
         try syncChecks()
         try sliderChecks()
         try layoutChecks()
