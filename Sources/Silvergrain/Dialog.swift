@@ -9,6 +9,8 @@ struct Dialog: View {
     @ViewState private var sources = [URL]()
     @ViewState private var destination: URL?
     @ViewState private var copy = false
+    @ViewState private var byPhotographer = false
+    @ViewState private var importError: String?
     @ViewState private var options = ExportOptions()
 
     @ViewState private var mode = 0
@@ -49,20 +51,7 @@ struct Dialog: View {
             Text(title).font(.title2.bold())
             switch sheet {
             case .ingest:
-                HStack {
-                    Button("Choose files or folders…") { sources = panel(files: true) }
-                    Text(sources.isEmpty ? "No source" : sources.count == 1 ? sources[0].path : "\(sources.count) sources")
-                        .lineLimit(2).truncationMode(.middle)
-                }
-                Picker("Import mode", selection: $copy) {
-                    Text("Reference in place").tag(false)
-                    Text("Copy to folder").tag(true)
-                }.pickerStyle(.segmented).labelsHidden()
-                if copy { folder }
-                TextField("Photographer · optional", text: $name)
-                Text(copy ? "Copies files into one folder. Skips identical files already available in the catalogue or destination tree. Name conflicts are reported." :
-                        "References files in their current location. Choose Copy for a removable card.")
-                    .font(.callout).foregroundStyle(.secondary)
+                importForm
             case .export:
                 folder
                 Picker("Format", selection: $options.format) {
@@ -122,16 +111,97 @@ struct Dialog: View {
         }.padding(24).frame(width: 470)
     }
 
+    private var photographerFolder: String? { byPhotographer ? name : nil }
+
+    private var importPath: URL? {
+        guard let destination else { return nil }
+        return try? CardImport.destination(in: destination, photographer: photographerFolder)
+    }
+
+    private var importForm: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Button("Choose files or folders…") {
+                    let selection = panel(files: true)
+                    guard !selection.isEmpty else { return }
+                    let parents = Set(selection.map { $0.hasDirectoryPath ? $0 : $0.deletingLastPathComponent() })
+                    selectSources(selection, cards: Set(parents.compactMap { CardImport.volume(containing: $0) }))
+                }
+                if sources.isEmpty { Text("No source").foregroundStyle(.secondary) }
+                else if sources.count == 1 { Text(sources[0].path).lineLimit(2).truncationMode(.middle) }
+                else {
+                    Menu("\(sources.count) sources") {
+                        ForEach(sources, id: \.self) { Text($0.path) }
+                    }
+                }
+            }
+            Picker("Import mode", selection: $copy) {
+                Text("Reference in place").tag(false)
+                Text("Copy to folder").tag(true)
+            }.pickerStyle(.segmented).labelsHidden()
+            HStack {
+                Text("Photographer")
+                TextField(byPhotographer && copy ? "Name for subfolder" : "Optional", text: $name)
+                    .accessibilityLabel("Photographer")
+                if !lib.credits.isEmpty {
+                    Menu("Existing") {
+                        ForEach(lib.credits, id: \.self) { credit in Button(credit) { name = credit } }
+                    }.fixedSize()
+                }
+            }
+            if copy {
+                folder
+                Toggle("Use a subfolder named after the photographer", isOn: $byPhotographer)
+                if let importPath {
+                    Text("Copy to \(importPath.path)").textSelection(.enabled).lineLimit(3).truncationMode(.middle)
+                } else if byPhotographer && destination != nil {
+                    Text("Enter one folder name without slashes, colons or a leading dot.").font(.caption)
+                }
+            }
+            if let importError { Text(importError).foregroundStyle(Color.amber) }
+            Text(copy ? "Files with matching contents are skipped. Conflicting filenames are reported." :
+                    "References files in their current location. Choose Copy for a removable card.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        .onAppear {
+            guard let card = lib.offeredCard else { return }
+            guard let folder = CardImport.cameraFolder(on: card) else {
+                importError = "Card unavailable. Choose another source."
+                return
+            }
+            selectSources([folder], cards: [card])
+        }
+        .onChange(of: name) { importError = nil }
+        .onChange(of: destination) { importError = nil }
+        .onChange(of: copy) { importError = nil }
+        .onChange(of: byPhotographer) { importError = nil }
+    }
+
+    private func selectSources(_ selection: [URL], cards: Set<URL>) {
+        if cards != lib.importCards { name = "" }
+        lib.offeredCard = nil
+        lib.importCards = cards
+        sources = selection
+        importError = nil
+        if !cards.isEmpty {
+            copy = true
+            byPhotographer = true
+            if destination == nil { destination = lib.lastCardDestination }
+        }
+    }
+
     var folder: some View {
         HStack {
-            Button("Choose destination…") { destination = panel(files: false).first }
+            Button("Choose destination…") {
+                if let folder = panel(files: false).first { destination = folder }
+            }
             Text(destination?.path ?? "No folder").lineLimit(2).truncationMode(.middle)
         }
     }
 
     var valid: Bool {
         switch sheet {
-        case .ingest: !sources.isEmpty && (!copy || destination != nil)
+        case .ingest: lib.job == nil && !sources.isEmpty && (!copy || importPath != nil)
         case .export: destination != nil && (try? options.plan(lib.selection).contains { !$0.filenames.isEmpty }) == true
         case .time: !timePreview.isEmpty
         case .rename: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !lib.albums.contains(name.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -141,10 +211,21 @@ struct Dialog: View {
     }
 
     func submit() {
+        var target: URL?
+        if sheet == .ingest, copy {
+            guard let destination else { return }
+            do {
+                target = try CardImport.prepare(in: destination, photographer: photographerFolder, cards: lib.importCards)
+                if !lib.importCards.isEmpty { lib.lastCardDestination = destination }
+            } catch {
+                importError = error.localizedDescription
+                return
+            }
+        }
         lib.sheet = nil
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         switch sheet {
-        case .ingest: lib.ingest(sources, destination: copy ? destination : nil, photographer: value)
+        case .ingest: lib.ingest(sources, destination: target, photographer: value)
         case .album: lib.change { $0.albums.insert(value) }
         case .time: if let correction { lib.change { correction.apply(to: &$0) } }
         case .rename: lib.replaceCollection(lib.scope.title, with: value)

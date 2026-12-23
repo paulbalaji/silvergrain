@@ -13,13 +13,17 @@ struct PresetPanel: View {
                 Spacer()
                 Button { lib.loadPresets() } label: { Image(systemName: "arrow.clockwise") }
                     .help("Rescan preset locations")
-                Button { choose() } label: { Image(systemName: "plus") }.help("Add XMP files or folders")
+                Button { choose() } label: { Image(systemName: "plus") }.help("Add XMP or Lightroom template files, or a catalogue preset folder")
             }.buttonStyle(.plain).disabled(lib.scanning)
             if !lib.presets.isEmpty {
+                let grouped = Dictionary(grouping: lib.presets, by: \.name)
                 Picker("Preset", selection: $chosen) {
                     Text("Choose preset…").tag(URL?.none)
                     ForEach(lib.presets) { preset in
-                        Text(preset.name).tag(Optional(preset.id))
+                        let duplicate = (grouped[preset.name]?.count ?? 0) > 1
+                        let parent = preset.id.deletingLastPathComponent().lastPathComponent
+                        let label = duplicate ? "\(preset.name) · \(parent)/\(preset.id.lastPathComponent)" : preset.name
+                        Text(label).tag(Optional(preset.id)).help(preset.id.path)
                     }
                 }.labelsHidden()
                 if let preset = lib.presets.first(where: { $0.id == chosen }) {
@@ -36,7 +40,7 @@ struct PresetPanel: View {
                     Text("Approximate · " + preset.supported.joined(separator: ", ")).foregroundStyle(.secondary)
                 }
             } else {
-                Text(lib.scanning ? "Reading presets…" : "No XMP presets found").foregroundStyle(.secondary)
+                Text(lib.scanning ? "Reading presets…" : "No develop presets found").foregroundStyle(.secondary)
             }
             if !lib.presetFailures.isEmpty {
                 Button("\(lib.presetFailures.count) failed to load") { lib.error = lib.presetFailures.prefix(8).joined(separator: "\n") }
@@ -48,7 +52,9 @@ struct PresetPanel: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        if let xmp = UTType(filenameExtension: "xmp") { panel.allowedContentTypes = [xmp] }
+        panel.title = "Choose develop presets or a catalogue preset folder"
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = Preset.extensions.compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK { lib.loadPresets(adding: panel.urls) }
     }
 }

@@ -7,6 +7,9 @@ package struct PresetScan: Sendable {
 
 package struct Preset: Identifiable, Sendable {
     package static let adobeSettings = URL.applicationSupportDirectory.appending(path: "Adobe/CameraRaw/Settings")
+    package static let legacySettings = URL.applicationSupportDirectory.appending(path: "Adobe/Lightroom/Develop Presets")
+    package static let defaultLocations = [adobeSettings, legacySettings]
+    package static let extensions = ["xmp", "lrtemplate"]
     package let id: URL
     package let name: String
     package let supported: [String]
@@ -21,7 +24,7 @@ package struct Preset: Identifiable, Sendable {
         case blue = "ToneCurvePV2012Blue"
     }
 
-    package static func discover(in roots: [URL] = [adobeSettings]) -> PresetScan {
+    package static func discover(in roots: [URL] = defaultLocations) -> PresetScan {
         let files = FileManager.default
         var result = PresetScan()
         var paths = Set<URL>()
@@ -30,7 +33,7 @@ package struct Preset: Identifiable, Sendable {
                 result.failures.append("Choose local files or folders.")
                 continue
             }
-            if root == adobeSettings && !files.fileExists(atPath: root.path) { continue }
+            if defaultLocations.contains(root) && !files.fileExists(atPath: root.path) { continue }
             do {
                 if try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
                     var unreadable = false
@@ -39,7 +42,7 @@ package struct Preset: Identifiable, Sendable {
                                                          errorHandler: { _, _ in unreadable = true; return true }) else {
                         throw Failure("Cannot read folder.")
                     }
-                    for case let file as URL in entries where file.pathExtension.lowercased() == "xmp" {
+                    for case let file as URL in entries where extensions.contains(file.pathExtension.lowercased()) {
                         paths.insert(file.standardizedFileURL)
                     }
                     if unreadable { result.failures.append("Some preset folders could not be read.") }
@@ -76,31 +79,44 @@ package struct Preset: Identifiable, Sendable {
               sequence.uri == rdf, sequence.localName == "Seq", sequence.attributes?.isEmpty != false else { return nil }
         let items = children(sequence)
         guard (2...256).contains(items.count) else { return nil }
-        var result = PointCurve()
-        var previous = -1
+        var pairs = [(UInt8, UInt8)]()
         for item in items {
             guard let entry = item as? XMLElement, entry.uri == rdf, entry.localName == "li",
                   entry.attributes?.isEmpty != false, entry.children?.allSatisfy({ $0.kind == .text }) == true,
                   let pair = entry.stringValue?.split(separator: ",", omittingEmptySubsequences: false),
                   pair.count == 2, let x = UInt8(pair[0].trimmingCharacters(in: .whitespacesAndNewlines)),
-                  let y = UInt8(pair[1].trimmingCharacters(in: .whitespacesAndNewlines)),
-                  previous == -1 ? x == 0 : Int(x) > previous else { return nil }
+                  let y = UInt8(pair[1].trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+            pairs.append((x, y))
+        }
+        return pointCurve(pairs)
+    }
+
+    private static func pointCurve(_ pairs: [(UInt8, UInt8)]) -> PointCurve? {
+        var result = PointCurve()
+        var previous = -1
+        for (x, y) in pairs {
+            guard previous == -1 ? x == 0 : Int(x) > previous else { return nil }
             result.place(CurvePoint(Double(x) / 255, Double(y) / 255))
             previous = Int(x)
         }
-        guard previous == 255, result.points.count == items.count else { return nil }
+        guard previous == 255, result.points.count == pairs.count else { return nil }
         return result
     }
 
     private init(url: URL) throws {
-        let invalid = Failure("Invalid or unsupported XMP.")
+        let invalid = Failure("Invalid or unsupported preset.")
         let limit = 8 * 1024 * 1024
-        guard url.pathExtension.lowercased() == "xmp",
+        let suffix = url.pathExtension.lowercased()
+        guard Self.extensions.contains(suffix),
               try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw invalid }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        guard let data = try file.read(upToCount: limit + 1), data.count <= limit,
-              !data.contains(0), let xml = String(data: data, encoding: .utf8),
+        guard let data = try file.read(upToCount: limit + 1), data.count <= limit, !data.contains(0) else { throw invalid }
+        if suffix == "lrtemplate" {
+            try self.init(url: url, legacy: LegacyTemplate(data))
+            return
+        }
+        guard let xml = String(data: data, encoding: .utf8),
               !xml.contains("<!DOCTYPE"), !xml.contains("<!ENTITY") else { throw invalid }
 
         let document = try XMLDocument(xmlString: xml, options: [.nodeLoadExternalEntitiesNever])
@@ -147,6 +163,33 @@ package struct Preset: Identifiable, Sendable {
                 }
             }
         }
+        try self.init(url: url, title: title, fields: fields, curves: curves, unmapped: ignored)
+    }
+
+    private init(url: URL, legacy: LegacyTemplate) throws {
+        var fields = [String: String]()
+        var curves = [Channel: PointCurve]()
+        var ignored = Set<String>()
+        for (key, value) in legacy.settings {
+            if let channel = Channel(rawValue: key), let pairs = value.points, let curve = Self.pointCurve(pairs) {
+                curves[channel] = curve
+            } else if let text = value.text {
+                if key == "LensProfileEnable", text == "true" || text == "false" {
+                    fields[key] = text == "true" ? "1" : "0"
+                } else {
+                    fields[key] = text
+                }
+            } else {
+                // A nested setting (e.g. a mask) must never become a global edit.
+                ignored.insert(key)
+            }
+        }
+        try self.init(url: url, title: legacy.title, fields: fields, curves: curves, unmapped: ignored)
+    }
+
+    private init(url: URL, title: String?, fields: [String: String], curves: [Channel: PointCurve],
+                 unmapped: Set<String>) throws {
+        var ignored = unmapped
         var settings = [String: Double]()
         for (key, text) in fields where !ignored.contains(key) && key != "WhiteBalance" {
             guard let value = Double(text), value.isFinite else { ignored.insert(key); continue }
@@ -168,7 +211,7 @@ package struct Preset: Identifiable, Sendable {
            mode != "Custom" || settings["Temperature"] == nil || settings["Tint"] == nil {
             ignored.insert("WhiteBalance")
         }
-        guard !settings.isEmpty || !curves.isEmpty || !ignored.isEmpty else { throw invalid }
+        guard !settings.isEmpty || !curves.isEmpty || !ignored.isEmpty else { throw Failure("No preset settings.") }
         id = url
         name = title.flatMap { $0.isEmpty ? nil : $0 } ?? url.deletingPathExtension().lastPathComponent
         controls = settings

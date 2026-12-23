@@ -20,3 +20,5 @@ __pycache__/
 *.acr
 *.[xX][mM][pP]
 .wrangler/
+*.silvergrain*
+*.lrtemplate

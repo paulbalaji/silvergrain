@@ -30,7 +30,8 @@ import UniformTypeIdentifiers
         let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
         let metadata: [CFString: Any] = [
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "Test Camera"],
-            kCGImagePropertyExifDictionary: [kCGImagePropertyExifFNumber: 2.8, kCGImagePropertyExifExposureTime: 0.01]
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifFNumber: 2.8, kCGImagePropertyExifExposureTime: 0.01,
+                                            kCGImagePropertyExifDateTimeOriginal: "2026:04:20 05:12:09"]
         ]
         CGImageDestinationAddImage(destination, context.makeImage()!, metadata as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw Failure("Fixture creation failed") }
@@ -74,6 +75,9 @@ import UniformTypeIdentifiers
         try expect(files.count == 2, "recursive scan ignores unrelated files and overlapping paths")
         var photo = try await engine.ingest(input)
         try timeChecks(photo)
+        try await cardChecks()
+        try await filterChecks(photo, engine: engine)
+        try await projectChecks(photo, root: root)
         try presetChecks()
         try curveChecks()
         try colourChecks()

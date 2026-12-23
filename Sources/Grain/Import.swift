@@ -44,15 +44,17 @@ extension Imaging {
     }
 
     // Copy beside the final path so the verified file can be renamed on the same volume.
-    static func copyVerified(_ source: URL, to destination: URL, expected: String) throws {
+    package static func copyVerified(_ source: URL, to destination: URL, expected: String,
+                                     copy: (URL, URL) throws -> Void = FileManager.default.copyItem(at:to:)) throws {
         try Task.checkCancellation()
         let manager = FileManager.default
         let temporary = destination.deletingLastPathComponent().appending(path: ".\(UUID().uuidString)")
         guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw Failure("Expected a regular file.")
         }
-        try manager.copyItem(at: source, to: temporary)
+        // A failed copy (full disk or ejected card) can leave a partial file behind.
         defer { try? manager.removeItem(at: temporary) }
+        try copy(source, temporary)
         guard try digest(temporary) == expected else { throw Failure("Source changed. Copy discarded.") }
         try Task.checkCancellation()
         try manager.moveItem(at: temporary, to: destination)
@@ -71,13 +73,37 @@ extension Imaging {
         }
         let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-        var settings = [String]()
-        if let mm = exif[kCGImagePropertyExifFocalLength] as? Double { settings.append(String(format: "%.0f mm", mm)) }
-        if let f = exif[kCGImagePropertyExifFNumber] as? Double { settings.append(String(format: "ƒ/%.1f", f)) }
-        if let s = exif[kCGImagePropertyExifExposureTime] as? Double, s > 0 {
-            settings.append(s < 1 ? String(format: "1/%.0f s", 1/s) : String(format: "%g s", s))
+        let aux = properties[kCGImagePropertyExifAuxDictionary] as? [CFString: Any] ?? [:]
+        let serialFields = [
+            (kCGImagePropertyExifDictionary, kCGImagePropertyExifBodySerialNumber),
+            (kCGImagePropertyExifAuxDictionary, kCGImagePropertyExifAuxSerialNumber),
+            (kCGImagePropertyDNGDictionary, kCGImagePropertyDNGCameraSerialNumber),
+            (kCGImagePropertyMakerCanonDictionary, kCGImagePropertyMakerCanonCameraSerialNumber),
+            (kCGImagePropertyMakerNikonDictionary, kCGImagePropertyMakerNikonCameraSerialNumber)
+        ]
+        var serial: String?
+        for (group, field) in serialFields {
+            let raw = (properties[group] as? [CFString: Any])?[field]
+            if let text = raw as? String ?? (raw as? NSNumber)?.stringValue {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { serial = trimmed; break }
+            }
         }
-        if let iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first { settings.append("ISO \(iso)") }
+        func positive(_ raw: Any?) -> Double? {
+            guard let number = raw as? Double, number.isFinite, number > 0 else { return nil }
+            return number
+        }
+        let metadata = CameraSettings(
+            serial: serial, focalLength: positive(exif[kCGImagePropertyExifFocalLength]),
+            aperture: positive(exif[kCGImagePropertyExifFNumber]),
+            iso: positive((exif[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first)
+                ?? positive(exif[kCGImagePropertyExifISOSpeed]),
+            shutter: positive(exif[kCGImagePropertyExifExposureTime]))
+        var settings = [String]()
+        if let mm = metadata.focalLength { settings.append(MetadataField.focalLength.label(.number(mm))) }
+        if let f = metadata.aperture { settings.append(MetadataField.aperture.label(.number(f))) }
+        if let s = metadata.shutter { settings.append(MetadataField.shutter.label(.number(s))) }
+        if let iso = metadata.iso { settings.append("ISO " + MetadataField.iso.label(.number(iso))) }
 
         let image = try render(decode(input, edge: 2048, lens: true), edits: Edits(), edge: 2048)
         let sample = try render(CIImage(cgImage: image), edits: Edits(), edge: 512)
@@ -95,10 +121,11 @@ extension Imaging {
                      width: properties[kCGImagePropertyPixelWidth] as? Int ?? image.width,
                      height: properties[kCGImagePropertyPixelHeight] as? Int ?? image.height,
                      camera: tiff[kCGImagePropertyTIFFModel] as? String ?? "",
-                     lens: exif[kCGImagePropertyExifLensModel] as? String ?? "",
+                     lens: exif[kCGImagePropertyExifLensModel] as? String ?? aux[kCGImagePropertyExifAuxLensModel] as? String ?? "",
                      capture: exif[kCGImagePropertyExifDateTimeOriginal] as? String ?? "",
                      settings: settings.joined(separator: "  ·  "), tags: tags, focus: Self.focus(sample),
                      correctable: raw && CIRAWFilter(imageURL: input)?.isLensCorrectionSupported == true)
+        photo.exif = metadata
         let credit = photographer.trimmingCharacters(in: .whitespacesAndNewlines)
         let artist = (tiff[kCGImagePropertyTIFFArtist] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         photo.photographer = credit.isEmpty ? artist ?? "" : credit

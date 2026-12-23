@@ -3,6 +3,7 @@ import Grain
 
 extension Checks {
     static func presetChecks() throws {
+        try legacyChecks()
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let folder = root.appending(path: "Collection")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

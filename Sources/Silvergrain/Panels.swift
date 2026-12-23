@@ -11,11 +11,12 @@ struct SectionTitle: View {
 
 struct Sidebar: View {
     @Bindable var lib: Library
+    @ViewState private var statistics = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 3) {
-                TextField("Search photos, tags…", text: $lib.search).textFieldStyle(.plain).padding(6).background(Color.stage)
+                TextField("Search photos, tags…", text: $lib.filter.search).textFieldStyle(.plain).padding(6).background(Color.stage)
                 if lib.develop {
                     Divider().padding(.vertical, 8)
                     PresetPanel(lib: lib)
@@ -42,6 +43,13 @@ struct Sidebar: View {
                 row(.picks, "flag")
                 row(.rejects, "xmark.circle")
                 row(.duplicates, "square.on.square")
+                Button { statistics = true } label: {
+                    Label("Shooting statistics", systemImage: "chart.bar")
+                        .font(.system(size: 12)).padding(.horizontal, 6).frame(height: 23)
+                }.buttonStyle(.plain)
+                .sheet(isPresented: $statistics) {
+                    StatisticsSheet(photos: lib.visible, scope: lib.scope.title)
+                }
                 Divider().padding(.vertical, 9)
                 HStack {
                     SectionTitle("Collections")
@@ -68,24 +76,26 @@ struct Sidebar: View {
                         }
                 }
                 Divider().padding(.vertical, 9)
+                SmartCollections(lib: lib)
+                Divider().padding(.vertical, 9)
                 HStack {
                     SectionTitle("Filters")
                     Spacer()
                     Button("Clear") { lib.clearFilters() }.buttonStyle(.plain).font(.caption)
                 }
-                Picker("Rating", selection: $lib.stars) {
-                    Text(lib.exact ? "Unrated" : "Any rating").tag(0)
-                    ForEach(1...5, id: \.self) { Text(lib.exact ? "\($0) ★" : "\($0) ★ and up").tag($0) }
+                Picker("Rating", selection: $lib.filter.stars) {
+                    Text(lib.filter.exact ? "Unrated" : "Any rating").tag(0)
+                    ForEach(1...5, id: \.self) { Text(lib.filter.exact ? "\($0) ★" : "\($0) ★ and up").tag($0) }
                 }.labelsHidden()
-                Toggle("Exact rating", isOn: $lib.exact).font(.caption)
-                Picker("Camera", selection: $lib.camera) {
-                    Text("All cameras").tag("")
-                    ForEach(lib.cameras, id: \.self) { Text($0) }
-                }.labelsHidden()
-                Picker("Credit", selection: $lib.credit) {
+                Toggle("Exact rating", isOn: $lib.filter.exact).font(.caption)
+                Picker("Credit", selection: $lib.filter.credit) {
                     Text("All photographers").tag("")
+                    if !lib.filter.credit.isEmpty && !lib.credits.contains(lib.filter.credit) {
+                        Text(lib.filter.credit).tag(lib.filter.credit)
+                    }
                     ForEach(lib.credits, id: \.self) { Text($0) }
                 }.labelsHidden()
+                MetadataFilters(lib: lib).padding(.top, 4)
             }.padding(10).controlSize(.small)
         }
     }
@@ -145,6 +155,7 @@ struct Inspector: View {
                 heading("Metadata")
                 VStack(alignment: .leading, spacing: 6) {
                     detail("Camera", photo.camera)
+                    detail("Body serial", photo.exif?.serial ?? "")
                     detail("Lens", photo.lens)
                     HStack(spacing: 6) {
                         field("Capture")

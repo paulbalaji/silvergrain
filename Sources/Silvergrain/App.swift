@@ -8,25 +8,17 @@ extension Color {
 }
 
 @main struct Silvergrain: App {
-    @ViewState private var library: Library?
-    private let startupError: String?
-
-    init() {
-        do {
-            let root = ProcessInfo.processInfo.environment["SILVERGRAIN_HOME"].map { URL(fileURLWithPath: $0) }
-                ?? URL.applicationSupportDirectory.appending(path: "Silvergrain")
-            _library = State(initialValue: try Library(root: root))
-            startupError = nil
-        } catch { startupError = error.localizedDescription }
-    }
+    @ViewState private var projects = Projects()
+    private var library: Library? { projects.library }
 
     var body: some Scene {
         Window("Silvergrain", id: "main") {
             Group {
-                if let library { Workspace(lib: library) }
+                if let library { Workspace(lib: library, projects: projects).id(ObjectIdentifier(library)) }
                 else { ContentUnavailableView("Catalogue unavailable", systemImage: "externaldrive.badge.xmark",
-                                               description: Text(startupError ?? "")) }
+                                               description: Text(projects.startupError ?? "")) }
             }
+            .onOpenURL { projects.open($0) }
             .frame(minWidth: 1000, minHeight: 640)
             .preferredColorScheme(.dark).tint(.amber)
             .onAppear {
@@ -37,6 +29,8 @@ extension Color {
         .defaultSize(width: 1320, height: 830)
         .commands {
             CommandGroup(replacing: .newItem) {
+                ProjectActions(projects: projects).disabled(projects.busy)
+                Divider()
                 Button("Import…") { library?.sheet = .ingest }.keyboardShortcut("i")
                     .disabled(library?.job != nil)
                 Button("Export…") { library?.sheet = .export }.keyboardShortcut("e")
@@ -48,6 +42,7 @@ extension Color {
 
 struct Workspace: View {
     @Bindable var lib: Library
+    let projects: Projects
     @ViewState private var size = 210.0
     @ViewState private var inspector = true
     @ViewState private var sidebar = true
@@ -107,6 +102,7 @@ struct Workspace: View {
             }
         }
         .background(.black)
+        .modifier(CardMonitor(lib: lib))
         .onAppear { lib.loadPresets(); lib.undo = undo }
         .onChange(of: undo) { lib.undo = undo }
         .sheet(item: $lib.sheet, onDismiss: { browsing = true }) { sheet in
@@ -121,6 +117,15 @@ struct Workspace: View {
         HStack(spacing: 0) {
             Image(systemName: "camera.aperture").font(.system(size: 23)).foregroundStyle(Color(white: 0.78))
             Text("Silvergrain").font(.system(size: 16, weight: .medium)).padding(.leading, 8)
+            Divider().frame(height: 15).padding(.horizontal, 12)
+            Menu {
+                ProjectActions(projects: projects)
+            } label: {
+                Text(projects.title).lineLimit(1).truncationMode(.middle)
+            }
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 235, alignment: .leading)
+            .menuStyle(.borderlessButton).disabled(projects.busy)
+            .help(projects.current?.path ?? "Project files and catalogue export")
             Spacer()
             HStack(spacing: 17) {
                 Button { lib.sheet = .ingest } label: { Label("Import", systemImage: "square.and.arrow.down") }

@@ -50,32 +50,36 @@ final class Library {
         return item
     }
     var sheet: Sheet?
+    var offeredCard: URL?
+    var importCards = Set<URL>()
+    var lastCardDestination: URL?
     var status = "Ready"
     var error: String?
     var job: Task<Void, Never>?
     var scope = Scope.all { didSet { refresh() } }
-    var search = "" { didSet { refresh() } }
-    var camera = "" { didSet { refresh() } }
-    var credit = "" { didSet { refresh() } }
+    private(set) var savedFilters: [SavedFilter]
+    var filter = SavedFilter(name: "") { didSet { refresh() } }
+    var metadata: MetadataFilter {
+        get { filter.metadata }
+        set { filter.metadata = newValue }
+    }
     var presets = [Preset]()
     var presetFailures = [String]()
     var scanning = false
-    var exact = false { didSet { refresh() } }
     weak var undo: UndoManager?
-    var stars = 0 { didSet { refresh() } }
     var ordering = Ordering.added { didSet { refresh() } }
     var duplicates = Set<String>()
     var albums = [String]()
-    var cameras = [String]()
     var credits = [String]()
     var active: Photo? { visible.first { $0.id == current } }
     var selection: [Photo] { visible.filter { selected.contains($0.id) } }
 
-    init(root: URL) throws {
-        catalogue = try Catalogue(at: root)
+    init(catalogue: Catalogue) throws {
+        self.catalogue = catalogue
         viewer = Imaging(previews: catalogue.previews)
         worker = Imaging(previews: catalogue.previews)
         photos = try catalogue.load()
+        savedFilters = try catalogue.savedFilters()
         index()
     }
 
@@ -86,7 +90,7 @@ final class Library {
         let saved = UserDefaults.standard.stringArray(forKey: key) ?? []
         let locations = Set(saved + urls.map(\.path)).sorted()
         if !urls.isEmpty { UserDefaults.standard.set(locations, forKey: key) }
-        let roots = [Preset.adobeSettings] + locations.map { URL(fileURLWithPath: $0) }
+        let roots = Preset.defaultLocations + locations.map { URL(fileURLWithPath: $0) }
         Task {
             let scan = await Task.detached(priority: .utility) { Preset.discover(in: roots) }.value
             presets = scan.presets
@@ -100,32 +104,52 @@ final class Library {
         duplicates = []
         for photo in photos where !seen.insert(photo.digest).inserted { duplicates.insert(photo.digest) }
         albums = Set(photos.flatMap(\.albums)).sorted()
-        cameras = Set(photos.map(\.camera)).subtracting([""]).sorted()
         credits = Set(photos.map(\.photographer)).subtracting([""]).sorted()
-        if !credit.isEmpty && !credits.contains(credit) { credit = "" }
         refresh()
     }
 
     func clearFilters() {
-        search = ""
-        camera = ""
-        credit = ""
-        exact = false
-        stars = 0
+        filter = SavedFilter(name: "")
+    }
+
+    func recall(_ saved: SavedFilter) {
+        if scope != .all { scope = .all }
+        filter = saved
+    }
+
+    func saveFilter(named name: String) {
+        let saved = SavedFilter(name: name, search: filter.search, credit: filter.credit,
+                                stars: filter.stars, exact: filter.exact, metadata: filter.metadata)
+        persist((savedFilters + [saved]).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+    }
+
+    func deleteFilter(_ saved: SavedFilter) {
+        persist(savedFilters.filter { $0.name != saved.name })
+    }
+
+    private func persist(_ updated: [SavedFilter]) {
+        do {
+            try catalogue.saveFilters(updated)
+            savedFilters = updated
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func inScope(_ item: Photo) -> Bool {
+        switch scope {
+        case .all: return true
+        case .picks: return item.flag == .pick
+        case .rejects: return item.flag == .reject
+        case .duplicates: return duplicates.contains(item.digest)
+        case .album(let title): return item.albums.contains(title)
+        }
+    }
+
+    func counts(for field: MetadataField) -> [MetadataValue: Int] {
+        metadata.counts(for: field, in: photos.filter { inScope($0) && filter.matchesAttributes($0) })
     }
 
     func refresh() {
-        visible = photos.filter { item in
-            guard (exact ? item.rating == stars : item.rating >= stars), camera.isEmpty || camera == item.camera,
-                  credit.isEmpty || credit == item.photographer, search.isEmpty || item.matches(search) else { return false }
-            switch scope {
-            case .all: return true
-            case .picks: return item.flag == .pick
-            case .rejects: return item.flag == .reject
-            case .duplicates: return duplicates.contains(item.digest)
-            case .album(let title): return item.albums.contains(title)
-            }
-        }
+        visible = photos.filter { inScope($0) && filter.matches($0) }
         switch ordering {
         case .added: break
         case .focus: visible.sort { $0.focus > $1.focus }
@@ -184,17 +208,16 @@ final class Library {
 
     func autoAdjust(_ photo: Photo, whiteBalance: Bool, point: CGPoint? = nil) {
         sampling = false
-        Task {
-            do {
-                let reading = try await viewer.meter(photo, point: point)
-                guard let active, photo.id == active.id, active.edits == photo.edits else { return }
-                if whiteBalance { setBalance(photo, warmth: reading.warmth, tint: reading.tint) }
-                else {
-                    var edits = active.edits
-                    edits.exposure = (reading.exposure * 100).rounded() / 100
-                    commit(photo, edits)
-                }
-            } catch { self.error = error.localizedDescription }
+        run { [self] in
+            let reading = try await viewer.meter(photo, point: point)
+            try Task.checkCancellation()
+            guard let active, photo.id == active.id, active.edits == photo.edits else { return }
+            if whiteBalance { setBalance(photo, warmth: reading.warmth, tint: reading.tint) }
+            else {
+                var edits = active.edits
+                edits.exposure = (reading.exposure * 100).rounded() / 100
+                commit(photo, edits)
+            }
         }
     }
 
