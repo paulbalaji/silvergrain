@@ -218,8 +218,9 @@ package struct FinishingEdits: Codable, Hashable, Sendable {
     }
 
     // Fixed, monochrome noise is stable across preview redraws and repeat exports.
-    private static let noise: CIImage = {
-        let side = 512
+    private static let noiseSide = 512
+    private static let noise: Data = {
+        let side = noiseSide
         var seed: UInt32 = 0x73696c76
         var bytes = Data(count: side * side)
         for i in bytes.indices {
@@ -228,14 +229,15 @@ package struct FinishingEdits: Codable, Hashable, Sendable {
             seed ^= seed << 5
             bytes[i] = UInt8(seed >> 24)
         }
-        return CIImage(bitmapData: bytes, bytesPerRow: side, size: CGSize(width: side, height: side),
-                       format: .L8, colorSpace: nil)
+        return bytes
     }()
 
     private func addGrain(_ image: CIImage) -> CIImage {
         let r = image.extent
         let tile = CIFilter.affineTile()
-        tile.inputImage = Self.noise
+        let side = Self.noiseSide
+        tile.inputImage = CIImage(bitmapData: Self.noise, bytesPerRow: side, size: CGSize(width: side, height: side),
+                                  format: .L8, colorSpace: nil)
         guard let pattern = tile.outputImage else { return image }
         let frequency = (0.75 + size * 0.035) * max(1, max(r.width, r.height) / 2048)
         let smooth = pattern.transformed(by: CGAffineTransform(scaleX: frequency, y: frequency))
