@@ -14,11 +14,22 @@ extension Color {
 struct Silvergrain: App {
     @ViewState private var projects = Projects()
     private var library: Library? { projects.library }
+    private var initialSize: CGSize {
+        guard let screen = NSScreen.main else { return WorkspaceLayout.defaultSize }
+        let content = NSWindow.contentRect(forFrameRect: screen.visibleFrame, styleMask: .titled)
+        return WorkspaceLayout.initialSize(available: content.size)
+    }
 
     var body: some Scene {
+        let size = initialSize
         Window("Silvergrain", id: "main") {
             Group {
-                if let library { Workspace(lib: library, projects: projects).id(ObjectIdentifier(library)) }
+                if let library {
+                    Workspace(lib: library, projects: projects)
+                        .modifier(CardMonitor(lib: library))
+                        .onAppear { library.loadPresets() }
+                        .id(ObjectIdentifier(library))
+                }
                 else { ContentUnavailableView("Catalogue unavailable", systemImage: "externaldrive.badge.xmark",
                                                description: Text(projects.startupError ?? "")) }
             }
@@ -30,7 +41,7 @@ struct Silvergrain: App {
                 NSApp.activate(ignoringOtherApps: true)
             }
         }
-        .defaultSize(width: WorkspaceLayout.defaultSize.width, height: WorkspaceLayout.defaultSize.height)
+        .defaultSize(width: size.width, height: size.height)
         .commands {
             CommandGroup(replacing: .newItem) {
                 ProjectActions(projects: projects).disabled(projects.busy)
@@ -42,6 +53,15 @@ struct Silvergrain: App {
             }
         }
     }
+}
+
+// Capture only the workspace. Preset discovery, volume monitoring and project
+// restoration belong to the live window and never run for documentation.
+@MainActor package func previewWorkspace(catalogue: Catalogue, develop: Bool) throws -> some View {
+    let library = try Library(catalogue: catalogue)
+    library.thumbnail = 182
+    if develop { library.send(.develop) }
+    return Workspace(lib: library, projects: Projects(library: library)).tint(.gray)
 }
 
 struct Workspace: View {
@@ -77,8 +97,7 @@ struct Workspace: View {
         }
         .background(.black)
         .background(WorkspaceKeys(handle: handle))
-        .modifier(CardMonitor(lib: lib))
-        .onAppear { lib.loadPresets(); lib.undo = undo }
+        .onAppear { lib.undo = undo }
         .onChange(of: undo) { lib.undo = undo }
         .sheet(item: $lib.sheet, onDismiss: { browsing = true }) { sheet in
             Dialog(lib: lib, sheet: sheet)
@@ -94,7 +113,7 @@ struct Workspace: View {
             HStack(spacing: layout.gap) {
                 if layout.left > 0 { leftPanel(layout) }
                 VStack(spacing: 0) {
-                    ZStack { stage(width: layout.canvas) }
+                    ZStack { stage }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle()).focusable().focusEffectDisabled().focused($browsing)
                         .simultaneousGesture(TapGesture().onEnded { browsing = true })
@@ -234,7 +253,7 @@ struct Workspace: View {
         }
     }
 
-    @ViewBuilder func stage(width: CGFloat) -> some View {
+    @ViewBuilder var stage: some View {
         if lib.photos.isEmpty {
             VStack(spacing: 16) {
                 Image(systemName: "rectangle.stack").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
@@ -285,14 +304,17 @@ struct Workspace: View {
                     }
                 }.padding(state.full ? 0 : 14)
             } else {
-                let grid = WorkspaceLayout.Grid(width: width, preferred: lib.thumbnail)
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: grid.gap), count: grid.columns), spacing: grid.gap) {
-                            ForEach(lib.visible) { item in tile(item, height: grid.height).id(item.id) }
-                        }.padding(grid.inset)
+                GeometryReader { viewport in
+                    let grid = WorkspaceLayout.Grid(width: viewport.size.width, preferred: lib.thumbnail,
+                                                    height: viewport.size.height, style: state.grid_style)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: grid.gap), count: grid.columns), spacing: grid.gap) {
+                                ForEach(lib.visible) { item in tile(item, height: grid.height).id(item.id) }
+                            }.padding(grid.inset)
+                        }
+                        .onChange(of: lib.current, initial: true) { _, id in if let id { proxy.scrollTo(id) } }
                     }
-                    .onChange(of: lib.current, initial: true) { _, id in if let id { proxy.scrollTo(id) } }
                 }
             }
         } else {
@@ -315,15 +337,17 @@ struct Workspace: View {
                     }
                 }
             if !small && state.grid_style != 0 {
-                HStack {
-                    Text(item.name).truncationMode(.middle).lineLimit(1)
-                    Spacer()
+                HStack(spacing: 4) {
+                    Text(item.name).truncationMode(.middle).lineLimit(1).help(item.name)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(String(repeating: "★", count: item.rating)).foregroundStyle(Color.selectionInk)
+                        .fixedSize(horizontal: true, vertical: false)
                 }.font(.caption).padding(.horizontal, 7).frame(height: 23)
                 if state.grid_style == 2 {
                     Text(item.settings.isEmpty ? item.camera : item.settings)
                         .lineLimit(1).font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 7).padding(.bottom, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 7)
+                        .frame(height: 19, alignment: .top)
                 }
             }
         }.padding(small ? 5 : 0)

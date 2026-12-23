@@ -19,6 +19,7 @@ case "$action" in
         tool KernelBench --check-only
         tool Checks "$@"
         exit ;;
+    screenshots) tool Screenshots "$@"; exit ;;
     render) tool RenderPairs "$@"; exit ;;
     bench) tool KernelBench "$@"; exit ;;
     workflow) tool WorkflowBench "$@"; exit ;;

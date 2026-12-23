@@ -40,8 +40,9 @@ typedef struct {
 } sg_inspector_metrics;
 
 sg_layout_defaults sg_layout_config(void);
+sg_extent sg_initial_size(double available_width, double available_height);
 sg_workspace_metrics sg_workspace_layout(double width, double height, uint32_t left, uint32_t right);
-sg_grid_metrics sg_grid_layout(double width, double preferred);
+sg_grid_metrics sg_grid_layout(double width, double preferred, double viewport_height, uint8_t style);
 double sg_resize_thumbnail(double preferred, int32_t direction);
 sg_comparison_metrics sg_comparison_layout(double width, double height,
                                            double image_width, double image_height,

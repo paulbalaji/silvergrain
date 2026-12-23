@@ -13,6 +13,7 @@ let package = Package(
                 cSettings: [.unsafeFlags(["-fobjc-arc"])],
                 linkerSettings: [.linkedFramework("Metal")]),
         .target(name: "Silvergrain", dependencies: ["Grain", "GrainZig", "StudioMetal"]),
+        .executableTarget(name: "Screenshots", dependencies: ["Silvergrain", "Grain"]),
         .executableTarget(name: "RenderPairs", dependencies: ["Grain"]),
         .executableTarget(name: "KernelBench", dependencies: ["Grain"]),
         .executableTarget(name: "WorkflowBench", dependencies: ["Grain"]),

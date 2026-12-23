@@ -36,12 +36,15 @@ jobs:
         run: Scripts/zig.sh test
       - name: Package and verify the macOS app
         run: |
-          Scripts/package.sh
-          codesign --verify --strict .build/Silvergrain.app
-          .build/Silvergrain.app/Contents/MacOS/Silvergrain --check-workspace
+          SILVERGRAIN_INSTALL_DIR="$(mktemp -d)"
+          export SILVERGRAIN_INSTALL_DIR
+          Scripts/install.sh
+          Scripts/install.sh
+          codesign --verify --strict "$SILVERGRAIN_INSTALL_DIR/Silvergrain.app"
+          "$SILVERGRAIN_INSTALL_DIR/Silvergrain.app/Contents/MacOS/Silvergrain" --check-workspace
       - name: Check comparison metrics on synthetic data
         run: .build/toolchain/bin/python -W error -m unittest discover -s Scripts -p 'test_*.py' -v
-      - name: Render a synthetic frame with an XMP adjustment
+      - name: Render an XMP adjustment and capture the demo workspace
         run: |
           .build/toolchain/bin/python - <<'PY'
           import json
@@ -64,4 +67,13 @@ jobs:
               with Image.open(root / "0/frame-0001.jpg") as output:
                   assert output.size == (96, 64)
                   assert output.convert("RGB").getpixel((48, 32))[0] > 80
+              subprocess.run(["Scripts/zig.sh", "screenshots", "--", scratch, str(source)], check=True)
+              for scene in ("develop", "library"):
+                  with Image.open(root / f"{scene}.jpg") as frame:
+                      assert frame.width >= 1320 and frame.height >= 830
+                      assert frame.width * 830 == frame.height * 1320
+                  asset = f"screenshots/{scene}.jpg"
+                  assert Path("website", asset).is_file()
+                  assert asset in Path("website/index.html").read_text()
+                  assert "website/" + asset in Path("README.md").read_text()
           PY

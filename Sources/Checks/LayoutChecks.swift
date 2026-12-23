@@ -9,6 +9,9 @@ extension Checks {
                    WorkspaceLayout.Grid.defaultThumbnail == 210 &&
                    WorkspaceLayout.Grid.thumbnailRange == 130...330,
                    "Zig workspace and thumbnail defaults reach the native renderer")
+        try expect(WorkspaceLayout.initialSize(available: CGSize(width: 1502, height: 780)) == CGSize(width: 1320, height: 756) &&
+                   WorkspaceLayout.initialSize(available: CGSize(width: 1920, height: 1040)) == WorkspaceLayout.defaultSize,
+                   "new windows fit shorter screens while retaining the full desktop defaults")
         for size in [WorkspaceLayout.minimum, CGSize(width: 1024, height: 580),
                      CGSize(width: 1320, height: 830), CGSize(width: 980, height: 1440),
                      CGSize(width: 2560, height: 1440), CGSize(width: 3440, height: 700)] {
@@ -35,6 +38,17 @@ extension Checks {
                 }
             }
         }
+        for width in stride(from: 820, through: 1502, by: 2) {
+            let layout = WorkspaceLayout(size: CGSize(width: width, height: 500), leftVisible: true, rightVisible: true)
+            let viewport = 500 - layout.header - layout.statusHeight - layout.strip - layout.toolbarHeight
+            for (style, rows) in [0.0, 23, 42].enumerated() {
+                let grid = WorkspaceLayout.Grid(width: layout.canvas, preferred: 330, height: viewport, style: UInt8(style))
+                guard grid.height + rows + 2 * grid.inset <= viewport else {
+                    throw Failure("Clipped thumbnail at \(width)×500 in grid style \(style)")
+                }
+            }
+        }
+        print("PASS largest preview and captions fit short workspaces in all three grid styles")
         let compact = WorkspaceLayout(size: .zero, leftVisible: true, rightVisible: true)
         let regular = WorkspaceLayout(size: WorkspaceLayout.defaultSize, leftVisible: true, rightVisible: true)
         try expect(compact.compactToolbar && compact.toolbarSpacing == 6 && compact.thumbnailRail == 64 &&

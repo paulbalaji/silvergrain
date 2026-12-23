@@ -6,6 +6,17 @@ Early source preview. Keep a separate backup of your originals. The catalogue fo
 
 [Lightroom workflow and shortcut audit](docs/lightroom-coverage.md) · [Roadmap](https://github.com/paulbalaji/silvergrain/issues/42) · [Zig architecture and measurements](docs/zig.md)
 
+[![Develop workspace with the histogram, tone controls and filmstrip around a Glacier National Park landscape](website/screenshots/develop.jpg)](website/screenshots/develop.jpg)
+
+<details>
+<summary>Library view with ratings, collections and camera metadata</summary>
+
+[![Library workspace showing a grid of twelve photographs](website/screenshots/library.jpg)](website/screenshots/library.jpg)
+
+</details>
+
+Photos from Glacier National Park, National Park Service. [Credits and screenshot refresh](docs/screenshots.md)
+
 ## Run
 
 Use an Apple Silicon Mac running macOS 14 or later with Swift 6, the macOS SDK and [Zig 0.17.1](https://ziglang.org/download/). The example installs Zig locally using Python 3. Skip the two Python commands if that version of Zig is already on your path.
@@ -19,7 +30,7 @@ Scripts/package.sh
 open .build/Silvergrain.app
 ```
 
-The script makes an ad hoc signed local build. There is no notarised distribution yet.
+The script makes an ad hoc signed local build. There is no notarised distribution yet. To install or update the local copy in `/Applications`, run `Scripts/install.sh` from this checkout.
 
 ## Projects
 
@@ -86,6 +97,6 @@ The last quarter of distinct uncropped sources per camera by capture time (path 
 
 ## Website
 
-[Silvergrain.cc](https://silvergrain.cc/) serves only the four static files in `website/`. Preview with `python3 -m http.server 8080 --directory website --bind 127.0.0.1`. The Cloudflare Worker configuration lives in `wrangler.jsonc`. Check the upload with `npx --yes wrangler@4.177.0 deploy --dry-run`. An authorised maintainer can publish the same directory by omitting `--dry-run`.
+[Silvergrain.cc](https://silvergrain.cc/) serves only the static files in `website/`. Preview with `python3 -m http.server 8080 --directory website --bind 127.0.0.1`. The Cloudflare Worker configuration lives in `wrangler.jsonc`. Check the upload with `npx --yes wrangler@4.177.0 deploy --dry-run`. An authorised maintainer can publish the same directory by omitting `--dry-run`.
 
 [Project tracker](https://github.com/paulbalaji/silvergrain/issues) · [Shoot workflow](https://github.com/paulbalaji/silvergrain/issues/9) · [MIT licence](LICENSE)

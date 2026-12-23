@@ -21,7 +21,10 @@ final class Projects {
         }
     }
 
-    init() { open(nil) }
+    init(library: Library? = nil) {
+        if let library { self.library = library }
+        else { open(nil) }
+    }
 
     func open(_ url: URL?, create: Bool = false) {
         guard !busy else {

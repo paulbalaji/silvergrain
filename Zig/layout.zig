@@ -62,6 +62,16 @@ pub export fn sg_layout_config() Defaults {
     return defaults;
 }
 
+// AppKit already removed the menu bar, Dock and title bar. Leave a small
+// margin around new windows without changing restored window sizes.
+pub export fn sg_initial_size(available_width: f64, available_height: f64) Extent {
+    const margin = 12;
+    return .{
+        .width = std.math.clamp(dimension(available_width) - 2 * margin, defaults.minimum.width, defaults.initial.width),
+        .height = std.math.clamp(dimension(available_height) - 2 * margin, defaults.minimum.height, defaults.initial.height),
+    };
+}
+
 pub export fn sg_workspace_layout(width: f64, height: f64, show_left: u32, show_right: u32) Workspace {
     const w = @max(defaults.minimum.width, dimension(width));
     const h = @max(defaults.minimum.height, dimension(height));
@@ -104,14 +114,23 @@ pub export fn sg_resize_thumbnail(preferred: f64, direction: i32) f64 {
     return std.math.clamp(preference(preferred) + @as(f64, @floatFromInt(direction)) * 20, defaults.thumbnail_min, defaults.thumbnail_max);
 }
 
-pub export fn sg_grid_layout(width: f64, preferred: f64) Grid {
+pub export fn sg_grid_layout(width: f64, preferred: f64, viewport_height: f64, style: u8) Grid {
     const inset = 5;
     const gap = 3;
     const span = @max(1, dimension(width) - 2 * inset) + gap;
     // Bound the array allocation even for a spurious, enormous layout proposal.
     const columns = std.math.clamp(@round(span / (preference(preferred) + gap)), 1, 65535);
     const cell = span / columns - gap;
-    return .{ .cell = cell, .height = cell * 0.72, .gap = gap, .inset = inset, .columns = @intFromFloat(columns) };
+    // A wide single-column tile must still fit in a short window with its
+    // filename and camera settings visible. Grid style 0 omits both rows.
+    const labels: f64 = switch (style) {
+        0 => 0,
+        1 => 23,
+        else => 23 + 19,
+    };
+    const available = @max(1, dimension(viewport_height) - 2 * inset - labels);
+    const height = if (viewport_height > 0) @min(cell * 0.72, available) else cell * 0.72;
+    return .{ .cell = cell, .height = height, .gap = gap, .inset = inset, .columns = @intFromFloat(columns) };
 }
 
 pub export fn sg_comparison_layout(width: f64, height: f64, image_width: f64, image_height: f64, turns: i32) Comparison {
@@ -182,13 +201,24 @@ test "minimum, compact breakpoint and large screen limits" {
 }
 
 test "grid fills the available width and rounds midpoint ties upwards" {
-    const grid = sg_grid_layout(539.5, 210);
+    const grid = sg_grid_layout(539.5, 210, 600, 1);
     try std.testing.expect(grid.columns == 3);
     try std.testing.expectApproxEqAbs(@as(f64, 539.5), 3 * grid.cell + 2 * grid.gap + 2 * grid.inset, 1e-9);
-    try std.testing.expect(sg_grid_layout(0, 0).columns == 1);
-    try std.testing.expect(sg_grid_layout(std.math.floatMax(f64), 210).columns == 65535);
+    try std.testing.expect(sg_grid_layout(0, 0, 0, 0).columns == 1);
+    try std.testing.expect(sg_grid_layout(std.math.floatMax(f64), 210, 0, 0).columns == 65535);
     try std.testing.expect(resized(default_thumbnail, 1) == 230);
     try std.testing.expect(resized(322, 1) == 330 and resized(134, -1) == 130);
+}
+
+test "initial window and largest grid previews fit reduced work areas" {
+    const laptop = sg_initial_size(1280, 720);
+    try std.testing.expect(laptop.width == 1256 and laptop.height == 696);
+    try std.testing.expectEqual(defaults.initial, sg_initial_size(1900, 1050));
+    try std.testing.expectEqual(defaults.minimum, sg_initial_size(810, 480));
+    try std.testing.expect(sg_grid_layout(504, 330, 353, 0).height == 343);
+    try std.testing.expect(sg_grid_layout(504, 330, 353, 1).height == 320);
+    try std.testing.expect(sg_grid_layout(504, 330, 353, 2).height == 301);
+    try std.testing.expect(sg_grid_layout(504, 330, 750, 2).height == 494 * 0.72);
 }
 
 test "comparison considers turns and defaults to horizontal at equal aspect" {

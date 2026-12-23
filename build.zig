@@ -51,6 +51,7 @@ pub fn build(b: *std.Build) void {
         .{ "test", "Run engine tests, rendering parity and integration checks" },
         .{ "bench", "Benchmark Swift and Zig kernels" },
         .{ "workflow", "Measure import, preview and delivery on generated photographs" },
+        .{ "screenshots", "Capture the documentation workspaces using demo photos" },
         .{ "render", "Run the private comparison renderer" },
     }) |step| {
         const cmd = b.addSystemCommand(&.{ "Scripts/host.sh", step[0] });

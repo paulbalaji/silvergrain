@@ -12,6 +12,10 @@ package struct WorkspaceLayout {
     package static let minimum = defaults.minimum.size
     package static let defaultSize = defaults.initial.size
 
+    package static func initialSize(available: CGSize) -> CGSize {
+        sg_initial_size(available.width, available.height).size
+    }
+
     private let metrics: sg_workspace_metrics
 
     package init(size: CGSize, leftVisible: Bool, rightVisible: Bool) {
@@ -49,8 +53,8 @@ package struct WorkspaceLayout {
         package var gap: CGFloat { metrics.gap }
         package var inset: CGFloat { metrics.inset }
 
-        package init(width: CGFloat, preferred: CGFloat) {
-            metrics = sg_grid_layout(width, preferred)
+        package init(width: CGFloat, preferred: CGFloat, height: CGFloat = 0, style: UInt8 = 0) {
+            metrics = sg_grid_layout(width, preferred, height, style)
         }
     }
 

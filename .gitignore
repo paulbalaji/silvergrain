@@ -25,3 +25,7 @@ __pycache__/
 
 .zig-cache/
 zig-out/
+
+# Only the two reviewed workspace captures are public.
+!website/screenshots/develop.jpg
+!website/screenshots/library.jpg
