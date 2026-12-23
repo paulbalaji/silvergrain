@@ -4,6 +4,8 @@ A local photography workstation for macOS. Reference a folder or copy a card, cu
 
 Early source preview. Keep a separate backup of your originals. The catalogue format is still evolving.
 
+[Lightroom workflow and shortcut audit](docs/lightroom-coverage.md) · [Roadmap](https://github.com/paulbalaji/silvergrain/issues/42) · [Optional Zig benchmarks](docs/zig.md)
+
 ## Run
 
 Use macOS 14 or later with the Swift 6 toolchain and macOS SDK.
@@ -25,11 +27,11 @@ Start in the default catalogue or use **File → New Project** (⌘N) for a sepa
 
 ## First shoot
 
-1. Press ⌘I. Choose files or folders. Reference a library in place or copy a mounted card to a folder you choose. Set a photographer for the batch or leave the field blank to use the embedded artist.
+1. Press ⇧⌘I. Choose files or folders. Reference a library in place or copy a mounted card to a folder you choose. Set a photographer for the batch or leave the field blank to use the embedded artist.
 2. Click a thumbnail. Use ← and → to navigate, 1 to 5 to rate, 0 to clear, P to pick, X to reject and U to unflag. G opens the grid, E opens Loupe and D opens Develop. Space zooms a single frame. F toggles the full view, Tab hides the side panels and F5 through F8 toggle individual panels.
 3. Filter by rating, camera or photographer. Search filenames, EXIF, collections and suggested tags. Use Command-click, Shift-click or ⌘A to select multiple frames. Use the + beside Collections to group them or drag the selection into a collection. Click Capture in Metadata to shift the selection by a signed number of minutes or align it to a reference time.
-4. Use R for crop, W for white balance, J for clipping, V for monochrome, `\` for the original and Y for a side-by-side comparison. Double-click a slider to reset it. Copy and paste settings with ⇧⌘C and ⇧⌘V. Auto Sync applies changed controls to the selection. Ratings, flags and photographer changes apply to the selection.
-5. Press ⌘E to deliver JPEGs, unchanged original RAWs or both. Choose quality, maximum long edge and an optional numbered prefix. Silvergrain keeps Develop settings in its catalogue. It writes no sidecars and omits source EXIF and Develop XMP from rendered sRGB JPEGs. RAW delivery is a byte-for-byte copy, including any embedded edits and location already in the file. Only selected files are included. To deliver picks, open Picks and press ⌘A first.
+4. Use R for crop, W for white balance, J for clipping in Develop, V for monochrome, `\` for the original and Y for a before/after comparison. Click a setting **label** to target it with `=` or `+` and `−`. Dragging or typing in another setting leaves the target alone. Double-click a label to reset it. Copy and paste settings with ⇧⌘C and ⇧⌘V. Auto Sync applies changed controls to the selection. Ratings and flags affect the selection in Grid and the active frame in Loupe and Develop. Hold Shift while marking to advance. Photographer changes apply to the selection.
+5. Press ⇧⌘E to deliver JPEGs, unchanged original RAWs or both. Choose quality, maximum long edge and an optional numbered prefix. Silvergrain keeps Develop settings in its catalogue. It writes no sidecars and omits source EXIF and Develop XMP from rendered sRGB JPEGs. RAW delivery is a byte-for-byte copy, including any embedded edits and location already in the file. Only selected files are included. To deliver picks, open Picks and press ⌘A first.
 
 When both files in a same-folder RAW and JPEG pair are selected, Silvergrain plans one delivery for matching stems and compatible capture metadata. It develops the JPEG unless only the RAW has edits. Repeated stems get numeric suffixes. Existing destination files are skipped.
 
