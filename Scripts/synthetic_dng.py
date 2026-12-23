@@ -7,6 +7,7 @@ then a high-contrast grid. Coordinates start at the top left before rotation.
 
 import argparse
 from pathlib import Path
+import struct
 
 import numpy as np
 import tifffile
@@ -33,7 +34,11 @@ def mosaic():
     return raw
 
 
-def write_target(path):
+def write_target(path, *, warp=None):
+    if warp not in (None, "optional", "required"):
+        raise ValueError("warp must be optional or required")
+    # A required DNG 1.3 opcode raises the minimum reader version.
+    backward = (1, 3, 0, 0) if warp == "required" else (1, 1, 0, 0)
     # XYZ D65 to linear sRGB primaries, expressed as signed rationals.
     matrix = (32405, -15371, -4985, -9693, 18760, 415, 556, -2040, 10572)
     tags = [
@@ -43,7 +48,7 @@ def write_target(path):
         (33421, "H", 2, (2, 2), False),
         (33422, "B", 4, (0, 1, 1, 2), False),
         (50706, "B", 4, (1, 4, 0, 0), False),
-        (50707, "B", 4, (1, 1, 0, 0), False),
+        (50707, "B", 4, backward, False),
         (50708, "s", 0, MODEL, False),
         (50714, "H", 1, BLACK, False),
         (50717, "I", 1, WHITE, False),
@@ -51,6 +56,12 @@ def write_target(path):
         (50728, "2I", 3, (1, 1, 1, 1, 1, 1), False),
         (50778, "H", 1, 21, False),
     ]
+    if warp is not None:
+        # OpcodeList3 is big-endian. One WarpRectilinear applies the same
+        # radial correction to every plane, centred on the frame.
+        params = struct.pack(">I8d", 1, 1, -0.12, 0, 0, 0, 0, 0.5, 0.5)
+        opcode = struct.pack(">5I", 1, 1, 0x01030000, int(warp == "optional"), len(params)) + params
+        tags.append((51022, 7, len(opcode), opcode, False))
     with path.open("xb") as output:
         tifffile.imwrite(output, mosaic(), photometric="CFA", subfiletype=0,
                          metadata=None, software=False, extratags=tags)
@@ -59,4 +70,6 @@ def write_target(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    write_target(parser.parse_args().output)
+    parser.add_argument("--warp", choices=("optional", "required"), help="Add a WarpRectilinear opcode")
+    args = parser.parse_args()
+    write_target(args.output, warp=args.warp)

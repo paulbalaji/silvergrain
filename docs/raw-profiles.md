@@ -5,6 +5,7 @@ Silvergrain uses Core Image for RAW development. A preset can describe several d
 | Stage | What Silvergrain does |
 | --- | --- |
 | Camera colour | The app uses the system decoder. A separate Zig probe evaluates local DCP forward matrices, HueSat maps and the DCP LookTable on camera RGB. |
+| White balance | As Shot resets relative temperature and tint to the decoder default. A preset that omits white balance preserves existing adjustments. Custom temperature and tint are still approximations. |
 | Creative look | The importer reports unsupported CameraProfile and Look fields. Adobe Color and Adobe Monochrome can be separate looks over a base profile. A monochrome treatment alone does not reproduce the look. |
 | Required lens geometry | On import, inspect a DNG’s full-resolution directory for a mandatory, non-identity WarpRectilinear operation. When an imported preset disables the optional profile, keep Apple correction enabled where supported and report the conflict. The manual switch remains available. |
 | Optional lens profile | Where available, map LensProfileEnable to Apple’s vendor correction. A named LCP, its strength controls and independent automatic lateral CA are still unsupported. |
@@ -45,6 +46,10 @@ On the generated target at process version 15.4, these are median 8-bit values i
 | Contrast +50 | 174 | 159 |
 
 The synthetic target isolates differences without a vendor profile. It cannot establish how these settings behave on natural scenes. Vary the surroundings of identical patches, repeat with a different distribution of tones and reserve an independent physical chart shoot. Keep global corrections disabled.
+
+For a lens control, generate two more targets with `--warp optional` and `--warp required`. Both add the same radial displacement. Render each of the three DNGs with LensProfileEnable off and on. Check that the required pair keeps the correction, the optional pair changes where supported, and the plain pair stays identical. Compare the corrected image with the uncorrected grid as a positive control.
+
+Replaying the complete As Shot recipes should reproduce the same Silvergrain output as replaying the isolated controls above. Check the destination JPEG for embedded camera settings even when an export requests minimal metadata. Separate any recipe from the test copy without recompression and verify the decoded pixel hash before comparing.
 
 ## Evidence and next checks
 

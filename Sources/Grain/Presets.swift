@@ -16,6 +16,7 @@ package struct Preset: Identifiable, Sendable {
     package let unsupported: [String]
     // Local UI only. Never include imported profile names or digests in diagnostics.
     package let profileWarning: String?
+    private let asShot: Bool
     private let controls: [String: Double]
     private let pointCurves: [Channel: PointCurve]
 
@@ -294,7 +295,11 @@ package struct Preset: Identifiable, Sendable {
         } else {
             profileWarning = nil
         }
+        // In an As Shot recipe the numeric pair describes the source camera’s
+        // neutral. The RAW decoder already uses the target frame’s neutral.
+        let asShot = fields["WhiteBalance"] == "As Shot" && !ignored.contains("WhiteBalance")
         for (key, text) in fields where !ignored.contains(key) && key != "WhiteBalance" && key != Self.grayscale {
+            if asShot && (key == "Temperature" || key == "Tint") { continue }
             guard let value = Double(text), value.isFinite else { ignored.insert(key); continue }
             switch key {
             case "Exposure2012" where (-5...5).contains(value): settings[key] = value
@@ -310,16 +315,17 @@ package struct Preset: Identifiable, Sendable {
                 else { ignored.insert(key) }
             }
         }
-        if let mode = fields["WhiteBalance"],
+        if !asShot, let mode = fields["WhiteBalance"],
            mode != "Custom" || settings["Temperature"] == nil || settings["Tint"] == nil {
             ignored.insert("WhiteBalance")
         }
-        guard !settings.isEmpty || !curves.isEmpty || !ignored.isEmpty else { throw Failure("No preset settings.") }
+        guard asShot || !settings.isEmpty || !curves.isEmpty || !ignored.isEmpty else { throw Failure("No preset settings.") }
         id = url
         name = title.flatMap { $0.isEmpty ? nil : $0 } ?? url.deletingPathExtension().lastPathComponent
+        self.asShot = asShot
         controls = settings
         pointCurves = curves
-        supported = (Array(settings.keys) + curves.keys.map(\.rawValue)).sorted()
+        supported = (Array(settings.keys) + curves.keys.map(\.rawValue) + (asShot ? ["WhiteBalance"] : [])).sorted()
         unsupported = ignored.sorted()
     }
 
@@ -377,8 +383,13 @@ package struct Preset: Identifiable, Sendable {
         if let value = controls["Contrast2012"] { edits.contrast = value }
         if let value = controls["Saturation"] { edits.saturation = value }
         if let value = controls["Vibrance"] { edits.vibrance = value }
-        if let value = controls["Temperature"] { edits.warmth = value }
-        if let value = controls["Tint"] { edits.tint = value }
+        if asShot {
+            edits.warmth = 0
+            edits.tint = nil
+        } else {
+            if let value = controls["Temperature"] { edits.warmth = value }
+            if let value = controls["Tint"] { edits.tint = value }
+        }
         if let value = controls["LensProfileEnable"] { edits.lens = value == 1 }
     }
 }

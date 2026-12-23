@@ -3,7 +3,7 @@ import Foundation
 import Grain
 
 extension Checks {
-    static func finishingChecks(engine: Imaging) async throws {
+    static func finishingChecks(engine: isolated Imaging) throws {
         let context = CIContext()
         let width = 128, height = 80
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
@@ -30,30 +30,27 @@ extension Checks {
         guard let framing = CropFraming(rect: [0.125, 0.1, 0.5, 0.5], angle: 0) else {
             throw Failure("Invalid optics test crop")
         }
-        func checkCrop(_ input: CIImage, _ optical: FinishingEdits, _ label: String) async throws {
-            var settings = Edits()
-            settings.finishing = optical
-            let full = try await engine.render(input, edits: settings, edge: 0)
-            guard let region = full.cropping(to: CGRect(x: 16, y: 8, width: 48, height: 32)) else {
-                throw Failure("Missing optics reference crop")
-            }
-            settings.framing = framing
-            let crop = try await engine.render(input, edits: settings, edge: 0)
-            try expect(crop.width == 48 && crop.height == 32 &&
-                       pixels(CIImage(cgImage: crop)) == pixels(CIImage(cgImage: region)),
-                       "\(label) stays centred on the full frame after imported cropping")
-        }
         let ramp = Data((0..<height * width).flatMap { i -> [UInt8] in
             let gray = UInt8(48 + i % width)
             return [gray, gray, gray, 255]
         })
         let gray = CIImage(bitmapData: ramp, bytesPerRow: width * 4, size: bounds.size, format: .RGBA8, colorSpace: space)
-        var optical = FinishingEdits()
-        optical.lensAmount = 40
-        try await checkCrop(gray, optical, "Lens falloff")
-        optical = FinishingEdits()
+        var falloff = FinishingEdits(), optical = FinishingEdits()
+        falloff.lensAmount = 40
         optical.distortion = 60
-        try await checkCrop(source, optical, "Manual distortion")
+        for (input, correction, label) in [(gray, falloff, "Lens falloff"), (source, optical, "Manual distortion")] {
+            var settings = Edits()
+            settings.finishing = correction
+            let full = try engine.render(input, edits: settings, edge: 0)
+            guard let region = full.cropping(to: CGRect(x: 16, y: 8, width: 48, height: 32)) else {
+                throw Failure("Missing optics reference crop")
+            }
+            settings.framing = framing
+            let crop = try engine.render(input, edits: settings, edge: 0)
+            try expect(crop.width == 48 && crop.height == 32 &&
+                       pixels(CIImage(cgImage: crop)) == pixels(CIImage(cgImage: region)),
+                       "\(label) stays centred on the full frame after imported cropping")
+        }
 
         // Quarter turns still precede manual optics without imported framing.
         optical.lensAmount = 25
@@ -63,8 +60,8 @@ extension Checks {
         settings.finishing = optical
         let rotated = source.oriented(.right)
         let reference = optical.projection(optical.optics(rotated))
-        let expected = try await engine.render(reference, edits: Edits(), edge: 0)
-        let uncropped = try await engine.render(source, edits: settings, edge: 0)
+        let expected = try engine.render(reference, edits: Edits(), edge: 0)
+        let uncropped = try engine.render(source, edits: settings, edge: 0)
         try expect(pixels(CIImage(cgImage: uncropped)) == pixels(CIImage(cgImage: expected)),
                    "uncropped optics retain rotation and perspective order")
 

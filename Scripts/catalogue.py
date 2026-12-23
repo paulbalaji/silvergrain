@@ -127,6 +127,9 @@ def xmp(fields):
     for key, value in fields.items():
         if key in CONTROLS and type(value) in (float, int):
             desc.set(f"{{{CRS}}}{key}", str(value))
+        elif key == "WhiteBalance" and value == "As Shot":
+            # Temperature and Tint can describe the camera balance already used by RAW decode.
+            desc.set(f"{{{CRS}}}{key}", value)
         elif key == "LensProfileEnable" and isinstance(value, bool):
             desc.set(f"{{{CRS}}}{key}", str(int(value)))
         elif key == "ConvertToGrayscale" and value is True:

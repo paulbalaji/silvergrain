@@ -68,6 +68,19 @@ class CatalogueTests(unittest.TestCase):
             self.assertEqual(desc.get(f"{{{CRS}}}Exposure2012"), ev)
             self.assertEqual(desc.get(f"{{{CRS}}}ConvertToGrayscale"), "True" if row["mono"] else None)
 
+    def test_as_shot_white_balance_with_and_without_computed_values(self):
+        self.db.executemany("UPDATE Adobe_imageDevelopSettings SET text = ? WHERE image = ?", [
+            ('s = { Temperature = 5100, WhiteBalance = "As Shot", Tint = -7 }', 10),
+            ('s = { WhiteBalance = "As Shot" }', 12),
+        ])
+        self.db.commit()
+        master, copy = (ET.parse(row["settings"]).getroot()[0] for row in self.rows())
+        self.assertEqual(master.get(f"{{{CRS}}}WhiteBalance"), "As Shot")
+        self.assertEqual(master.get(f"{{{CRS}}}Temperature"), "5100.0")
+        self.assertEqual(master.get(f"{{{CRS}}}Tint"), "-7.0")
+        self.assertEqual(copy.attrib, {f"{{{CRS}}}WhiteBalance": "As Shot"})
+        self.assertIsNone(xmp(parse_settings('s = { Look = { WhiteBalance = "As Shot" } }')))
+
     def test_missing_and_ambiguous_files(self):
         self.image.unlink()
         with self.assertRaisesRegex(ValueError, "ambiguous"):

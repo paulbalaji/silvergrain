@@ -154,6 +154,20 @@ extension Checks {
         var fixed = photo
         fixed.edits.warmth = -450
         fixed.edits.tint = 7
+        let neutral = try await jpeg(photo, "neutral-wb")
+        for (i, detail) in ["", #"c:Temperature="3600" c:Tint="+23""#].enumerated() {
+            let preset = try read(#"c:WhiteBalance="As Shot" "# + detail)
+            var target = fixed
+            preset.apply(to: &target)
+            let output = try await jpeg(target, "as-shot-\(i)")
+            try expect(preset.supported == ["WhiteBalance"] && preset.unsupported.isEmpty &&
+                       target.edits.warmth == 0 && target.edits.tint == nil && output == neutral,
+                       "As Shot restores the frame neutral and ignores source temperature and tint")
+        }
+        var unchanged = fixed
+        try read(#"c:Exposure2012="1""#).apply(to: &unchanged)
+        try expect(unchanged.edits.warmth == -450 && unchanged.edits.tint == 7,
+                   "omitting white balance preserves the target corrections")
         let baseline = try await jpeg(fixed, "baseline")
         let cases = [
             (#"c:CameraProfile="Unknown Fixture""#, ["CameraProfile"]),
