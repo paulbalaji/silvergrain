@@ -272,7 +272,7 @@ package final class Catalogue {
     }
 
     @MainActor package func relinkInWorkspace(_ photo: Photo, to file: URL) async throws -> [Photo] {
-        try await reconnect([(photo, file)]).families[photo.url]!
+        try await reconnect([(photo, file)], requireDirect: false).families[photo.url]!
     }
 
     package typealias RelinkResult = (families: [URL: [Photo]], folders: [URL])
@@ -283,11 +283,12 @@ package final class Catalogue {
 
     // Only the workspace actor uses the live connection. Edits saved while
     // the file reads are in progress are included in the transaction below.
-    @MainActor private func reconnect(_ requests: [(Photo, URL)], relocation: FolderRelocation? = nil) async throws -> RelinkResult {
+    @MainActor private func reconnect(_ requests: [(Photo, URL)], relocation: FolderRelocation? = nil,
+                                      requireDirect: Bool = true) async throws -> RelinkResult {
         let check = Task.detached(priority: .userInitiated) { @Sendable () throws -> [VerifiedMove] in
             try relocation?.checkDestination()
             if relocation?.matches.isEmpty == true { return [] }
-            return try VerifiedMove.verify(requests, requireDirect: relocation != nil)
+            return try VerifiedMove.verify(requests, requireDirect: requireDirect)
         }
         let moves = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
         try Task.checkCancellation()
@@ -343,9 +344,9 @@ package final class Catalogue {
         if let relocation {
             let json = String(decoding: try JSONEncoder().encode(folders), as: UTF8.self)
             try check(sg_catalogue_relink_folders(db, json))
-            for move in moves { try move.checkUnchanged() }
-            try relocation.checkDestination()
         }
+        for move in moves { try move.checkUnchanged() }
+        try relocation?.checkDestination()
         try Task.checkCancellation()
         try check(sg_catalogue_commit(db))
         return (families, folders)

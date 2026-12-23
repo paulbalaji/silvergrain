@@ -39,11 +39,13 @@ extension Checks {
         let roots = [watched, nested, watched, offline]
         let first = try await discovery.scan(roots: roots, photos: rows)
         try expect(first.settling && first.additions.isEmpty && first.possibleMoves.isEmpty &&
-                   first.moveCandidates.isEmpty && first.offline == [offline], "first discovery waits for stable files and reports offline roots")
+                   first.offline == [offline], "first discovery waits for stable files and reports offline roots")
         try jpeg.prefix(200).write(to: incoming)
         let writing = try await discovery.scan(roots: roots, photos: rows)
+        let matches = try await FolderRecovery.reviewMoves(writing.possibleMoves, roots: [watched, nested, watched],
+                                                          catalogue: rows, viewer: viewer)
         try expect(writing.settling && writing.additions.isEmpty && writing.possibleMoves.map(\.id) == [master.id] &&
-                   Set(writing.moveCandidates) == [moved, duplicate] && writing.moveCandidates.count == 2,
+                   matches.count == 1 && matches[0].status == .ambiguous && Set(matches[0].candidates) == [moved, duplicate],
                    "a writing file waits while both possible moves route to one missing master")
         let paused = try await discovery.scan(roots: roots, photos: rows)
         try expect(paused.additions == [incoming] && !paused.settling,
@@ -66,7 +68,7 @@ extension Checks {
         try files.removeItem(at: source)
         try files.moveItem(at: moved, to: source)
         let returned = try await discovery.scan(roots: roots, photos: rows)
-        try expect(returned.additions == [duplicate] && returned.possibleMoves.isEmpty && returned.moveCandidates.isEmpty,
+        try expect(returned.additions == [duplicate] && returned.possibleMoves.isEmpty,
                    "an independent duplicate can be reviewed when the original returns")
 
         let raw = nested.appending(path: "new.NEF")

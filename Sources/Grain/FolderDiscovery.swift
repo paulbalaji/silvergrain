@@ -6,7 +6,6 @@ import ImageIO
 package struct FolderChanges: Sendable {
     package let additions: [URL]
     package let possibleMoves: [Photo]
-    package let moveCandidates: [URL]
     package let offline: [URL]
     package let settling: Bool
 }
@@ -25,6 +24,26 @@ package actor FolderDiscovery {
         excluded = excluding?.standardizedFileURL.pathComponents
     }
 
+    struct Directory: Equatable, Sendable {
+        let identity: FileStamp.Identity
+        let volume: String?
+    }
+
+    static func identity(_ url: URL) throws -> Directory {
+        let handle = try FolderDiscovery.openLocal(url, directory: true)
+        defer { try? handle.close() }
+        var info = stat()
+        // A remounted drive can reuse the device number. Read fresh volume
+        // metadata each time, bypassing any values cached by the browser.
+        let fresh = URL(fileURLWithPath: url.path, isDirectory: true)
+        let values = try fresh.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeIsLocalKey])
+        guard fstat(handle.fileDescriptor, &info) == 0, values.volumeIsLocal == true else {
+            throw Failure("Choose an available local folder.")
+        }
+        return Directory(identity: FileStamp.Identity(device: info.st_dev, inode: info.st_ino),
+                         volume: values.volumeUUIDString)
+    }
+
     // Darwin's no-follow flag covers every component, including directories
     // replaced with links since enumeration. Expand the system aliases only.
     static func openLocal(_ url: URL, directory: Bool = false) throws -> FileHandle {
@@ -35,24 +54,12 @@ package actor FolderDiscovery {
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
-    package func scan(roots: [URL], photos: [Photo]) throws -> FolderChanges {
-        try Task.checkCancellation()
+    // Background discovery can still show files from available roots. A
+    // recovery review must reject an incomplete walk before claiming uniqueness.
+    static func walk(_ roots: [URL], excluding excluded: [String]?, visit: (URL) throws -> Void) throws -> [URL] {
         let manager = FileManager.default
         let home = manager.homeDirectoryForCurrentUser.standardizedFileURL.path
-        var known = Set<String>(), formats = Set<String>()
-        var masters = [Content: [Photo]]()
-        for photo in photos {
-            try Task.checkCancellation()
-            known.insert(photo.url.standardizedFileURL.path)
-            guard photo.virtualCopy == nil else { continue }
-            formats.insert(photo.format)
-            masters[Content(format: photo.format, digest: photo.digest), default: []].append(photo)
-        }
-
         var visited = Set<String>(), offline = [URL]()
-        var next = [URL: FileStamp]()
-        var candidates = [(url: URL, stamp: FileStamp, compare: Bool)]()
-        var settling = false
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
         for root in roots {
             try Task.checkCancellation()
@@ -76,7 +83,8 @@ package actor FolderDiscovery {
                 try Task.checkCancellation()
                 // DirectoryEnumerator never follows symlink entries. Calling
                 // skipDescendants on a leaf can skip the next real directory.
-                guard let values = try? entry.resourceValues(forKeys: keys), values.isSymbolicLink != true else { continue }
+                guard let values = try? entry.resourceValues(forKeys: keys) else { incomplete = true; continue }
+                if values.isSymbolicLink == true { continue }
                 // Directory enumeration can expand /var and /tmp through /private.
                 // Match the same standardized paths used by ordinary imports.
                 let file = entry.standardizedFileURL
@@ -88,17 +96,38 @@ package actor FolderDiscovery {
                     continue
                 }
                 guard values.isRegularFile == true, Imaging.extensions.contains(file.pathExtension.lowercased()) else { continue }
-                // Skip extra metadata reads for registered originals.
-                let registered = known.contains(file.path)
-                let stamp = registered ? nil : (try? FileStamp(file))
-                let action = sg_discovery_file(registered, stamp?.placeholder ?? false, stamp?.size == 0,
-                                               previous[file] == stamp, formats.contains(file.pathExtension.uppercased()))
-                guard action != SG_DISCOVERY_SKIP, let stamp else { continue }
-                next[file] = stamp
-                if action == SG_DISCOVERY_SETTLE { settling = true; continue }
-                candidates.append((file, stamp, action == SG_DISCOVERY_COMPARE))
+                try visit(file)
             }
             if incomplete { offline.append(root) }
+        }
+        return offline
+    }
+
+    package func scan(roots: [URL], photos: [Photo]) throws -> FolderChanges {
+        try Task.checkCancellation()
+        var known = Set<String>(), formats = Set<String>()
+        var masters = [Content: [Photo]]()
+        for photo in photos {
+            try Task.checkCancellation()
+            known.insert(photo.url.standardizedFileURL.path)
+            guard photo.virtualCopy == nil else { continue }
+            formats.insert(photo.format)
+            masters[Content(format: photo.format, digest: photo.digest), default: []].append(photo)
+        }
+
+        var next = [URL: FileStamp]()
+        var candidates = [(url: URL, stamp: FileStamp, compare: Bool)]()
+        var settling = false
+        let offline = try Self.walk(roots, excluding: excluded) { file in
+            // Skip extra metadata reads for registered originals.
+            let registered = known.contains(file.path)
+            let stamp = registered ? nil : (try? FileStamp(file))
+            let action = sg_discovery_file(registered, stamp?.placeholder ?? false, stamp?.size == 0,
+                                           previous[file] == stamp, formats.contains(file.pathExtension.uppercased()))
+            guard action != SG_DISCOVERY_SKIP, let stamp else { return }
+            next[file] = stamp
+            if action == SG_DISCOVERY_SETTLE { settling = true; return }
+            candidates.append((file, stamp, action == SG_DISCOVERY_COMPARE))
         }
 
         // Retain only hashes used in this pass. No hash is needed for an
@@ -114,7 +143,7 @@ package actor FolderDiscovery {
             return value
         }
         var moves = Set<URL>()
-        var additions = [URL](), replacements = [URL]()
+        var additions = [URL]()
         for (url, stamp, compare) in candidates.sorted(by: { $0.url.path < $1.url.path }) {
             try Task.checkCancellation()
             var possible = false, uncertain = false
@@ -138,8 +167,7 @@ package actor FolderDiscovery {
                     uncertain = true
                 }
             }
-            if possible { replacements.append(url) }
-            else if !uncertain { additions.append(url) }
+            if !possible && !uncertain { additions.append(url) }
         }
         try Task.checkCancellation()
         previous = next
@@ -147,7 +175,7 @@ package actor FolderDiscovery {
         reviewed = Set(additions)
         return FolderChanges(additions: additions,
                              possibleMoves: photos.filter { $0.virtualCopy == nil && moves.contains($0.url) },
-                             moveCandidates: replacements, offline: offline, settling: settling)
+                             offline: offline, settling: settling)
     }
 
     package func validateAddition(_ url: URL) throws {

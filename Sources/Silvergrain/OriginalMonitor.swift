@@ -8,7 +8,6 @@ extension Library {
         stopMonitoring()
         newPhotos = []
         possibleMoves = []
-        moveCandidates = []
         offlineFolders = []
         guard !photos.isEmpty || !trackedFolders.isEmpty else { return }
         monitor = OriginalMonitor(self)
@@ -99,7 +98,6 @@ extension Library {
                     guard library.canUpdateOriginals else { pendingDiscovery = true; return }
                     library.newPhotos = changes.additions
                     library.possibleMoves = changes.possibleMoves
-                    library.moveCandidates = changes.moveCandidates
                     library.offlineFolders = changes.offline
                     if !changes.settling { return }
                     // The final write may already have fired its only notification.

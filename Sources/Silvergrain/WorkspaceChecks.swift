@@ -88,7 +88,6 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
         throw Failure("Cancelling Locate Folder changed the watch")
     }
     library.possibleMoves = [master]
-    library.moveCandidates = [moved]
     library.reviewMoves()
     guard library.sheet == .findOriginals, library.reviewingMoves, library.reviewAdditions.isEmpty else {
         throw Failure("Review possible moves")

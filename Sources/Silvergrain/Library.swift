@@ -108,7 +108,6 @@ final class Library {
     var scanningFolders = false
     var newPhotos = [URL]()
     var possibleMoves = [Photo]()
-    var moveCandidates = [URL]()
     var reviewAdditions = [URL]()
     var locatingFolder: URL?
     var reviewingMoves = false

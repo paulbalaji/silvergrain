@@ -54,6 +54,11 @@ typedef struct {
 bool sg_recovery_plan(sg_recovery_source *sources, size_t count,
                       sg_recovery_group *groups, size_t group_count);
 
+// Compare with the previous successful review of this source URL. If there
+// was no verified proposal for it, both comparisons must be false.
+bool sg_recovery_checked(bool initial, bool verified, bool was_checked,
+                         bool same_digest, bool same_destination);
+
 #ifdef __cplusplus
 }
 #endif

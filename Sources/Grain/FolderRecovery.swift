@@ -17,6 +17,59 @@ package enum FolderRecovery {
         let digest, format: String
     }
 
+    // Keep the original review scope, but never let the background monitor's
+    // earlier view of the disk decide which files are unique now.
+    package static func reviewMoves(_ selection: [Photo], roots: [URL], catalogue: [Photo],
+                                    viewer: Imaging) async throws -> [FolderMatch] {
+        try Task.checkCancellation()
+        guard !roots.isEmpty else { throw Failure("No folders are being tracked.") }
+        let formats = Set(selection.map(\.format))
+        let excluded = viewer.previews.standardizedFileURL.pathComponents
+        func directories() throws -> [FolderDiscovery.Directory] {
+            try roots.map { root in
+                try Task.checkCancellation()
+                do { return try FolderDiscovery.identity(root) }
+                catch { throw Failure("Cannot read \(root.lastPathComponent). Reconnect the folder and click Check Again.") }
+            }
+        }
+        func snapshot() throws -> [URL: FileStamp] {
+            var files = [URL: FileStamp]()
+            let incomplete = try FolderDiscovery.walk(roots, excluding: excluded) { url in
+                guard formats.contains(url.pathExtension.uppercased()) else { return }
+                guard let stamp = try FileStamp(url), !stamp.placeholder else {
+                    throw Failure("Make \(url.lastPathComponent) available locally and click Check Again.")
+                }
+                if stamp.size > 0 { files[url] = stamp }
+            }
+            if let folder = incomplete.first {
+                throw Failure("Cannot check all of \(folder.lastPathComponent). Check access and click Check Again.")
+            }
+            return files
+        }
+
+        let volumes = try directories()
+        let files = try snapshot()
+        // A registered path cannot be offered. Check it for matching content
+        // if the catalogue expects that digest or it could duplicate a free
+        // candidate. Avoid rereading an entire shoot of unrelated RAW files.
+        let requested = Set(selection.map(\.digest))
+        var registered = [String: String]()
+        for photo in catalogue { registered[photo.url.path] = photo.digest }
+        let sizes = Set(files.compactMap { registered[$0.key.path] == nil ? $0.value.size : nil })
+        let candidates = files.compactMap { url, stamp -> URL? in
+            if let digest = registered[url.path], !requested.contains(digest), !sizes.contains(stamp.size) { return nil }
+            return url
+        }.sorted { $0.path < $1.path }
+        let matches = try await scan(selection, candidates: candidates, catalogue: catalogue)
+        // An added duplicate or a removed drive during hashing invalidates
+        // the whole review. A retry will start with a fresh snapshot.
+        guard try snapshot() == files, try directories() == volumes else {
+            throw Failure("Tracked folders changed during verification. Click Check Again.")
+        }
+        try Task.checkCancellation()
+        return matches
+    }
+
     // Nonisolated async work stays off the workspace actor. Cache hashes only
     // within this scan, including originals found again in the search folder.
     package static func scan(_ selection: [Photo], in folder: URL, catalogue: [Photo],

@@ -9,6 +9,7 @@ struct FindOriginals: View {
     @ViewState private var results = [FolderMatch]()
     @ViewState private var eligible = Set<URL>()
     @ViewState private var checked = Set<URL>()
+    @ViewState private var choices = MoveChoices()
     @ViewState private var choseDestination = false
     @ViewState private var relocation: FolderRelocation?
 
@@ -19,12 +20,12 @@ struct FindOriginals: View {
     }
 
     private var canConfirm: Bool {
-        guard scan == nil, lib.job == nil else { return false }
+        guard lib.sheet == .findOriginals, scan == nil, lib.job == nil else { return false }
         if let root = lib.locatingFolder {
             guard let relocation, relocation.source.path == root.path else { return false }
             return relocation.matches.isEmpty || !checked.isEmpty
         }
-        return !checked.isEmpty
+        return !results.isEmpty && !checked.isEmpty
     }
 
     var body: some View {
@@ -41,7 +42,7 @@ struct FindOriginals: View {
                                 .help("Distinct folders containing catalogued originals, including nested folders")
                         }
                     } else if lib.reviewingMoves {
-                        Text("Originals  \(lib.possibleMoves.count)  ·  Candidates  \(lib.moveCandidates.count)")
+                        Text("Originals  \(lib.possibleMoves.count)").monospacedDigit()
                     } else {
                         Text("\(lib.selected.count) selected").foregroundStyle(.secondary).monospacedDigit()
                     }
@@ -58,7 +59,7 @@ struct FindOriginals: View {
                         review.frame(maxWidth: .infinity, maxHeight: .infinity)
                         if !results.isEmpty {
                             HStack {
-                                if locating {
+                                if locating || lib.reviewingMoves {
                                     Text("Verified  \(eligible.count)  ·  Checked  \(checked.count)  ·  Keeping old paths  \(results.count - checked.count)")
                                         .lineLimit(1).minimumScaleFactor(0.85)
                                 } else {
@@ -90,7 +91,11 @@ struct FindOriginals: View {
                     path("Proposed", choseDestination ? (relocation?.destination ?? folder).path : "Choose a new folder")
                 }
             } else if lib.reviewingMoves {
-                Text("Possible moves in tracked folders")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Possible moves in tracked folders")
+                    Text("Select new or changed matches after each rescan.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             } else {
                 Text(folder.path).lineLimit(1).truncationMode(.middle).help(folder.path)
             }
@@ -125,7 +130,7 @@ struct FindOriginals: View {
             }
             Spacer()
             Button("Cancel") { lib.sheet = nil }.keyboardShortcut(.cancelAction)
-            Button(locating ? "Update Folder" : "Reconnect \(checked.count)", action: confirm)
+            Button(locating ? "Update Folder" : "Reconnect \(results.isEmpty ? 0 : checked.count)", action: confirm)
                 .buttonStyle(StudioButtonStyle(primary: true)).disabled(!canConfirm)
         }.padding(.horizontal, 14).frame(height: locating ? 54 : 46).background(Color.panel)
     }
@@ -134,7 +139,11 @@ struct FindOriginals: View {
         if scan != nil {
             VStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text(locating ? "Verifying originals in the new folder…" : "Checking selected originals and verifying matches…")
+                if lib.reviewingMoves {
+                    Text("Checking tracked folders for matching originals…")
+                } else {
+                    Text(locating ? "Verifying originals in the new folder…" : "Checking selected originals and verifying matches…")
+                }
             }
         } else if let problem {
             Text(problem).foregroundStyle(Color.orange).padding()
@@ -170,7 +179,7 @@ struct FindOriginals: View {
         case .ambiguous: ("Ambiguous", item.candidates.count == 1
                           ? "Several originals match one file. Use Locate Original…"
                           : "Several files match. Use Locate Original… to choose one.")
-        case .missing: ("Not found", "No matching file in this folder")
+        case .missing: ("Not found", lib.reviewingMoves ? "No matching file in tracked folders" : "No matching file in this folder")
         case .occupied: ("In use", "Another original already uses this file.")
         case .unreadable: ("Unreadable", "Check access to the drive and folder.")
         }
@@ -204,37 +213,45 @@ struct FindOriginals: View {
         results = []
         relocation = nil
         eligible = []
-        checked = []
+        // Retry against the last successful review, even after Stop or an
+        // unreadable volume. No rows can be committed while results are empty.
+        if !lib.reviewingMoves { checked = [] }
         problem = nil
     }
 
     private func search() {
-        guard canSearch, lib.job == nil else { return }
+        guard lib.sheet == .findOriginals, canSearch, lib.job == nil else { return }
         clear()
-        scan = Task { [folder, root = lib.locatingFolder] in
+        scan = Task { [folder, root = lib.locatingFolder, moves = lib.reviewingMoves] in
             defer { if !Task.isCancelled { scan = nil } }
             do {
+                try Task.checkCancellation()
+                guard lib.sheet == .findOriginals else { return }
                 let matches: [FolderMatch]
+                var review: FolderRelocation?
                 if let root {
-                    let review = try await FolderRelocation.scan(from: root, to: folder, catalogue: lib.photos,
-                                                                 viewer: lib.worker)
-                    try Task.checkCancellation()
-                    relocation = review
-                    matches = review.matches
-                } else if lib.reviewingMoves {
-                    matches = try await FolderRecovery.scan(lib.possibleMoves, candidates: lib.moveCandidates,
-                                                            catalogue: lib.photos)
+                    let found = try await FolderRelocation.scan(from: root, to: folder, catalogue: lib.photos,
+                                                                viewer: lib.worker)
+                    review = found
+                    matches = found.matches
+                } else if moves {
+                    matches = try await FolderRecovery.reviewMoves(lib.possibleMoves, roots: lib.trackedFolders,
+                                                                   catalogue: lib.photos, viewer: lib.worker)
                 } else {
                     matches = try await FolderRecovery.scan(lib.selection, in: folder, catalogue: lib.photos,
                                                             viewer: lib.worker)
                 }
                 try Task.checkCancellation()
+                guard lib.sheet == .findOriginals, lib.reviewingMoves == moves, lib.locatingFolder == root else { return }
+                relocation = review
                 results = matches
                 eligible = Set(matches.filter(\.canReconnect).map(\.photo.url))
-                checked = eligible
-                if matches.isEmpty && root == nil { problem = "No selected originals to check." }
+                checked = moves ? choices.update(matches, checked: checked) : eligible
+                if matches.isEmpty && root == nil {
+                    problem = moves ? "No moves found in tracked folders." : "No selected originals to check."
+                }
             } catch {
-                if !Task.isCancelled { problem = error.localizedDescription }
+                if !Task.isCancelled && lib.sheet == .findOriginals { problem = error.localizedDescription }
             }
         }
     }

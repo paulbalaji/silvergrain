@@ -96,6 +96,23 @@ pub export fn sg_recovery_plan(sources: ?[*]Source, count: usize, groups: ?[*]Gr
     return true;
 }
 
+// Only the first successful review opts in by default. A retry must never
+// turn an unchecked, new or changed proposal into an approved move.
+pub export fn sg_recovery_checked(initial: bool, verified: bool, was_checked: bool, same_digest: bool, same_destination: bool) bool {
+    return verified and (initial or (was_checked and same_digest and same_destination));
+}
+
+test "review checks verified moves once and carries forward only unchanged approvals" {
+    try std.testing.expect(sg_recovery_checked(true, true, false, false, false));
+    try std.testing.expect(!sg_recovery_checked(true, false, false, false, false));
+    try std.testing.expect(sg_recovery_checked(false, true, true, true, true));
+    try std.testing.expect(!sg_recovery_checked(false, false, true, true, true));
+    try std.testing.expect(!sg_recovery_checked(false, true, false, true, true));
+    try std.testing.expect(!sg_recovery_checked(false, true, true, false, true));
+    try std.testing.expect(!sg_recovery_checked(false, true, true, true, false));
+    try std.testing.expect(!sg_recovery_checked(false, true, false, false, false));
+}
+
 test "one free replacement survives online and unreadable copies of the same content" {
     var groups = [_]Group{.{ .candidates = 1 }};
     var rows = [_]Source{ .{ .group = 0, .online = true }, .{ .group = 0 }, .{ .group = 0, .unreadable = true } };

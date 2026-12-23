@@ -71,7 +71,7 @@ Expand **Folders** in the sidebar and select a folder to show its photos in the 
 Choose **File → Track Folder…** or use **+** beside **Folders** in the sidebar. Select a local folder to watch it and its subfolders. The project and its backups remember that choice. Importing from a card alone never adds it to the watch list.
 
 - **Review new photos** opens the import grid in Add mode. Choose frames, set photographer credit and confirm the import. Unchecked photos remain available for later review.
-- **Possible moves** opens Find Originals for files whose contents match missing or replaced originals. Review the paths and reconnect verified matches. Cancelling leaves the catalogue untouched.
+- **Possible moves** opens Find Originals for files whose contents match missing or replaced originals. Review the paths and reconnect verified matches. **Check Again** searches the tracked folders for the same originals. Unchanged matches keep your checkmarks. New or changed matches start unchecked. If a tracked folder is unavailable, reconnect it and retry, or use **File → Find Originals…** to search one folder. Cancelling leaves the catalogue untouched.
 - **Locate Folder…** appears below an offline watch and in the right-click menu of any tracked folder. Choose the new location and click **Search Folder**. Check the matches you want, then choose **Update Folder**. Silvergrain verifies those files again and saves their new paths and the watch together. If verification fails, neither changes. Files on disk stay in place.
 - Click the refresh arrow to rescan or right-click a folder and choose **Stop Tracking**. This removes the watch and keeps imported photos and their edits.
 
