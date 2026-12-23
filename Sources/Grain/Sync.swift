@@ -4,6 +4,10 @@ extension Edits {
     package mutating func sync(from previous: Edits, to current: Edits) {
         copyChanges(&self, previous, current, [\.exposure, \.contrast, \.saturation, \.warmth, \.centerX, \.centerY])
         copyChanges(&self, previous, current, [\.tint, \.vibrance])
+        if previous.framing != current.framing || previous.crop != current.crop ||
+            previous.centerX != current.centerX || previous.centerY != current.centerY {
+            framing = current.framing
+        }
         copyChanges(&self, previous, current, [\.crop])
         copyChanges(&self, previous, current, [\.turns])
         copyChanges(&self, previous, current, [\.lens])

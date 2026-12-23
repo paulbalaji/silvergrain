@@ -2,6 +2,14 @@ import Grain
 
 extension Checks {
     static func syncChecks() throws {
+        var framed = Edits(), targetCrop = Edits()
+        framed.framing = CropFraming(rect: [0.1, 0.2, 0.8, 0.9], angle: 0)
+        targetCrop.sync(from: Edits(), to: framed)
+        try expect(targetCrop.framing != nil && targetCrop.framing == framed.framing, "sync imported framing")
+        var square = Edits()
+        square.crop = .square
+        targetCrop.sync(from: Edits(), to: square)
+        try expect(targetCrop.framing == nil && targetCrop.crop == .square, "native crop replaces imported framing")
         var before = Edits()
         before.exposure = -1
         before.tint = 40

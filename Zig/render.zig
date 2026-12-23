@@ -10,6 +10,13 @@ pub const Rect = extern struct {
     height: f64,
 };
 
+pub const Bounds = extern struct {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+};
+
 pub const Settings = extern struct {
     turns: i64,
     exposure: f64,
@@ -84,6 +91,40 @@ pub export fn sg_render_plan(settings: ?*const Settings, result: ?*Steps) i32 {
         .contrast = s.contrast,
         .saturation = s.saturation,
     };
+    return 0;
+}
+
+// Classic records opposite corners in sensor coordinates. Straighten
+// the diagonal in pixels before mapping to the already oriented decoder.
+pub export fn sg_render_framing(sensor: ?*const Bounds, degrees: f64, width: i64, height: i64, orientation: i64, result: ?*Bounds) i32 {
+    const r = sensor orelse return 1;
+    const out = result orelse return 1;
+    if (width <= 0 or height <= 0 or (orientation != 1 and orientation != 8)) return 1;
+    if (!(degrees >= -45 and degrees <= 45 and
+        r.left >= 0 and r.left < r.right and r.right <= 1 and
+        r.top >= 0 and r.top < r.bottom and r.bottom <= 1)) return 1;
+    const w: f64 = @floatFromInt(width);
+    const h: f64 = @floatFromInt(height);
+    const cx = (r.left + r.right) / 2;
+    const cy = (r.top + r.bottom) / 2;
+    const dx = (r.right - r.left) * w;
+    const dy = (r.bottom - r.top) * h;
+    const radians = degrees * std.math.pi / 180;
+    const c = @cos(radians);
+    const s = @sin(radians);
+    const x = (dx * c + dy * s) / 2;
+    const y = (dy * c - dx * s) / 2;
+    // Allow half a pixel for rounded catalogue coordinates at the sensor edge.
+    if (x < 0.5 or y < 0.5 or x * c + y * @abs(s) > @min(cx, 1 - cx) * w + 0.5 or
+        y * c + x * @abs(s) > @min(cy, 1 - cy) * h + 0.5) return 1;
+    const left = @max(0, cx - x / w);
+    const right = @min(1, cx + x / w);
+    const top = @max(0, cy - y / h);
+    const bottom = @min(1, cy + y / h);
+    out.* = if (orientation == 1)
+        .{ .left = left, .top = top, .right = right, .bottom = bottom }
+    else
+        .{ .left = top, .top = 1 - right, .right = bottom, .bottom = 1 - left };
     return 0;
 }
 
@@ -275,4 +316,33 @@ test "output rounds half up and accepts infinite extents" {
     try testing.expectEqual(Rect{ .x = 0, .y = 0, .width = 100, .height = 66 }, size);
     try testing.expectEqual(@as(i32, 0), sg_render_output(std.math.inf(f64), 0, &size));
     try testing.expect(std.math.isInf(size.width));
+}
+
+test "sensor diagonal straightens in pixels before mapping to EXIF orientation" {
+    const sensor = Bounds{ .left = 380.0 / 900.0, .top = 0.1, .right = 520.0 / 900.0, .bottom = 0.9 };
+    var frame: Bounds = undefined;
+    try testing.expectEqual(@as(i32, 0), sg_render_framing(&sensor, 36.86989764584402, 900, 600, 1, &frame));
+    try testing.expectApproxEqAbs(@as(f64, 400), (frame.right - frame.left) * 900, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 300), (frame.bottom - frame.top) * 600, 1e-9);
+    const left = Bounds{ .left = 0, .top = 0.25, .right = 0.5, .bottom = 1 };
+    try testing.expectEqual(@as(i32, 0), sg_render_framing(&left, 0, 900, 600, 8, &frame));
+    try testing.expectEqual(Bounds{ .left = 0.25, .top = 0.5, .right = 1, .bottom = 1 }, frame);
+}
+
+test "invalid sensor framing leaves output untouched" {
+    const full = Bounds{ .left = 0, .top = 0, .right = 1, .bottom = 1 };
+    var frame = full;
+    try testing.expectEqual(@as(i32, 1), sg_render_framing(null, 0, 900, 600, 1, &frame));
+    try testing.expectEqual(@as(i32, 1), sg_render_framing(&full, 0, 900, 600, 1, null));
+    try testing.expectEqual(@as(i32, 1), sg_render_framing(&full, 0, 0, 600, 1, &frame));
+    try testing.expectEqual(@as(i32, 1), sg_render_framing(&full, 0, 900, 600, 7, &frame));
+    for ([_]f64{ -46, -5, 5, 46, std.math.nan(f64) }) |degrees| {
+        try testing.expectEqual(@as(i32, 1), sg_render_framing(&full, degrees, 900, 600, 1, &frame));
+    }
+    var invalid = full;
+    for ([_]f64{ -1, 1, 2, std.math.nan(f64) }) |x| {
+        invalid.left = x;
+        try testing.expectEqual(@as(i32, 1), sg_render_framing(&invalid, 0, 900, 600, 1, &frame));
+    }
+    try testing.expectEqual(full, frame);
 }

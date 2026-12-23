@@ -58,6 +58,43 @@ def prepare(raw_dir, exports, scratch, preset=None):
     return pairs, skipped
 
 
+def project_pairs(project, pairs, skipped):
+    """Use saved edits, with no reapplication of reference XMP or presets."""
+    from collections import defaultdict
+    from urllib.parse import unquote, urlsplit
+    from catalogue import snapshot
+
+    by_path = defaultdict(list)
+    with snapshot(project) as db:
+        for (payload,) in db.execute("SELECT record FROM photos"):
+            record = json.loads(payload)
+            url = urlsplit(record["url"])
+            if url.scheme == "file" and url.netloc in ("", "localhost"):
+                by_path[unquote(url.path)].append(record)
+    result = []
+    for pair in pairs:
+        candidates = by_path[pair["raw"]]
+        if len(candidates) > 1:
+            # A colour and a B&W version can share a RAW. Never guess by file order.
+            root = ET.parse(pair["settings"])
+            rdf = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description"
+            desc = root.find(".//" + rdf)
+            hint = desc.get(CRS + "ConvertToGrayscale")
+            if hint is None:
+                node = desc.find(f"{CRS}Look/{rdf}/{CRS}Parameters/{rdf}")
+                if node is not None:
+                    hint = node.get(CRS + "ConvertToGrayscale")
+            if hint is not None and hint.lower() in ("true", "false", "1", "0"):
+                mono = hint.lower() in ("true", "1")
+                candidates = [c for c in candidates
+                              if (c["edits"].get("basic", {}).get("profile") == "Monochrome") == mono]
+        if len(candidates) != 1:
+            skipped["missing or ambiguous project version"] += 1
+            continue
+        result.append(dict(pair, record=candidates[0]))
+    return result
+
+
 def render(pairs, scratch):
     (scratch / "inputs.json").write_text(json.dumps(pairs))
     subprocess.run(["Scripts/zig.sh", "render", "--", str(scratch)], check=True, cwd=ROOT,
@@ -117,6 +154,7 @@ def evaluate(pairs, skipped, scratch):
     rows, seen = [], set()
     controls, unmapped = Counter(), Counter()
     rendered = 0
+    crop_sizes = Counter()
     for i, pair in enumerate(pairs):
         result = json.loads((scratch / f"{i}.json").read_text())
         if not result["written"]:
@@ -125,10 +163,14 @@ def evaluate(pairs, skipped, scratch):
         rendered += 1
         controls.update(result["supported"])
         unmapped.update(result["unsupported"])
-        if not result["supported"]:
+        if not result["supported"] and "record" not in pair and not pair.get("neutral"):
             skipped["no mapped settings"] += 1
             continue
         if pair["crop"]:
+            if "record" in pair:
+                with Image.open(pair["reference"]) as ref, Image.open(scratch / str(i) / "frame-0001.jpg") as candidate:
+                    delta = max(abs(a - b) for a, b in zip(ref.size, candidate.size))
+                    crop_sizes["exact" if not delta else "one_pixel" if delta == 1 else "other"] += 1
             skipped["cropped or straightened"] += 1
             continue
         if pair["raw"] in seen:
@@ -147,6 +189,8 @@ def evaluate(pairs, skipped, scratch):
     report = dict(paired=len(pairs), rendered=rendered, scored=len(rows), excluded=dict(skipped),
                   exact_full_size=sum(r[4] == 0 for r in rows), mapped_fields=len(controls),
                   unmapped_fields=sorted(unmapped))
+    if crop_sizes:
+        report["crop_dimension_matches"] = dict(crop_sizes)
     for hold, title in [(False, "train"), (True, "validation")]:
         group = [r for r in rows if r[0] == hold]
         if not group:
@@ -169,18 +213,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("raw", type=Path)
     parser.add_argument("exports", type=Path)
-    parser.add_argument("--preset", type=Path, help="Shared XMP for uncropped JPEGs with matching RAW stems")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--project", type=Path, help="Use the edits saved in a separate Silvergrain project")
+    source.add_argument("--neutral", action="store_true", help="Measure the default RAW rendering without edits")
+    source.add_argument("--preset", type=Path, help="Shared XMP for uncropped JPEGs with matching RAW stems")
     args = parser.parse_args()
     if args.preset and (not args.preset.is_file() or args.preset.suffix.lower() != ".xmp"):
         parser.error("Expected one .xmp preset file.")
     with tempfile.TemporaryDirectory(prefix="silvergrain-") as directory:
         scratch = Path(directory)
         pairs, skipped = prepare(args.raw, args.exports, scratch, args.preset)
+        if args.project:
+            pairs = project_pairs(args.project, pairs, skipped)
+        elif args.neutral:
+            for row in pairs:
+                row["neutral"] = True
         if not pairs:
             parser.error(f"No unique RAW/XMP matches. {dict(skipped)}")
         render(pairs, scratch)
         report = evaluate(pairs, skipped, scratch)
-        report["settings_source"] = "shared preset" if args.preset else "embedded XMP"
+        report["settings_source"] = ("saved project" if args.project else "neutral" if args.neutral
+                                     else "shared preset" if args.preset else "embedded XMP")
         print(json.dumps(report, indent=2))
         if not report["scored"]:
             raise SystemExit("No usable comparison pairs.")

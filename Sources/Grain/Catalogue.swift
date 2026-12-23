@@ -20,6 +20,38 @@ package enum Crop: String, CaseIterable, Codable, Sendable {
     }
 }
 
+// Top-left normalized rectangle in the orientation shown by ImageIO, after
+// straightening about its centre. Keep the framing independent of preview size.
+package struct CropFraming: Codable, Hashable, Sendable {
+    package let rect: [Double]
+    package let angle: Double
+
+    package init?(rect: [Double], angle: Double) {
+        guard rect.count == 4, rect.allSatisfy({ (0...1).contains($0) }),
+              rect[0] < rect[2], rect[1] < rect[3], (-45...45).contains(angle) else { return nil }
+        self.rect = rect
+        self.angle = angle
+    }
+
+    package init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        guard let valid = try Self(rect: fields.decode([Double].self, forKey: .rect),
+                                   angle: fields.decode(Double.self, forKey: .angle)) else {
+            throw DecodingError.dataCorruptedError(forKey: .rect, in: fields, debugDescription: "Invalid crop framing.")
+        }
+        self = valid
+    }
+
+    package static func fromSensor(rect: [Double], angle: Double, width: Int, height: Int,
+                                   orientation: Int) -> Self? {
+        guard rect.count == 4 else { return nil }
+        var input = sg_render_bounds(left: rect[0], top: rect[1], right: rect[2], bottom: rect[3])
+        var output = sg_render_bounds()
+        guard sg_render_framing(&input, angle, Int64(width), Int64(height), Int64(orientation), &output) == 0 else { return nil }
+        return Self(rect: [output.left, output.top, output.right, output.bottom], angle: angle)
+    }
+}
+
 package struct Edits: Codable, Hashable, Sendable {
     package var basic: BasicEdits?
     package var curves: CurveEdits?
@@ -32,6 +64,7 @@ package struct Edits: Codable, Hashable, Sendable {
     package var tint: Double?
     package var vibrance: Double?
     package var crop = Crop.original
+    package var framing: CropFraming?
     package var centerX = 0.5
     package var centerY = 0.5
     package var turns = 0
@@ -44,7 +77,13 @@ package enum Flag: String, Codable, Sendable {
 }
 
 package struct Photo: Identifiable, Codable, Sendable {
-    package var id: String { url.path }
+    // Versions share source bytes and preview storage, but edit independently.
+    // An absolute path always starts with /, so a version cannot shadow a master.
+    package var virtualCopy: String?
+    package var id: String {
+        guard let virtualCopy else { return url.path }
+        return "version:\(virtualCopy.utf8.count):\(virtualCopy):\(url.path)"
+    }
     package let url: URL
     package let digest: String
     package let width, height: Int
@@ -72,7 +111,7 @@ package struct Photo: Identifiable, Codable, Sendable {
     }
 }
 
-// One portable JSON record per original. SQLite only needs to index the absolute path.
+// One portable JSON record per original or virtual version.
 // Zig/catalogue.zig owns the connection, schema and transactions.
 package final class Catalogue {
     private let db: OpaquePointer

@@ -83,6 +83,19 @@ Scripts/zig.sh test
 
 The test suite creates temporary fixtures, checks the catalogue, image processing, copy and export paths, and exits nonzero on failure. Pass local image paths after `Scripts/zig.sh test --` for additional decode and classification smoke tests. Keep camera files and personal catalogues out of git.
 
+## Try a Classic catalogue locally
+
+The experimental importer builds a new Silvergrain project from a temporary copy of a Lightroom Classic catalogue. Start with a backed-up project and an originals folder where every source filename is unique. Close Classic for a stable snapshot. The tool reads the current settings table, skips smart collections and stops on missing or ambiguous files. It never runs catalogue code.
+
+```sh
+python3 Scripts/mirror.py Shoot.lrcat RAW Projects/Shoot.silvergrain --inspect
+python3 Scripts/mirror.py Shoot.lrcat RAW Projects/Shoot.silvergrain
+```
+
+Open the new project in Silvergrain and check the companion `Shoot.report.json` for failures and unsupported fields. Existing projects are never replaced. Keep both files private. They can include local paths, album names, metadata and edit values. The project references your originals and uses the normal local preview cache.
+
+Ordinary collections, ratings, flags, independent virtual versions and supported global edits transfer. A folded corner marks a virtual copy. Imported crop and straightening can be reset or replaced with R. Crop replay currently supports EXIF orientations 1 and 8. The converter approximates clipped curve endpoints and monochrome treatment. It cannot reproduce proprietary profiles, the full monochrome mixer, local masks or edit history. Catalogue schema compatibility is limited. Keep the original catalogue.
+
 ## Compare with Lightroom locally
 
 See the [rendering research and proposed tests](docs/lightroom-rendering.md) for the experimental design. For a controlled run, use a single preset on reset RAWs and export uncropped full-size sRGB JPEGs with matching filename stems and an sRGB profile. Turn off output sharpening and watermarks. Keep the preset separate so JPEGs can omit Camera Raw metadata. Use unique stems across the RAW directory. The script cannot detect per-photo overrides in stripped JPEGs.
@@ -94,6 +107,8 @@ python3 -m venv .build/metrics-env
 ```
 
 Omit `--preset` for existing Lightroom JPEGs containing the original RAW filename and Develop XMP. The script applies mapped settings to each RAW through the app’s export path at JPEG quality 92. A temporary catalogue, extracted packets and renders are deleted on normal exit. Keep the report local. It includes camera models and unmapped field names.
+
+For the same embedded references, add `--neutral` to measure the default RAW rendering or `--project Projects/Shoot.silvergrain` to render saved edits directly. The project run uses the reference metadata for pairing. It checks the stored RAW digest at delivery, disambiguates colour and monochrome versions when possible, and skips ambiguous versions. One version per original enters the colour score. The report counts cropped dimensions separately, including one-pixel discrepancies. This tests output size only.
 
 Full-size RGB agreement and mean absolute error use decoded pixels. At a 512 px long edge the script also measures D65 CIEDE2000 and block luminance SSIM. Each frame has equal weight. Check exclusions and alignment before interpreting results. Matching dimensions alone cannot rule out different lens corrections, and JPEG encoding can affect every score.
 

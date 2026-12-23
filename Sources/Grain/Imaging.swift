@@ -87,6 +87,21 @@ package actor Imaging {
         return sg_render_rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
     }
 
+    private static func framed(_ source: CIImage, _ framing: CropFraming) -> CIImage {
+        let r = source.extent, box = framing.rect
+        let width = max(1, ((box[2] - box[0]) * r.width).rounded())
+        let height = max(1, ((box[3] - box[1]) * r.height).rounded())
+        let cx = r.minX + (box[0] + box[2]) * r.width / 2
+        let cy = r.maxY - (box[1] + box[3]) * r.height / 2
+        // Core Image's y axis points upwards. Move the crop centre to the
+        // output centre and straighten before clipping the rotated corners.
+        let transform = CGAffineTransform(translationX: width / 2, y: height / 2)
+            .rotated(by: framing.angle * .pi / 180)
+            .translatedBy(x: -cx, y: -cy)
+        return source.clampedToExtent().transformed(by: transform)
+            .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
     func render(_ source: CIImage, edits: Edits, edge: Int, geometryOnly: Bool = false) throws -> CGImage {
         // Zig decides each step. Swift supplies the extents only Core Image knows, then executes.
         var settings = sg_render_settings(
@@ -98,9 +113,10 @@ package actor Imaging {
         var steps = sg_render_steps()
         try Self.planned(sg_render_plan(&settings, &steps))
         let orientations: [CGImagePropertyOrientation] = [.up, .right, .down, .left]
-        var image = source.oriented(orientations[Int(steps.quarter_turns)])
+        let framed = edits.framing.map { Self.framed(source, $0) } ?? source
+        var image = framed.oriented(orientations[Int(steps.quarter_turns)])
         if let finishing = edits.finishing { image = finishing.geometry(image) }
-        if let ratio = edits.crop.ratio {
+        if edits.framing == nil, let ratio = edits.crop.ratio {
             var extent = Self.extent(image), crop = sg_render_rect()
             try Self.planned(sg_render_crop(&extent, ratio, edits.centerX, edits.centerY, &crop))
             image = image.cropped(to: CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height))

@@ -89,8 +89,8 @@ struct Sidebar: View {
                 }
                 ForEach(lib.albums, id: \.self) { name in
                     row(.album(name), "rectangle.stack")
-                        .dropDestination(for: URL.self) { urls, _ in
-                            lib.addToCollection(name, dropped: urls)
+                        .dropDestination(for: CollectionItem.self) { items, _ in
+                            lib.addToCollection(name, dropped: items)
                         }
                         .contextMenu {
                             Button("Rename…") { lib.scope = .album(name); lib.sheet = .rename }
@@ -222,7 +222,7 @@ struct Inspector: View {
                     detail("Sharpness", photo.focus.formatted(.number.precision(.fractionLength(1))))
                         .help("Edge variance. Compare similar scenes at the same scale.")
                     detail("Subjects", photo.tags.joined(separator: ", "))
-                    if lib.duplicates.contains(photo.digest) {
+                    if lib.isDuplicate(photo) {
                         Label("Identical file in library", systemImage: "square.on.square").foregroundStyle(Color.selectionInk)
                     }
                 }.padding(layout.panelInset).panelSurface()
@@ -419,11 +419,23 @@ struct Inspector: View {
         VStack(spacing: 2) {
             HStack(spacing: 6) {
                 Text("Crop")
-                StudioPicker("Crop", selection: setting(\.crop), options: Crop.allCases) { $0.rawValue }
+                StudioPicker("Crop", selection: setting(\.nativeCrop), options: Crop.allCases.map(Optional.some)) {
+                    $0?.rawValue ?? "Replace crop…"
+                }
                 Button { rotate(3) } label: { Image(systemName: "rotate.left") }.help("Rotate left")
                 Button { rotate(1) } label: { Image(systemName: "rotate.right") }.help("Rotate right")
             }
-            if edits.crop != .original {
+            if let framing = edits.framing {
+                HStack {
+                    Label("Imported crop", systemImage: "crop")
+                    if framing.angle != 0 {
+                        Text(String(format: "%+.2f°", framing.angle)).monospacedDigit()
+                    }
+                    Spacer(minLength: 0)
+                    Button("Reset crop") { setting(\.nativeCrop).wrappedValue = .original }
+                        .buttonStyle(StudioButtonStyle()).help("Remove imported crop and straightening")
+                }.lineLimit(1).minimumScaleFactor(0.85).padding(.top, 3)
+            } else if edits.crop != .original {
                 DevelopSlider("Horizontal", value: stage(\.centerX), range: 0...1, neutral: 0.5, digits: 2)
                 DevelopSlider("Vertical", value: stage(\.centerY), range: 0...1, neutral: 0.5, digits: 2)
             }
@@ -494,6 +506,20 @@ struct Inspector: View {
 }
 
 private extension Edits {
+    // Imported framing is shown until an explicit aspect choice replaces it.
+    var nativeCrop: Crop? {
+        get { framing == nil ? crop : nil }
+        set {
+            guard let newValue else { return }
+            if framing != nil || newValue == .original {
+                centerX = 0.5
+                centerY = 0.5
+            }
+            framing = nil
+            crop = newValue
+        }
+    }
+
     var profile: Profile {
         get { basic?.profile ?? .standard }
         set {

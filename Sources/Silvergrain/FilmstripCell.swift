@@ -26,16 +26,31 @@ struct FilmstripCell: View {
         let tile = Color(white: current ? 0.86 : selected ? 0.72 : 0.58)
         let badge = min(15, max(10, (side * 0.185).rounded()))
         let rating = min(5, max(0, photo.rating))
-        let cropped = photo.edits.crop != .original
+        let imported = photo.edits.framing != nil
+        let cropped = imported || photo.edits.crop != .original
         let adjusted = developed
-        let details = [photo.name, photo.flag == .pick ? "Picked" : photo.flag == .reject ? "Rejected" : "",
-                       rating > 0 ? "\(rating) of 5 stars" : "", cropped ? "Cropped" : "", adjusted ? "Developed" : ""]
+        let flag = photo.flag == .pick ? "Picked" : photo.flag == .reject ? "Rejected" : ""
+        let crop = imported ? "Imported crop" : cropped ? "Cropped" : ""
+        let details = [photo.name, photo.virtualCopy == nil ? "" : "Virtual copy", flag,
+                       rating > 0 ? "\(rating) of 5 stars" : "", crop, adjusted ? "Developed" : ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
 
         ZStack {
             tile
             FrameView(engine: engine, photo: photo, edge: 640)
                 .overlay { Rectangle().strokeBorder(.black.opacity(0.85), lineWidth: 0.75) }
+                .overlay(alignment: .bottomLeading) {
+                    if photo.virtualCopy != nil {
+                        Path { fold in
+                            fold.addLines([.zero, CGPoint(x: badge, y: badge), CGPoint(x: 0, y: badge)])
+                            fold.closeSubpath()
+                        }
+                        .fill(LinearGradient(colors: [.white, Color(white: 0.52)],
+                                             startPoint: .topTrailing, endPoint: .bottomLeading))
+                        .frame(width: badge, height: badge)
+                        .shadow(color: .black.opacity(0.9), radius: 1, x: 1, y: -1)
+                    }
+                }
                 .padding(.horizontal, (side * 0.075).rounded())
                 .padding(.vertical, badge - 1)
                 .clipped()

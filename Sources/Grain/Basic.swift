@@ -73,6 +73,7 @@ extension Imaging {
         sample.edits.lens = photo.edits.lens
         sample.edits.turns = photo.edits.turns
         sample.edits.crop = photo.edits.crop
+        sample.edits.framing = photo.edits.framing
         sample.edits.centerX = photo.edits.centerX
         sample.edits.centerY = photo.edits.centerY
         if var geometry = photo.edits.finishing {

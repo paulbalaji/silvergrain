@@ -67,6 +67,21 @@ jobs:
               with Image.open(root / "0/frame-0001.jpg") as output:
                   assert output.size == (96, 64)
                   assert output.convert("RGB").getpixel((48, 32))[0] > 80
+              import sqlite3
+              manifest = root / "manifest.json"
+              row = dict(raw=str(source), albums=["Selects"], rating=4, flag="pick")
+              manifest.write_text(json.dumps([dict(row, id="master", settings=str(settings)),
+                                              dict(row, id="copy", master="master", mono=True)]))
+              project = root / "fixture.silvergrain"
+              original = source.read_bytes()
+              command = ["Scripts/zig.sh", "render", "--", "--mirror", manifest, project, root]
+              subprocess.run(command, check=True)
+              with sqlite3.connect(project) as db:
+                  records = [json.loads(r[0]) for r in db.execute("SELECT record FROM photos ORDER BY rowid")]
+              assert len(records) == 2 and records[0]["url"] == records[1]["url"]
+              assert records[0]["edits"]["exposure"] == 1
+              assert records[1]["virtualCopy"] == "copy" and records[1]["edits"]["basic"]["profile"] == "Monochrome"
+              assert source.read_bytes() == original and all(row["albums"] == ["Selects"] for row in records)
               subprocess.run(["Scripts/zig.sh", "screenshots", "--", scratch, str(source)], check=True)
               for scene in ("develop", "library"):
                   with Image.open(root / f"{scene}.jpg") as frame:

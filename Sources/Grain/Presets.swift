@@ -62,6 +62,7 @@ package struct Preset: Identifiable, Sendable {
 
     private static let crs = "http://ns.adobe.com/camera-raw-settings/1.0/"
     private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    private static let grayscale = "ConvertToGrayscale"
     private static let metadata: Set<String> = [
         "Name", "ShortName", "SortName", "Description", "Group", "Copyright", "UUID", "Version",
         "PresetType", "HasSettings", "Cluster", "ContactInfo"
@@ -94,15 +95,40 @@ package struct Preset: Identifiable, Sendable {
     }
 
     private static func pointCurve(_ pairs: [(UInt8, UInt8)]) -> PointCurve? {
+        guard (2...256).contains(pairs.count), let first = pairs.first, let last = pairs.last else { return nil }
+        // Imported black and white points may clip horizontally. Our curve editor
+        // anchors the end knots, so extend the nearest output to the input limit.
+        var knots = pairs
+        if first.0 > 0 { knots.insert((0, first.1), at: 0) }
+        if last.0 < 255 { knots.append((255, last.1)) }
         var result = PointCurve()
         var previous = -1
-        for (x, y) in pairs {
-            guard previous == -1 ? x == 0 : Int(x) > previous else { return nil }
+        for (x, y) in knots {
+            guard Int(x) > previous else { return nil }
             result.place(CurvePoint(Double(x) / 255, Double(y) / 255))
             previous = Int(x)
         }
-        guard previous == 255, result.points.count == pairs.count else { return nil }
+        guard result.points.count == knots.count else { return nil }
         return result
+    }
+
+    // Lightroom can put the treatment in the Look parameter description.
+    // Follow only that direct path, never recursive descriptions or masks.
+    private static func monochromeLook(_ look: XMLElement) -> Bool {
+        var current = look
+        var nodes = [look]
+        for (key, uri) in [("Description", rdf), ("Parameters", crs), ("Description", rdf)] {
+            let children = current.elements(forLocalName: key, uri: uri)
+            guard children.count <= 1 else { return false }
+            guard let child = children.first else { break }
+            nodes.append(child)
+            current = child
+        }
+        let hints = nodes.flatMap { ($0.attributes ?? []) + ($0.children ?? []) }
+            .filter { $0.uri == crs && $0.localName == grayscale }
+        guard hints.count == 1, let hint = hints.first,
+              hint.children?.contains(where: { $0.kind == .element }) != true else { return false }
+        return ["true", "1"].contains(hint.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "")
     }
 
     private init(url: URL) throws {
@@ -136,10 +162,16 @@ package struct Preset: Identifiable, Sendable {
         var fields = [String: String]()
         var curves = [Channel: PointCurve]()
         var ignored = Set<String>()
+        var looks = [XMLElement]()
         var title: String?
         for description in rdf.elements(forLocalName: "Description", uri: Self.rdf) {
             for node in (description.attributes ?? []) + (description.children ?? []) {
                 guard node.uri == Self.crs, let key = node.localName else { continue }
+                if key == "Look", let look = node as? XMLElement {
+                    looks.append(look)
+                    ignored.insert(key)
+                    continue
+                }
                 if let channel = Channel(rawValue: key) {
                     guard curves[channel] == nil, !ignored.contains(key), let curve = Self.pointCurve(node) else {
                         curves[channel] = nil
@@ -164,6 +196,10 @@ package struct Preset: Identifiable, Sendable {
                     fields[key] = text
                 }
             }
+        }
+        if fields[Self.grayscale] == nil, !ignored.contains(Self.grayscale), fields["Look"] == nil,
+           looks.count == 1, let look = looks.first, Self.monochromeLook(look) {
+            fields[Self.grayscale] = "1"
         }
         try self.init(url: url, title: title, fields: fields, curves: curves, unmapped: ignored)
     }
@@ -193,20 +229,29 @@ package struct Preset: Identifiable, Sendable {
                  unmapped: Set<String>) throws {
         var ignored = unmapped
         var settings = [String: Double]()
+        if let value = fields[Self.grayscale], !ignored.contains(Self.grayscale) {
+            switch value.lowercased() {
+            case "true", "1": settings[Self.grayscale] = 1
+            case "false", "0": settings[Self.grayscale] = 0
+            default: ignored.insert(Self.grayscale)
+            }
+        }
         // Camera Raw profiles are independent of our native looks and the lens
         // correction toggle. Even an identical display name cannot select one.
         let requested = ignored.contains("CameraProfile") ? nil : fields["CameraProfile"]
         for key in ["CameraProfile", "CameraProfileDigest", "Look"] where fields[key] != nil { ignored.insert(key) }
+        let treatment = settings[Self.grayscale] == 1 ? "Silvergrain will approximate the monochrome treatment." :
+            "Only supported settings will be applied."
         if ignored.contains("CameraProfile") || ignored.contains("CameraProfileDigest") {
             let name = (requested ?? "").prefix(120).split(whereSeparator: \.isWhitespace).joined(separator: " ")
             let label = name.isEmpty ? "" : " “\(name)”"
-            profileWarning = "Unsupported camera profile\(label). The current profile will be kept."
+            profileWarning = "Unsupported camera profile\(label). \(treatment)"
         } else if ignored.contains("Look") {
-            profileWarning = "Unsupported creative profile. The current profile will be kept."
+            profileWarning = "Unsupported creative profile. \(treatment)"
         } else {
             profileWarning = nil
         }
-        for (key, text) in fields where !ignored.contains(key) && key != "WhiteBalance" {
+        for (key, text) in fields where !ignored.contains(key) && key != "WhiteBalance" && key != Self.grayscale {
             guard let value = Double(text), value.isFinite else { ignored.insert(key); continue }
             switch key {
             case "Exposure2012" where (-5...5).contains(value): settings[key] = value
@@ -237,6 +282,12 @@ package struct Preset: Identifiable, Sendable {
 
     private static func applyExtra(_ key: String, _ value: Double, to edits: inout Edits) -> Bool {
         var basic = edits.basic ?? BasicEdits()
+        if key == grayscale {
+            if value == 1 { basic.profile = .mono }
+            else if basic.profile == .mono { basic.profile = .standard }
+            edits.basic = basic == BasicEdits() ? nil : basic
+            return true
+        }
         var curves = edits.curves ?? CurveEdits()
         var colour = edits.colour ?? ColourEdits()
         var finishing = edits.finishing ?? FinishingEdits()

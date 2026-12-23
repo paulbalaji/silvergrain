@@ -280,7 +280,14 @@ struct Workspace: View {
             Divider().frame(height: 16)
             Text(scopeTitle).lineLimit(1).truncationMode(.middle).padding(.trailing, 9)
             Text("\(lib.visible.count) photos / \(lib.selected.count) selected").monospacedDigit().layoutPriority(1)
-            Text(lib.active?.name ?? "").lineLimit(1).truncationMode(.middle).foregroundStyle(Color(white: 0.83))
+            if let photo = lib.active {
+                Text(photo.name).lineLimit(1).truncationMode(.middle).foregroundStyle(Color(white: 0.83))
+                    .help(photo.name)
+                if photo.virtualCopy != nil {
+                    Text("Virtual copy").font(.system(size: 11)).layoutPriority(1)
+                        .help("Independent edits of the same original file")
+                }
+            }
             Spacer(minLength: 2)
             if let job = lib.job {
                 ProgressView().controlSize(.small)
@@ -413,6 +420,20 @@ struct Workspace: View {
                             .font(.caption).padding(4).background(.black.opacity(0.7)).padding(3)
                     }
                 }
+                .overlay(alignment: .bottomLeading) {
+                    if item.virtualCopy != nil {
+                        Text("Virtual copy").font(.system(size: 10, weight: .medium)).lineLimit(1)
+                            .foregroundStyle(.white).padding(.horizontal, 4).padding(.vertical, 2)
+                            .background(.black.opacity(0.75)).padding(4)
+                            .help("Virtual copy of \(item.name)")
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if item.edits.framing != nil {
+                        Image(systemName: "crop").font(.caption).padding(4).background(.black.opacity(0.7)).padding(3)
+                            .accessibilityLabel("Imported crop").help("Imported crop · Press R to replace or reset")
+                    }
+                }
             if state.grid_style != 0 {
                 HStack(spacing: 4) {
                     Text(item.name).truncationMode(.middle).lineLimit(1).help(item.name)
@@ -437,7 +458,7 @@ struct Workspace: View {
         content().contentShape(Rectangle())
         .onTapGesture(count: 2) { lib.select(item); if !lib.develop { lib.send(.loupe) } }
         .onTapGesture { lib.select(item, modifiers: NSEvent.modifierFlags) }
-        .draggable(item.url)
+        .draggable(CollectionItem(id: item.id, url: item.url))
         .contextMenu {
             Button("Adjust capture time…") { if !lib.selected.contains(item.id) { lib.select(item) }; lib.sheet = .time }
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }

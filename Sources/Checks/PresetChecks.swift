@@ -117,6 +117,33 @@ extension Checks {
         let look = try read("", #"<c:Look><r:Description c:Name="Look" c:Exposure2012="3"/></c:Look>"#)
         try expect(look.profileWarning != nil && look.unsupported == ["Look"] && look.supported.isEmpty,
                    "creative profile contents cannot leak into global edits")
+        let parameters = """
+        <c:Look><r:Description><c:Parameters>
+          <r:Description c:ConvertToGrayscale="True" c:Clarity2012="8" c:Exposure2012="3"/>
+        </c:Parameters></r:Description></c:Look>
+        """
+        var treatment = Edits()
+        let monochrome = try read(#"c:CameraProfile="Unknown Fixture""#, parameters)
+        monochrome.apply(to: &treatment)
+        try expect(monochrome.supported == ["ConvertToGrayscale"] && monochrome.unsupported == ["CameraProfile", "Look"] &&
+                   monochrome.profileWarning?.contains("monochrome") == true && treatment.basic?.profile == .mono &&
+                   treatment.basic?.clarity == 0 && treatment.exposure == 0,
+                   "Look parameters supply only a monochrome hint and retain unsupported profile warnings")
+        let colour = try read(#"c:ConvertToGrayscale="False""#, parameters)
+        colour.apply(to: &treatment)
+        try expect(treatment == Edits(), "explicit colour overrides the monochrome Look and resets native monochrome")
+        for preset in [try read("", "<c:ConvertToGrayscale>1</c:ConvertToGrayscale>"),
+                       try read("", #"<c:Look><r:Description c:ConvertToGrayscale="True"/></c:Look>"#)] {
+            var plain = Edits()
+            preset.apply(to: &plain)
+            try expect(plain.basic?.profile == .mono, "outer or direct Look monochrome flag is mapped")
+        }
+        let mask = "<c:MaskGroupBasedCorrections>\(parameters)</c:MaskGroupBasedCorrections>"
+        let masked = try read("", "<c:Look><r:Description>\(mask)</r:Description></c:Look>")
+        let invalid = try read(#"c:ConvertToGrayscale="unknown""#, parameters)
+        let repeated = try read("", parameters + parameters)
+        try expect(masked.supported.isEmpty && invalid.supported.isEmpty && repeated.supported.isEmpty,
+                   "masked, malformed and ambiguous monochrome hints are ignored")
         let file = folder.appending(path: "Profile.lrtemplate")
         let legacy = "s={type='Develop',value={settings={CameraProfile='Unknown Legacy',LensProfileEnable=true}}}"
         try Data(legacy.utf8).write(to: file)
@@ -165,9 +192,17 @@ extension Checks {
                    edits.curves?.lights == 12 && edits.curves?.green.points.count == 3 &&
                    edits.curves?.red == curves.red && edits.curves?.blue == curves.blue && edits.curves?.composite == curves.composite,
                    "XMP merges only supplied curves and skips nested masks")
+        let clipped = try read(red.replacingOccurrences(of: "0, 8", with: "4, 8")
+            .replacingOccurrences(of: "255, 247", with: "250, 247"))
+        var extended = Edits()
+        clipped.apply(to: &extended)
+        let points = extended.curves?.red.points ?? []
+        try expect(points.count == 6 && points[0].x == 0 && points[0].y == points[1].y &&
+                   points[1].x == 4.0/255 && points[4].x == 250.0/255 && points[4].y == points[5].y && points[5].x == 1,
+                   "clipped point curves preserve input endpoints and extend their output")
         let invalid = [red + red, red.replacingOccurrences(of: "r:Seq", with: "r:Bag"),
-                       red.replacingOccurrences(of: "0, 8", with: "4, 8"),
-                       red.replacingOccurrences(of: "255, 247", with: "250, 247"),
+                       red.replacingOccurrences(of: "0, 8", with: "127, 8"),
+                       red.replacingOccurrences(of: "255, 247", with: "128, 247"),
                        red.replacingOccurrences(of: "127, 81", with: "<r:Description>127, 81</r:Description>"),
                        curve("Red", "<r:li>128, 12</r:li><r:li>40, 1</r:li>"),
                        curve("Red", "<r:li>128, 256</r:li>"), curve("Red", "<r:li>120,,44</r:li>")]

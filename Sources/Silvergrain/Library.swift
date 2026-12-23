@@ -1,6 +1,20 @@
 import SwiftUI
 import Grain
 import GrainZig
+import UniformTypeIdentifiers
+
+// A URL alone would drop a virtual copy into a collection as its master.
+// Keep the catalogue identity local and retain file URL support for Finder.
+struct CollectionItem: Codable, Transferable {
+    let id: String
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(for: Self.self, contentType: UTType(exportedAs: "com.paulbalaji.silvergrain.item", conformingTo: .data))
+            .visibility(.ownProcess)
+        ProxyRepresentation(exporting: { (item: Self) in item.url }, importing: { (url: URL) in Self(id: url.path, url: url) })
+    }
+}
 
 enum Scope: Hashable {
     case all, picks, rejects, duplicates, album(String)
@@ -132,7 +146,9 @@ final class Library {
     func index() {
         var seen = Set<String>()
         duplicates = []
-        for photo in photos where !seen.insert(photo.digest).inserted { duplicates.insert(photo.digest) }
+        for photo in photos where photo.virtualCopy == nil && !seen.insert(photo.digest).inserted {
+            duplicates.insert(photo.digest)
+        }
         albums = Set(photos.flatMap(\.albums)).sorted()
         credits = Set(photos.map(\.photographer)).subtracting([""]).sorted()
         refresh()
@@ -164,12 +180,16 @@ final class Library {
         } catch { self.error = error.localizedDescription }
     }
 
+    func isDuplicate(_ item: Photo) -> Bool {
+        item.virtualCopy == nil && duplicates.contains(item.digest)
+    }
+
     private func inScope(_ item: Photo) -> Bool {
         switch scope {
         case .all: return true
         case .picks: return item.flag == .pick
         case .rejects: return item.flag == .reject
-        case .duplicates: return duplicates.contains(item.digest)
+        case .duplicates: return isDuplicate(item)
         case .album(let title): return item.albums.contains(title)
         }
     }
@@ -383,11 +403,11 @@ final class Library {
         }
     }
 
-    func addToCollection(_ name: String, dropped: [URL]) -> Bool {
+    func addToCollection(_ name: String, dropped: [CollectionItem]) -> Bool {
         let known = Set(photos.map(\.id))
-        let paths = Set(dropped.map(\.path)).intersection(known)
-        guard !paths.isEmpty else { return false }
-        let ids = paths.isSubset(of: selected) ? selected : paths
+        let items = Set(dropped.map(\.id)).intersection(known)
+        guard !items.isEmpty else { return false }
+        let ids = items.isSubset(of: selected) ? selected : items
         change(ids) { $0.albums.insert(name) }
         guard error == nil else { return false }
         status = "Added \(ids.count) to \(name)"
