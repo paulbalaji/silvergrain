@@ -133,6 +133,19 @@ export fn sg_sync_selection(s: Workspace, active_selected: bool) bool {
     return s.auto_sync and active_selected;
 }
 
+const canvas_whites = [_]f64{ 1.0, 0.75, 0.54, 0.35, 0.18, 0.0 };
+
+export fn sg_canvas_shade(preference: i32) i32 {
+    return if (preference < 0 or preference >= canvas_whites.len) 2 else preference;
+}
+
+export fn sg_canvas_white(state: Workspace, preference: i32) f64 {
+    if (state.lights == 1) return 0.09;
+    if (state.lights > 1 or state.full) return 0.0;
+    if (!state.single()) return 0.074;
+    return canvas_whites[@intCast(sg_canvas_shade(preference))];
+}
+
 export fn sg_next_rating(rating: i32, step: i32) i32 {
     return std.math.clamp(rating +| step, 0, 5);
 }
@@ -171,4 +184,26 @@ test "panel visibility and photo navigation remain bounded" {
     try std.testing.expect(sg_next_rating(5, 1) == 5 and sg_rotate(0, -1) == 3);
     state.auto_sync = true;
     try std.testing.expect(!sg_sync_selection(state, false) and sg_sync_selection(state, true));
+}
+
+test "canvas shades apply to Develop and Loupe and invalid preferences use medium gray" {
+    for ([_]f64{ 1.0, 0.75, 0.54, 0.35, 0.18, 0.0 }, 0..) |white, index| {
+        const preference: i32 = @intCast(index);
+        try std.testing.expectEqual(preference, sg_canvas_shade(preference));
+        try std.testing.expectEqual(white, sg_canvas_white(.{ .develop = true }, preference));
+        try std.testing.expectEqual(white, sg_canvas_white(.{ .loupe = true }, preference));
+        try std.testing.expectEqual(0.074, sg_canvas_white(.{}, preference));
+    }
+    for ([_]i32{ std.math.minInt(i32), -1, 6, std.math.maxInt(i32) }) |invalid| {
+        try std.testing.expectEqual(2, sg_canvas_shade(invalid));
+        try std.testing.expectEqual(0.54, sg_canvas_white(.{ .develop = true }, invalid));
+    }
+}
+
+test "dimmed lights take precedence over full screen and lights out stays black" {
+    try std.testing.expectEqual(0.09, sg_canvas_white(.{ .lights = 1 }, 0));
+    try std.testing.expectEqual(0.09, sg_canvas_white(.{ .lights = 1, .full = true }, 5));
+    try std.testing.expectEqual(0.0, sg_canvas_white(.{ .develop = true, .lights = 2 }, 0));
+    try std.testing.expectEqual(0.0, sg_canvas_white(.{ .loupe = true, .full = true }, 0));
+    try std.testing.expectEqual(0.0, sg_canvas_white(.{ .full = true }, 0));
 }

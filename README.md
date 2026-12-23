@@ -60,6 +60,12 @@ When both files in a same-folder RAW and JPEG pair are selected, Silvergrain pla
 
 Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies.
 
+### Change the canvas background
+
+In Library Loupe (E) or Develop (D), right-click or Control-click the photo canvas. Under **Background Color**, choose White, Light Gray, Medium Gray (default), Dark Gray, Darker Gray or Black. The same shade surrounds both images in Before/After (Y).
+
+Silvergrain remembers your choice across projects and launches. Full view (F) and Lights Out (L) temporarily override it. The grid, photo edits and exports stay unchanged.
+
 ### Browse folders
 
 Expand **Folders** in the sidebar and select a folder to show its photos in the grid and filmstrip. The tree uses paths already in the catalogue, so you can browse offline drives. Hover over a folder to see its full path.

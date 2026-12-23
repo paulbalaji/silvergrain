@@ -13,6 +13,7 @@ extension Color {
 
 struct Silvergrain: App {
     @ViewState private var projects = Projects()
+    @AppStorage("canvasShade") private var canvasShade = 2
     private var library: Library? { projects.library }
     private var initialSize: CGSize {
         guard let screen = NSScreen.main else { return WorkspaceLayout.defaultSize }
@@ -25,7 +26,7 @@ struct Silvergrain: App {
         Window("Silvergrain", id: "main") {
             Group {
                 if let library {
-                    Workspace(lib: library, projects: projects)
+                    Workspace(lib: library, projects: projects, canvasShade: $canvasShade)
                         .modifier(CardMonitor(lib: library))
                         .onAppear { library.loadPresets() }
                         .id(ObjectIdentifier(library))
@@ -65,12 +66,13 @@ struct Silvergrain: App {
         library.toggleFolder(root.path)
         library.scope = .folder(root.path)
     }
-    return Workspace(lib: library, projects: Projects(library: library)).tint(.gray)
+    return Workspace(lib: library, projects: Projects(library: library), canvasShade: .constant(2)).tint(.gray)
 }
 
 struct Workspace: View {
     @Bindable var lib: Library
     let projects: Projects
+    @Binding var canvasShade: Int
     @Environment(\.undoManager) private var undo
     @FocusState private var browsing: Bool
     private var state: sg_workspace { lib.workspace }
@@ -88,9 +90,20 @@ struct Workspace: View {
     }
 
     private var single: Bool { lib.develop || lib.loupe }
-    private var backdrop: Color {
-        if state.lights > 0 || state.full { return Color(white: state.lights == 1 ? 0.09 : 0) }
-        return single ? Color(white: 0.54) : Color.stage
+    private static let shades = ["White", "Light Gray", "Medium Gray", "Dark Gray", "Darker Gray", "Black"]
+    private var shade: Int32 { sg_canvas_shade(Int32(clamping: canvasShade)) }
+    private var backdrop: Color { Color(white: sg_canvas_white(state, shade)) }
+
+    @ViewBuilder private var backgroundMenu: some View {
+        if !state.full && state.lights == 0 {
+            Text("Background Color")
+            ForEach(Self.shades.indices, id: \.self) { index in
+                Toggle(Self.shades[index], isOn: Binding(
+                    get: { Int(shade) == index },
+                    set: { _ in canvasShade = index }
+                ))
+            }
+        }
     }
 
     var body: some View {
@@ -401,11 +414,15 @@ struct Workspace: View {
                                 Text(state.info == 1 ? photo.displayCapture : photo.camera + "  " + photo.lens)
                                 Text(state.info == 1 ? "\(photo.width) × \(photo.height)" : photo.settings)
                             }
-                            .lineLimit(1).truncationMode(.middle).shadow(color: .black, radius: 2)
+                            .lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(.white).shadow(color: .black, radius: 2)
                             .padding(10).allowsHitTesting(false)
                         }
                     }
-                }.padding(state.full ? 0 : 14)
+                }
+                .padding(state.full ? 0 : 14)
+                .contentShape(Rectangle())
+                .contextMenu { backgroundMenu }
             } else {
                 GeometryReader { viewport in
                     let grid = WorkspaceLayout.Grid(width: viewport.size.width, preferred: lib.thumbnail,
