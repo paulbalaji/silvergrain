@@ -103,6 +103,14 @@ package struct Photo: Identifiable, Codable, Sendable {
     package var name: String { url.lastPathComponent }
     package var format: String { url.pathExtension.uppercased() }
 
+    // Relinking can change the source URL between an edit and its undo or redo.
+    package func restoringChanges(from snapshot: Photo) -> Photo {
+        precondition(digest == snapshot.digest && virtualCopy == snapshot.virtualCopy)
+        var restored = snapshot
+        restored.url = url
+        return restored
+    }
+
     package func matches(_ query: String) -> Bool {
         let fields = [name, camera, lens, displayCapture, settings, photographer, exif?.serial ?? ""] + tags + albums
         return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in

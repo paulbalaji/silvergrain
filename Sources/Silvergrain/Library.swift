@@ -44,6 +44,8 @@ final class Library {
     let catalogue: Catalogue
     let viewer: Imaging
     let worker: Imaging
+    // Undo keys are import slots within this Library. Append or replace in place.
+    // Only the visible projection may be sorted or filtered.
     private(set) var photos: [Photo]
     private(set) var visible = [Photo]()
     var selected = Set<String>()
@@ -320,14 +322,20 @@ final class Library {
         let ids = targets ?? selected
         let indices = photos.indices.filter { ids.contains(photos[$0].id) }
         let changed = indices.map { i in var p = photos[i]; update(&p); return p }
+        saveChanges(at: indices, changed)
+    }
+
+    private func saveChanges(at indices: [Int], _ changed: [Photo]) {
+        guard !indices.isEmpty else { return }
         do {
-            let prior = Dictionary(uniqueKeysWithValues: indices.map { (photos[$0].id, photos[$0]) })
+            let prior = indices.map { photos[$0] }
             try catalogue.save(changed)
             undo?.registerUndo(withTarget: self) { library in
                 MainActor.assumeIsolated {
-                    library.change(Set(prior.keys)) { item in
-                        if let old = prior[item.id] { item = old }
+                    let restored = zip(indices, prior).map { i, old in
+                        library.photos[i].restoringChanges(from: old)
                     }
+                    library.saveChanges(at: indices, restored)
                 }
             }
             for (i, p) in zip(indices, changed) {
@@ -356,7 +364,7 @@ final class Library {
         let panel = NSOpenPanel()
         panel.title = "Locate Original"
         panel.prompt = "Reconnect"
-        panel.message = "Choose the original file for “\(photo.name)”. Reconnecting verifies the file, updates all virtual copies and clears Undo for this catalogue."
+        panel.message = "Choose the original file for “\(photo.name)”. Reconnecting verifies the file and updates all virtual copies."
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         if let type = UTType(filenameExtension: photo.url.pathExtension) { panel.allowedContentTypes = [type] }
@@ -370,8 +378,6 @@ final class Library {
     }
 
     func applyRelink(from source: URL, family: [Photo]) {
-        // Undo snapshots contain complete records, including the obsolete path.
-        undo?.removeAllActions(withTarget: self)
         let replacements = Dictionary(uniqueKeysWithValues: family.map { ($0.virtualCopy, $0) })
         for i in photos.indices where photos[i].url == source {
             let old = photos[i]

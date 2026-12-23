@@ -56,7 +56,7 @@ Copy mode flattens folders into the chosen destination. It checks sizes and SHA-
 
 ### Locate a moved original
 
-Right-click a thumbnail and choose **Locate Original…** or use the File menu for the active frame. Pick the moved file and choose **Reconnect**. Silvergrain verifies the file in the background. A successful move clears the catalogue’s Undo stack because those undo records contain the old path. The original and its virtual copies keep their edits and Develop history.
+Right-click a thumbnail and choose **Locate Original…** or use the File menu for the active frame. Pick the moved file and choose **Reconnect**. Silvergrain verifies the file in the background. The original and its virtual copies keep their edits and Develop history. Undo and Redo still apply to the same photos after a move, even if another file takes the old path. Switching projects clears that session’s Undo history.
 
 For a command-line search, close the project first. The first command lists byte-identical candidates with the same file extension. The second updates the project in place for the file you choose. Use the absolute old path stored in the project.
 
