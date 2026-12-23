@@ -351,7 +351,9 @@ package struct Preset: Identifiable, Sendable {
     // Lightroom can disable a separate profile while retaining a mandatory DNG warp.
     // Apple's single switch cannot express those choices independently.
     package func conflictsWithWarp(on photo: Photo) -> Bool {
-        photo.requiresLensWarp == true && controls["LensProfileEnable"] == 0
+        guard controls["LensProfileEnable"] == 0 else { return false }
+        // Older catalogues may have no warp metadata and the drive may be offline.
+        return photo.requiresLensWarp ?? (photo.format == "DNG")
     }
 
     package func apply(to photo: inout Photo) {
@@ -361,7 +363,7 @@ package struct Preset: Identifiable, Sendable {
         let prior = photo.edits.lens
         apply(to: &photo.edits)
         if conflictsWithWarp(on: photo) {
-            photo.edits.lens = photo.correctable || prior
+            photo.edits.lens = (photo.requiresLensWarp == true && photo.correctable) || prior
         }
     }
 

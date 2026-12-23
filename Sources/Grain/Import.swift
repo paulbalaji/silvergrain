@@ -13,7 +13,7 @@ extension Imaging {
 
     // ImageIO's DNG dictionary omits OpcodeList3. Only touch the directories
     // and opcode headers in the mapped source. Keep offline state unknown.
-    static func requiredLensWarp(_ url: URL) -> Bool? {
+    package static func requiredLensWarp(_ url: URL) -> Bool? {
         guard url.pathExtension.lowercased() == "dng" else { return false }
         guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
         return data.withUnsafeBytes { bytes in

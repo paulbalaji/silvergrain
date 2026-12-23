@@ -11,7 +11,7 @@ Silvergrain uses Core Image for RAW development. A preset can describe several d
 | Optional lens profile | Where available, map LensProfileEnable to Apple’s vendor correction. A named LCP, its strength controls and independent automatic lateral CA are still unsupported. |
 | Framing | Apply manual distortion and lens falloff around the original centre before an imported crop. Keep post-crop effects relative to the cropped image. |
 
-The comparison report counts requests, available Apple switches, mapped switches, required warps, applied profiles and verified pixel effects separately. A decoder capability flag cannot establish which coefficients ran. The DNG reader inspects classic TIFF IFD0 and immediate SubIFDs. It recognises the original version 1.3 rectilinear opcode. It does not resample an already corrected image. Older catalogue entries are checked when applying a lens-disable preset to an available original. No existing edits are rewritten in bulk.
+The comparison report counts requests, available Apple switches, mapped switches, required warps, applied profiles and verified pixel effects separately. A decoder capability flag cannot establish which coefficients ran. The DNG reader inspects classic TIFF IFD0 and immediate SubIFDs. It recognises the original version 1.3 rectilinear opcode. It does not resample an already corrected image. Older catalogue entries are checked when applying a lens-disable preset to an available original. If an older DNG is offline and its warp status is unknown, that preset leaves its lens switch alone. No existing edits are rewritten in bulk.
 
 ## Run the camera-space probe
 

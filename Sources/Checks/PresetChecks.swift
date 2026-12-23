@@ -137,6 +137,16 @@ extension Checks {
         try expect(frame.requiresLensWarp == nil, "lens enable does not inspect a legacy record")
         off.apply(to: &frame)
         try expect(frame.requiresLensWarp == false && !frame.edits.lens, "lens disable resolves a legacy non-DNG once")
+        fixture["url"] = folder.appending(path: "offline.dng").absoluteString
+        fixture.removeValue(forKey: "requiresLensWarp")
+        var offline = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fixture))
+        for prior in [true, false] {
+            offline.edits.lens = prior
+            off.apply(to: &offline)
+            try expect(offline.requiresLensWarp == nil && offline.edits.lens == prior &&
+                       offline.edits.exposure == 0.75 && off.conflictsWithWarp(on: offline),
+                       "legacy offline DNG preserves its lens choice while other controls apply")
+        }
         var unavailable = photo
         unavailable.requiresLensWarp = true
         for prior in [true, false] {

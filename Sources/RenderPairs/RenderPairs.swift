@@ -81,6 +81,9 @@ import Grain
                     }
                     // Delivery verifies the stored source digest before rendering.
                     photo = record
+                    if photo.requiresLensWarp == nil {
+                        photo.requiresLensWarp = Imaging.requiredLensWarp(source)
+                    }
                 } else {
                     photo = try await engine.ingest(source)
                     if pair.neutral != true {
