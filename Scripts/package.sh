@@ -1,9 +1,18 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-swift build -c release --product Silvergrain
-bin=$(swift build -c release --show-bin-path)
-app=.build/Silvergrain.app
+case "$*" in
+  "")
+    swift build -c release --product Silvergrain
+    bin=$(swift build -c release --show-bin-path)
+    app=.build/Silvergrain.app
+    ;;
+  --zig)
+    bin=$(Scripts/zig.sh build-app)
+    app=.build/zig/Silvergrain.app
+    ;;
+  *) echo 'Usage: Scripts/package.sh [--zig]' >&2; exit 2 ;;
+esac
 mkdir -p "$app/Contents/MacOS"
 cp "$bin/Silvergrain" "$app/Contents/MacOS/"
 cat > "$app/Contents/Info.plist" <<'PLIST'

@@ -1,0 +1,4 @@
+module GrainZig {
+    header "grain.h"
+    export *
+}

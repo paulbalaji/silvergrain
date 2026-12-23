@@ -154,12 +154,20 @@ extension Imaging {
                                     bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
             context?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         }
+        #if SILVERGRAIN_ZIG
+        if let score = try? zigFocus(pixels, width: w, height: h, stride: w) { return score }
+        #endif
+        return swiftFocus(pixels, width: w, height: h, stride: w)
+    }
+
+    package static func swiftFocus(_ pixels: [UInt8], width w: Int, height h: Int, stride: Int) -> Double {
+        guard w > 2, h > 2 else { return 0 }
         var sum = 0.0, squared = 0.0
         for y in 1..<(h-1) {
             for x in 1..<(w-1) {
-                let i = y * w + x
+                let i = y * stride + x
                 let dx = Int(pixels[i-1]) + Int(pixels[i+1])
-                let dy = Int(pixels[i-w]) + Int(pixels[i+w])
+                let dy = Int(pixels[i-stride]) + Int(pixels[i+stride])
                 let value = Double(dx + dy - 4 * Int(pixels[i]))
                 sum += value
                 squared += value * value

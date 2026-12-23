@@ -1,0 +1,32 @@
+#ifndef SILVERGRAIN_KERNELS_H
+#define SILVERGRAIN_KERNELS_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Synchronous calls, no allocation and no retained pointers. Caller owns
+// aligned, non-overlapping buffers. 0 = success, 1 = invalid arguments.
+int32_t sg_focus(const uint8_t *pixels, size_t byte_count, size_t width,
+                 size_t height, size_t stride, double *result);
+
+typedef struct {
+    double hue;
+    double saturation;
+    double luminance;
+} sg_control;
+
+// 8 mixer bands (red through magenta), 3 primaries (RGB), 4 wheels
+// (shadows, midtones, highlights, global). mix enables the hue adjustments.
+// Output is 33^3 RGBA samples, red varying fastest. Counts are in elements.
+int32_t sg_colour_cube(const sg_control *controls, size_t control_count,
+                       uint32_t mix, double blending, double balance,
+                       double shadow_tint, float *out, size_t out_count);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

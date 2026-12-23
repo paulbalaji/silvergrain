@@ -69,7 +69,7 @@ package struct ColourEdits: Codable, Sendable, Hashable {
     // A single LUT combines all three panels. Share the most recent cube across preview,
     // histogram and export. Build outside the lock so large exports cannot block a drag.
     private static let cache = OSAllocatedUnfairLock<(ColourEdits, Data)?>(initialState: nil)
-    private static let dimension = 33
+    static let dimension = 33
 
     package func apply(_ image: CIImage) -> CIImage {
         guard shadowTint != 0 || mixer.values.contains(where: { $0 != ColourControl() }) ||
@@ -79,7 +79,11 @@ package struct ColourEdits: Codable, Sendable, Hashable {
         if let stored = Self.cache.withLock({ $0?.0 == self ? $0?.1 : nil }) {
             cube = stored
         } else {
-            cube = makeCube()
+            #if SILVERGRAIN_ZIG
+            cube = (try? zigCube()) ?? swiftCube()
+            #else
+            cube = swiftCube()
+            #endif
             Self.cache.withLock { $0 = (self, cube) }
         }
         return image.applyingFilter("CIColorCubeWithColorSpace", parameters: [
@@ -88,7 +92,13 @@ package struct ColourEdits: Codable, Sendable, Hashable {
         ])
     }
 
-    private func makeCube() -> Data {
+    package func swiftCube() -> Data { makeCube(precompute: false) }
+
+    #if SILVERGRAIN_ZIG
+    package func optimizedCube() -> Data { makeCube(precompute: true) }
+    #endif
+
+    private func makeCube(precompute: Bool) -> Data {
         let mixerStops = Self.names.map { mixer[$0] ?? .init() }
         let primaryStops = Self.primaryNames.map { primaries[$0] ?? .init() }
         let wheel = Self.zones.map { name -> RGB in
@@ -99,6 +109,17 @@ package struct ColourEdits: Codable, Sendable, Hashable {
         }
         let width = 0.33 + blending * 0.004
         let size = Self.dimension
+        func grade(_ lightness: Double) -> RGB {
+            let position = clamp(lightness + balance * 0.014 * lightness * (1 - lightness))
+            let dark = smooth(1 - position / width)
+            let bright = smooth(1 - (1 - position) / width)
+            let middle = smooth(1 - abs(position - 0.5) / width)
+            let tint = (wheel[0] * dark + wheel[1] * middle + wheel[2] * bright) / (dark + middle + bright)
+            return tint + wheel[3] + RGB(0.5, -0.5, 0.5) * (shadowTint * dark / 350)
+        }
+        // A 33-point axis gives only 65 possible values of (min + max) / 2.
+        let steps = 2 * (size - 1)
+        let tints = precompute ? (0...steps).map { grade(Double($0) / Double(steps)) } : []
         var result = [SIMD4<Float>]()
         result.reserveCapacity(size * size * size)
         for blue in 0..<size {
@@ -125,12 +146,7 @@ package struct ColourEdits: Codable, Sendable, Hashable {
                         let strength = clamp(saturation * (1 + band.y / 100) * (1 + primary.y / 100))
                         rgb = (hueVector(adjusted) - 0.5) * (strength * (1 - abs(2 * level - 1))) + level
                     }
-                    let position = clamp(lightness + balance * 0.014 * lightness * (1 - lightness))
-                    let dark = smooth(1 - position / width)
-                    let bright = smooth(1 - (1 - position) / width)
-                    let middle = smooth(1 - abs(position - 0.5) / width)
-                    let tint = (wheel[0] * dark + wheel[1] * middle + wheel[2] * bright) / (dark + middle + bright)
-                    rgb += tint + wheel[3] + RGB(0.5, -0.5, 0.5) * (shadowTint * dark / 350)
+                    rgb += precompute ? tints[Int(lightness * Double(2 * (size - 1)))] : grade(lightness)
                     result.append(SIMD4(Float(clamp(rgb.x)), Float(clamp(rgb.y)), Float(clamp(rgb.z)), 1))
                 }
             }

@@ -22,3 +22,18 @@ jobs:
           python3 -m venv .build/metrics-env
           .build/metrics-env/bin/python -m pip install 'numpy>=2,<3' 'Pillow>=11.1,<13'
           .build/metrics-env/bin/python -W error -m unittest discover -s Scripts -p 'test_*.py' -v
+
+  zig:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Zig for the optional Apple Silicon build
+        run: |
+          python3 -m venv .build/zig-env
+          .build/zig-env/bin/python -m pip install ziglang==0.15.2
+      - run: Scripts/zig.sh check
+      - run: Scripts/package.sh --zig
+      - run: codesign --verify --strict .build/zig/Silvergrain.app
