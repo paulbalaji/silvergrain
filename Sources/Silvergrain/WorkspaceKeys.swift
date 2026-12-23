@@ -6,6 +6,14 @@ struct WorkspaceKeys: NSViewRepresentable {
     let presenting: Bool
     let handle: @MainActor (NSEvent) -> Bool
 
+    // Apply a pending numeric entry before reading or replacing edits. A
+    // later focus change must not write the old field over a batch action.
+    static func finishEntry() -> Bool {
+        guard let window = NSApp?.currentEvent?.window ?? NSApp?.keyWindow,
+              window.firstResponder is NSTextView else { return true }
+        return window.makeFirstResponder(nil)
+    }
+
     final class KeyView: NSView {
         var presenting = false
         var monitor: Any?

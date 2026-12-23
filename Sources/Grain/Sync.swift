@@ -1,3 +1,184 @@
+import GrainZig
+
+package enum EditGroup: String, CaseIterable, Sendable {
+    case profile = "Profile"
+    case whiteBalance = "White Balance"
+    case exposure = "Exposure"
+    case contrast = "Contrast"
+    case highlights = "Highlights"
+    case shadows = "Shadows"
+    case whites = "Whites"
+    case blacks = "Blacks"
+    case texture = "Texture"
+    case clarity = "Clarity"
+    case dehaze = "Dehaze"
+    case vibrance = "Vibrance"
+    case saturation = "Saturation"
+    case parametricCurve = "Parametric Curve"
+    case pointCurve = "Point Curve"
+    case mixer = "Color Mixer"
+    case grading = "Color Grading"
+    case calibration = "Calibration"
+    case sharpening = "Sharpening"
+    case luminanceNoise = "Luminance Noise"
+    case colorNoise = "Color Noise"
+    case lensProfile = "Lens Profile"
+    case distortion = "Distortion"
+    case lensVignette = "Lens Vignetting"
+    case transform = "Transform"
+    case vignette = "Post-Crop Vignette"
+    case grain = "Grain"
+    case crop = "Crop & Rotation"
+
+    package static let standard: Set<EditGroup> = {
+        let groups = sg_standard_edit_groups()
+        return Set(allCases.filter {
+            switch $0 {
+            case .profile: groups.profile
+            case .whiteBalance: groups.white_balance
+            case .exposure, .contrast, .highlights, .shadows, .whites, .blacks: groups.tone
+            case .texture, .clarity, .dehaze, .vibrance, .saturation: groups.presence
+            case .parametricCurve, .pointCurve: groups.curves
+            case .mixer: groups.mixer
+            case .grading: groups.grading
+            case .calibration: groups.calibration
+            case .sharpening, .luminanceNoise, .colorNoise: groups.detail
+            case .lensProfile, .distortion, .lensVignette: groups.lens
+            case .transform: groups.transform
+            case .vignette, .grain: groups.effects
+            case .crop: groups.crop
+            }
+        })
+    }()
+}
+
+extension Edits {
+    package var modifiedGroups: Set<EditGroup> {
+        // Imported presets can store explicit zeros in otherwise neutral settings.
+        var source = self
+        if tint == 0 { source.tint = nil }
+        if vibrance == 0 { source.vibrance = nil }
+        if var channels = colour {
+            channels.mixer = channels.mixer.filter { $0.value != ColourControl() }
+            channels.grading = channels.grading.filter { $0.value != ColourControl() }
+            channels.primaries = channels.primaries.filter { $0.value != ColourControl() }
+            source.colour = channels
+        }
+        return Set(EditGroup.allCases.filter { group in
+            var isolated = Edits()
+            isolated.apply(source, groups: [group])
+            return isolated != Edits()
+        })
+    }
+
+    // A checked group replaces its controls, including resets to neutral.
+    package mutating func apply(_ source: Edits, groups: Set<EditGroup>) {
+        if groups.count == EditGroup.allCases.count {
+            self = source
+            return
+        }
+
+        let sourceBasic = source.basic ?? BasicEdits()
+        var sliders = basic ?? BasicEdits()
+        let sourceCurves = source.curves ?? CurveEdits()
+        var curvesToApply = curves ?? CurveEdits()
+        let sourceColour = source.colour ?? ColourEdits()
+        var channels = colour ?? ColourEdits()
+        let sourceFinish = source.finishing ?? FinishingEdits()
+        var adjustments = finishing ?? FinishingEdits()
+        for group in groups {
+            switch group {
+            case .profile: sliders.profile = sourceBasic.profile
+            case .whiteBalance:
+                warmth = source.warmth
+                tint = source.tint
+            case .exposure: exposure = source.exposure
+            case .contrast: contrast = source.contrast
+            case .highlights: sliders.highlights = sourceBasic.highlights
+            case .shadows: sliders.shadows = sourceBasic.shadows
+            case .whites: sliders.whites = sourceBasic.whites
+            case .blacks: sliders.blacks = sourceBasic.blacks
+            case .texture: sliders.texture = sourceBasic.texture
+            case .clarity: sliders.clarity = sourceBasic.clarity
+            case .dehaze: sliders.dehaze = sourceBasic.dehaze
+            case .vibrance: vibrance = source.vibrance
+            case .saturation: saturation = source.saturation
+            case .parametricCurve:
+                curvesToApply.shadows = sourceCurves.shadows
+                curvesToApply.darks = sourceCurves.darks
+                curvesToApply.lights = sourceCurves.lights
+                curvesToApply.highlights = sourceCurves.highlights
+                curvesToApply.shadowSplit = sourceCurves.shadowSplit
+                curvesToApply.midtoneSplit = sourceCurves.midtoneSplit
+                curvesToApply.highlightSplit = sourceCurves.highlightSplit
+            case .pointCurve:
+                curvesToApply.composite = sourceCurves.composite
+                curvesToApply.red = sourceCurves.red
+                curvesToApply.green = sourceCurves.green
+                curvesToApply.blue = sourceCurves.blue
+            case .mixer: channels.mixer = sourceColour.mixer
+            case .grading:
+                channels.grading = sourceColour.grading
+                channels.blending = sourceColour.blending
+                channels.balance = sourceColour.balance
+            case .calibration:
+                channels.primaries = sourceColour.primaries
+                channels.shadowTint = sourceColour.shadowTint
+            case .sharpening:
+                adjustments.sharpen = sourceFinish.sharpen
+                adjustments.radius = sourceFinish.radius
+                adjustments.detail = sourceFinish.detail
+                adjustments.masking = sourceFinish.masking
+            case .luminanceNoise:
+                adjustments.luminance = sourceFinish.luminance
+                adjustments.lumaDetail = sourceFinish.lumaDetail
+                adjustments.lumaContrast = sourceFinish.lumaContrast
+            case .colorNoise:
+                adjustments.chroma = sourceFinish.chroma
+                adjustments.chromaDetail = sourceFinish.chromaDetail
+                adjustments.smoothness = sourceFinish.smoothness
+            case .lensProfile:
+                lens = source.lens
+            case .distortion:
+                adjustments.distortion = sourceFinish.distortion
+            case .lensVignette:
+                adjustments.lensAmount = sourceFinish.lensAmount
+                adjustments.lensMidpoint = sourceFinish.lensMidpoint
+            case .transform:
+                adjustments.vertical = sourceFinish.vertical
+                adjustments.horizontal = sourceFinish.horizontal
+                adjustments.rotation = sourceFinish.rotation
+                adjustments.aspect = sourceFinish.aspect
+                adjustments.scale = sourceFinish.scale
+                adjustments.offsetX = sourceFinish.offsetX
+                adjustments.offsetY = sourceFinish.offsetY
+            case .vignette:
+                adjustments.amount = sourceFinish.amount
+                adjustments.midpoint = sourceFinish.midpoint
+                adjustments.roundness = sourceFinish.roundness
+                adjustments.feather = sourceFinish.feather
+                adjustments.highlights = sourceFinish.highlights
+            case .grain:
+                adjustments.grain = sourceFinish.grain
+                adjustments.size = sourceFinish.size
+                adjustments.roughness = sourceFinish.roughness
+            case .crop:
+                crop = source.crop
+                framing = source.framing
+                centerX = source.centerX
+                centerY = source.centerY
+                turns = source.turns
+            }
+        }
+
+        // Keep explicit neutral records intact when the corresponding values did not change.
+        if sliders != (basic ?? BasicEdits()) { basic = sliders == BasicEdits() ? nil : sliders }
+        if curvesToApply != (curves ?? CurveEdits()) { curves = curvesToApply == CurveEdits() ? nil : curvesToApply }
+        if channels != (colour ?? ColourEdits()) { colour = channels == ColourEdits() ? nil : channels }
+        if adjustments != (finishing ?? FinishingEdits()) { finishing = adjustments == FinishingEdits() ? nil : adjustments }
+    }
+}
+
 // Auto Sync copies the active frame's changed controls, keeping each other frame's
 // independent settings. A point curve is one control per channel.
 extension Edits {

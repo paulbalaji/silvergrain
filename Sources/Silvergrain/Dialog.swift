@@ -50,7 +50,7 @@ struct Dialog: View {
 
     var title: String {
         switch sheet {
-        case .ingest, .statistics, .findOriginals, .export: ""
+        case .ingest, .statistics, .findOriginals, .copySettings, .syncSettings, .export: ""
         case .album: "New collection"
         case .credit: "Photographer"
         case .time: "Adjust capture time"
@@ -129,7 +129,7 @@ struct Dialog: View {
     private var fields: some View {
         VStack(alignment: .leading, spacing: 13) {
             switch sheet {
-            case .ingest, .statistics, .findOriginals, .export: EmptyView()
+            case .ingest, .statistics, .findOriginals, .copySettings, .syncSettings, .export: EmptyView()
             case .album, .rename:
                 TextField("Collection name", text: $name)
                     .onAppear { if sheet == .rename { name = lib.scope.title } }
@@ -158,7 +158,7 @@ struct Dialog: View {
 
     private func valid(_ plan: TimePlan?) -> Bool {
         switch sheet {
-        case .ingest, .statistics, .findOriginals, .export: false
+        case .ingest, .statistics, .findOriginals, .copySettings, .syncSettings, .export: false
         case .time: plan != nil
         case .rename: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !lib.albums.contains(name.trimmingCharacters(in: .whitespacesAndNewlines))
         case .album: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -170,7 +170,7 @@ struct Dialog: View {
         lib.sheet = nil
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         switch sheet {
-        case .ingest, .statistics, .findOriginals, .export: break
+        case .ingest, .statistics, .findOriginals, .copySettings, .syncSettings, .export: break
         case .album: lib.change { $0.albums.insert(value) }
         case .time:
             if let plan { lib.change(plan.targets) { plan.correction.apply(to: &$0) } }

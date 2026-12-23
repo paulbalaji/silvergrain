@@ -129,6 +129,41 @@ export fn sg_mark_selection(s: Workspace) bool {
     return !s.single() and !s.full;
 }
 
+const EditGroups = extern struct {
+    profile: bool,
+    white_balance: bool,
+    tone: bool,
+    presence: bool,
+    curves: bool,
+    mixer: bool,
+    grading: bool,
+    calibration: bool,
+    detail: bool,
+    lens: bool,
+    transform: bool,
+    effects: bool,
+    crop: bool,
+};
+
+// Keep optical corrections and framing specific to each photo unless requested.
+export fn sg_standard_edit_groups() EditGroups {
+    return .{
+        .profile = true,
+        .white_balance = true,
+        .tone = true,
+        .presence = true,
+        .curves = true,
+        .mixer = true,
+        .grading = true,
+        .calibration = true,
+        .detail = true,
+        .lens = false,
+        .transform = false,
+        .effects = true,
+        .crop = false,
+    };
+}
+
 export fn sg_sync_selection(s: Workspace, active_selected: bool) bool {
     return s.auto_sync and active_selected;
 }

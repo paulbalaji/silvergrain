@@ -91,11 +91,12 @@ struct StudioFieldStyle: TextFieldStyle {
 }
 
 struct StudioToggleStyle: ToggleStyle {
+    var mixed = false
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             HStack(spacing: 6) {
-                Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
-                    .opacity(configuration.isOn ? 1 : 0)
+                Image(systemName: mixed ? "minus" : "checkmark").font(.system(size: 9, weight: .bold))
+                    .opacity(mixed || configuration.isOn ? 1 : 0)
                     .frame(width: 13, height: 13).background(Color(white: 0.105))
                     .border(.white.opacity(0.28), width: 0.75)
                 configuration.label
@@ -103,7 +104,12 @@ struct StudioToggleStyle: ToggleStyle {
         }
         .buttonStyle(.plain)
         .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.checkbox)
+            if mixed {
+                Toggle(isOn: configuration.$isOn) { configuration.label }
+                    .toggleStyle(.checkbox).accessibilityValue("Mixed")
+            } else {
+                Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.checkbox)
+            }
         }
     }
 }

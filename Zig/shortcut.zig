@@ -41,6 +41,9 @@ pub const Action = enum(u8) {
     resize = 36,
     magnify = 37,
     adjust = 38,
+    sync_settings = 39,
+    paste_previous = 40,
+    auto_sync = 41,
     _,
 };
 
@@ -75,10 +78,11 @@ pub fn resolve(scalar: u32, input: Input) Command {
     // Command chords never fall through to unmodified photo actions.
     if (input.command) {
         if (input.option) {
-            if (shift) return .{};
+            if (shift) return .{ .action = if (input.develop and key == 'a') .auto_sync else .none };
             return .{ .action = switch (key) {
                 '1' => .loupe,
                 '2' => .develop,
+                'v' => if (input.develop) .paste_previous else .none,
                 else => .none,
             } };
         }
@@ -90,6 +94,7 @@ pub fn resolve(scalar: u32, input: Input) Command {
             'c' => .copy,
             'v' => .paste,
             'r' => .reset,
+            's' => if (input.develop) .sync_settings else .none,
             else => .none,
         } };
         return switch (key) {
@@ -236,6 +241,22 @@ test "command chords take precedence and never trigger bare actions" {
     }
     for ("pxg13vzc") |key| try expectKey(key, cmd, .{});
     for ("3pxu+Rc") |key| try expectKey(key, option, .{});
+}
+
+test "sync and previous settings require Develop and exact command modifiers" {
+    for ([_]bool{ false, true }) |develop| {
+        const shifted = Input{ .command = true, .shift = true, .single = true, .develop = develop };
+        const option = Input{ .command = true, .option = true, .single = true, .develop = develop };
+        var both = option;
+        both.shift = true;
+        try expectKey('S', shifted, .{ .action = if (develop) .sync_settings else .none });
+        try expectKey('v', option, .{ .action = if (develop) .paste_previous else .none });
+        try expectKey('A', both, .{ .action = if (develop) .auto_sync else .none });
+        try expectKey('v', shifted, .{ .action = .paste });
+        try expectKey('a', option, .{});
+        try expectKey('v', both, .{});
+        try expectKey('s', both, .{});
+    }
 }
 
 test "size keys distinguish grid, loupe, magnification and slider step modifiers" {

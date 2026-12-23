@@ -74,6 +74,9 @@ extension Checks {
         ], [.command, .shift])
         try routes("Command-Option module switching", [("1", .loupe), ("2", .develop), ("3", nil), ("+", nil)],
                    [.command, .option], develop: true, single: true)
+        try routes("Sync Settings", [("S", .syncSettings)], [.command, .shift], develop: true, single: true)
+        try routes("Paste Settings from Previous", [("v", .pastePrevious)], [.command, .option], develop: true, single: true)
+        try routes("Auto Sync", [("A", .autoSync)], [.command, .option, .shift], develop: true, single: true)
         try routes("reserved modifier combinations", [("1", nil), ("2", nil), ("R", nil)], [.command, .option, .shift])
         try routes("Option protects other commands", [("x", nil), ("p", nil), ("1", nil), ("r", nil), ("+", nil)], .option)
 

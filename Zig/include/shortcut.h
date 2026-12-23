@@ -48,7 +48,10 @@ typedef enum sg_action : uint8_t {
     SG_ACTION_REVEAL = 35,
     SG_ACTION_RESIZE = 36,
     SG_ACTION_MAGNIFY = 37,
-    SG_ACTION_ADJUST = 38
+    SG_ACTION_ADJUST = 38,
+    SG_ACTION_SYNC_SETTINGS = 39,
+    SG_ACTION_PASTE_PREVIOUS = 40,
+    SG_ACTION_AUTO_SYNC = 41
 } sg_action;
 
 typedef struct {

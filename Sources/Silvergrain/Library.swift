@@ -38,6 +38,7 @@ enum Ordering: String, CaseIterable {
 
 enum Sheet: String, Identifiable {
     case ingest, export, album, credit, time, rename, statistics, findOriginals
+    case copySettings, syncSettings
     var id: String { rawValue }
 }
 
@@ -51,7 +52,22 @@ final class Library {
     private(set) var photos: [Photo]
     private(set) var visible = [Photo]()
     var selected = Set<String>()
-    var current: String?
+    var current: String? {
+        didSet { if develop { recordDevelopPhoto() } }
+    }
+    private var lastDevelopID: String?
+    private var previousDevelopID: String?
+    var previousPhoto: Photo? {
+        guard let previousDevelopID else { return nil }
+        return photos.first { $0.id == previousDevelopID }
+    }
+
+    private func recordDevelopPhoto() {
+        guard let current, current != lastDevelopID else { return }
+        previousDevelopID = lastDevelopID
+        lastDevelopID = current
+    }
+
     private(set) var workspace = sg_workspace_init()
     var develop: Bool { workspace.develop }
     var loupe: Bool { workspace.loupe }
@@ -76,13 +92,16 @@ final class Library {
     func send(_ action: WorkspaceShortcut) -> Bool {
         var next = workspace
         guard sg_workspace_send(&next, action.command) else { return false }
+        if next.develop && !develop { recordDevelopPhoto() }
         workspace = next
         return true
     }
 
     func endTools() { sg_end_tools(&workspace) }
 
-    var copied: Edits?
+    private(set) var copyGroups = EditGroup.standard
+    private(set) var copied: (edits: Edits, groups: Set<EditGroup>)?
+    private var pendingSettings: (source: String, edits: Edits, selection: Set<String>)?
     var history = [String: [Edits]]()
     var draft: Photo?
 
@@ -99,6 +118,7 @@ final class Library {
 
     var sheet: Sheet? {
         didSet {
+            if sheet != .copySettings && sheet != .syncSettings { pendingSettings = nil }
             if sheet != .ingest { reviewAdditions = [] }
             if sheet != .findOriginals { reviewingMoves = false; locatingFolder = nil }
         }
@@ -353,11 +373,14 @@ final class Library {
         let sync = sg_sync_selection(workspace, selected.contains(photo.id))
         // A control can be neutral on the active photo and adjusted on a sibling.
         // Reset the group independently instead of copying the active photo's changes.
-        let targets = sync ? selected : [photo.id]
+        updateEdits(sync ? selected : [photo.id]) { $0.reset(group) }
+    }
+
+    private func updateEdits(_ targets: Set<String>, _ update: (inout Edits) -> Void) {
         var indices = [Int](), changed = [Photo]()
         for i in photos.indices where targets.contains(photos[i].id) {
             var item = photos[i]
-            item.edits.reset(group)
+            update(&item.edits)
             guard item.edits != photos[i].edits else { continue }
             indices.append(i)
             changed.append(item)
@@ -403,10 +426,41 @@ final class Library {
         change(sg_mark_selection(workspace) ? selected : [current], update)
     }
 
+    func beginSettings(_ action: Sheet) {
+        guard !presenting, WorkspaceKeys.finishEntry(), draft == nil, let active,
+              action == .copySettings || (action == .syncSettings && develop && selected.count > 1 && selected.contains(active.id)) else { return }
+        pendingSettings = (active.id, active.edits, selected)
+        sheet = action
+    }
+
+    func confirmSettings(_ groups: Set<EditGroup>) {
+        guard let pendingSettings, !groups.isEmpty, error == nil else { return }
+        guard draft == nil, let active, active.id == pendingSettings.source,
+              active.edits == pendingSettings.edits, selected == pendingSettings.selection else {
+            sheet = nil
+            error = "The selection or source settings changed. Review the selection and try again."
+            return
+        }
+        if sheet == .copySettings {
+            copied = (active.edits, groups)
+        } else {
+            updateEdits(selected.subtracting([active.id])) { $0.apply(active.edits, groups: groups) }
+            guard error == nil else { return }
+        }
+        copyGroups = groups
+        sheet = nil
+    }
+
     func paste() {
-        guard let copied, let active else { return }
-        if !sg_mark_selection(workspace) { commit(active, copied, reset: true) }
-        else { change { $0.edits = copied }; before = false }
+        guard !presenting, WorkspaceKeys.finishEntry(), draft == nil, let copied, let current else { return }
+        let batch = sg_mark_selection(workspace) || sg_sync_selection(workspace, selected.contains(current))
+        updateEdits(batch ? selected : [current]) { $0.apply(copied.edits, groups: copied.groups) }
+    }
+
+    func applyPrevious() {
+        guard develop, !presenting, WorkspaceKeys.finishEntry(), draft == nil, let current, selected == [current],
+              let previousPhoto else { return }
+        updateEdits([current]) { $0 = previousPhoto.edits }
     }
 
     func neighbor(_ amount: Int) -> Photo? {
@@ -499,6 +553,8 @@ final class Library {
             let old = photos[i]
             guard let updated = replacements[old.url]?[old.virtualCopy] else { continue }
             if selected.remove(old.id) != nil { selected.insert(updated.id) }
+            if lastDevelopID == old.id { lastDevelopID = updated.id }
+            if previousDevelopID == old.id { previousDevelopID = updated.id }
             if current == old.id { current = updated.id }
             if draft?.id == old.id { draft = nil }
             history[updated.id] = history.removeValue(forKey: old.id)

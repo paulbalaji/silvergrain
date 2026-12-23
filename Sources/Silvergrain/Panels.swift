@@ -334,16 +334,31 @@ struct Inspector: View {
             }
             if lib.develop {
                 PanelRule()
-                HStack(spacing: 6) {
-                    Toggle("Auto Sync", isOn: $lib.autoSync)
-                        .disabled(lib.selected.count < 2)
-                        .frame(maxWidth: .infinity).frame(height: 23)
-                        .background(Color(white: lib.autoSync ? 0.43 : 0.28)).border(Color.black.opacity(0.75))
+                HStack(spacing: 5) {
+                    if lib.selected.count > 1 {
+                        Button {
+                            if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
+                                lib.autoSync.toggle()
+                            } else {
+                                lib.beginSettings(.syncSettings)
+                            }
+                        } label: { Text("Sync…").frame(maxWidth: .infinity) }
+                        .help("Sync selected settings (⇧⌘S). Command-click to toggle Auto Sync.")
+                        Toggle("Auto Sync", isOn: $lib.autoSync)
+                            .fixedSize().padding(.horizontal, 6).frame(height: 26)
+                            .background(Color(white: lib.autoSync ? 0.42 : 0.21)).border(.black.opacity(0.75))
+                            .help("Apply each adjustment to all selected photos (⌥⇧⌘A to enable)")
+                    } else {
+                        let previous = lib.previousPhoto
+                        Button { lib.applyPrevious() } label: { Text("Previous").frame(maxWidth: .infinity) }
+                            .disabled(previous == nil)
+                            .help(previous.map { "Apply all settings from \($0.name), including crop (⌥⌘V)" } ?? "View another photo in Develop first")
+                    }
                     Button { lib.commit(photo, Edits(), reset: true) } label: {
                         Text("Reset").frame(maxWidth: .infinity)
-                    }.buttonStyle(StudioButtonStyle()).disabled(edits == Edits())
+                    }.disabled(edits == Edits())
                 }
-                .font(.system(size: 12.5)).padding(.horizontal, 10).frame(height: layout.footer)
+                .buttonStyle(ClassicActionStyle()).padding(.horizontal, 10).frame(height: layout.footer)
             }
         }
         .font(.system(size: 11.5)).controlSize(.small).buttonStyle(.plain)
@@ -522,10 +537,7 @@ struct Inspector: View {
     }
 
     private func reset(_ group: BasicGroup) {
-        // Finish typed values first, so ending the edit cannot undo a reset.
-        if let window = NSApp.currentEvent?.window ?? NSApp.keyWindow,
-           window.firstResponder is NSTextView, !window.makeFirstResponder(nil) { return }
-        lib.resetBasic(group)
+        if WorkspaceKeys.finishEntry() { lib.resetBasic(group) }
     }
 
     private var whiteBalance: Binding<String> {

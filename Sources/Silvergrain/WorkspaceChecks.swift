@@ -32,6 +32,8 @@ import GrainZig
         print("PASS packaged Zig workspace, macOS shortcuts and temporary SQLite catalogue")
         try checkBasicReset(root)
         print("PASS Basic group resets, Auto Sync, Undo and Redo")
+        try checkSettings(root)
+        print("PASS selective Copy, Paste, Sync and Previous across cameras, Undo and Redo")
         try checkRelink(library.catalogue, root: root)
         print("PASS tracked folder review, cancellation and selection")
         print("PASS Locate Original preserves undo and redo across moves, reused paths and virtual copies")
@@ -110,6 +112,98 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
           lib.active?.edits.tint == 20 else { throw Failure("Presence reset across selection") }
     undo.undo()
     guard lib.photos.map(\.edits) == after else { throw Failure("One undo must restore both photos") }
+}
+
+@MainActor private func checkSettings(_ root: URL) throws {
+    let catalogue = try Catalogue(at: root.appending(path: "Settings"))
+    var source = try workspacePhoto(root.appending(path: "a.jpg"), bytes: Data([1]), camera: "A")
+    source.edits.exposure = 1
+    source.edits.tint = 12
+    source.edits.crop = .square
+    var target = try workspacePhoto(root.appending(path: "b.jpg"), bytes: Data([2]), camera: "B")
+    target.edits.crop = .portrait
+    target.rating = 3
+    var sibling = try workspacePhoto(root.appending(path: "c.jpg"), bytes: Data([3]), camera: "A")
+    sibling.edits.warmth = 250
+    try catalogue.save([source, target, sibling])
+    let lib = try Library(catalogue: catalogue)
+    let undo = UndoManager()
+    lib.undo = undo
+    func checkBatch(_ action: () -> Void, expected: [Edits]) throws {
+        let prior = lib.photos.map(\.edits), selection = lib.selected, current = lib.current
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        action()
+        undo.endUndoGrouping()
+        undo.groupsByEvent = true
+        action()
+        guard undo.groupingLevel == 0, lib.photos.map(\.edits) == expected,
+              lib.selected == selection, lib.current == current else { throw Failure("Batch targeting or no-op") }
+        undo.undo()
+        guard lib.photos.map(\.edits) == prior, try catalogue.load().map(\.edits) == prior else {
+            throw Failure("Batch Undo")
+        }
+        undo.redo()
+        guard lib.photos.map(\.edits) == expected, try catalogue.load().map(\.edits) == expected,
+              lib.photos.map(\.rating) == [0, 3, 0] else { throw Failure("Batch Redo") }
+    }
+
+    lib.select(source)
+    lib.send(.develop)
+    lib.beginSettings(.copySettings)
+    lib.confirmSettings([.exposure])
+    lib.selected = [target.id, sibling.id]
+    lib.beginSettings(.syncSettings)
+    guard lib.sheet == nil else { throw Failure("Unselected source offered for Sync") }
+    lib.selected = [source.id, target.id, sibling.id]
+    lib.beginSettings(.syncSettings)
+    lib.cancelPresentation()
+    lib.confirmSettings([.crop])
+    guard lib.previousPhoto == nil, lib.copyGroups == [.exposure], !undo.canUndo else { throw Failure("Cancel Sync") }
+    lib.beginSettings(.syncSettings)
+    lib.selected.remove(sibling.id)
+    lib.confirmSettings([.crop])
+    guard lib.error != nil, lib.sheet == nil, !undo.canUndo else { throw Failure("Sync redirected to new targets") }
+    lib.cancelPresentation()
+    lib.selected.insert(sibling.id)
+    var b = target.edits, c = sibling.edits
+    b.tint = 12
+    c.tint = 12
+    c.warmth = 0
+    try checkBatch({
+        lib.beginSettings(.syncSettings)
+        lib.confirmSettings([.whiteBalance])
+    }, expected: [source.edits, b, c])
+    guard lib.copyGroups == [.whiteBalance], lib.sheet == nil else { throw Failure("Remember Sync choices") }
+    lib.select(target)
+    lib.selected.insert(sibling.id)
+    b.exposure = 1
+    try checkBatch(lib.paste, expected: [source.edits, b, c])
+    undo.undo()
+    lib.autoSync = true
+    c.exposure = 1
+    try checkBatch(lib.paste, expected: [source.edits, b, c])
+    undo.undo()
+    lib.autoSync = false
+    lib.send(.grid)
+    try checkBatch(lib.paste, expected: [source.edits, b, c])
+    lib.select(sibling)
+    lib.select(source)
+    lib.send(.develop)
+    lib.select(source)
+    guard lib.previousPhoto?.id == target.id else { throw Failure("Previous counted Grid or repeated views") }
+    try checkBatch(lib.applyPrevious, expected: [b, b, c])
+    lib.selected.insert(target.id)
+    lib.beginSettings(.copySettings)
+    lib.current = target.id
+    lib.confirmSettings([.crop])
+    guard lib.error != nil, lib.copied?.groups == [.exposure] else { throw Failure("Copy changed source") }
+    lib.cancelPresentation()
+    lib.select(source)
+    lib.beginSettings(.copySettings)
+    undo.undo()
+    lib.confirmSettings([.crop])
+    guard lib.error != nil, lib.copied?.groups == [.exposure] else { throw Failure("Copy accepted stale edits") }
 }
 
 @MainActor private func checkRelink(_ catalogue: Catalogue, root: URL) throws {

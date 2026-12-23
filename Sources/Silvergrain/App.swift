@@ -126,6 +126,8 @@ struct Workspace: View {
             if let sheet = lib.sheet {
                 Group {
                     switch sheet {
+                    case .copySettings, .syncSettings:
+                        SettingsPicker(lib: lib, syncing: sheet == .syncSettings, groups: lib.copyGroups)
                     case .ingest: ImportWorkspace(lib: lib).padding(12)
                     case .findOriginals: FindOriginals(lib: lib)
                     case .statistics: StatisticsSheet(photos: lib.visible, scope: lib.scope.title, dismiss: lib.cancelPresentation)
@@ -218,10 +220,10 @@ struct Workspace: View {
             Divider()
             HStack(spacing: 5) {
                 if lib.develop {
-                    Button { lib.copied = lib.active?.edits } label: { Text("Copy").frame(maxWidth: .infinity) }
-                        .help("Copy all edits (⇧⌘C)")
+                    Button { lib.beginSettings(.copySettings) } label: { Text("Copy…").frame(maxWidth: .infinity) }
+                        .help("Choose settings to copy (⇧⌘C)")
                     Button { lib.paste() } label: { Text("Paste").frame(maxWidth: .infinity) }
-                        .disabled(lib.copied == nil).help("Paste all edits (⇧⌘V)")
+                        .disabled(lib.copied == nil).help("Paste copied settings (⇧⌘V)")
                 } else {
                     Button { lib.sheet = .ingest } label: { Text("Import…").frame(maxWidth: .infinity) }
                         .disabled(lib.job != nil).help("Import (⇧⌘I)")
@@ -336,7 +338,10 @@ struct Workspace: View {
                 Text("±  " + adjustment.name.replacingOccurrences(of: "/", with: " › "))
                     .lineLimit(1).truncationMode(.middle)
             }
-            if lib.develop, lib.selected.count > 1, lib.autoSync { Text("Auto Sync").foregroundStyle(Color.selectionInk) }
+            if lib.develop, lib.autoSync {
+                Button("Auto Sync") { lib.autoSync = false }
+                    .fixedSize().foregroundStyle(Color.selectionInk).help("Turn off Auto Sync")
+            }
             Button { lib.send(.strip) } label: {
                 Image(systemName: state.strip ? "arrowtriangle.down.fill" : "arrowtriangle.up.fill")
                     .font(.system(size: 9)).frame(width: 22, height: 24).contentShape(Rectangle())
@@ -565,7 +570,10 @@ struct Workspace: View {
             guard let adjustment else { return false }
             adjustment.step(direction, coarse: coarse, fine: fine, in: lib)
         case .mono: lib.monochrome()
-        case .copy: lib.copied = photo.edits
+        case .copy: lib.beginSettings(.copySettings)
+        case .syncSettings: lib.beginSettings(.syncSettings)
+        case .pastePrevious: lib.applyPrevious()
+        case .autoSync: if lib.selected.count > 1 { lib.autoSync = true }
         case .paste: lib.paste()
         case .reset: lib.commit(photo, Edits(), reset: true)
         case .auto(let balance): if lib.job == nil { lib.autoAdjust(photo, whiteBalance: balance) }
