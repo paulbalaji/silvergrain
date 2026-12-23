@@ -81,7 +81,7 @@ struct CurvePanel: View {
         GeometryReader { geo in
             ZStack {
                 Color(white: 0.12)
-                Histogram(viewer: viewer, photo: photo).saturation(0).opacity(0.58)
+                Histogram(viewer: viewer, photo: photo, curveBackground: true).saturation(0).opacity(0.58)
                 Canvas { context, size in
                     let current = curve
                     let w = size.width, h = size.height
