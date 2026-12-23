@@ -62,6 +62,10 @@ Copy mode flattens folders into the chosen destination. It checks sizes and SHA-
 
 ### Locate a moved original
 
+Silvergrain checks linked originals when you open a project, return to the app, reconnect a drive or change files in a watched folder. The **Unavailable** filter counts affected frames, including virtual copies. **Offline** means a file is missing or stored only in the cloud. **Changed** means its contents differ from the imported file. **Unreadable** means Silvergrain could not verify it. A cached preview may still be visible in all three cases.
+
+The first check reads each locally available original in the background. Later checks reuse file identity, size and timestamps to avoid rereading unchanged files. Choose **File → Check Originals** for a fresh content check or **Stop Checking Originals** to cancel the current pass. Checks leave files and catalogue links untouched. Adding new files to a folder still requires an import.
+
 Right-click a thumbnail and choose **Locate Original…** or use the File menu for the active frame. Pick the moved file and choose **Reconnect**. Silvergrain verifies the file in the background. The original and its virtual copies keep their edits and Develop history. Undo and Redo still apply to the same photos after a move, even if another file takes the old path. Switching projects clears that session’s Undo history.
 
 For a moved folder, select the affected photos in Grid and choose **File → Find Originals…**. Browse to the new location and click **Search Folder** to include its subfolders. Silvergrain reads the selected originals and compares file contents, so names can change. Each original appears once, even when several virtual copies are selected.

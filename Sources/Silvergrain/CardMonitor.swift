@@ -23,13 +23,22 @@ struct CardMonitor: ViewModifier {
                     }.buttonStyle(StudioButtonStyle()).font(.system(size: 12)).padding(.horizontal, 16).frame(height: 36).background(Color.panel)
                 }
             }
+            .onAppear { lib.startMonitoring() }
+            .onDisappear { lib.stopMonitoring() }
+            .onChange(of: lib.canUpdateOriginals) { lib.monitor?.resume() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                lib.monitor?.request()
+            }
             .onReceive(notifications.publisher(for: NSWorkspace.didMountNotification)) { event in
+                lib.monitor?.watchFolders()
+                lib.monitor?.request()
                 guard let volume = event.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL,
                       let card = CardImport.volume(containing: volume), !offers.contains(card),
                       !lib.importCards.contains(card) else { return }
                 offers.append(card)
             }
             .onReceive(notifications.publisher(for: NSWorkspace.didUnmountNotification)) { event in
+                lib.monitor?.request()
                 guard let volume = event.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
                 offers.removeAll { $0.path == volume.path }
                 guard lib.importCards.contains(where: { $0.path == volume.path }) || lib.offeredCard?.path == volume.path else { return }

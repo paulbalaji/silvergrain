@@ -52,6 +52,9 @@ struct Sidebar: View {
                 row(.picks, "flag")
                 row(.rejects, "xmark.circle")
                 row(.duplicates, "square.on.square")
+                if lib.unavailableCount > 0 || lib.scope == .unavailable {
+                    row(.unavailable, "exclamationmark.triangle")
+                }
                 Button { lib.sheet = .statistics } label: {
                     Label("Shooting statistics", systemImage: "chart.bar")
                         .font(.system(size: 12)).padding(.horizontal, 6).frame(height: 23)
@@ -119,15 +122,23 @@ struct Sidebar: View {
     }
 
     func row(_ scope: Scope, _ symbol: String) -> some View {
-        Button { lib.scope = scope } label: {
+        let hint = scope == .unavailable
+            ? "Offline, changed or unreadable originals, including virtual copies. Select photos and use File → Find Originals…"
+            : scope.title
+        return Button { lib.scope = scope } label: {
             HStack {
                 Image(systemName: symbol).frame(width: 18)
                 Text(scope.title).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
+                if scope == .unavailable {
+                    Text(String(lib.unavailableCount) + (lib.checkingOriginals ? "…" : ""))
+                        .font(.system(size: 11)).monospacedDigit().fixedSize()
+                        .accessibilityLabel("\(lib.unavailableCount) photos\(lib.checkingOriginals ? ", checking originals" : "")")
+                }
             }.font(.system(size: 12)).padding(.horizontal, 6).frame(height: 23).contentShape(Rectangle())
                 .background(lib.scope == scope ? Color(white: 0.36) : .clear)
                 .foregroundStyle(lib.scope == scope ? Color.white : Color(white: 0.8))
-        }.buttonStyle(.plain).help(scope.title)
+        }.buttonStyle(.plain).help(hint)
     }
 }
 

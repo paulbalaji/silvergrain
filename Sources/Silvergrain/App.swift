@@ -288,13 +288,27 @@ struct Workspace: View {
                     Text("Virtual copy").font(.system(size: 11)).layoutPriority(1)
                         .help("Independent edits of the same original file")
                 }
+                if let issue = lib.issue(for: photo) {
+                    Button { lib.sheet = .findOriginals } label: {
+                        Label(issue.badgeTitle, systemImage: issue.badgeSymbol)
+                            .foregroundStyle(.orange).frame(height: 24).contentShape(Rectangle())
+                    }
+                    .fixedSize().layoutPriority(1)
+                    .disabled(projects.busy || lib.selected.isEmpty)
+                    .accessibilityLabel("\(issue.badgeTitle) original. Find Originals for selection")
+                    .help(issue.badgeHelp + "\nFind Originals for selected photos…")
+                }
             }
             Spacer(minLength: 2)
             if let job = lib.job {
                 ProgressView().controlSize(.small)
                 Button("Stop") { job.cancel() }.controlSize(.small)
+            } else if lib.checkingOriginals {
+                Button { lib.monitor?.cancel() } label: {
+                    Label("Checking originals…", systemImage: "stop.circle")
+                }.help("Stop checking originals").accessibilityLabel("Stop checking originals")
             }
-            if lib.status != "Ready" { Text(lib.status).lineLimit(1).help(lib.status) }
+            if lib.status != "Ready", !lib.checkingOriginals || lib.job != nil { Text(lib.status).lineLimit(1).help(lib.status) }
             if lib.develop, let adjustment {
                 Text("±  " + adjustment.name.replacingOccurrences(of: "/", with: " › "))
                     .lineLimit(1).truncationMode(.middle)
@@ -317,7 +331,7 @@ struct Workspace: View {
                     ForEach(items.indices, id: \.self) { index in
                         let photo = items[index]
                         interactiveTile(photo) {
-                            FilmstripCell(engine: lib.viewer, photo: photo, number: index + 1,
+                            FilmstripCell(engine: lib.viewer, photo: photo, issue: lib.issue(for: photo), number: index + 1,
                                           current: lib.current == photo.id, selected: lib.selected.contains(photo.id),
                                           side: layout.stripCell.width)
                         }
@@ -404,35 +418,53 @@ struct Workspace: View {
             }
         } else {
             ContentUnavailableView {
-                Label("No matching photos", systemImage: "line.3.horizontal.decrease.circle")
+                if lib.scope == .unavailable && lib.unavailableCount == 0 {
+                    Label(lib.checkingOriginals ? "Checking originals…" : "No unavailable photos", systemImage: "checkmark.circle")
+                } else {
+                    Label("No matching photos", systemImage: "line.3.horizontal.decrease.circle")
+                }
             } actions: {
                 Button("Show all") { lib.clearFilters(); lib.scope = .all }
             }
         }
     }
 
+    private func gridBadges(_ item: Photo) -> some View {
+        HStack(spacing: 3) {
+            if item.flag != .none {
+                Image(systemName: item.flag == .pick ? "flag.fill" : "xmark.circle.fill")
+                    .font(.caption).padding(4).background(.black.opacity(0.7))
+            }
+            Spacer(minLength: 0)
+            if let issue = lib.issue(for: item) {
+                ViewThatFits(in: .horizontal) {
+                    Label(issue.badgeTitle, systemImage: issue.badgeSymbol).fixedSize()
+                    Image(systemName: issue.badgeSymbol)
+                }
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
+                .padding(4).background(.black.opacity(0.86))
+                .accessibilityLabel("\(item.name), \(issue.badgeTitle) original")
+                .help(issue.badgeTitle + " · " + issue.badgeHelp)
+            }
+            if item.edits.framing != nil {
+                Image(systemName: "crop").font(.caption).padding(4).background(.black.opacity(0.7))
+                    .accessibilityLabel("Imported crop").help("Imported crop · Press R to replace or reset")
+            }
+        }.padding(3)
+    }
+
     func tile(_ item: Photo, height: CGFloat) -> some View {
         VStack(spacing: 0) {
             FrameView(engine: lib.viewer, photo: item, edge: 640)
+                .labelStyle(.iconOnly)
                 .frame(maxWidth: .infinity).frame(height: height)
-                .overlay(alignment: .topLeading) {
-                    if item.flag != .none {
-                        Image(systemName: item.flag == .pick ? "flag.fill" : "xmark.circle.fill")
-                            .font(.caption).padding(4).background(.black.opacity(0.7)).padding(3)
-                    }
-                }
+                .overlay(alignment: .top) { gridBadges(item) }
                 .overlay(alignment: .bottomLeading) {
                     if item.virtualCopy != nil {
                         Text("Virtual copy").font(.system(size: 10, weight: .medium)).lineLimit(1)
                             .foregroundStyle(.white).padding(.horizontal, 4).padding(.vertical, 2)
                             .background(.black.opacity(0.75)).padding(4)
                             .help("Virtual copy of \(item.name)")
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if item.edits.framing != nil {
-                        Image(systemName: "crop").font(.caption).padding(4).background(.black.opacity(0.7)).padding(3)
-                            .accessibilityLabel("Imported crop").help("Imported crop · Press R to replace or reset")
                     }
                 }
             if state.grid_style != 0 {

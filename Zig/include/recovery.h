@@ -18,6 +18,16 @@ typedef enum sg_recovery_status : uint8_t {
     SG_RECOVERY_UNREADABLE = 5
 } sg_recovery_status;
 
+// Decide how to handle an existing regular file during a background audit.
+typedef enum sg_original_action : uint8_t {
+    SG_ORIGINAL_OFFLINE = 0,
+    SG_ORIGINAL_HASH = 1,
+    SG_ORIGINAL_AVAILABLE = 2,
+    SG_ORIGINAL_CHANGED = 3
+} sg_original_action;
+
+sg_original_action sg_check_original(bool placeholder, bool force, bool cached, bool matches);
+
 // One row per selected original path. Group by expected digest and format.
 typedef struct {
     size_t group;

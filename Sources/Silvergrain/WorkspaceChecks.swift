@@ -66,6 +66,13 @@ import GrainZig
     let library = try Library(catalogue: catalogue)
     let undo = UndoManager()
     library.undo = undo
+    library.showOriginalIssues([missing: .offline, other.url: .changed])
+    library.scope = .unavailable
+    guard library.unavailableCount == 3, library.visible.map(\.id) == [master.id, copy.id, other.id],
+          library.issue(for: copy) == .offline, library.issue(for: duplicate) == nil, !undo.canUndo else {
+        throw Failure("Unavailable filter lost family identity")
+    }
+    library.showOriginalIssues([missing: .offline])
     library.scope = .album("Set")
     library.select(copy, modifiers: .command)
     undo.groupsByEvent = false
@@ -78,9 +85,10 @@ import GrainZig
     edit([master.id, copy.id, duplicate.id]) { $0.albums.insert("Batch") }
     edit([master.id]) { TimeCorrection.shift(seconds: 60).apply(to: &$0) }
     edit([copy.id]) { $0.edits.exposure = 1 }
+    library.scope = .unavailable
     let family = try catalogue.relink(copy, to: moved)
     library.applyRelinks([missing: family])
-    guard undo.canUndo, library.selected == Set(family.map(\.id)),
+    guard library.unavailableCount == 0, library.scope == .all, undo.canUndo, library.selected == Set(family.map(\.id)),
           library.selection.count == 2, library.selection.allSatisfy({ $0.url == moved }),
           let active = library.active, active.virtualCopy == "proof", active.edits.exposure == 1,
           library.history[active.id] == [Edits()], library.history[copy.id] == nil else {

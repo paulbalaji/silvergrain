@@ -39,6 +39,7 @@ final class Projects {
             else { db = try Catalogue(at: root) }
             let next = try Library(catalogue: db)
             if let library { library.undo?.removeAllActions(withTarget: library) }
+            library?.stopMonitoring()
             library = next
             if let file { NSDocumentController.shared.noteNewRecentDocumentURL(file) }
         } catch {
@@ -146,6 +147,12 @@ struct ProjectActions: View {
         Button("Back Up Catalogue…") { projects.backup() }.disabled(projects.library == nil)
         Button("Restore Catalogue…") { projects.restore() }
         Divider()
+        if let library = projects.library {
+            Button(library.checkingOriginals ? "Stop Checking Originals" : "Check Originals") {
+                if library.checkingOriginals { library.monitor?.cancel() }
+                else { library.monitor?.request(verifyAll: true) }
+            }.disabled(library.photos.isEmpty)
+        }
         Button("Locate Original…") {
             if let library = projects.library, let photo = library.active { library.locateOriginal(photo) }
         }.disabled(projects.library?.current == nil)

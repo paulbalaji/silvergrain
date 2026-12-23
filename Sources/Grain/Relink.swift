@@ -3,14 +3,15 @@ import Foundation
 
 // A large batch may take seconds to hash. Check both ends again after the
 // last hash, so replacing an early file invalidates the whole proposal.
-struct FileStamp: Hashable {
-    struct Identity: Hashable {
+struct FileStamp: Hashable, Codable {
+    struct Identity: Hashable, Codable {
         let device: dev_t
         let inode: ino_t
     }
     let identity: Identity
     let size: off_t
-    let seconds, nanos: Int
+    let seconds, nanos, changeSeconds, changeNanos: Int
+    let placeholder: Bool
 
     init?(_ url: URL) throws {
         var info = stat()
@@ -23,6 +24,9 @@ struct FileStamp: Hashable {
         size = info.st_size
         seconds = info.st_mtimespec.tv_sec
         nanos = info.st_mtimespec.tv_nsec
+        changeSeconds = info.st_ctimespec.tv_sec
+        changeNanos = info.st_ctimespec.tv_nsec
+        placeholder = info.st_flags & UInt32(SF_DATALESS) != 0
     }
 }
 

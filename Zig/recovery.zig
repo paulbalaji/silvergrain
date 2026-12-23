@@ -1,5 +1,25 @@
 const std = @import("std");
 
+const OriginalAction = enum(u8) { offline = 0, hash = 1, available = 2, changed = 3 };
+
+// Never hydrate a cloud placeholder just to display a badge. A full check
+// bypasses both positive and negative stamp hits for resident originals.
+pub export fn sg_check_original(placeholder: bool, force: bool, cached: bool, matches: bool) OriginalAction {
+    if (placeholder) return .offline;
+    if (force or !cached) return .hash;
+    return if (matches) .available else .changed;
+}
+
+test "original status respects placeholders, changed contents and forced verification" {
+    try std.testing.expectEqual(OriginalAction.offline, sg_check_original(true, true, true, true));
+    try std.testing.expectEqual(OriginalAction.hash, sg_check_original(false, false, false, false));
+    for ([_]bool{ true, false }) |matches| {
+        try std.testing.expectEqual(OriginalAction.hash, sg_check_original(false, true, true, matches));
+    }
+    try std.testing.expectEqual(OriginalAction.available, sg_check_original(false, false, true, true));
+    try std.testing.expectEqual(OriginalAction.changed, sg_check_original(false, false, true, false));
+}
+
 const Status = enum(u8) {
     online = 0,
     matched = 1,

@@ -1,9 +1,36 @@
 import Grain
 import SwiftUI
 
+extension OriginalIssue {
+    var badgeTitle: String {
+        switch self {
+        case .offline: "Offline"
+        case .changed: "Changed"
+        case .unreadable: "Unreadable"
+        }
+    }
+
+    var badgeSymbol: String {
+        switch self {
+        case .offline: "questionmark.square.fill"
+        case .changed: "exclamationmark.triangle.fill"
+        case .unreadable: "exclamationmark.octagon.fill"
+        }
+    }
+
+    var badgeHelp: String {
+        switch self {
+        case .offline: "The original is missing. Check the drive or folder."
+        case .changed: "The file at this path differs from the imported original."
+        case .unreadable: "Check file permissions and drive access."
+        }
+    }
+}
+
 struct FilmstripCell: View {
     let engine: Imaging
     let photo: Photo
+    let issue: OriginalIssue?
     let number: Int
     let current: Bool
     let selected: Bool
@@ -31,13 +58,14 @@ struct FilmstripCell: View {
         let adjusted = developed
         let flag = photo.flag == .pick ? "Picked" : photo.flag == .reject ? "Rejected" : ""
         let crop = imported ? "Imported crop" : cropped ? "Cropped" : ""
-        let details = [photo.name, photo.virtualCopy == nil ? "" : "Virtual copy", flag,
+        let details = [photo.name, issue?.badgeTitle ?? "", photo.virtualCopy == nil ? "" : "Virtual copy", flag,
                        rating > 0 ? "\(rating) of 5 stars" : "", crop, adjusted ? "Developed" : ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
 
         ZStack {
             tile
             FrameView(engine: engine, photo: photo, edge: 640)
+                .labelStyle(.iconOnly)
                 .overlay { Rectangle().strokeBorder(.black.opacity(0.85), lineWidth: 0.75) }
                 .overlay(alignment: .bottomLeading) {
                     if photo.virtualCopy != nil {
@@ -56,18 +84,24 @@ struct FilmstripCell: View {
                 .clipped()
         }
         .frame(width: side, height: side)
-        .overlay(alignment: .topLeading) {
-            Text(verbatim: String(number)).font(.system(size: 0.7 * badge, weight: .heavy))
-                .monospacedDigit().foregroundStyle(.black.opacity(0.48))
-                .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 2)
-                .background(tile).padding(1)
-        }
-        .overlay(alignment: .topTrailing) {
-            if photo.flag != .none {
-                Image(systemName: photo.flag == .pick ? "flag.fill" : "flag.slash.fill")
-                    .font(.system(size: 0.7 * badge, weight: .semibold))
-                    .foregroundStyle(photo.flag == .pick ? .white : .black)
-                    .shadow(color: .black.opacity(0.55), radius: 0.5, y: 0.5).padding(3)
+        .overlay(alignment: .top) {
+            HStack(alignment: .top, spacing: 0) {
+                Text(verbatim: String(number)).font(.system(size: 0.7 * badge, weight: .heavy))
+                    .monospacedDigit().foregroundStyle(.black.opacity(0.48))
+                    .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 2)
+                    .background(tile).padding(1)
+                Spacer(minLength: 0)
+                if let issue {
+                    Image(systemName: issue.badgeSymbol).font(.system(size: 0.8 * badge))
+                        .foregroundStyle(.orange).frame(width: badge + 2, height: badge + 2)
+                        .background(.black.opacity(0.86)).padding(1)
+                }
+                if photo.flag != .none {
+                    Image(systemName: photo.flag == .pick ? "flag.fill" : "flag.slash.fill")
+                        .font(.system(size: 0.7 * badge, weight: .semibold))
+                        .foregroundStyle(photo.flag == .pick ? .white : .black)
+                        .shadow(color: .black.opacity(0.55), radius: 0.5, y: 0.5).padding(3)
+                }
             }
         }
         .overlay(alignment: .bottom) {
@@ -90,7 +124,7 @@ struct FilmstripCell: View {
         .accessibilityLabel("Frame \(number), \(details)")
         .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(current || selected ? .isSelected : [])
-        .help(details)
+        .help(issue.map { details + "\n" + $0.badgeHelp } ?? details)
     }
 
     private func mark(_ symbol: String, size: CGFloat) -> some View {

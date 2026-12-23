@@ -17,7 +17,7 @@ struct CollectionItem: Codable, Transferable {
 }
 
 enum Scope: Hashable {
-    case all, picks, rejects, duplicates, album(String)
+    case all, picks, rejects, duplicates, unavailable, album(String)
 
     var title: String {
         switch self {
@@ -25,6 +25,7 @@ enum Scope: Hashable {
         case .picks: "Picks"
         case .rejects: "Rejected"
         case .duplicates: "Duplicates"
+        case .unavailable: "Unavailable"
         case .album(let name): name
         }
     }
@@ -101,6 +102,20 @@ final class Library {
     var lastCardDestination: URL?
     var status = "Ready"
     var error: String?
+    @ObservationIgnored var monitor: OriginalMonitor?
+    private(set) var originalIssues = [URL: OriginalIssue]()
+    private(set) var unavailableCount = 0
+    var checkingOriginals = false
+
+    func issue(for photo: Photo) -> OriginalIssue? { originalIssues[photo.url] }
+
+    func showOriginalIssues(_ issues: [URL: OriginalIssue]) {
+        guard issues != originalIssues else { return }
+        originalIssues = issues
+        unavailableCount = photos.lazy.filter { issues[$0.url] != nil }.count
+        if scope == .unavailable { refresh() }
+    }
+
     var job: Task<Void, Never>?
     var scope = Scope.all { didSet { refresh() } }
     private(set) var savedFilters: [SavedFilter]
@@ -192,6 +207,7 @@ final class Library {
         case .picks: return item.flag == .pick
         case .rejects: return item.flag == .reject
         case .duplicates: return isDuplicate(item)
+        case .unavailable: return issue(for: item) != nil
         case .album(let title): return item.albums.contains(title)
         }
     }
@@ -402,7 +418,11 @@ final class Library {
             history[updated.id] = history.removeValue(forKey: old.id)
             photos[i] = updated
         }
+        let remaining = originalIssues.filter { families[$0.key] == nil }
+        if remaining.isEmpty && scope == .unavailable { scope = .all }
+        showOriginalIssues(remaining)
         index()
+        if monitor != nil { startMonitoring() }
     }
 
     func ingest(_ files: [URL], destination: URL?, photographer: String) {
@@ -419,6 +439,7 @@ final class Library {
                     clearFilters()
                     scope = .all
                     select(first)
+                    startMonitoring()
                 }
             }
             for (i, file) in files.enumerated() {
