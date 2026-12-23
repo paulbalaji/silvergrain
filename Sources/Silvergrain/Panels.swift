@@ -141,7 +141,7 @@ struct Sidebar: View {
                 if scope == .unavailable {
                     Text(String(lib.unavailableCount) + (lib.checkingOriginals ? "…" : ""))
                         .font(.system(size: 11)).monospacedDigit().fixedSize()
-                        .accessibilityLabel("\(lib.unavailableCount) photos\(lib.checkingOriginals ? ", checking originals" : "")")
+                        .accessibilityLabel(photoCountLabel(lib.unavailableCount) + (lib.checkingOriginals ? ", checking originals" : ""))
                 }
             }.font(.system(size: 12)).padding(.horizontal, 6).frame(height: 23).contentShape(Rectangle())
                 .background(lib.scope == scope ? Color(white: 0.36) : .clear)

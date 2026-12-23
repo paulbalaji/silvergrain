@@ -31,7 +31,7 @@ struct StatisticsSheet: View {
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction)
             }
-            Text("\(scope)   /   \(photos.count) photos after filters").foregroundStyle(.secondary).lineLimit(1)
+            Text("\(scope)   /   \(photoCountLabel(photos.count)) after filters").foregroundStyle(.secondary).lineLimit(1)
             Divider()
             if photos.isEmpty {
                 ContentUnavailableView("No photos in this view", systemImage: "chart.bar",

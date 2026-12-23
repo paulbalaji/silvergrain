@@ -68,7 +68,7 @@ struct FolderPanel: View {
                 }.padding(.trailing, 5).frame(height: 22).contentShape(Rectangle())
             }
             .help(row.path)
-            .accessibilityLabel(row.path).accessibilityValue("\(row.count) photos")
+            .accessibilityLabel(row.path).accessibilityValue(photoCountLabel(row.count))
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
         // Preserve space for filenames and counts in the narrowest sidebar.

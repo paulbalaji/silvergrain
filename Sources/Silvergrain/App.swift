@@ -2,6 +2,10 @@ import SwiftUI
 import Grain
 import GrainZig
 
+func photoCountLabel(_ count: Int) -> String {
+    count == 1 ? "1 photo" : "\(count) photos"
+}
+
 extension Color {
     static let selectionInk = Color(white: 0.93)
     static let panel = Color(white: 0.17)
@@ -299,7 +303,7 @@ struct Workspace: View {
             Divider().frame(height: 16)
             Text(scopeTitle).lineLimit(1).truncationMode(.middle).padding(.trailing, 9)
                 .help(lib.selectedFolder ?? scopeTitle)
-            Text("\(lib.visible.count) photos / \(lib.selected.count) selected").monospacedDigit().layoutPriority(1)
+            Text("\(photoCountLabel(lib.visible.count)) / \(lib.selected.count) selected").monospacedDigit().layoutPriority(1)
             if let photo = lib.active {
                 Text(photo.name).lineLimit(1).truncationMode(.middle).foregroundStyle(Color(white: 0.83))
                     .help(photo.name)

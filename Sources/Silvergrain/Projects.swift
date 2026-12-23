@@ -125,7 +125,7 @@ final class Projects {
                 try Catalogue.exportMetadata(records, filters: filters, to: url)
             }
             try await withTaskCancellationHandler { try await writer.value } onCancel: { writer.cancel() }
-            library.status = "Exported metadata for \(records.count) photos"
+            library.status = "Exported metadata for \(photoCountLabel(records.count))"
         }
     }
 }

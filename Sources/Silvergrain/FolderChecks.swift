@@ -2,6 +2,9 @@ import Foundation
 import Grain
 
 @MainActor func checkFolders(root: URL) throws {
+    guard photoCountLabel(0) == "0 photos", photoCountLabel(1) == "1 photo", photoCountLabel(2) == "2 photos" else {
+        throw Failure("Incorrect photo count label")
+    }
     let home = root.appending(path: "Folder checks")
     let catalogue = try Catalogue(at: home)
     let shoot = home.appending(path: "Shoot")
