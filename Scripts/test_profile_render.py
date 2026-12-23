@@ -1,0 +1,133 @@
+"""Exercise the Zig renderer on a synthetic camera and DCP without LibRaw."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+import tifffile
+
+if __package__:
+    from .profile_render import render
+    from .tone_metrics import read_tiff
+else:
+    from profile_render import render
+    from tone_metrics import read_tiff
+
+
+class ProfileRenderTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.profile = self.root / "synthetic.dcp"
+        self.meta = dict(width=5, height=4, model="RGB fixture", neutral=[1/3, 1, 2/3],
+                         crop=[1, 1, 3, 2], orientation=6)
+        (self.root / "meta.json").write_text(json.dumps(self.meta))
+        # White-balanced primaries, black, 20% grey and overexposed white.
+        camera = np.full((4, 5, 3), 321, dtype="<u2")
+        camera[1, 1:4] = np.diag([21845, 65535, 43690])
+        camera[2, 1:4] = [[0, 0, 0], [4369, 13107, 8738], [65535, 65535, 65535]]
+        camera.tofile(self.root / "camera.bin")
+
+        # ProPhoto primaries in D50 XYZ with red and blue columns swapped.
+        forward = (3130311, 13521342, 79777915, 10000, 71190000, 28800000, 82510460, 0, 0)
+        tags = [
+            (50708, "s", 0, self.meta["model"], False),
+            (50721, "2i", 9, tuple(v for n in (1, 0, 0, 0, 3, 0, 0, 0, 2) for v in (n, 3)), False),
+            (50778, "H", 1, 21, False),
+            (50964, "2i", 9, tuple(v for n in forward for v in (n, 100000000)), False),
+            (51109, "2i", 1, (-1, 2), False),
+            (50940, "f", 6, (0, 0, 0.1, 0.25, 1, 1), False),
+        ]
+        # A 120-degree hue rotation cycles RGB once at each table.
+        for dims, table in ((50937, 50938), (50981, 50982)):
+            tags.extend([(dims, "I", 3, (1, 2, 1), False),
+                         (table, "f", 6, (120, 1, 1) * 2, False)])
+        tifffile.imwrite(self.profile, np.zeros((1, 1), np.uint8), byteorder="<", metadata=None, extratags=tags)
+        with self.profile.open("r+b") as f:
+            f.write(b"IIRC")
+
+    def test_cumulative_linear_stages(self):
+        # A clockwise rotation puts the neutral steps down the first column.
+        matrix = np.array([[[0, 0, 0], [0, 0, 1]],
+                           [[0.2, 0.2, 0.2], [0, 1, 0]],
+                           [[1, 1, 1], [1, 0, 0]]])
+        for turns, stage in enumerate(("matrix", "map", "look", "tone")):
+            with self.subTest(stage=stage):
+                output = self.root / (stage + ".npy")
+                info = render(self.root, self.profile, output, stage=stage, baseline=-0.5)
+                self.assertEqual(info["profileOffsetEV"], -0.5)
+                self.assertGreater(info["kelvin"], 0)
+                pixels = np.load(output)
+                self.assertEqual(pixels.dtype, np.float32)
+                expected = np.roll(matrix, min(turns, 2), axis=2)
+                if stage == "tone":
+                    # Offset and baseline sum to -1 EV. 0.2 lands on the 0.1 knot.
+                    expected[1, 0] = 0.25
+                np.testing.assert_allclose(pixels, expected, atol=2e-6)
+
+    def test_dng_calibration_requires_matching_signature(self):
+        # This profile has no signature. A nonempty signature must be ignored.
+        meta = dict(self.meta, rawWidth=5, rawHeight=4, top=0, left=0, black=[0]*4, white=65535)
+        (self.root / "meta.json").write_text(json.dumps(meta))
+        source = self.root / "reference.dng"
+        diagonal = (21, 20, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 51, 50)
+        tags = [
+            (274, "H", 1, 6, False), (50706, "B", 4, (1, 4, 0, 0), False),
+            (50708, "s", 0, meta["model"], False), (50714, "H", 1, 0, False),
+            (50717, "I", 1, 65535, False), (50719, "H", 2, (1, 1), False),
+            (50720, "H", 2, (3, 2), False), (50728, "2I", 3, (1, 3, 1, 1, 2, 3), False),
+            (50723, "2i", 9, diagonal, False), (50724, "2i", 9, diagonal, False),
+            (50730, "2i", 1, (-1, 2), False),
+        ]
+        plain = render(self.root, self.profile, self.root / "plain.npy", baseline=-0.5)
+        for match in (True, False):
+            with self.subTest(match=match):
+                extra = [] if match else [(50931, "s", 0, "different", False)]
+                tifffile.imwrite(source, np.zeros((4, 5), np.uint16), photometric=32803,
+                                 metadata=None, extratags=tags + extra)
+                output = self.root / f"calibrated-{match}.npy"
+                info = render(self.root, self.profile, output, reference_dng=source)
+                self.assertEqual(info["calibrationApplied"], match)
+                self.assertEqual(info["kelvin"] != plain["kelvin"], match)
+                # A single forward matrix cancels the diagonal after white balance.
+                np.testing.assert_array_equal(np.load(output), np.load(self.root / "plain.npy"))
+
+    def test_srgb_tiff_and_positive_gain(self):
+        output = self.root / "display.tif"
+        render(self.root, self.profile, output, kelvin=5000, stage="look", baseline=1.5)
+        rgb = read_tiff(output)
+        self.assertEqual(rgb.shape, (3, 2, 3))
+        # The profile offset leaves +1 EV. Linear grey 0.4 gets the sRGB transfer.
+        grey = round((1.055 * 0.4 ** (1 / 2.4) - 0.055) * 65535)
+        np.testing.assert_allclose(rgb[:, 0], np.repeat([[0], [grey], [65535]], 3, axis=1), atol=3)
+
+    def test_short_final_strip_and_existing_output(self):
+        # Rotation turns the 130 columns into a full strip and two final rows.
+        values = np.arange(130) * 160
+        neutral = values[:, None] * [1, 3, 2]
+        rgb = np.stack([neutral, neutral[::-1]]).astype("<u2")
+        rgb.tofile(self.root / "camera.bin")
+        meta = dict(self.meta, width=130, height=2, crop=[0, 0, 130, 2])
+        (self.root / "meta.json").write_text(json.dumps(meta))
+        output = self.root / "portrait.tif"
+        render(self.root, self.profile, output, stage="matrix")
+        linear = np.stack([values[::-1], values], axis=1) / 21845
+        codes = np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055)
+        expected = np.repeat(np.rint(codes * 65535)[:, :, None], 3, axis=2)
+        np.testing.assert_allclose(read_tiff(output), expected, atol=1)
+        before = output.read_bytes()
+        with self.assertRaises(FileExistsError):
+            render(self.root, self.profile, output)
+        self.assertEqual(output.read_bytes(), before)
+
+    def test_invalid_input_leaves_no_output(self):
+        output = self.root / "bad.npy"
+        for extra in (dict(model="other"), dict(neutral=[0, 1, 1]), dict(crop=[3, 0, 3, 2]),
+                      dict(orientation=9), dict(width=6)):
+            with self.subTest(extra=extra):
+                (self.root / "meta.json").write_text(json.dumps(self.meta | extra))
+                with self.assertRaises(ValueError):
+                    render(self.root, self.profile, output)
+                self.assertFalse(output.exists())

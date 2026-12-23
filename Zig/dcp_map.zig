@@ -163,3 +163,33 @@ test "dual illuminants blend adjustments before clipping and conversion" {
     try expectRGB(.{ 1, 0.5, 0 }, applyDual(first, second, 0.25, .{ 0.8, 0, 0 }));
     try expectRGB(.{ 0.8, 0, 0 }, applyDual(first, second, 0, .{ 0.8, 0, 0 }));
 }
+
+test "dual sRGB map agrees with SDK reference at the hue seam and gamut limits" {
+    // RefBaselineHueSatMap, SDR, DNG SDK de700ad4 dng_reference.cpp:1508.
+    // The reference blends f32 entries first and uses 4096-step gamma tables.
+    // These inputs cover wraparound, interior interpolation and both rails.
+    const first = Table{ .hues = 3, .vals = 2, .srgb = true, .entries = &.{
+        identity, .{ -18, 1.2, 0.75 },
+        identity, .{ 24, 0.9, 1.12 },
+        identity, .{ 12, 0.85, 1.25 },
+        identity, .{ 16, 1.12, 1.2 },
+        identity, .{ 26, 0.6, 0.8 },
+        identity, .{ -22, 1.25, 0.65 },
+    } };
+    const offset = [3]f64{ 13, 1.15, 0.88 };
+    var second = first;
+    second.entries = &.{
+        identity, offset, identity, offset, identity, offset,
+        identity, offset, identity, offset, identity, offset,
+    };
+    const cases = [_][2][3]f64{
+        .{ .{ 0.75, 0.25, 0.375 }, .{ 0.705583513, 0.189492211, 0.254266709 } },
+        .{ .{ 0.0625, 0.5, 0.25 }, .{ 0.045156620, 0.387015998, 0.264380366 } },
+        .{ .{ 0, 0.375, 0.625 }, .{ 0, 0.209037870, 0.431115806 } },
+        .{ .{ 1, 0, 0 }, .{ 1, 0.235416651, 0 } },
+    };
+    for (cases) |pair| {
+        const actual = applyDual(first, second, 0.375, pair[0]);
+        for (pair[1], actual) |expected, channel| try std.testing.expectApproxEqAbs(expected, channel, 1e-6);
+    }
+}

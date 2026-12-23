@@ -6,6 +6,7 @@ const Endian = std.lang.Endian;
 pub const Profile = struct {
     model: []const u8 = "",
     name: []const u8 = "",
+    calibration_signature: []const u8 = "",
     matrix1: ?[9]f64 = null,
     matrix2: ?[9]f64 = null,
     forward1: ?[9]f64 = null,
@@ -15,7 +16,8 @@ pub const Profile = struct {
     map1: ?Table = null,
     map2: ?Table = null,
     look: ?Table = null,
-    has_curve: bool = false,
+    curve: ?Curve = null,
+    exposure_offset: f64 = 0, // BaselineExposureOffset in EV, separate from the RAW baseline.
 };
 
 pub const Table = struct {
@@ -64,15 +66,17 @@ const Entry = struct {
         return value;
     }
 
+    fn signedRational(self: Entry, i: usize) !f64 {
+        const n = int(i32, self.bytes[i * 8 ..], self.endian);
+        const d = int(i32, self.bytes[i * 8 + 4 ..], self.endian);
+        if (d == 0) return error.InvalidRational;
+        return @as(f64, @floatFromInt(n)) / @as(f64, @floatFromInt(d));
+    }
+
     fn matrix(self: Entry) ![9]f64 {
         if (self.kind != 10 or self.bytes.len != 72) return error.UnsupportedMatrix;
         var values: [9]f64 = undefined;
-        for (&values, 0..) |*value, i| {
-            const n = int(i32, self.bytes[i * 8 ..], self.endian);
-            const d = int(i32, self.bytes[i * 8 + 4 ..], self.endian);
-            if (d == 0) return error.InvalidRational;
-            value.* = @as(f64, @floatFromInt(n)) / @as(f64, @floatFromInt(d));
-        }
+        for (&values, 0..) |*value, i| value.* = try self.signedRational(i);
         return values;
     }
 
@@ -100,18 +104,33 @@ const Entry = struct {
             int(u32, self.bytes[8..], self.endian),
         };
     }
+};
 
-    fn checkCurve(self: Entry) !void {
-        if (self.kind != 11 or self.bytes.len < 16 or self.bytes.len % 8 != 0) return error.InvalidCurve;
-        var previous: f32 = -1;
-        for (0..self.bytes.len / 8) |i| {
-            const x = float(self.bytes[i * 8 ..], self.endian);
-            const y = float(self.bytes[i * 8 + 4 ..], self.endian);
+/// Borrowed ProfileToneCurve tag in the profile's byte order.
+pub const Curve = struct {
+    bytes: []const u8,
+    endian: Endian,
+
+    pub fn count(self: Curve) usize {
+        return self.bytes.len / 8;
+    }
+
+    pub fn at(self: Curve, i: usize) [2]f64 {
+        std.debug.assert(i < self.count());
+        const pair = self.bytes[i * 8 ..];
+        return .{ float(pair, self.endian), float(pair[4..], self.endian) };
+    }
+
+    pub fn validate(self: Curve) !void {
+        if (self.count() < 2 or self.bytes.len % 8 != 0) return error.InvalidCurve;
+        var previous: f64 = -1;
+        for (0..self.count()) |i| {
+            const x, const y = self.at(i);
             if (!(x > previous and x <= 1 and y >= 0 and y <= 1)) return error.InvalidCurve;
             if (i == 0 and (x != 0 or y != 0)) return error.InvalidCurve;
             // DNG 1.7.1 specifies (1, 1) for SDR. Some standalone profiles
             // reach white earlier, which dng_tone_curve::IsValid permits.
-            if (i + 1 == self.bytes.len / 8 and y != 1) return error.InvalidCurve;
+            if (i + 1 == self.count() and y != 1) return error.InvalidCurve;
             previous = x;
         }
     }
@@ -184,13 +203,16 @@ pub fn parse(data: []const u8) !Profile {
             50722 => result.matrix2 = try entry.matrix(),
             50778 => result.illuminant1 = try entry.illuminant(),
             50779 => result.illuminant2 = try entry.illuminant(),
+            50932 => result.calibration_signature = try entry.string(),
             50936 => result.name = try entry.string(),
             50937 => maps = try entry.dimensions(),
             50938 => first = entry,
             50939 => second = entry,
             50940 => {
-                try entry.checkCurve();
-                result.has_curve = true;
+                if (kind != 11) return error.InvalidCurve;
+                const curve = Curve{ .bytes = bytes, .endian = endian };
+                try curve.validate();
+                result.curve = curve;
             },
             50964 => result.forward1 = try entry.matrix(),
             50965 => result.forward2 = try entry.matrix(),
@@ -198,6 +220,10 @@ pub fn parse(data: []const u8) !Profile {
             50982 => look = entry,
             51107 => map_srgb = try entry.encoding(),
             51108 => look_srgb = try entry.encoding(),
+            51109 => {
+                if (kind != 10 or length != 8) return error.InvalidRational;
+                result.exposure_offset = try entry.signedRational(0);
+            },
             52529, 52531, 52532, 52537 => return error.UnsupportedThirdIlluminant,
             52551 => {
                 if (kind != 7 or length != 8 or int(u16, bytes, endian) != 1 or int(u16, bytes[2..], endian) != 0)
@@ -282,7 +308,7 @@ test "DCP reads both byte orders, signed matrices, independent encodings and sat
         try std.testing.expectEqual(1, p.matrix2.?[8]);
         try std.testing.expectEqual(p.matrix1.?, p.forward1.?);
         try std.testing.expectEqual(p.matrix2.?, p.forward2.?);
-        try std.testing.expect(p.has_curve and p.map1.?.srgb and p.map2.?.srgb and !p.look.?.srgb);
+        try std.testing.expect(p.curve != null and p.map1.?.srgb and p.map2.?.srgb and !p.look.?.srgb);
         try std.testing.expectEqual([3]f64{ 5, 0.75, 1 }, p.map1.?.at(0, 1, 1));
         try std.testing.expectEqual([3]f64{ 2, 0.75, 1 }, p.map2.?.at(1, 0, 0));
         try std.testing.expectEqual([3]f64{ 7, 0.75, 1 }, p.look.?.at(1, 1, 1));
@@ -290,11 +316,36 @@ test "DCP reads both byte orders, signed matrices, independent encodings and sat
     }
 }
 
+test "BaselineExposureOffset is one signed rational in EV and defaults to zero" {
+    for ([_]Endian{ .little, .big }) |endian| {
+        var bytes = fixture(endian);
+        try std.testing.expectEqual(0.0, (try parse(&bytes)).exposure_offset);
+        // Replace the optional LookTable encoding with a pointer to the fixture's -1/2 rational.
+        std.mem.writeInt(u16, bytes[190..192], 51109, endian);
+        std.mem.writeInt(u16, bytes[192..194], 10, endian);
+        put(&bytes, 198, 224, endian);
+        try std.testing.expectEqual(-0.5, (try parse(&bytes)).exposure_offset);
+        put(&bytes, 198, 216, endian);
+        try std.testing.expectEqual(1.0, (try parse(&bytes)).exposure_offset);
+        put(&bytes, 194, 2, endian);
+        try std.testing.expectError(error.InvalidRational, parse(&bytes));
+        put(&bytes, 194, 1, endian);
+        put(&bytes, 198, 400, endian);
+        try std.testing.expectError(error.InvalidRational, parse(&bytes));
+        std.mem.writeInt(u16, bytes[192..194], 5, endian);
+        put(&bytes, 198, 216, endian);
+        try std.testing.expectError(error.InvalidRational, parse(&bytes));
+    }
+}
+
 test "DCP accepts early white only with a complete output range and increasing inputs" {
     for ([_]Endian{ .little, .big }) |endian| {
         var bytes = fixture(endian);
         put(&bytes, 408, @bitCast(@as(f32, 0.75)), endian);
-        try std.testing.expect((try parse(&bytes)).has_curve);
+        const profile = try parse(&bytes);
+        try std.testing.expect(profile.curve != null);
+        try std.testing.expectEqual(2, profile.curve.?.count());
+        try std.testing.expectEqual([2]f64{ 0.75, 1 }, profile.curve.?.at(1));
         for ([_]usize{ 400, 404, 412 }) |offset| {
             var bad = bytes;
             put(&bad, offset, @bitCast(@as(f32, 0.5)), endian);
@@ -315,7 +366,7 @@ test "DCP single matrix with no optional fields" {
     const p = try parse(bytes[0..288]);
     try std.testing.expectEqual(-0.5, p.matrix1.?[1]);
     try std.testing.expect(p.matrix2 == null and p.illuminant1 == null and p.forward1 == null);
-    try std.testing.expect(p.map1 == null and p.map2 == null and p.look == null and !p.has_curve);
+    try std.testing.expect(p.map1 == null and p.map2 == null and p.look == null and p.curve == null);
     try std.testing.expect(p.model.len == 0 and p.name.len == 0);
 }
 

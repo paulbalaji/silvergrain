@@ -4,18 +4,8 @@ const std = @import("std");
 const dcp = @import("dcp.zig");
 const matrix = @import("dcp_matrix.zig");
 const maps = @import("dcp_map.zig");
-const RGB = [3]f64;
-
-fn temperature(code: ?u16) !f64 {
-    return switch (code orelse return error.MissingLight) {
-        17 => 2856, // Standard A
-        20 => 5503, // D55
-        21 => 6504, // D65
-        22 => 7504, // D75
-        23 => 5003, // D50
-        else => error.UnsupportedLight,
-    };
-}
+const wb = @import("dcp_neutral.zig");
+pub const RGB = [3]f64;
 
 // Each forward matrix must take camera white to PCS D50 before interpolation.
 // The white point here matches the XYZ/ProPhoto conversion in dcp_matrix.zig.
@@ -30,7 +20,8 @@ fn normalized(m: [9]f64) ![9]f64 {
     return result;
 }
 
-const Transform = struct {
+pub const Transform = struct {
+    kelvin: f64,
     first: [9]f64,
     second: [9]f64,
     share: f64,
@@ -39,29 +30,32 @@ const Transform = struct {
     map2: ?dcp.Table,
     look: ?dcp.Table,
 
-    fn init(p: dcp.Profile, model: []const u8, kelvin: f64, neutral: RGB) !Transform {
+    /// Zero infers the illuminant from the camera neutral. An explicit
+    /// temperature selects calibration weights without changing white balance.
+    pub fn init(p: dcp.Profile, model: []const u8, kelvin: f64, neutral: RGB) !Transform {
         if (model.len == 0 or !std.ascii.eqlIgnoreCase(p.model, model)) return error.WrongModel;
-        if (!std.math.isFinite(kelvin) or kelvin <= 0) return error.InvalidTemperature;
+        if (!std.math.isFinite(kelvin) or kelvin < 0) return error.InvalidTemperature;
         const a = p.forward1 orelse return error.MissingForward;
         const dual = p.matrix2 != null;
         if (dual != (p.forward2 != null) or ((dual and p.map1 != null) != (p.map2 != null))) return error.IncompletePair;
+        const resolved = if (kelvin == 0) try wb.infer(p, neutral) else kelvin;
         return .{
+            .kelvin = resolved,
             .first = try normalized(a),
             .second = try normalized(p.forward2 orelse a),
-            .share = if (dual) try matrix.weight(try temperature(p.illuminant1), try temperature(p.illuminant2), kelvin) else 1,
-            .neutral = neutral,
+            .share = try wb.weight(p, resolved),
+            .neutral = try matrix.cameraWhite(neutral),
             .map1 = p.map1,
             .map2 = p.map2,
             .look = p.look,
         };
     }
 
-    const Stages = struct { linear: RGB, mapped: RGB, looked: RGB };
-    fn stages(self: *const Transform, camera: RGB) !Stages {
+    pub const Stages = struct { linear: RGB, mapped: RGB, looked: RGB };
+    pub fn stages(self: *const Transform, camera: RGB) !Stages {
         // Clip each sensor channel at its neutral before the matrix mixes channels.
-        const peak = @max(self.neutral[0], self.neutral[1], self.neutral[2]);
         var clipped = camera;
-        for (&clipped, self.neutral) |*c, n| c.* = @min(c.*, n / peak);
+        for (&clipped, self.neutral) |*c, n| c.* = @min(c.*, n);
         var linear = try matrix.convert(self.first, self.second, self.share, self.neutral, clipped);
         for (&linear) |*c| c.* = std.math.clamp(c.*, 0, 1);
         const mapped = if (self.map1) |a| maps.applyDual(a, self.map2 orelse a, self.share, linear) else linear;
@@ -124,4 +118,28 @@ test "probe matches exact camera identity and requires complete forward matrices
     try std.testing.expectEqual(1.0, warm.share);
     const cool = try Transform.init(p, p.model, 7000, white);
     try std.testing.expectEqual(0.0, cool.share);
+}
+
+test "zero Kelvin infers D65 from neutral while explicit Kelvin only controls the blend" {
+    const identity = [9]f64{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    var p = dcp.Profile{ .model = "XYZ", .matrix1 = identity, .forward1 = identity };
+    const d65 = RGB{ 0.3127, 0.3290, 0.3583 };
+    const single = try Transform.init(p, p.model, 0, d65);
+    try std.testing.expectApproxEqAbs(@as(f64, 6504), single.kelvin, 5);
+    try std.testing.expectEqual(1.0, single.share);
+    p.matrix2 = identity;
+    p.forward2 = .{ 0, 0, 1, 0, 1, 0, 1, 0, 0 };
+    p.illuminant1 = 17;
+    p.illuminant2 = 21;
+    const auto = try Transform.init(p, p.model, 0, d65);
+    const warm = try Transform.init(p, p.model, 2856, d65);
+    try std.testing.expectApproxEqAbs(@as(f64, 6504), auto.kelvin, 5);
+    try std.testing.expect(auto.share < 0.001);
+    try std.testing.expectEqual(2856.0, warm.kelvin);
+    try std.testing.expectEqual(1.0, warm.share);
+    try std.testing.expectEqual(auto.neutral, warm.neutral);
+    const red = RGB{ 0.5, 0, 0 };
+    try std.testing.expect((try auto.stages(red)).linear[2] > 0.5);
+    try std.testing.expectEqual(@as(f64, 0), (try warm.stages(red)).linear[2]);
+    try std.testing.expectError(error.InvalidTemperature, Transform.init(p, p.model, -1, d65));
 }

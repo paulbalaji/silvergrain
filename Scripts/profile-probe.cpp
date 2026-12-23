@@ -1,5 +1,5 @@
 // Optional local lab probe. Link the Zig probe object with LibRaw's libraw_r.a and -lz.
-// Usage: probe FILE.RAW PROFILE.dcp KELVIN
+// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY]
 #include <libraw/libraw.h>
 #include <algorithm>
 #include <cmath>
@@ -8,7 +8,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iomanip>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 extern "C" int sg_dcp_probe(const uint8_t *bytes, size_t len, const char *model, double kelvin,
@@ -34,10 +37,120 @@ static bool compatible(const libraw_colordata_t &color) {
     return true;
 }
 
-static int probe(const char *source, const char *profile, const char *temperature, double *stats) {
-    char *end = nullptr;
-    const double kelvin = std::strtod(temperature, &end);
-    if (*end || !std::isfinite(kelvin) || kelvin <= 0) return 4;
+// The optional export supports rectangular Bayer mosaics with a single
+// black-to-white scale. Read the unpacked metadata, which dcraw_process
+// copies and then changes (notably the flip, black and maximum fields).
+static int exportFrame(const char *folder, LibRaw &raw, const std::string &model, const double *neutral) {
+    const auto &data = raw.imgdata;
+    const auto &sensor = data.rawdata;
+    const auto &s = sensor.sizes;
+    const auto &color = sensor.color;
+    const auto filters = sensor.iparams.filters;
+    if (!sensor.raw_image || sensor.raw_image != sensor.raw_alloc || !raw.unpack_function_name() ||
+        sensor.iparams.raw_count != 1 || raw.is_fuji_rotated() || raw.is_floating_point() ||
+        filters <= 1000 || filters != (filters & 255u) * 0x01010101u ||
+        s.flip < 0 || s.flip > 7 || s.pixel_aspect != 1 || !s.width || !s.height ||
+        s.left_margin + s.width > s.raw_width || s.top_margin + s.height > s.raw_height ||
+        s.raw_pitch != sizeof(uint16_t) * s.raw_width ||
+        data.sizes.width != s.width || data.sizes.height != s.height ||
+        !(data.progress_flags & LIBRAW_PROGRESS_INTERPOLATE)) return 3;
+    for (unsigned char c : model) if (c < 32 || c > 126) return 3;
+
+    const unsigned white = color.maximum;
+    uint64_t black = uint64_t(color.black) + color.cblack[0];
+    for (int i = 0; i < 4; ++i) {
+        if (color.cblack[i] != color.cblack[0] || data.color.pre_mul[i] != 1) return 3;
+        const auto level = color.dng_levels.dng_whitelevel[i];
+        if (sensor.iparams.dng_version && level && level != white) return 3;
+    }
+    const auto *levels = color.cblack;
+    if (levels[4] || levels[5]) {
+        if (!levels[4] || !levels[5] || levels[4] > 2 || levels[5] > 2) return 3;
+        for (unsigned i = 1; i < levels[4] * levels[5]; ++i)
+            if (levels[6 + i] != levels[6]) return 3;
+        black += levels[6];
+    }
+    if (black >= white || white > 65535 || data.color.maximum != white - black) return 3;
+    auto crop = s.raw_inset_crops[0];
+    if (!crop.cwidth && !crop.cheight) crop = {s.left_margin, s.top_margin, s.width, s.height};
+    if (!crop.cwidth || !crop.cheight || crop.cleft < s.left_margin || crop.ctop < s.top_margin ||
+        crop.cleft + crop.cwidth > s.left_margin + s.width ||
+        crop.ctop + crop.cheight > s.top_margin + s.height) return 3;
+
+    // A measured photosite must survive demosaicing in its own channel.
+    // Check every site, including under-black and saturated input, against
+    // LibRaw's single-precision scale and integer truncation.
+    const float scale = 65535.f / (white - black);
+    for (unsigned y = 0; y < s.height; ++y) {
+        const auto *row = sensor.raw_image + size_t(y + s.top_margin) * (s.raw_pitch / 2) + s.left_margin;
+        for (unsigned x = 0; x < s.width; ++x) {
+            const unsigned c = (filters >> (4 * (y % 2) + 2 * (x % 2))) & 3;
+            const unsigned value = row[x] > black ? row[x] - black : 0;
+            const auto expected = std::min(65535u, unsigned(value * scale));
+            if (data.image[size_t(y) * s.width + x][c == 3 ? 1 : c] != expected) return 3;
+        }
+    }
+
+    const std::string pixels = std::string(folder) + "/camera.bin";
+    const std::string metadata = std::string(folder) + "/meta.json";
+    std::vector<uint8_t> row(size_t(s.width) * 6);
+    if (mkdir(folder, 0700)) return 4;
+    try {
+        std::ofstream out;
+        out.exceptions(std::ios::badbit | std::ios::failbit);
+        out.open(pixels, std::ios::binary);
+        size_t low[3] = {}, high[3] = {};
+        for (unsigned y = 0; y < s.height; ++y) {
+            auto *dest = row.data();
+            for (unsigned x = 0; x < s.width; ++x) {
+                const auto *rgb = data.image[size_t(y) * s.width + x];
+                for (int c = 0; c < 3; ++c) {
+                    low[c] += rgb[c] == 0;
+                    high[c] += rgb[c] == 65535;
+                    *dest++ = uint8_t(rgb[c]);
+                    *dest++ = uint8_t(rgb[c] >> 8);
+                }
+            }
+            out.write(reinterpret_cast<const char *>(row.data()), row.size());
+        }
+        out.close();
+        const int orientation[] = {1, 2, 4, 3, 5, 8, 6, 7};
+        const auto *linear = color.linear_max;
+        out.open(metadata);
+        out << std::setprecision(17)
+            << "{\"width\":" << s.width << ",\"height\":" << s.height
+            << ",\"model\":" << std::quoted(model)
+            << ",\"neutral\":[" << neutral[0] << ',' << neutral[1] << ',' << neutral[2] << ']'
+            << ",\"orientation\":" << orientation[s.flip] << ",\"flip\":" << s.flip
+            << ",\"left\":" << s.left_margin << ",\"top\":" << s.top_margin
+            << ",\"rawWidth\":" << s.raw_width << ",\"rawHeight\":" << s.raw_height
+            << ",\"crop\":[" << crop.cleft - s.left_margin << ',' << crop.ctop - s.top_margin
+            << ',' << crop.cwidth << ',' << crop.cheight << ']'
+            << ",\"black\":[" << black << ',' << black << ',' << black << ',' << black << ']'
+            << ",\"white\":" << white
+            << ",\"linearMax\":[" << linear[0] << ',' << linear[1] << ',' << linear[2] << ',' << linear[3] << ']'
+            << ",\"decoder\":" << std::quoted(raw.unpack_function_name())
+            << ",\"libraw\":" << std::quoted(LibRaw::version())
+            << ",\"lowRGB\":[" << low[0] << ',' << low[1] << ',' << low[2] << ']'
+            << ",\"highRGB\":[" << high[0] << ',' << high[1] << ',' << high[2] << "]}\n";
+        out.close();
+    } catch (...) {
+        std::remove(metadata.c_str());
+        std::remove(pixels.c_str());
+        rmdir(folder);
+        return 4;
+    }
+    return 0;
+}
+
+static int probe(const char *source, const char *profile, const char *temperature,
+                 const char *folder, double *stats) {
+    double kelvin = 0;
+    if (std::strcmp(temperature, "auto")) {
+        char *end = nullptr;
+        kelvin = std::strtod(temperature, &end);
+        if (*end || !std::isfinite(kelvin) || kelvin <= 0) return 4;
+    }
 
     std::ifstream file(profile, std::ios::binary | std::ios::ate);
     const std::streamoff length = file.tellg();
@@ -96,7 +209,8 @@ static int probe(const char *source, const char *profile, const char *temperatur
         model = std::string(id.make) + " " + id.model;
     }
     if (raw.dcraw_process() || raw.error_count() || !data.image || !color.maximum) return 4;
-    if (id.colors != 3 || data.sizes.flip != 0) return 3;
+    if (id.colors != 3 || data.sizes.flip != 0 || data.sizes.iwidth != data.sizes.width ||
+        data.sizes.iheight != data.sizes.height) return 3;
     for (int i = 0; i < 3; ++i)
         if (color.pre_mul[i] != 1) return 3;
 
@@ -105,14 +219,18 @@ static int probe(const char *source, const char *profile, const char *temperatur
     if (!pixels) return 4;
     // The synchronous probe reads RGB at a four-uint16 stride. LibRaw owns
     // the buffer through the call and releases it on destruction.
-    return sg_dcp_probe(bytes.data(), bytes.size(), model.c_str(), kelvin, neutral, data.image[0], pixels, stats);
+    const int status = sg_dcp_probe(bytes.data(), bytes.size(), model.c_str(), kelvin, neutral,
+                                    data.image[0], pixels, stats);
+    if (status || !folder) return status;
+    return exportFrame(folder, raw, model, neutral);
 }
 
 int main(int argc, char **argv) {
     int status = 4;
     double stats[4] = {};
     try {
-        if (argc == 4) status = probe(argv[1], argv[2], argv[3], stats);
+        if (argc == 4 || (argc == 6 && std::strcmp(argv[4], "--output") == 0 && *argv[5]))
+            status = probe(argv[1], argv[2], argv[3], argc == 6 ? argv[5] : nullptr, stats);
     } catch (...) {
         status = 4;
     }
