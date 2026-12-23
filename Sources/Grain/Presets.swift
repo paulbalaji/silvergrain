@@ -115,20 +115,24 @@ package struct Preset: Identifiable, Sendable {
     // Lightroom can put the treatment in the Look parameter description.
     // Follow only that direct path, never recursive descriptions or masks.
     private static func monochromeLook(_ look: XMLElement) -> Bool {
-        var current = look
-        var nodes = [look]
+        var nodes: [XMLElement] = [look]
         for (key, uri) in [("Description", rdf), ("Parameters", crs), ("Description", rdf)] {
+            guard let current = nodes.last else { return false }
             let children = current.elements(forLocalName: key, uri: uri)
             guard children.count <= 1 else { return false }
             guard let child = children.first else { break }
             nodes.append(child)
-            current = child
         }
-        let hints = nodes.flatMap { ($0.attributes ?? []) + ($0.children ?? []) }
-            .filter { $0.uri == crs && $0.localName == grayscale }
-        guard hints.count == 1, let hint = hints.first,
-              hint.children?.contains(where: { $0.kind == .element }) != true else { return false }
-        return ["true", "1"].contains(hint.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "")
+        var treatment: String?
+        for element in nodes {
+            let fields: [XMLNode] = (element.attributes ?? []) + (element.children ?? [])
+            for field in fields where field.uri == crs && field.localName == grayscale {
+                guard treatment == nil, let value = field.stringValue,
+                      field.children?.contains(where: { $0.kind == .element }) != true else { return false }
+                treatment = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+        }
+        return treatment == "true" || treatment == "1"
     }
 
     private init(url: URL) throws {
