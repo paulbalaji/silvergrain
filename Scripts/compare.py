@@ -100,12 +100,19 @@ def frozen_controls(desc, stage):
     return ET.canonicalize(ET.tostring(root), strip_text=True)
 
 
-def prepare(raw_dir, exports, scratch, preset=None, sidecars=None, stage=None):
-    names, stems, files = defaultdict(list), defaultdict(list), defaultdict(list)
+def raw_index(raw_dir):
+    names, stems = defaultdict(list), defaultdict(list)
     for path in raw_dir.rglob("*"):
         if path.is_file() and path.suffix.lower() in {".cr3", ".cr2", ".dng", ".nef", ".arw", ".raf", ".orf", ".rw2"}:
-            names[path.name.casefold()].append(path.resolve())
-            stems[path.stem.casefold()].append(path.resolve())
+            source = path.resolve()
+            names[path.name.casefold()].append(source)
+            stems[path.stem.casefold()].append(source)
+    return names, stems
+
+
+def prepare(raw_dir, exports, scratch, preset=None, sidecars=None, stage=None):
+    names, stems = raw_index(raw_dir)
+    files = defaultdict(list)
     if sidecars:
         for path in sidecars.rglob("*"):
             if path.suffix.lower() == ".xmp" and path.is_file():
@@ -220,8 +227,27 @@ def render(pairs, scratch):
                    stdout=sys.stderr)
 
 
-def validation_sources(pairs):
-    """Reserve the last quarter of each camera's uncropped captures by time."""
+def validation_sources(pairs, validation=None, raw_dir=None):
+    """Use a fixed session list or the last quarter of each camera's uncropped captures."""
+    if validation is not None:
+        try:
+            lines = validation.read_text(encoding="utf-8-sig").splitlines()
+        except (OSError, UnicodeError):
+            raise SystemExit("Cannot read the UTF-8 validation list.") from None
+        if not lines:
+            raise SystemExit("Empty validation list.")
+        names, _ = raw_index(raw_dir)
+        paired = {row["raw"] for row in pairs}
+        held = set()
+        for number, line in enumerate(lines, 1):
+            matches = names.get(line.casefold(), [])
+            if len(matches) != 1 or str(matches[0]) not in paired:
+                raise SystemExit(f"Validation line {number} must name one uniquely paired RAW basename.")
+            source = str(matches[0])
+            if source in held:
+                raise SystemExit(f"Duplicate validation source on line {number}.")
+            held.add(source)
+        return held
     by_camera = defaultdict(dict)
     for row in pairs:
         if not row["crop"]:
@@ -234,11 +260,42 @@ def validation_sources(pairs):
     return held
 
 
+Native = namedtuple("Native", "mae rgb exact candidate_highlights reference_highlights")
+
+
+def native_metrics(test, ref):
+    """Compute full-resolution RGB statistics with at most one megapixel per strip."""
+    from PIL import ImageChops
+
+    def max_channel(image):
+        r, g, b = image.split()
+        return ImageChops.lighter(ImageChops.lighter(r, g), b)
+
+    width, height = test.size
+    pixels = width * height
+    rows = max(1, 1_048_576 // width)
+    sums = [0, 0, 0]
+    exact = candidate = reference = 0
+    for top in range(0, height, rows):
+        box = (0, top, width, min(top + rows, height))
+        a, b = test.crop(box), ref.crop(box)
+        diff = ImageChops.difference(a, b)
+        histogram = diff.histogram()
+        for band in range(3):
+            sums[band] += sum(code * histogram[band * 256 + code] for code in range(256))
+        # One pixel counts once, even when multiple channels reach 255.
+        exact += max_channel(diff).histogram()[0]
+        candidate += max_channel(a).histogram()[255]
+        reference += max_channel(b).histogram()[255]
+    return Native(sum(sums) / (3 * pixels), [s / pixels for s in sums], exact / pixels,
+                  candidate / pixels, reference / pixels)
+
+
 def read_images(reference, candidate):
     """Skip geometry/profile mismatches instead of warping one image to fit."""
     from io import BytesIO
     import numpy as np
-    from PIL import ImageChops, ImageCms
+    from PIL import ImageCms
     with Image.open(reference) as ref, Image.open(candidate) as test:
         if ref.size != test.size or any(im.getexif().get(274, 1) != 1 for im in (ref, test)):
             return "geometry"
@@ -255,12 +312,10 @@ def read_images(reference, candidate):
                 return "non-RGB"
         # Measure all source pixels for the exact-match test. Use identical
         # downsampling on both sides for the more expensive perceptual metrics.
-        histogram = ImageChops.difference(test, ref).histogram()
-        total = sum((code % 256) * count for code, count in enumerate(histogram))
-        native_mae = total / sum(histogram)
+        native = native_metrics(test, ref)
         for image in (test, ref):
             image.thumbnail((512, 512), Image.Resampling.LANCZOS, reducing_gap=None)
-        return np.array(test), np.array(ref), native_mae
+        return np.array(test), np.array(ref), native
 
 
 def aligned(a, b):
@@ -286,7 +341,7 @@ def aligned(a, b):
     return baseline >= 0.22 and (distance <= 1 or best <= baseline + 0.015)
 
 
-Measurement = namedtuple("Measurement", "mae metrics jpeg requested")
+Measurement = namedtuple("Measurement", "native metrics jpeg requested")
 
 
 def measurements(pairs, skipped, scratch, start=0, staged=False):
@@ -333,7 +388,7 @@ def measurements(pairs, skipped, scratch, start=0, staged=False):
             skipped[matched] += 1
             continue
         test, ref, native = matched
-        if staged and native != 0 and not aligned(test, ref):
+        if staged and native.mae != 0 and not aligned(test, ref):
             skipped["alignment"] += 1
             continue
         rows[pair["raw"]] = Measurement(native, measure(test, ref), candidate_path,
@@ -351,21 +406,27 @@ def measurements(pairs, skipped, scratch, start=0, staged=False):
 def summarise(report, rows, cohort, held, cameras, previous=None):
     import numpy as np
 
-    def mean(values):
-        return round(float(np.mean(values)), 5)
+    def mean(values, digits=5):
+        return round(float(np.mean(values)), digits)
 
     def metrics(group):
+        frames = [rows[src].native for src in group]
         block = dict(count=len(group),
-                     native_mae_8bit=mean([rows[src].mae for src in group]),
+                     native_mae_8bit=mean([f.mae for f in frames]),
+                     native_mae_rgb_8bit=[mean([f.rgb[i] for f in frames]) for i in range(3)],
+                     native_exact_rgb_fraction=mean([f.exact for f in frames], 10),
+                     native_highlight_fraction=dict(candidate=mean([f.candidate_highlights for f in frames], 10),
+                                                    reference=mean([f.reference_highlights for f in frames], 10)),
                      mapped={k: mean([rows[src].metrics[k] for src in group]) for k in rows[group[0]].metrics})
         if previous is not None:
             block["change_from_previous"] = dict(
-                native_mae_8bit=mean([rows[src].mae - previous[src].mae for src in group]),
+                native_mae_8bit=mean([rows[src].native.mae - previous[src].native.mae for src in group]),
                 delta_e_00_mean=mean([rows[src].metrics["delta_e_00_mean"] - previous[src].metrics["delta_e_00_mean"]
                                       for src in group]))
         return block
 
-    report.update(scored=len(cohort), exact_full_size=sum(rows[src].mae == 0 for src in cohort))
+    report.update(scored=len(cohort), exact_full_size=sum(rows[src].native.mae == 0 for src in cohort),
+                  validation_reserved=len(held))
     for hold, title in [(False, "train"), (True, "validation")]:
         group = [src for src in sorted(cohort) if (src in held) == hold]
         if not group:
@@ -378,12 +439,14 @@ def summarise(report, rows, cohort, held, cameras, previous=None):
     return report
 
 
-def evaluate(pairs, skipped, scratch):
+def evaluate(pairs, skipped, scratch, held=None):
     report, rows = measurements(pairs, skipped, scratch)
-    return summarise(report, rows, set(rows), validation_sources(pairs), {p["raw"]: p["camera"] for p in pairs})
+    if held is None:
+        held = validation_sources(pairs)
+    return summarise(report, rows, set(rows), held, {p["raw"]: p["camera"] for p in pairs})
 
 
-def staged_comparison(raw, exports, sidecars, scratch):
+def staged_comparison(raw, exports, sidecars, scratch, validation=None):
     # Every stage has its own reference JPEG and settings. A failed frame at
     # any stage removes that RAW from all means, including the preceding ones.
     batches = [prepare(raw, exports / stage, scratch, sidecars=sidecars / stage, stage=stage)
@@ -400,6 +463,8 @@ def staged_comparison(raw, exports, sidecars, scratch):
             current[src] = frozen_controls(desc, STAGES[i])
         pairs[:] = [pair for pair in pairs if pair["raw"] in current]
         previous_controls = current
+    baseline = batches[0][0]
+    held = validation_sources(baseline, validation, raw)
     jobs = [pair for pairs, _ in batches for pair in pairs]
     if jobs:
         render(jobs, scratch)
@@ -409,9 +474,7 @@ def staged_comparison(raw, exports, sidecars, scratch):
         results.append(measurements(pairs, skipped, scratch, start, staged=True))
         start += len(pairs)
     cohort = set.intersection(*(set(rows) for _, rows in results))
-    baseline = batches[0][0]
     cameras = {p["raw"]: p["camera"] for p in baseline}
-    held = validation_sources(baseline)
     stages = {}
     previous = None
     for stage, (report, rows) in zip(STAGES, results):
@@ -435,6 +498,7 @@ def main():
     parser.add_argument("raw", type=Path)
     parser.add_argument("exports", type=Path)
     parser.add_argument("--sidecars", type=Path, help="XMP directory mirroring the JPEG tree by filename stem")
+    parser.add_argument("--validation", type=Path, help="Reserve a fixed UTF-8 list of RAW basenames, one per line")
     parser.add_argument("--stages", action="store_true",
                         help=f"Compare matched references in subdirectories of exports and --sidecars: {', '.join(STAGES)}")
     source = parser.add_mutually_exclusive_group()
@@ -455,7 +519,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="silvergrain-") as directory:
         scratch = Path(directory)
         if args.stages:
-            report = staged_comparison(args.raw, args.exports, args.sidecars, scratch)
+            report = staged_comparison(args.raw, args.exports, args.sidecars, scratch, args.validation)
         else:
             pairs, skipped = prepare(args.raw, args.exports, scratch, args.preset, args.sidecars)
             if args.project:
@@ -463,13 +527,17 @@ def main():
             elif args.neutral:
                 for row in pairs:
                     row["neutral"] = True
+            held = validation_sources(pairs, args.validation, args.raw)
             if pairs:
                 render(pairs, scratch)
-            report = evaluate(pairs, skipped, scratch)
+            report = evaluate(pairs, skipped, scratch, held)
             report["settings_source"] = ("saved project" if args.project else "neutral" if args.neutral
                                          else "shared preset" if args.preset else "per-image XMP" if args.sidecars
                                          else "embedded XMP")
+        report["validation_method"] = "explicit list" if args.validation else "last quarter per camera"
         print(json.dumps(report, indent=2))
+        if args.validation and "validation" not in (report["stages"]["decode"] if args.stages else report):
+            raise SystemExit("No requested validation frames remained after exclusions.")
         if not report["scored"]:
             raise SystemExit("No usable comparison pairs.")
 

@@ -100,6 +100,85 @@ class PairTests(unittest.TestCase):
         self.assertEqual(validation_sources(rows + [rows[0], dict(rows[0], raw="late", time="9", crop=True)]),
                          {"a3", "b3"})
 
+    def test_full_size_pixels_and_channel_counts_across_strips(self):
+        from compare import native_metrics
+        reference = Image.new("RGB", (1024, 1025), (10, 20, 30))
+        test = reference.copy()
+        test.putpixel((0, 0), (255, 255, 30))
+        reference.putpixel((1, 1), (10, 20, 255))
+        test.putpixel((1023, 1024), (9, 20, 30))
+        native = native_metrics(test, reference)
+        count = 1024 * 1025
+        self.assertEqual(native.rgb, [246 / count, 235 / count, 225 / count])
+        self.assertEqual(native.mae, 706 / (count * 3))
+        self.assertEqual(native.exact, (count - 3) / count)
+        self.assertEqual(native.candidate_highlights, 1 / count)
+        self.assertEqual(native.reference_highlights, 1 / count)
+
+    def test_split_and_camera_means_weight_each_frame_equally(self):
+        from compare import Measurement, native_metrics, summarise
+        rows = {}
+        for src, size, red in [("a", 32, 0), ("b", 1, 255), ("c", 1, 60), ("d", 1, 12)]:
+            ref = Image.new("RGB", (size, size))
+            rows[src] = Measurement(native_metrics(Image.new("RGB", ref.size, (red, 0, 0)), ref), {}, None, False)
+        report = summarise({}, rows, set(rows), {"d"}, dict(a="A", b="A", c="B", d="B"))
+        block = report["train"]
+        self.assertEqual(block["native_mae_rgb_8bit"], [105, 0, 0])
+        self.assertEqual(block["native_mae_8bit"], 35)
+        self.assertAlmostEqual(block["native_exact_rgb_fraction"], 1 / 3)
+        camera = block["by_camera"]["A"]
+        self.assertEqual(camera["native_mae_rgb_8bit"], [127.5, 0, 0])
+        self.assertEqual(camera["native_exact_rgb_fraction"], 0.5)
+        self.assertEqual(camera["native_highlight_fraction"], dict(candidate=0.5, reference=0))
+        self.assertEqual(report["validation"]["by_camera"]["B"]["native_mae_rgb_8bit"], [12, 0, 0])
+
+    def test_validation_basenames_fail_closed_without_printing_values(self):
+        path = self.root / "list.txt"
+        rows = [dict(raw=str(self.raw.resolve()))] * 2
+        path.write_text("NEGATIVE.dng\n")
+        self.assertEqual(validation_sources(rows, path, self.root), {str(self.raw.resolve())})
+        (self.root / "unpaired.dng").touch()
+        for entry in ("", "negative.dng\nNegative.DNG", "unknown.dng", "unpaired.dng", "./negative.dng"):
+            path.write_text(entry)
+            with self.assertRaises(SystemExit) as error:
+                validation_sources(rows, path, self.root)
+            self.assertNotIn(".dng", str(error.exception).lower())
+            self.assertNotIn(str(self.root), str(error.exception))
+        duplicate = self.root / "other" / self.raw.name
+        duplicate.parent.mkdir()
+        duplicate.touch()
+        path.write_text(self.raw.name)
+        with self.assertRaisesRegex(SystemExit, "uniquely paired"):
+            validation_sources(rows, path, self.root)
+
+    def test_validation_fails_if_all_reserved_sources_excluded(self):
+        import io
+        from unittest.mock import patch
+        from compare import main
+        path = self.root / "list.txt"
+        path.write_text(self.raw.name)
+        self.photo.save(self.ref, xmp=self.packet('c:RawFileName="negative.dng" c:HasCrop="True"'))
+        (self.root / "two.dng").touch()
+        self.photo.save(self.root / "two.jpg", icc_profile=self.profile,
+                        xmp=self.packet('c:RawFileName="two.dng" c:Tint="1"'))
+
+        def fixture(pairs, scratch):
+            for i in range(len(pairs)):
+                (scratch / f"{i}.json").write_text(json.dumps(dict(written=True, supported=["Tint"], unsupported=[])))
+                (scratch / str(i)).mkdir()
+                (scratch / str(i) / "frame-0001.jpg").write_bytes(Path(pairs[i]["reference"]).read_bytes())
+
+        argv = ["compare.py", str(self.root), str(self.root), "--validation", str(path)]
+        with patch("sys.argv", argv), patch("compare.render", side_effect=fixture), patch("sys.stdout", io.StringIO()) as out:
+            with self.assertRaisesRegex(SystemExit, "No requested validation"):
+                main()
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["validation_reserved"], 1)
+        self.assertEqual(report["train"]["count"], 1)
+        self.assertNotIn("validation", report)
+        self.assertNotIn(str(self.root), out.getvalue())
+        self.assertNotIn(self.raw.name.casefold(), out.getvalue().casefold())
+
     def packet(self, controls="", nested=""):
         return (f'<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
                 f'xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/"><r:Description/>'
@@ -258,6 +337,17 @@ class PairTests(unittest.TestCase):
             if stage != "decode":
                 self.assertEqual(report["train"]["change_from_previous"]["delta_e_00_mean"], 0)
                 self.assertEqual(report["train"]["by_camera"][".dng"]["change_from_previous"]["delta_e_00_mean"], 0)
+        validation = self.root / "validation.txt"
+        validation.write_text(self.raw.name)
+        held = self.root / "held"
+        held.mkdir()
+        with patch("compare.render", side_effect=render_fixture):
+            result = staged_comparison(self.root, exports, settings, held, validation)
+        for report in result["stages"].values():
+            self.assertNotIn("train", report)
+            self.assertEqual(report["validation"]["count"], 1)
+            self.assertEqual(report["validation"]["native_exact_rgb_fraction"], 1)
+            self.assertEqual(report["validation"]["by_camera"][".dng"]["native_mae_rgb_8bit"], [0, 0, 0])
         (settings / "tone/negative.xmp").write_bytes(self.packet('c:CameraProfile="test" c:Tint="12"'))
         rerun = self.root / "rerun"
         rerun.mkdir()

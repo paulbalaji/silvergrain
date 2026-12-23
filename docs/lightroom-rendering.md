@@ -23,6 +23,12 @@ The `profile_vs_decode` count compares Silvergrain’s JPEG bytes directly for p
 
 Read per-camera full-size channel error and preview ΔE00 together. A negative change means the mismatch shrank relative to the preceding stage. Comparing every step to the same finished photograph cannot isolate which operation caused an error. Do not fit a global colour correction to these results. Reserve a separate session and a new light for independent validation.
 
+### Reserve a validation shoot
+
+Before comparing renders, put all RAW filenames for the held-out session and lighting condition into one UTF-8 file. Include extensions, omit directories and keep all views of each scene together across cameras. Run `Scripts/compare.py` with `--validation holdout.txt`. Every entry must identify a unique file with a matching baseline pair. Unlisted sources are assigned to the training group. The report gives the number reserved and the number scored after exclusions. A run with no surviving validation frames fails.
+
+For each group and camera, `native_mae_rgb_8bit` gives mean absolute error in red, green and blue codes. `native_exact_rgb_fraction` counts pixels matching in all three channels. `native_highlight_fraction` measures the share with at least one channel at 255 in each delivered JPEG. It cannot establish sensor clipping. Each frame has equal weight.
+
 ## Test in this order
 
 1. **Establish a repeatable reference.** Start with a neutral ramp, a colour target and a textured edge. Freeze the RAW, Lightroom build, process version, profile, white balance, output space, dimensions, sharpening, noise settings and lens geometry. Export the reset control twice, at the beginning and end of the batch. If they differ, quarantine the run. Save the recipe separately from the clean image. The [Swift/Metal developer’s report on LightCraft](https://github.com/storytold/lightcraft/issues/146#issuecomment-6083631037) describes repeatable state differences and 16-bit sRGB TIFF measurements on one Sony A7CR. Treat its results as hypotheses for other cameras.
