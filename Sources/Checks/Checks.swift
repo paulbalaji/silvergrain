@@ -208,6 +208,7 @@ import UniformTypeIdentifiers
 
         let dng = try standIn(jpeg, at: jpeg.url.deletingPathExtension().appendingPathExtension("DNG"))
         let cr3 = try standIn(plain, at: other.appending(path: "sample.CR3"))
+        try await checkJPEGSize(engine: engine, jpeg: jpeg, dng: dng, folder: folder)
         var options = ExportOptions()
         options.format = .raw
         let rawPlan = try options.plan([plain, dng, cr3])
@@ -257,6 +258,64 @@ import UniformTypeIdentifiers
         options.prefix = "missing"
         let missing = try await engine.deliver(options.plan([cr3])[0], folder: folder, options: options)
         try expect(missing.failed.count == 2 && missing.written.isEmpty && missing.renderedJPEG == nil, "missing RAW fails both outputs")
+    }
+
+    static func checkJPEGSize(engine: Imaging, jpeg: Photo, dng: Photo, folder: URL) async throws {
+        let largest = Int.max / 1000
+        try expect(ExportOptions.byteLimit(kilobytes: 1) == 1000 &&
+                   ExportOptions.byteLimit(kilobytes: largest) == largest * 1000 &&
+                   ExportOptions.byteLimit(kilobytes: largest + 1) == nil &&
+                   ExportOptions.byteLimit(kilobytes: 0) == nil &&
+                   ExportOptions.byteLimit(kilobytes: -1) == nil, "decimal JPEG limits reject invalid and overflowing sizes")
+
+        func encode(_ prefix: String, _ settings: ExportOptions) async throws -> Data {
+            var options = settings
+            options.prefix = prefix
+            let report = try await engine.deliver(options.plan([jpeg])[0], folder: folder, options: options)
+            guard report.failed.isEmpty, let url = try report.renderedJPEG?.verifiedURL(), report.written == [url] else {
+                throw Failure("Expected a rendered JPEG for \(prefix).")
+            }
+            return try Data(contentsOf: url)
+        }
+
+        var options = ExportOptions()
+        options.longEdge = 513
+        let normal = try await encode("normal", options)
+        options.maxJPEGBytes = normal.count
+        try expect(try await encode("exact", options) == normal, "exact byte limit preserves the requested JPEG quality")
+        options.maxJPEGBytes = normal.count * 2
+        try expect(try await encode("ample", options) == normal, "ample byte limit does not raise JPEG quality")
+
+        // Derive the budget from this platform's encoder, independent of ImageIO version.
+        var minimum = options
+        minimum.maxJPEGBytes = nil
+        minimum.quality = 0.1
+        let smallest = try await encode("minimum", minimum)
+        minimum.maxJPEGBytes = smallest.count - 1
+        minimum.prefix = "below-floor"
+        let floor = try await engine.deliver(minimum.plan([jpeg])[0], folder: folder, options: minimum)
+        try expect(floor.failed.count == 1 && floor.written.isEmpty && floor.renderedJPEG == nil,
+                   "JPEG size limit never lowers quality below ten percent")
+        let limit = (normal.count + smallest.count) / 2
+        options.maxJPEGBytes = limit
+        let data = try await encode("limited", options)
+        try expect(data.count <= limit && limit < normal.count, "tight JPEG limit reduces encoded size")
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure("Invalid limited JPEG.") }
+        try expect(image.width == 342 && image.height == 513, "limited JPEG retains rotation and custom long edge")
+        try expect(data.range(of: Data("Test Camera".utf8)) == nil &&
+                   data.range(of: Data("Exposure2012".utf8)) == nil, "limited JPEG omits source camera and Develop settings")
+
+        options.format = .both
+        options.prefix = "impossible"
+        options.maxJPEGBytes = 1
+        let report = try await engine.deliver(options.plan([jpeg, dng])[0], folder: folder, options: options)
+        try expect(report.failed.count == 1 && report.renderedJPEG == nil &&
+                   !FileManager.default.fileExists(atPath: folder.appending(path: "impossible-0001.jpg").path),
+                   "unattainable JPEG limit leaves no output or handoff")
+        try expect(try report.written == [folder.appending(path: "impossible-0001.DNG")] &&
+                   Data(contentsOf: report.written[0]) == Data(contentsOf: dng.url),
+                   "paired RAW copy remains byte-identical when JPEG cannot fit")
     }
 
     static func main() async {

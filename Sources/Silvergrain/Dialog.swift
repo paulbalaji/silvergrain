@@ -185,6 +185,10 @@ private struct ExportPanel: View {
     let destination: URL?
     @ViewState private var options = ExportOptions()
     @ViewState private var start = "1"
+    @ViewState private var limitSize = false
+    @ViewState private var kilobytes = "1000"
+    @ViewState private var edgePreset: Int? = 0
+    @ViewState private var customEdge = "2048"
     @ViewState private var collapsed = Set<String>()
     @AppStorage("openExportsInJPEGmini") private var rememberJPEGmini = false
     @ViewState private var jpegminiAvailable = false
@@ -199,6 +203,22 @@ private struct ExportPanel: View {
         if renaming {
             guard let number = Int(start) else { return ("Enter a valid starting number.", nil) }
             export.startNumber = number
+        }
+        if includesJPEG {
+            if limitSize {
+                guard let kb = Int(kilobytes), let bytes = ExportOptions.byteLimit(kilobytes: kb) else {
+                    return ("File Settings · Enter a positive whole number of KB.", nil)
+                }
+                export.maxJPEGBytes = bytes
+            }
+            if let edgePreset {
+                export.longEdge = edgePreset
+            } else {
+                guard let edge = Int(customEdge), (1...100_000).contains(edge) else {
+                    return ("Image Sizing · Enter a long edge from 1 to 100,000 px.", nil)
+                }
+                export.longEdge = edge
+            }
         }
         do {
             let names = try export.plan(lib.selection).flatMap(\.filenames)
@@ -236,8 +256,8 @@ private struct ExportPanel: View {
                             }
                         }
                         row("Example") {
-                            Text(plan.text).lineLimit(2).truncationMode(.middle).help(plan.text)
-                                .foregroundStyle(plan.options == nil ? Color.selectionInk : Color.secondary)
+                            Text(plan.options == nil ? "—" : plan.text).lineLimit(2).truncationMode(.middle)
+                                .foregroundStyle(.secondary).help(plan.text)
                         }
                     }
                     fileSettings
@@ -246,6 +266,9 @@ private struct ExportPanel: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             Divider()
+            if plan.options == nil {
+                Text(plan.text).foregroundStyle(Color.selectionInk).fixedSize(horizontal: false, vertical: true)
+            }
             if sendJPEGs {
                 Text("JPEGmini Pro may replace exported JPEGs depending on its settings.")
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(Color.selectionInk)
@@ -278,18 +301,41 @@ private struct ExportPanel: View {
                 StudioPicker("Format", selection: $options.format, options: ExportFormat.allCases) { $0.rawValue }
             }
             if includesJPEG {
-                row("JPEG quality") {
-                    DevelopRail("Quality", value: $options.quality, range: 0.1...1, neutral: 0.92, digits: 2)
+                row(limitSize ? "Max quality" : "JPEG quality") {
+                    DevelopRail(limitSize ? "Maximum quality" : "Quality", value: $options.quality,
+                                range: 0.1...1, neutral: 0.92, digits: 2)
                     Text(options.quality, format: .percent.precision(.fractionLength(0)))
                         .monospacedDigit().frame(width: 40, alignment: .trailing)
+                }
+                row("File size") {
+                    Toggle("Limit to", isOn: $limitSize).accessibilityLabel("Limit JPEG file size")
+                    TextField("1000", text: $kilobytes).frame(width: 90).monospacedDigit()
+                        .accessibilityLabel("Maximum KB per JPEG")
+                        .disabled(!limitSize).opacity(limitSize ? 1 : 0.5)
+                    Text("KB").foregroundStyle(.secondary).help("1 KB = 1,000 bytes")
+                }
+                if limitSize {
+                    row("") {
+                        Text("Quality can drop to 10%. JPEGs that still exceed the limit won’t be written.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
                 }
             }
         }
         if includesJPEG {
             section("Image Sizing") {
                 row("Long edge") {
-                    StudioPicker("Long edge", selection: $options.longEdge, options: [0, 1280, 2048, 3000, 4096, 6000]) {
-                        $0 == 0 ? "Full size" : "\($0) px"
+                    StudioPicker("Long edge", selection: $edgePreset, options: [0, 1280, 2048, 3000, 4096, 6000, nil]) { edge in
+                        guard let edge else { return "Custom…" }
+                        return edge == 0 ? "Full size" : "\(edge) px"
+                    }
+                    if edgePreset == nil {
+                        TextField("2048", text: $customEdge).frame(width: 76).monospacedDigit()
+                            .accessibilityLabel("Long edge in pixels")
+                        Text("px").foregroundStyle(.secondary)
+                    }
+                    if edgePreset != 0 {
+                        Text("Don’t enlarge").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
             }

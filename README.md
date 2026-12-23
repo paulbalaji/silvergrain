@@ -60,9 +60,13 @@ When both files in a same-folder RAW and JPEG pair are selected, Silvergrain pla
 
 Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies.
 
-### Name and post-process exports
+### Name, size and post-process exports
 
 Open **Export** (⇧⌘E) and choose a destination. Under **File Naming**, enter a prefix and a positive starting number. Turn off **Pad to four digits** for names such as `concert-1.jpg` instead of `concert-0001.jpg`. A selected JPEG and RAW pair shares one number. Leave the prefix blank to keep original stems.
+
+Under **Image Sizing**, choose a long edge or select **Custom…** and enter a pixel count. Smaller photos keep their original dimensions.
+
+For a file size requirement, enable **Limit to** in **File Settings**. The limit applies per JPEG before post-processing. For example, enter `250` for 250,000 bytes. Silvergrain tries your chosen quality first, then tests lower qualities down to 10% using the same rendered pixels. If it cannot fit the JPEG, it reports a failure and leaves the dimensions alone. Increase the limit or choose a shorter long edge. Paired RAW copies are unaffected.
 
 **After Export** defaults to **Do Nothing**. If macOS detects JPEGmini Pro, choose **Open in JPEGmini Pro** once. Silvergrain remembers the choice when you export and sends only newly rendered JPEGs at the end of a completed batch. It excludes skipped files, RAW copies and failed outputs. Cancel before handoff to keep completed files in place without opening them.
 

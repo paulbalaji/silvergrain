@@ -9,10 +9,16 @@ package struct ExportOptions: Sendable {
     package var format = ExportFormat.jpeg
     package var longEdge = 0
     package var quality = 0.92
+    package var maxJPEGBytes: Int?
     package var prefix = ""
     package var startNumber = 1
     package var padSequence = true
     package init() {}
+
+    package static func byteLimit(kilobytes: Int) -> Int? {
+        let bytes = sg_delivery_bytes(Int64(kilobytes))
+        return bytes > 0 ? Int(bytes) : nil
+    }
 
     func stem(for photo: Photo, index: Int) throws -> String {
         let stem = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -176,6 +182,26 @@ package actor Imaging {
         return data as Data
     }
 
+    private func exportJPEG(_ image: CGImage, options: ExportOptions) throws -> Data {
+        guard let limit = options.maxJPEGBytes else { return try jpeg(image, quality: options.quality) }
+        var search = sg_jpeg_search()
+        var quality = sg_jpeg_begin(&search, options.quality)
+        guard limit > 0, quality > 0 else { throw Failure("Invalid JPEG size or quality.") }
+        var best: Data?
+        // Reuse the rendered pixels. Drain ImageIO temporaries between attempts on large frames.
+        while quality > 0 {
+            try Task.checkCancellation()
+            let candidate = try autoreleasepool { try jpeg(image, quality: quality) }
+            let fits = candidate.count <= limit
+            if fits { best = candidate }
+            quality = sg_jpeg_next(&search, fits)
+        }
+        guard let best else {
+            throw Failure("JPEG exceeds the file size limit. Increase the limit or reduce the long edge.")
+        }
+        return best
+    }
+
     package nonisolated func cachedPreview(_ photo: Photo, edge: Int, original: Bool = false) -> CGImage? {
         let edits = original ? Edits() : photo.edits
         return frames.withLock { cache in
@@ -240,7 +266,9 @@ package actor Imaging {
             let full = try decode(photo.url, edge: 0, lens: photo.edits.lens)
             let result = try render(full, edits: photo.edits, edge: options.longEdge)
             try Task.checkCancellation()
-            try jpeg(result, quality: options.quality).write(to: destination, options: .withoutOverwriting)
+            let data = try exportJPEG(result, options: options)
+            try Task.checkCancellation()
+            try data.write(to: destination, options: .withoutOverwriting)
         }
     }
 }
