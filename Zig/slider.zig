@@ -6,6 +6,36 @@ const thumb_size = 10;
 const ticks = 11;
 const reset = 2;
 
+// Group resets leave white balance, profile and other panels untouched.
+const ResetFields = extern struct {
+    exposure: bool = false,
+    contrast: bool = false,
+    highlights: bool = false,
+    shadows: bool = false,
+    whites: bool = false,
+    blacks: bool = false,
+    texture: bool = false,
+    clarity: bool = false,
+    dehaze: bool = false,
+    vibrance: bool = false,
+    saturation: bool = false,
+};
+
+pub export fn sg_basic_reset_fields(presence: bool) ResetFields {
+    if (presence) return .{ .texture = true, .clarity = true, .dehaze = true, .vibrance = true, .saturation = true };
+    return .{ .exposure = true, .contrast = true, .highlights = true, .shadows = true, .whites = true, .blacks = true };
+}
+
+test "Tone and Presence each reset a distinct group of Basic sliders" {
+    const tone = sg_basic_reset_fields(false);
+    const presence = sg_basic_reset_fields(true);
+    try std.testing.expect(tone.exposure and tone.contrast and tone.highlights and tone.shadows and tone.whites and tone.blacks);
+    try std.testing.expect(presence.texture and presence.clarity and presence.dehaze and presence.vibrance and presence.saturation);
+    inline for (@typeInfo(ResetFields).@"struct".field_names) |name| {
+        try std.testing.expect(@field(tone, name) != @field(presence, name));
+    }
+}
+
 const Scale = extern struct {
     lower: f64,
     upper: f64,
@@ -151,10 +181,32 @@ const Metrics = extern struct {
     field_width: f64,
     field_height: f64,
     rail_height: f64,
+    trailing: f64 = 0,
 };
 
-pub export fn sg_slider_row() Metrics {
-    return .{ .gap = 7, .label_width = 60, .label_height = 20, .field_width = 40, .field_height = 18, .rail_height = 16 };
+pub export fn sg_slider_row(basic_width: f64) Metrics {
+    // Reserve readable numeric gutters only once the rail has 106 points.
+    const extra = @min(6, @max(0, (basic_width - 220) / 2));
+    return .{
+        .gap = 7,
+        .label_width = 60,
+        .label_height = if (basic_width > 0) 19 else 20,
+        .field_width = 40 + extra,
+        .field_height = 18,
+        .rail_height = 16,
+        .trailing = extra,
+    };
+}
+
+test "Basic readouts use spare width without compressing narrower rails" {
+    for (220..257) |width| {
+        const available: f64 = @floatFromInt(width);
+        const row = sg_slider_row(available);
+        const span = available - row.label_width - row.field_width - 2 * row.gap - row.trailing;
+        try std.testing.expect(span >= 106 and row.label_height == 19);
+        if (width == 256) try std.testing.expect(span == 130 and row.trailing == 6);
+    }
+    try std.testing.expect(sg_slider_row(0).label_height == 20);
 }
 
 const slider_shape = Geometry{

@@ -30,6 +30,8 @@ import GrainZig
         guard !library.develop, !library.sampling, !library.compare,
               sg_mark_selection(library.workspace), !library.send(.copy) else { throw Failure("Grid") }
         print("PASS packaged Zig workspace, macOS shortcuts and temporary SQLite catalogue")
+        try checkBasicReset(root)
+        print("PASS Basic group resets, Auto Sync, Undo and Redo")
         try checkRelink(library.catalogue, root: root)
         print("PASS tracked folder review, cancellation and selection")
         print("PASS Locate Original preserves undo and redo across moves, reused paths and virtual copies")
@@ -51,6 +53,63 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
         "albums": ["Set"], "edits": try JSONSerialization.jsonObject(with: JSONEncoder().encode(Edits()))
     ]
     return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+}
+
+@MainActor private func checkBasicReset(_ root: URL) throws {
+    let catalogue = try Catalogue(at: root.appending(path: "Basic"))
+    var first = try workspacePhoto(root.appending(path: "first.jpg"), bytes: Data([1]))
+    first.edits.exposure = 1
+    first.edits.tint = 20
+    first.edits.vibrance = 0.15
+    var second = try workspacePhoto(root.appending(path: "second.jpg"), bytes: Data([2]))
+    second.edits.basic = BasicEdits()
+    second.edits.basic?.shadows = 40
+    second.edits.basic?.clarity = 12
+    second.edits.warmth = 500
+    try catalogue.save([first, second])
+    let lib = try Library(catalogue: catalogue)
+    let undo = UndoManager()
+    undo.groupsByEvent = false
+    lib.undo = undo
+    lib.select(first)
+    lib.selected = [first.id, second.id]
+    lib.send(.develop)
+    func reset(_ group: BasicGroup) {
+        undo.beginUndoGrouping()
+        lib.resetBasic(group)
+        undo.endUndoGrouping()
+    }
+    reset(.tone)
+    guard lib.active?.edits.exposure == 0, lib.active?.edits.tint == 20,
+          lib.photos.first(where: { $0.id == second.id })?.edits == second.edits else {
+        throw Failure("Tone reset affected the wrong controls or recipients")
+    }
+    // The active photo is neutral now. Only the second photo should change.
+    lib.autoSync = true
+    let prior = lib.photos.map(\.edits)
+    reset(.tone)
+    var expected = second.edits
+    expected.basic?.shadows = 0
+    let after = lib.photos.map(\.edits)
+    guard lib.photos.first(where: { $0.id == second.id })?.edits == expected,
+          lib.history[first.id]?.count == 1, try catalogue.load().map(\.edits) == after else {
+        throw Failure("Auto Sync missed a secondary-only Tone adjustment")
+    }
+    // An explicit empty group would itself add an undo step.
+    undo.groupsByEvent = true
+    lib.resetBasic(.tone)
+    guard undo.groupingLevel == 0 else { throw Failure("Neutral reset registered a change") }
+    undo.undo()
+    guard lib.photos.map(\.edits) == prior else { throw Failure("No-op reset added an undo step") }
+    undo.redo()
+    guard lib.photos.map(\.edits) == after else { throw Failure("Group reset redo") }
+    // Both photos now have different Presence adjustments.
+    undo.groupsByEvent = false
+    reset(.presence)
+    guard lib.photos.allSatisfy({ $0.edits.vibrance == nil && $0.edits.basic == nil }),
+          lib.active?.edits.tint == 20 else { throw Failure("Presence reset across selection") }
+    undo.undo()
+    guard lib.photos.map(\.edits) == after else { throw Failure("One undo must restore both photos") }
 }
 
 @MainActor private func checkRelink(_ catalogue: Catalogue, root: URL) throws {

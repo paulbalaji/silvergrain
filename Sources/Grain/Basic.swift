@@ -1,4 +1,31 @@
 import CoreImage
+import GrainZig
+
+package enum BasicGroup: Sendable {
+    case tone, presence
+}
+
+extension Edits {
+    package mutating func reset(_ group: BasicGroup) {
+        let fields = sg_basic_reset_fields(group == .presence)
+        let defaults = Edits(), neutral = BasicEdits()
+        // Imported presets can explicitly store neutral values. Leave those
+        // records intact when there is nothing to reset.
+        let wasNeutral = basic == neutral
+        if fields.exposure { exposure = defaults.exposure }
+        if fields.contrast { contrast = defaults.contrast }
+        if fields.highlights { basic?.highlights = neutral.highlights }
+        if fields.shadows { basic?.shadows = neutral.shadows }
+        if fields.whites { basic?.whites = neutral.whites }
+        if fields.blacks { basic?.blacks = neutral.blacks }
+        if fields.texture { basic?.texture = neutral.texture }
+        if fields.clarity { basic?.clarity = neutral.clarity }
+        if fields.dehaze { basic?.dehaze = neutral.dehaze }
+        if fields.vibrance, vibrance != 0 { vibrance = defaults.vibrance }
+        if fields.saturation { saturation = defaults.saturation }
+        if !wasNeutral, basic == neutral { basic = nil }
+    }
+}
 
 package enum Profile: String, CaseIterable, Codable, Sendable {
     case standard = "Standard", vivid = "Vivid", soft = "Soft", mono = "Monochrome"

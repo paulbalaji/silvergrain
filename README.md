@@ -52,6 +52,8 @@ To recover, choose **File → Restore Catalogue…**, select the backup, then ch
 
 Press Esc or click the dimmed workspace to cancel an open Silvergrain dialog. **Choose files** and **Choose other folder** open the macOS picker for individual files, multiple locations, new folders and access grants.
 
+Option-click **Tone** or **Presence** in Basic to reset that group. With Auto Sync enabled, each selected photo keeps its other adjustments. One Undo restores the batch. The last slider label you clicked still controls + and −.
+
 The RGB histogram uses the edited sRGB preview. Its shared square-root scale keeps shadows and highlights readable. The edge bars show levels 0 and 255 separately so clipping cannot flatten the rest of the graph. Hover for the percentage of each channel at those levels. Display smoothing leaves counts and exported pixels unchanged.
 
 The filmstrip numbers follow the current sort and filters. The lightest tile is the active photo. Badges mark crops and Develop adjustments. Click **1** above the filmstrip for full view, or **2** for a separate preview that follows the active photo. It opens on another display when available. Press F6 to hide or show the filmstrip.

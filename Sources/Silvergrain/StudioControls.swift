@@ -112,6 +112,7 @@ struct StudioPicker<T: Hashable>: View {
     let label: String
     @Binding var selection: T
     let options: [T]
+    let inline: Alignment?
     let title: (T) -> String
     @ViewState private var showing = false
     @ViewState private var hovering = false
@@ -119,10 +120,11 @@ struct StudioPicker<T: Hashable>: View {
     @ViewState private var controlWidth: CGFloat = 0
     @FocusState private var navigating: Bool
 
-    init(_ label: String, selection: Binding<T>, options: [T], title: @escaping (T) -> String) {
+    init(_ label: String, selection: Binding<T>, options: [T], inline: Alignment? = nil, title: @escaping (T) -> String) {
         self.label = label
         _selection = selection
         self.options = options
+        self.inline = inline
         self.title = title
     }
 
@@ -130,13 +132,16 @@ struct StudioPicker<T: Hashable>: View {
         Button { open() } label: {
             HStack(spacing: 5) {
                 Text(title(selection)).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
+                if inline == nil { Spacer(minLength: 0) }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
             }
-            .font(.system(size: 11)).padding(.horizontal, 7).frame(height: 22)
-            .background(Color(white: hovering || showing ? 0.27 : 0.21))
-            .border(.black.opacity(0.7), width: 0.75).contentShape(Rectangle())
+            .font(.system(size: inline == nil ? 11 : 11.5))
+            .padding(.horizontal, inline == nil ? 7 : 0)
+            .frame(maxWidth: .infinity, minHeight: 22, alignment: inline ?? .leading)
+            .background(inline != nil ? Color.clear : Color(white: hovering || showing ? 0.27 : 0.21))
+            .border(.black.opacity(inline == nil ? 0.7 : 0), width: 0.75)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(options.isEmpty)
         .onHover { hovering = $0 }

@@ -348,6 +348,25 @@ final class Library {
         }
     }
 
+    func resetBasic(_ group: BasicGroup) {
+        guard develop, draft == nil, let photo = active else { return }
+        let sync = sg_sync_selection(workspace, selected.contains(photo.id))
+        // A control can be neutral on the active photo and adjusted on a sibling.
+        // Reset the group independently instead of copying the active photo's changes.
+        let targets = sync ? selected : [photo.id]
+        var indices = [Int](), changed = [Photo]()
+        for i in photos.indices where targets.contains(photos[i].id) {
+            var item = photos[i]
+            item.edits.reset(group)
+            guard item.edits != photos[i].edits else { continue }
+            indices.append(i)
+            changed.append(item)
+        }
+        guard !indices.isEmpty else { return }
+        before = false
+        saveChanges(at: indices, changed)
+    }
+
     func monochrome() {
         guard let active else { return }
         var edits = active.edits

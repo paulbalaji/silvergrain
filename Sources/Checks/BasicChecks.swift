@@ -33,11 +33,81 @@ extension Checks {
         edit.edits.basic = tone
         let presence = try await pixels(edit)
         try expect(presence != adjusted, "presence controls render with tone adjustments")
+        var reset = edit
+        reset.edits.reset(.presence)
+        try expect(try await pixels(reset) == adjusted, "reset Presence restores the tone-only preview")
+        reset.edits.reset(.tone)
+        try expect(reset.edits == Edits(), "resetting both groups clears empty Basic settings")
+        try expect(try await pixels(reset) == original, "resetting both groups restores the original preview")
+        try basicGroupChecks(tone)
         tone.profile = .mono
         edit.edits.basic = tone
         let mono = try await pixels(edit)
         try expect(mono != presence && abs(Int(mono[0]) - Int(mono[2])) < 2, "monochrome output")
         try await framingChecks(photo, engine: engine)
+    }
+
+    private static func basicGroupChecks(_ settings: BasicEdits) throws {
+        var edits = Edits()
+        edits.basic = settings
+        edits.basic?.profile = .vivid
+        edits.exposure = -0.1
+        edits.contrast = 1.05
+        edits.saturation = 0.95
+        edits.vibrance = 0.2
+        edits.warmth = 1000
+        edits.tint = 20
+        edits.crop = .square
+        edits.curves = CurveEdits()
+        edits.curves?.highlights = -50
+
+        var expected = edits
+        expected.exposure = 0
+        expected.contrast = 1
+        expected.basic?.highlights = 0
+        expected.basic?.shadows = 0
+        expected.basic?.whites = 0
+        expected.basic?.blacks = 0
+        var result = edits
+        result.reset(.tone)
+        try expect(result == expected, "Tone reset preserves Presence, WB, profile, crop and curve highlights")
+        result.reset(.tone)
+        try expect(result == expected, "repeated Tone reset is a no-op")
+
+        expected = edits
+        expected.saturation = 1
+        expected.vibrance = nil
+        expected.basic?.texture = 0
+        expected.basic?.clarity = 0
+        expected.basic?.dehaze = 0
+        result = edits
+        result.reset(.presence)
+        try expect(result == expected, "Presence reset clears optional vibrance and preserves Tone and unrelated edits")
+        result.reset(.presence)
+        try expect(result == expected, "repeated Presence reset is a no-op")
+        result.reset(.tone)
+        var profile = BasicEdits()
+        profile.profile = .vivid
+        try expect(result.basic == profile, "resetting both groups retains a nonstandard profile")
+
+        var pristine = Edits()
+        pristine.reset(.tone)
+        try expect(pristine == Edits(), "Tone reset leaves pristine edits empty")
+        pristine.reset(.presence)
+        try expect(pristine == Edits(), "Presence reset leaves pristine edits empty")
+        var imported = Edits()
+        imported.basic = BasicEdits()
+        imported.vibrance = 0
+        let original = imported
+        imported.reset(.tone)
+        imported.reset(.presence)
+        try expect(imported == original, "explicit zero settings in presets do not create reset history")
+        var sparse = Edits()
+        sparse.exposure = 1
+        sparse.vibrance = -0.15
+        sparse.reset(.tone)
+        sparse.reset(.presence)
+        try expect(sparse == Edits(), "group resets also work without a nested Basic record")
     }
 
     private static func framingChecks(_ photo: Photo, engine: Imaging) async throws {

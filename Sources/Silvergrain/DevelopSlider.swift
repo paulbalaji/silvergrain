@@ -3,11 +3,20 @@ import Metal
 import StudioMetal
 import SwiftUI
 
+private struct BasicWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
 private struct FinishEditKey: EnvironmentKey {
     static let defaultValue: @MainActor () -> Void = {}
 }
 
 extension EnvironmentValues {
+    var basicWidth: CGFloat {
+        get { self[BasicWidthKey.self] }
+        set { self[BasicWidthKey.self] = newValue }
+    }
+
     var finishEdit: @MainActor () -> Void {
         get { self[FinishEditKey.self] }
         set { self[FinishEditKey.self] = newValue }
@@ -36,6 +45,7 @@ struct DevelopSlider: View {
     @Environment(\.finishEdit) private var finishEdit
     @Environment(\.targetAdjustment) private var targetAdjustment
     @Environment(\.activeAdjustment) private var activeAdjustment
+    @Environment(\.basicWidth) private var basicWidth
     @ViewState private var drag = SliderScale.Drag()
     @ViewState private var editing = false
     @ViewState private var hovering = false
@@ -57,6 +67,15 @@ struct DevelopSlider: View {
         return sign + String(format: "%.*f", scale.digits, amount)
     }
 
+    // Keep the editable field ungrouped so decimal input stays unambiguous.
+    private var readout: String {
+        guard basicWidth > 0 else { return label }
+        let amount = scale.rounded(value)
+        if scale.range.lowerBound >= 1000 { return amount.formatted() }
+        guard amount != 0 else { return label }
+        return (amount < 0 ? "− " : "+ ") + String(format: "%.*f", scale.digits, abs(amount))
+    }
+
     private func commit(_ amount: Double) {
         guard value != amount else { return }
         value = amount
@@ -73,7 +92,7 @@ struct DevelopSlider: View {
     }
 
     var body: some View {
-        let row = SliderScale.row
+        let row = SliderScale.row(basicWidth: basicWidth)
         HStack(spacing: row.gap) {
             if !compact {
                 let active = activeAdjustment == title
@@ -113,7 +132,8 @@ struct DevelopSlider: View {
                             if let amount { commit(amount) }
                         }
                     } else {
-                        Text(label).monospacedDigit()
+                        Text(readout).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.85)
                             .foregroundStyle(scale.rounded(value) == scale.neutral ? Color(white: 0.7) : .white)
                             .shadow(color: .black.opacity(0.75), radius: 0.6, y: 1)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
@@ -123,6 +143,7 @@ struct DevelopSlider: View {
                 }.frame(width: row.field_width, height: row.field_height)
             }
         }
+        .padding(.trailing, row.trailing)
         .font(.system(size: 11.5)).frame(height: compact ? row.rail_height : row.label_height)
         .focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { key in

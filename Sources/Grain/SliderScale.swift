@@ -7,7 +7,8 @@ package struct SliderScale: Sendable {
     private let scale: sg_slider_scale
     package var range: ClosedRange<Double> { scale.lower...scale.upper }
     package var digits: Int { Int(scale.digits) }
-    package static let row = sg_slider_row()
+    package static let row = sg_slider_row(0)
+    package static func row(basicWidth: CGFloat) -> sg_slider_metrics { sg_slider_row(basicWidth) }
     package static let uniformSize = sg_slider_uniform_size()
     package static let shader: Data = {
         var length = 0

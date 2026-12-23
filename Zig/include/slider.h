@@ -1,11 +1,20 @@
 #ifndef SILVERGRAIN_SLIDER_H
 #define SILVERGRAIN_SLIDER_H
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+typedef struct {
+    bool exposure, contrast, highlights, shadows, whites, blacks;
+    bool texture, clarity, dehaze, vibrance, saturation;
+} sg_reset_fields;
+
+// false selects Tone, true selects Presence.
+sg_reset_fields sg_basic_reset_fields(bool presence);
 
 // Coordinates and sizes are points in the local control bounds, including
 // the rail's end insets. Return 0 on success or 1 without writing on error.
@@ -44,10 +53,11 @@ typedef struct {
 } sg_slider_mark;
 
 typedef struct {
-    double gap, label_width, label_height, field_width, field_height, rail_height;
+    double gap, label_width, label_height, field_width, field_height, rail_height, trailing;
 } sg_slider_metrics;
 
-sg_slider_metrics sg_slider_row(void);
+// Pass the Basic panel's inner width in points or zero for other panels.
+sg_slider_metrics sg_slider_row(double basic_width);
 int32_t sg_slider_layout(sg_slider_scale scale, double value, double width, sg_slider_geometry *out);
 int32_t sg_slider_tick(double width, uint32_t index, sg_slider_mark *out);
 

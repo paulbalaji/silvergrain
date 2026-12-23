@@ -284,7 +284,7 @@ struct Inspector: View {
             PanelRule()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                if lib.develop { adjustments }
+                if lib.develop { adjustments(layout) }
                 heading("Metadata")
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
                 VStack(alignment: .leading, spacing: 6) {
@@ -414,9 +414,9 @@ struct Inspector: View {
         }.font(.system(size: 13)).frame(height: 19)
     }
 
-    private var adjustments: some View {
+    private func adjustments(_ layout: WorkspaceLayout.Inspector) -> some View {
         VStack(spacing: 0) {
-            section("Basic", open: true) { basic }
+            section("Basic", open: true) { basic(inset: layout.panelInset) }
             section("Tone Curve") {
                 CurvePanel(value: staged(\.curves, CurveEdits()), viewer: lib.viewer, photo: displayed)
             }
@@ -441,9 +441,10 @@ struct Inspector: View {
         }
     }
 
-    private var basic: some View {
+    private func basic(inset: CGFloat) -> some View {
         let values = staged(\.basic, BasicEdits())
         let rainbow: [Color] = [.gray, .gray, .blue, .green, .orange, .red]
+        let rule = PanelRule().padding(.horizontal, -inset)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
                 Spacer()
@@ -451,12 +452,13 @@ struct Inspector: View {
                 Button("B&W") { lib.monochrome() }
                     .foregroundStyle(values.wrappedValue.profile == .mono ? .white : Color(white: 0.87))
             }.buttonStyle(DevelopPill()).frame(height: 26)
-            PanelRule()
-            HStack(spacing: 7) {
-                Text("Profile").foregroundStyle(Color(white: 0.76)).frame(width: 60, alignment: .trailing)
-                StudioPicker("Profile", selection: setting(\.profile), options: Profile.allCases) { $0.rawValue }
+            rule
+            HStack(spacing: 18) {
+                Text("Profile").foregroundStyle(Color(white: 0.76))
+                StudioPicker("Profile", selection: setting(\.profile), options: Profile.allCases, inline: .leading) { $0.rawValue }
+                    .foregroundStyle(Color(white: 0.88))
             }.frame(height: 39)
-            PanelRule()
+            rule
             HStack(spacing: 7) {
                 Button {
                     lib.before = false
@@ -467,14 +469,19 @@ struct Inspector: View {
                         .shadow(color: .black, radius: 1, y: 1)
                         .frame(width: 31, height: 31).background(.black.opacity(0.12), in: Circle())
                 }.help("Pick a neutral area (W)")
-                Text("WB").foregroundStyle(Color(white: 0.76)).frame(width: 22, alignment: .trailing)
+                Text("WB").foregroundStyle(Color(white: 0.76)).frame(width: 48, alignment: .trailing)
                 StudioPicker("White balance", selection: whiteBalance,
-                             options: ["As Shot", "Auto", "Daylight", "Cloudy", "Tungsten"]) { $0 }
-            }.frame(height: 38)
+                             options: ["As Shot", "Auto", "Daylight", "Cloudy", "Tungsten"], inline: .trailing) { $0 }
+                    .padding(.trailing, 28)
+            }.frame(height: 36)
+                .overlay(alignment: .bottom) {
+                    PanelRule(soft: true).padding(.leading, SliderScale.row.label_width + SliderScale.row.gap)
+                        .padding(.trailing, 28).padding(.bottom, 4)
+                }
             DevelopSlider("Temp", value: stage(\.temperature), range: 2000...10000, neutral: 6500, colors: [.blue, .yellow])
             DevelopSlider("Tint", value: stage(\.tintAmount), range: -150...150, colors: [.green, .purple])
-            PanelRule().padding(.top, 4)
-            PanelTitle("Tone")
+            rule.padding(.top, 4)
+            groupTitle("Tone", .tone)
             DevelopSlider("Exposure", value: stage(\.exposure), range: -5...5, digits: 2)
             DevelopSlider("Contrast", value: stage(\.contrastAmount))
             PanelRule(soft: true).padding(.vertical, 3)
@@ -482,8 +489,8 @@ struct Inspector: View {
             DevelopSlider("Shadows", value: values.shadows)
             DevelopSlider("Whites", value: values.whites)
             DevelopSlider("Blacks", value: values.blacks)
-            PanelRule().padding(.top, 4)
-            PanelTitle("Presence")
+            rule.padding(.top, 4)
+            groupTitle("Presence", .presence)
             DevelopSlider("Texture", value: values.texture)
             DevelopSlider("Clarity", value: values.clarity)
             DevelopSlider("Dehaze", value: values.dehaze)
@@ -491,6 +498,35 @@ struct Inspector: View {
             DevelopSlider("Vibrance", value: stage(\.vibranceAmount), colors: rainbow)
             DevelopSlider("Saturation", value: stage(\.saturationAmount), colors: rainbow)
         }
+        .environment(\.basicWidth, max(1, panelWidth - 2 * inset))
+    }
+
+    private func groupTitle(_ title: String, _ group: BasicGroup) -> some View {
+        let action = "Reset " + title
+        let row = SliderScale.row
+        return Group {
+            if #available(macOS 15, *) {
+                Text(title).modifierKeyAlternate(.option) { Text(action).foregroundStyle(.white) }
+            } else {
+                Text(title)
+            }
+        }
+        .font(.system(size: 11.5)).foregroundStyle(Color(white: 0.76))
+        .shadow(color: .black.opacity(0.75), radius: 1, y: 1)
+        .padding(.top, 8).padding(.bottom, 2)
+        .contentShape(Rectangle())
+        .gesture(TapGesture().modifiers(.option).onEnded { reset(group) })
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityAction(named: Text(action)) { reset(group) }
+        .help("Option-click to reset \(title)")
+        .padding(.leading, row.label_width + row.gap)
+    }
+
+    private func reset(_ group: BasicGroup) {
+        // Finish typed values first, so ending the edit cannot undo a reset.
+        if let window = NSApp.currentEvent?.window ?? NSApp.keyWindow,
+           window.firstResponder is NSTextView, !window.makeFirstResponder(nil) { return }
+        lib.resetBasic(group)
     }
 
     private var whiteBalance: Binding<String> {
