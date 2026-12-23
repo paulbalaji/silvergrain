@@ -17,6 +17,7 @@ private struct MetadataRow: View {
     let lib: Library
     let field: MetadataField
     @ViewState private var showing = false
+    @ViewState private var hovering = false
 
     private var summary: String {
         guard let range = lib.metadata.ranges[field] else { return "Any" }
@@ -32,12 +33,15 @@ private struct MetadataRow: View {
                     Text(field.rawValue).fixedSize()
                     Spacer(minLength: 1)
                     Text(summary).lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(lib.metadata.ranges[field] == nil ? Color.secondary : .amber)
-                }.contentShape(Rectangle())
+                        .foregroundStyle(lib.metadata.ranges[field] == nil ? Color.secondary : .selectionInk)
+                }.frame(height: 22).contentShape(Rectangle())
             }
+            .onHover { hovering = $0 }
             .help(field.rawValue + " · " + summary)
             .popover(isPresented: $showing, arrowEdge: .trailing) {
-                MetadataChoices(lib: lib, field: field)
+                StudioPresentation { space in
+                    MetadataChoices(lib: lib, field: field, space: space)
+                }
             }
             if lib.metadata.ranges[field] != nil {
                 Button { lib.metadata.ranges[field] = nil } label: { Image(systemName: "xmark") }
@@ -46,14 +50,17 @@ private struct MetadataRow: View {
                 Image(systemName: "chevron.right").foregroundStyle(.tertiary).allowsHitTesting(false)
             }
         }.padding(.horizontal, 4).frame(height: 22)
+            .background(hovering || showing ? Color.white.opacity(0.08) : .clear)
     }
 }
 
 private struct MetadataChoices: View {
     let lib: Library
     let field: MetadataField
+    let space: CGSize
     @ViewState private var query = ""
     @ViewState private var anchor: MetadataValue?
+    @ViewState private var hovered: MetadataValue?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -68,13 +75,13 @@ private struct MetadataChoices: View {
                     lib.metadata.ranges[field] = nil
                     anchor = nil
                 }.disabled(range == nil)
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
+                Button("Done") { dismiss() }.buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction)
+            }.buttonStyle(StudioButtonStyle())
             if field.supportsRange {
                 Text("Click a value, then Shift-click another for a range.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            TextField("Find a value", text: $query).textFieldStyle(.roundedBorder)
+            TextField("Find a value", text: $query).textFieldStyle(StudioFieldStyle())
             if choices.isEmpty {
                 Text("No matching values").foregroundStyle(.secondary)
             }
@@ -95,12 +102,16 @@ private struct MetadataChoices: View {
                                 Text("\(counts[choice, default: 0])").foregroundStyle(.secondary).monospacedDigit()
                             }
                             .padding(.horizontal, 6).frame(height: 24)
-                            .background(selected ? Color.white.opacity(0.12) : .clear)
+                            .background(hovered == choice ? Color.white.opacity(0.17) : selected ? Color.white.opacity(0.09) : .clear)
                             .contentShape(Rectangle())
                         }.buttonStyle(.plain).help(field.label(choice))
+                        .onHover { if $0 { hovered = choice } else if hovered == choice { hovered = nil } }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-            }.frame(height: CGFloat(min(10, choices.count) * 24))
-        }.padding(12).frame(width: 310).font(.system(size: 12))
+            }.frame(height: min(max(24, space.height - 144), space.height * 0.48, CGFloat(min(16, choices.count) * 24)))
+        }
+        .padding(12).frame(width: min(space.width, min(390, max(300, space.width * 0.3))))
+        .font(.system(size: 12)).background(Color.panel)
     }
 }

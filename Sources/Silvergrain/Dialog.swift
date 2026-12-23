@@ -8,6 +8,7 @@ struct Dialog: View {
     @ViewState private var name = ""
     @ViewState private var sources = [URL]()
     @ViewState private var destination: URL?
+    @ViewState private var showingSources = false
     @ViewState private var copy = false
     @ViewState private var byPhotographer = false
     @ViewState private var importError: String?
@@ -47,23 +48,58 @@ struct Dialog: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(title).font(.title2.bold())
+        StudioPresentation { space in
+            let compact = sheet == .album || sheet == .rename || sheet == .credit
+            let width = min(space.width, min(compact ? 420 : 580, max(390, space.width * 0.47)))
+            VStack(alignment: .leading, spacing: 13) {
+                Text(title).font(.system(size: 16, weight: .medium))
+                Divider()
+                StudioForm { fields }
+                Divider()
+                actions
+            }
+            .font(.system(size: 12)).buttonStyle(StudioButtonStyle())
+            .textFieldStyle(StudioFieldStyle()).toggleStyle(StudioToggleStyle())
+            .padding(space.height < 400 ? 12 : 20)
+            .frame(width: width).frame(maxHeight: space.height).background(Color.panel)
+        }
+    }
+
+    private var actions: some View {
+        HStack {
+            if sheet != .ingest { Text("\(lib.selected.count) selected").foregroundStyle(.secondary) }
+            Spacer()
+            Button("Cancel") { lib.sheet = nil }.keyboardShortcut(.cancelAction)
+            Button(sheet == .ingest ? "Import" : sheet == .export ? "Export" : "Save") {
+                submit()
+            }.buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction).disabled(!valid)
+        }
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 13) {
             switch sheet {
             case .ingest:
                 importForm
             case .export:
                 folder
-                Picker("Format", selection: $options.format) {
-                    ForEach(ExportFormat.allCases, id: \.self) { Text($0.rawValue) }
+                HStack {
+                    Text("Format").frame(width: 79, alignment: .trailing)
+                    StudioPicker("Format", selection: $options.format, options: ExportFormat.allCases, title: { $0.rawValue })
                 }
                 if options.format != .raw {
-                    Picker("Long edge", selection: $options.longEdge) {
-                        Text("Full size").tag(0)
-                        ForEach([1280, 2048, 3000, 4096, 6000], id: \.self) { Text("\($0) px").tag($0) }
+                    HStack {
+                        Text("Long edge").frame(width: 79, alignment: .trailing)
+                        StudioPicker("Long edge", selection: $options.longEdge,
+                                     options: [0, 1280, 2048, 3000, 4096, 6000]) {
+                            $0 == 0 ? "Full size" : "\($0) px"
+                        }
                     }
-                    Slider(value: $options.quality, in: 0.1...1, step: 0.01) {
-                        Text("Quality \(Int((options.quality * 100).rounded()))%").monospacedDigit()
+                    HStack {
+                        Text("Quality").frame(width: 79, alignment: .trailing)
+                        DevelopRail("Quality", value: $options.quality, range: 0.1...1, neutral: 0.92, digits: 2)
+                        Text(options.quality, format: .percent.precision(.fractionLength(0)))
+                            .monospacedDigit().frame(width: 40, alignment: .trailing)
                     }
                 }
                 TextField("Filename prefix · blank keeps original name", text: $options.prefix)
@@ -72,17 +108,18 @@ struct Dialog: View {
                     .foregroundStyle(.secondary).lineLimit(2)
                 Text("Existing files are skipped. JPEGs omit source EXIF and Develop settings.").font(.callout)
                 if options.format != .jpeg {
-                    Text("Selected RAWs are exact copies. They retain any existing location and embedded edits.").foregroundStyle(Color.amber)
+                    Text("Selected RAWs are exact copies. They retain any existing location and embedded edits.").foregroundStyle(Color.selectionInk)
                 }
             case .album, .rename:
                 TextField("Collection name", text: $name)
                     .onAppear { if sheet == .rename { name = lib.scope.title } }
             case .time:
-                Picker("Change", selection: $mode) {
-                    Text("Offset").tag(0)
-                    Text("Set reference").tag(1)
-                    Text("Reset").tag(2)
-                }.pickerStyle(.segmented).labelsHidden()
+                HStack {
+                    Text("Change")
+                    StudioPicker("Change", selection: $mode, options: [0, 1, 2]) {
+                        ["Offset", "Set reference", "Reset"][$0]
+                    }
+                }
                 if mode == 0 {
                     TextField("Signed minutes", text: $offset)
                     Text("Minutes to add or subtract, e.g. -330").font(.caption)
@@ -100,15 +137,7 @@ struct Dialog: View {
                 TextField("Photographer · leave blank to remove", text: $name)
                     .onAppear { name = lib.active?.photographer ?? "" }
             }
-            HStack {
-                if sheet != .ingest { Text("\(lib.selected.count) selected").foregroundStyle(.secondary) }
-                Spacer()
-                Button("Cancel") { lib.sheet = nil }.keyboardShortcut(.cancelAction)
-                Button(sheet == .ingest ? "Import" : sheet == .export ? "Export" : "Save") {
-                    submit()
-                }.keyboardShortcut(.defaultAction).disabled(!valid)
-            }
-        }.padding(24).frame(width: 470)
+        }
     }
 
     private var photographerFolder: String? { byPhotographer ? name : nil }
@@ -130,23 +159,37 @@ struct Dialog: View {
                 if sources.isEmpty { Text("No source").foregroundStyle(.secondary) }
                 else if sources.count == 1 { Text(sources[0].path).lineLimit(2).truncationMode(.middle) }
                 else {
-                    Menu("\(sources.count) sources") {
-                        ForEach(sources, id: \.self) { Text($0.path) }
-                    }
+                    Button("\(sources.count) sources") { showingSources = true }
+                        .popover(isPresented: $showingSources) {
+                            StudioPresentation { space in
+                                ScrollView {
+                                    LazyVStack(alignment: .leading, spacing: 6) {
+                                        ForEach(sources, id: \.self) { Text($0.path).textSelection(.enabled) }
+                                    }
+                                }
+                                .padding(12)
+                                .frame(width: min(space.width, min(500, max(320, space.width * 0.4))),
+                                       height: min(320, space.height * 0.5))
+                                .background(Color.panel)
+                            }
+                        }
                 }
             }
-            Picker("Import mode", selection: $copy) {
-                Text("Reference in place").tag(false)
-                Text("Copy to folder").tag(true)
-            }.pickerStyle(.segmented).labelsHidden()
             HStack {
-                Text("Photographer")
+                Text("Import mode").frame(width: 83, alignment: .leading)
+                StudioPicker("Import mode", selection: $copy, options: [false, true]) {
+                    $0 ? "Copy to folder" : "Reference in place"
+                }
+            }
+            HStack {
+                Text("Photographer").frame(width: 83, alignment: .leading)
                 TextField(byPhotographer && copy ? "Name for subfolder" : "Optional", text: $name)
                     .accessibilityLabel("Photographer")
                 if !lib.credits.isEmpty {
-                    Menu("Existing") {
-                        ForEach(lib.credits, id: \.self) { credit in Button(credit) { name = credit } }
-                    }.fixedSize()
+                    let existing = Binding<String?>(get: { nil }, set: { if let value = $0 { name = value } })
+                    StudioPicker("Existing photographer", selection: existing, options: lib.credits.map(Optional.some)) {
+                        $0 ?? "Existing"
+                    }.frame(width: 90)
                 }
             }
             if copy {
@@ -158,7 +201,7 @@ struct Dialog: View {
                     Text("Enter one folder name without slashes, colons or a leading dot.").font(.caption)
                 }
             }
-            if let importError { Text(importError).foregroundStyle(Color.amber) }
+            if let importError { Text(importError).foregroundStyle(Color.selectionInk) }
             Text(copy ? "Files with matching contents are skipped. Conflicting filenames are reported." :
                     "References files in their current location. Choose Copy for a removable card.")
                 .font(.callout).foregroundStyle(.secondary)

@@ -38,8 +38,8 @@ struct CurvePanel: View {
 
     var body: some View {
         VStack(spacing: 5) {
-            HStack(spacing: 6) {
-                Text("Adjust").foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                Text("Adjust").foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
                 ForEach(CurveMode.allCases, id: \.self) { item in
                     Button {
                         mode = item
@@ -53,7 +53,7 @@ struct CurvePanel: View {
                         .contentShape(Rectangle())
                     }.help(item.rawValue + " curve").accessibilityLabel(item.rawValue + " curve")
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 Button("Reset") {
                     value = CurveEdits()
                     selected = nil
@@ -63,7 +63,7 @@ struct CurvePanel: View {
             VStack(spacing: 0) {
                 graph
                 if mode == .region { crossovers }
-            }.frame(maxWidth: 224)
+            }.padding(.horizontal, 6)
             if mode == .region {
                 DevelopSlider("Highlights", value: $value.highlights)
                 DevelopSlider("Lights", value: $value.lights)
@@ -127,6 +127,7 @@ struct CurvePanel: View {
     }
 
     private func dragCurve(_ event: DragGesture.Value, size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
         let x = event.location.x / size.width
         let y = 1 - event.location.y / size.height
         if mode == .region {
@@ -173,6 +174,7 @@ struct CurvePanel: View {
             }
             .frame(width: width, height: 17).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { event in
+                guard width > 0 else { return }
                 let x = event.location.x * 100 / width
                 let bounds = value.splits
                 guard let index = splitter ?? (1...3).min(by: { abs(bounds[$0] - x) < abs(bounds[$1] - x) }) else { return }
@@ -185,11 +187,11 @@ struct CurvePanel: View {
     }
 
     private var pointActions: some View {
-        HStack {
+        HStack(spacing: 5) {
             if let selected, curve.points.indices.contains(selected) {
                 let point = curve.points[selected]
                 Text("Input \(Int((point.x * 255).rounded()))    Output \(Int((point.y * 255).rounded()))")
-                    .monospacedDigit()
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
                 Button {
                     value[keyPath: mode.key].remove(selected)
                     self.selected = nil
@@ -199,7 +201,7 @@ struct CurvePanel: View {
             } else {
                 Text(mode.rawValue + " point curve").foregroundStyle(.secondary)
             }
-            Spacer()
+            Spacer(minLength: 0)
             Button("Linear") {
                 value[keyPath: mode.key] = PointCurve()
                 selected = nil

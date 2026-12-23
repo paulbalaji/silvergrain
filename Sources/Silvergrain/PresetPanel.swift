@@ -17,22 +17,28 @@ struct PresetPanel: View {
             }.buttonStyle(.plain).disabled(lib.scanning)
             if !lib.presets.isEmpty {
                 let grouped = Dictionary(grouping: lib.presets, by: \.name)
-                Picker("Preset", selection: $chosen) {
-                    Text("Choose preset…").tag(URL?.none)
-                    ForEach(lib.presets) { preset in
-                        let duplicate = (grouped[preset.name]?.count ?? 0) > 1
-                        let parent = preset.id.deletingLastPathComponent().lastPathComponent
-                        let label = duplicate ? "\(preset.name) · \(parent)/\(preset.id.lastPathComponent)" : preset.name
-                        Text(label).tag(Optional(preset.id)).help(preset.id.path)
-                    }
-                }.labelsHidden()
+                let labels = Dictionary(uniqueKeysWithValues: lib.presets.map { preset in
+                    let duplicate = (grouped[preset.name]?.count ?? 0) > 1
+                    let parent = preset.id.deletingLastPathComponent().lastPathComponent
+                    return (preset.id, duplicate ? "\(preset.name) · \(parent)/\(preset.id.lastPathComponent)" : preset.name)
+                })
+                StudioPicker("Preset", selection: $chosen, options: [nil] + lib.presets.map { Optional($0.id) }) { url in
+                    url.flatMap { labels[$0] } ?? "Choose preset…"
+                }
+                .onChange(of: lib.presets.map(\.id)) {
+                    if let chosen, labels[chosen] == nil { self.chosen = nil }
+                }
                 if let preset = lib.presets.first(where: { $0.id == chosen }) {
                     let unavailable = preset.unsupported + (preset.supported.contains("LensProfileEnable") && lib.selection.contains { !$0.correctable } ? ["Lens profile on some frames"] : [])
+                    if let warning = preset.profileWarning {
+                        Text(warning).foregroundStyle(Color.selectionInk).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if !unavailable.isEmpty {
                         Text("Unmapped · " + unavailable.joined(separator: ", "))
-                            .foregroundStyle(Color.amber).textSelection(.enabled)
+                            .foregroundStyle(Color.selectionInk).textSelection(.enabled)
                     }
-                    Button("Apply to selection (\(lib.selected.count))") {
+                    Button("Apply to \(lib.selected.count) selected") {
                         lib.draft = nil
                         lib.before = false
                         lib.change { preset.apply(to: &$0.edits) }
@@ -45,7 +51,7 @@ struct PresetPanel: View {
             if !lib.presetFailures.isEmpty {
                 Button("\(lib.presetFailures.count) failed to load") { lib.error = lib.presetFailures.prefix(8).joined(separator: "\n") }
             }
-        }.font(.system(size: 11)).controlSize(.small)
+        }.font(.system(size: 11)).buttonStyle(StudioButtonStyle())
     }
 
     func choose() {

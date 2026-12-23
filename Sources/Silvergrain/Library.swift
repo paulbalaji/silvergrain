@@ -221,8 +221,15 @@ final class Library {
         }
     }
 
+    func mark(_ update: (inout Photo) -> Void) {
+        guard let current else { return }
+        change(develop || loupe ? [current] : selected, update)
+    }
+
     func paste() {
-        if let copied { change { $0.edits = copied }; before = false }
+        guard let copied, let active else { return }
+        if develop || loupe { commit(active, copied, reset: true) }
+        else { change { $0.edits = copied }; before = false }
     }
 
     func step(_ amount: Int) {

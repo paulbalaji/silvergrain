@@ -19,8 +19,8 @@ struct CardMonitor: ViewModifier {
                             offers.removeAll { $0 == card }
                             lib.offeredCard = card
                             lib.sheet = .ingest
-                        }.disabled(lib.job != nil).buttonStyle(.borderedProminent)
-                    }.padding(.horizontal, 16).frame(height: 42).background(Color.panel)
+                        }.disabled(lib.job != nil).buttonStyle(StudioButtonStyle(primary: true))
+                    }.buttonStyle(StudioButtonStyle()).font(.system(size: 12)).padding(.horizontal, 16).frame(height: 36).background(Color.panel)
                 }
             }
             .onReceive(notifications.publisher(for: NSWorkspace.didMountNotification)) { event in
