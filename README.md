@@ -17,6 +17,12 @@ open .build/Silvergrain.app
 
 The script makes an ad hoc signed local build. There is no notarised distribution yet.
 
+## Projects
+
+Start in the default catalogue or use **File → New Project** (⌘N) for a separate `.silvergrain` file. Switch with ⌘O or the project menu in the header. Each project saves edits, ratings, credits, time corrections and collections independently. Two projects can reference the same original. The app saves changes as you work. Close the project before moving it. Keep its linked originals in place. A change from another writer blocks further saves until you reopen.
+
+**Export Catalogue Metadata** writes a private JSON snapshot of the entire project, including images hidden by filters. Version 1 has `version`, `photos` and `filters` at the top level. Each photo includes its file URL, digest, metadata, tags, albums and edits. Filters contain the saved queries. This is a portable metadata export with no image bytes. It can expose paths, serial numbers and personal information. Keep the SQLite project and originals for recovery.
+
 ## First shoot
 
 1. Press ⌘I. Choose files or folders. Reference a library in place or copy a mounted card to a folder you choose. Set a photographer for the batch or leave the field blank to use the embedded artist.
@@ -27,11 +33,17 @@ The script makes an ad hoc signed local build. There is no notarised distributio
 
 When both files in a same-folder RAW and JPEG pair are selected, Silvergrain plans one delivery for matching stems and compatible capture metadata. It develops the JPEG unless only the RAW has edits. Repeated stems get numeric suffixes. Existing destination files are skipped.
 
-Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. Automatic card detection, folder watching and relinking are pending.
+Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies. Folder watching and relinking are pending.
+
+## Review a shoot
+
+Use Library filters to combine rating, flag, photographer, camera, body serial, lens, focal length, aperture, ISO, shutter and corrected capture time. Click a numeric or time value, then Shift-click another to select an inclusive range. Missing metadata has a separate entry. Older catalogues use the rounded values originally saved where available.
+
+Click + beside **Smart collections** to save the active search and filters. Applying a smart collection searches All Photos in that project, including new imports. **Shooting statistics** groups the visible photos by equipment or exposure settings. Keeper rate is the number of picks divided by all photos in the group, including rejects and unflagged frames.
 
 ## Lightroom presets
 
-Develop scans `~/Library/Application Support/Adobe/CameraRaw/Settings` for XMP presets. Use + under Presets to add files or folders. Refresh rescans all locations. Pick a preset, review its unmapped controls and apply it to the selection. ⌘Z undoes the change.
+Develop scans `~/Library/Application Support/Adobe/CameraRaw/Settings` for XMP presets and `~/Library/Application Support/Adobe/Lightroom/Develop Presets` for legacy `.lrtemplate` files. Use + under Presets for files or catalogue-specific folders. The legacy reader accepts literal Develop tables and never runs Lua. Older process controls can remain unmapped. Refresh rescans all locations. Pick a preset, review its unmapped controls and apply it to the selection. ⌘Z undoes the change.
 
 The importer maps supported Basic controls, parametric and RGB point curves, HSL, grading, calibration, sharpening, manual noise reduction, lens and transform adjustments, vignette and grain. Silvergrain approximates these controls using Core Image. The temperature scale uses a 6500 K reference. Adobe profiles, local masks and exact Lightroom crop geometry are unsupported. See [preset compatibility](https://github.com/paulbalaji/silvergrain/issues/25) and the [Develop roadmap](https://github.com/paulbalaji/silvergrain/issues/28).
 
@@ -53,7 +65,7 @@ The executable creates temporary fixtures, checks the catalogue, image processin
 
 ## Compare with Lightroom locally
 
-For a controlled run, use a single preset on reset RAWs and export uncropped full-size sRGB JPEGs with matching filename stems and an sRGB profile. Turn off output sharpening and watermarks. Keep the preset separate so JPEGs can omit Camera Raw metadata. Use unique stems across the RAW directory. The script cannot detect per-photo overrides in stripped JPEGs.
+See the [rendering research and proposed tests](docs/lightroom-rendering.md) for the experimental design. For a controlled run, use a single preset on reset RAWs and export uncropped full-size sRGB JPEGs with matching filename stems and an sRGB profile. Turn off output sharpening and watermarks. Keep the preset separate so JPEGs can omit Camera Raw metadata. Use unique stems across the RAW directory. The script cannot detect per-photo overrides in stripped JPEGs.
 
 ```sh
 python3 -m venv .build/metrics-env
