@@ -56,7 +56,9 @@ Copy mode flattens folders into the chosen destination. It checks sizes and SHA-
 
 ### Locate a moved original
 
-Close the project first. The first command lists byte-identical candidates with the same file extension. The second updates the project in place for the file you choose. Use the absolute old path stored in the project. Folder watching and an in-app picker are still planned.
+Right-click a thumbnail and choose **Locate Original…** or use the File menu for the active frame. Pick the moved file and choose **Reconnect**. Silvergrain verifies the file in the background. A successful move clears the catalogue’s Undo stack because those undo records contain the old path. The original and its virtual copies keep their edits and Develop history.
+
+For a command-line search, close the project first. The first command lists byte-identical candidates with the same file extension. The second updates the project in place for the file you choose. Use the absolute old path stored in the project.
 
 ```sh
 Scripts/zig.sh render -- --find-original Shoot.silvergrain /old/IMG_01.dng /new
@@ -70,6 +72,12 @@ Silvergrain rechecks the SHA-256 digest before changing the original and its vir
 Use Library filters to combine rating, flag, photographer, camera, body serial, lens, focal length, aperture, ISO, shutter and corrected capture time. Click a numeric or time value, then Shift-click another to select an inclusive range. Missing metadata has a separate entry. Older catalogues use the rounded values originally saved where available.
 
 Click + beside **Smart collections** to save the active search and filters. Applying a smart collection searches All Photos in that project, including new imports. **Shooting statistics** groups the visible photos by equipment or exposure settings. Keeper rate is the number of picks divided by all photos in the group, including rejects and unflagged frames.
+
+### Match two camera clocks
+
+Select the frames you want to adjust and include reference shots from the other camera. Right-click a selected frame, choose **Adjust capture time… → Shared events**, then choose which camera to adjust. Both cameras need distinct body serials and recorded times.
+
+Pair at least two moments photographed by both cameras. Add a third event to check for drift. Review the suggested shift, number of supporting events, largest timing error and affected count. Save shifts only selected, timed frames on the chosen camera, relative to their displayed times. The reference camera and original EXIF stay untouched. A constant shift preserves intervals and can leave some drift. Use **Reset** on a selection to restore its recorded times.
 
 ## Lightroom presets
 
@@ -127,7 +135,7 @@ For the same embedded references, add `--neutral` to measure the default RAW ren
 
 Full-size RGB agreement and mean absolute error use decoded pixels. At a 512 px long edge the script also measures D65 CIEDE2000 and block luminance SSIM. Each frame has equal weight. Check exclusions and alignment before interpreting results. Matching dimensions alone cannot rule out different lens corrections, and JPEG encoding can affect every score.
 
-The last quarter of distinct uncropped sources per camera by capture time (path order for ties) is reported separately. When model metadata is absent, the report groups by RAW extension. No global colour correction is fitted or applied. Validate on a separate shoot and illuminant before drawing conclusions. Run synthetic checks with `.build/metrics-env/bin/python -m unittest discover -s Scripts`.
+By default the last quarter of distinct uncropped sources per camera by capture time (path order for ties) is reported separately. To reserve an independent session and lighting condition, pass `--validation holdout.txt` with one unique RAW filename including extension per line. Keep this file private. When model metadata is absent, the report groups by RAW extension. No global colour correction is fitted or applied. Run synthetic checks with `.build/metrics-env/bin/python -m unittest discover -s Scripts`.
 
 ## Website
 

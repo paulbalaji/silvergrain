@@ -21,6 +21,21 @@ typedef struct {
 
 bool sg_capture_align(const uint8_t *reference, size_t reference_len,
                       const uint8_t *target, size_t target_len, int64_t *seconds);
+
+// Nonzero IDs intern original content and camera serials within this call.
+// seconds is reference time minus target time, from sg_capture_align.
+typedef struct {
+    size_t target, reference, target_body, reference_body;
+    int64_t seconds;
+} sg_clock_pair;
+typedef struct {
+    int64_t seconds;
+    size_t support;
+    int64_t residual;
+} sg_clock_suggestion;
+// Uses pairs as scratch storage. False leaves the result untouched.
+bool sg_capture_suggest(sg_clock_pair *pairs, size_t count, sg_clock_suggestion *result);
+
 sg_capture_result sg_capture_adjust(const uint8_t *original, size_t original_len,
                                     const uint8_t *displayed, size_t displayed_len,
                                     bool reset, int64_t seconds);

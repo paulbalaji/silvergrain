@@ -1,5 +1,18 @@
 import GrainZig
 
+package struct ClockSuggestion: Equatable, Sendable {
+    package let targetSerial: String
+    package let seconds: Int
+    package let support: Int
+    package let residual: Int
+
+    // Preview and explicit confirmation must use the same unchanged records.
+    package func targets(in photos: [Photo]) -> [Photo] {
+        let shift = TimeCorrection.shift(seconds: seconds)
+        return photos.filter { $0.exif?.serial == targetSerial && shift.preview($0) != nil }
+    }
+}
+
 package enum TimeCorrection: Sendable {
     case shift(seconds: Int)
     case reset
@@ -13,6 +26,34 @@ package enum TimeCorrection: Sendable {
             }
         }
         return aligned ? .shift(seconds: Int(seconds)) : nil
+    }
+
+    // Each pair marks one event on the clock being corrected and its reference.
+    // Translate identifiers to exact, call-local integers for the Zig boundary.
+    package static func suggest(_ pairs: [(Photo, Photo)]) -> ClockSuggestion? {
+        var ids = [String: Int]()
+        func id(_ value: String?) -> Int {
+            guard let value, !value.isEmpty else { return 0 }
+            if let known = ids[value] { return known }
+            let next = ids.count + 1
+            ids[value] = next
+            return next
+        }
+        var events = [sg_clock_pair]()
+        var targetSerial: String?
+        for (target, reference) in pairs {
+            guard case let .shift(seconds)? = align(from: target.displayCapture, to: reference.displayCapture) else { continue }
+            targetSerial = target.exif?.serial
+            events.append(sg_clock_pair(target: id(target.digest), reference: id(reference.digest),
+                                        target_body: id(target.exif?.serial), reference_body: id(reference.exif?.serial),
+                                        seconds: Int64(seconds)))
+        }
+        var result = sg_clock_suggestion()
+        guard let targetSerial,
+              events.withUnsafeMutableBufferPointer({ sg_capture_suggest($0.baseAddress, $0.count, &result) })
+        else { return nil }
+        return ClockSuggestion(targetSerial: targetSerial, seconds: Int(result.seconds),
+                               support: result.support, residual: Int(result.residual))
     }
 
     // The preview and catalogue commit must skip exactly the same frames.

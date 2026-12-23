@@ -34,9 +34,39 @@ extension Checks {
         guard targets.count == 6, let anchor = targets.first,
               let offset = TimeCorrection.align(from: photos[anchor].capture, to: photos[0].capture)
         else { throw Failure("Missing B clock anchor.") }
+        // B1, B3 and B5 are the only marked events. B2 and B4 are held out.
+        let events = [(photos[6], photos[0]), (photos[8], photos[3]), (photos[10], photos[5])]
+        guard let suggestion = TimeCorrection.suggest(events) else { throw Failure("Missing shared event suggestion.") }
+        let eligible = suggestion.targets(in: photos)
+        try expect(suggestion.targetSerial == "B" && suggestion.seconds == -1804 && suggestion.support == 3 &&
+                   suggestion.residual == 4 && eligible.map(\.id) == photos[6...10].map(\.id) &&
+                   eligible.allSatisfy { $0.capture == $0.displayCapture },
+                   "three shared events suggest −1804 s and preview only five timed B records unchanged")
+        let suggested = TimeCorrection.shift(seconds: suggestion.seconds)
+        try expect(suggested.preview(photos[7]) == "2027:12:31 23:54:58" &&
+                   suggested.preview(photos[9]) == "2028:01:01 00:25:02",
+                   "unmarked events retain two seconds of residual clock drift")
+        var version = photos[6]
+        version.virtualCopy = "second selection"
+        let missing = (photos[11], photos[0])
+        try expect(TimeCorrection.suggest(events + [(version, photos[0]), missing]) == suggestion &&
+                   TimeCorrection.suggest([events[0], (version, photos[0]), missing]) == nil,
+                   "virtual copies and untimed marks add no votes")
+        let reused = events + [(photos[6], photos[3])]
+        try expect(TimeCorrection.suggest(reused) == nil && TimeCorrection.suggest(reused.reversed()) == nil &&
+                   TimeCorrection.suggest(events + [(photos[7], photos[0])]) == nil,
+                   "repeated event marks on either body abstain regardless of order")
+        let competing = [events[0], (photos[7], photos[2]), (photos[8], photos[4]), (photos[9], photos[5])]
+        try expect(TimeCorrection.suggest(competing) == nil, "equally supported clock offsets produce no suggestion")
+        try expect(TimeCorrection.suggest(events + [(photos[12], photos[2])]) == nil &&
+                   TimeCorrection.suggest(events + [(photos[2], photos[7])]) == nil &&
+                   TimeCorrection.suggest([(photos[0], photos[1]), (photos[2], photos[3])]) == nil,
+                   "missing, reversed and same-body serials cannot mix camera clocks")
         try expect(targets.compactMap { offset.preview(photos[$0]) } == expected &&
                    photos.map(\.displayCapture) == original, "B clock preview crosses midnight and skips untimed frame")
         for index in targets { offset.apply(to: &photos[index]) }
+        let incremental = TimeCorrection.suggest([(photos[6], photos[0]), (photos[8], photos[3]), (photos[10], photos[5])])
+        try expect(incremental?.seconds == -4, "new event suggestions use previously corrected display times")
         body.select(.capture, value: .text("2027:12:31 00:00:00"), through: .text("2027:12:31 23:59:59"))
         try expect(photos.filter { body.matches($0) }.map(\.displayCapture) == Array(expected.prefix(2)),
                    "only the first two B frames move into the previous year")

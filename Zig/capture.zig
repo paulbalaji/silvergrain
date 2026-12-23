@@ -88,6 +88,69 @@ pub export fn sg_capture_align(reference: ?[*]const u8, reference_len: usize, ta
     return true;
 }
 
+const ClockPair = extern struct {
+    target: usize,
+    reference: usize,
+    target_body: usize,
+    reference_body: usize,
+    seconds: i64,
+
+    fn earlier(_: void, a: ClockPair, b: ClockPair) bool {
+        return a.seconds < b.seconds;
+    }
+};
+
+const Suggestion = extern struct { seconds: i64, support: usize, residual: i64 };
+
+// Evidence comes from manually marked events. An original may only support
+// one event, even if it appears under several paths or as a virtual copy.
+pub export fn sg_capture_suggest(input: ?[*]ClockPair, count: usize, result: ?*Suggestion) bool {
+    const out = result orelse return false;
+    if (count < 2) return false;
+    const pairs = (input orelse return false)[0..count];
+    const first = pairs[0];
+    if (first.target_body == 0 or first.reference_body == 0 or first.target_body == first.reference_body) return false;
+    const limit = @as(i64, yearStart(10000)) * day_seconds;
+    var used: usize = 0;
+    next: for (pairs) |pair| {
+        if (pair.target == 0 or pair.reference == 0 or pair.target == pair.reference or
+            pair.target_body != first.target_body or pair.reference_body != first.reference_body or
+            pair.seconds <= -limit or pair.seconds >= limit) return false;
+        for (pairs[0..used]) |prior| {
+            if (pair.target == prior.target and pair.reference == prior.reference and pair.seconds == prior.seconds) continue :next;
+            if (pair.target == prior.target or pair.reference == prior.reference or
+                pair.target == prior.reference or pair.reference == prior.target) return false;
+        }
+        pairs[used] = pair;
+        used += 1;
+    }
+    if (used < 2) return false;
+
+    // Check the longest window ending at each offset. Equal-sized windows
+    // (including overlapping ones) cannot decide between candidate shifts.
+    std.mem.sortUnstable(ClockPair, pairs[0..used], {}, ClockPair.earlier);
+    var best: []const ClockPair = &.{};
+    var tied = false;
+    var start: usize = 0;
+    for (pairs[0..used], 0..) |pair, end| {
+        while (pair.seconds - pairs[start].seconds > 8) start += 1;
+        const window = pairs[start .. end + 1];
+        if (window.len > best.len) {
+            best = window;
+            tied = false;
+        } else if (window.len == best.len) tied = true;
+    }
+    if (tied or best.len < 2) return false;
+    const sum = best[(best.len - 1) / 2].seconds + best[best.len / 2].seconds;
+    const median = @divFloor(sum + 1, 2); // Half-seconds round toward the later time.
+    out.* = .{
+        .seconds = median,
+        .support = best.len,
+        .residual = @max(median - best[0].seconds, best[best.len - 1].seconds - median),
+    };
+    return true;
+}
+
 pub export fn sg_capture_adjust(original: ?[*]const u8, original_len: usize, displayed: ?[*]const u8, displayed_len: usize, reset: bool, seconds: i64) Result {
     const source = if (original_len == 0) "" else (original orelse return .{})[0..original_len];
     const current = if (displayed_len == 0) "" else (displayed orelse return .{})[0..displayed_len];
@@ -99,6 +162,37 @@ pub export fn sg_capture_adjust(original: ?[*]const u8, original_len: usize, dis
     const shifted = format(std.math.add(i64, start, seconds) catch return .{}) orelse return .{};
     if (std.mem.eql(u8, source, &shifted)) return .{ .action = .restore };
     return .{ .action = .shift, .timestamp = shifted };
+}
+
+fn event(index: usize, seconds: i64) ClockPair {
+    return .{ .target = index, .reference = index + 100, .target_body = 1, .reference_body = 2, .seconds = seconds };
+}
+
+test "unique eight-second group excludes outliers and duplicate votes" {
+    var pairs = [_]ClockPair{ event(1, -1800), event(2, -1808), event(3, 42), event(4, -1804), event(1, -1800) };
+    var result: Suggestion = undefined;
+    try std.testing.expect(sg_capture_suggest(&pairs, pairs.len, &result));
+    try std.testing.expectEqual(Suggestion{ .seconds = -1804, .support = 3, .residual = 4 }, result);
+    var even = [_]ClockPair{ event(1, -5), event(2, -2) };
+    try std.testing.expect(sg_capture_suggest(&even, even.len, &result));
+    try std.testing.expectEqual(Suggestion{ .seconds = -3, .support = 2, .residual = 2 }, result);
+}
+
+test "clock suggestions abstain on overlapping ties, conflicting evidence and malformed spans" {
+    const sentinel = Suggestion{ .seconds = 9, .support = 3, .residual = 2 };
+    var out = sentinel;
+    var overlap = [_]ClockPair{ event(1, 0), event(2, 8), event(3, 9) };
+    try std.testing.expect(!sg_capture_suggest(&overlap, overlap.len, &out));
+    var tied = [_]ClockPair{ event(1, 0), event(2, 0), event(3, 9), event(4, 9) };
+    try std.testing.expect(!sg_capture_suggest(&tied, tied.len, &out));
+    var conflict = [_]ClockPair{ event(1, 0), event(2, 4), event(1, 5) };
+    try std.testing.expect(!sg_capture_suggest(&conflict, conflict.len, &out));
+    conflict[2] = event(3, std.math.minInt(i64));
+    try std.testing.expect(!sg_capture_suggest(&conflict, conflict.len, &out));
+    try std.testing.expect(!sg_capture_suggest(&conflict, 1, &out));
+    try std.testing.expect(!sg_capture_suggest(null, 2, &out));
+    try std.testing.expect(!sg_capture_suggest(&conflict, 2, null));
+    try std.testing.expectEqual(sentinel, out);
 }
 
 test "camera clock round trips across every year and leap century" {

@@ -8,26 +8,45 @@ struct Dialog: View {
     @ViewState private var destination: URL?
     @ViewState private var options = ExportOptions()
 
-    @ViewState private var mode = 0
-    @ViewState private var offset = "60"
-    @ViewState private var target = ""
-
-    var correction: TimeCorrection? {
-        switch mode {
-        case 0:
-            guard let minutes = Int(offset),
-                  (-5256000...5256000).contains(minutes) else { return nil }
-            return .shift(seconds: minutes * 60)
-        case 1: return TimeCorrection.align(from: lib.active?.displayCapture ?? "", to: target)
-        default: return .reset
-        }
+    private enum ClockMode: String, CaseIterable {
+        case offset = "Offset", reference = "Set reference", events = "Shared events", reset = "Reset"
     }
 
-    var timePreview: [(String, String)] {
-        guard let correction else { return [] }
-        return lib.selection.compactMap { photo in
-            correction.preview(photo).map { (photo.displayCapture, $0) }
+    @ViewState private var mode = ClockMode.offset
+    @ViewState private var offset = "60"
+    @ViewState private var target = ""
+    @ViewState private var events = SharedEvents()
+
+    private struct TimePlan {
+        let correction: TimeCorrection
+        let targets: Set<String>
+        let before, after: String
+        let suggestion: ClockSuggestion?
+    }
+
+    private var timePlan: TimePlan? {
+        guard sheet == .time else { return nil }
+        let selection = lib.selection
+        let correction: TimeCorrection
+        var review: ClockSuggestion?
+        switch mode {
+        case .offset:
+            guard let minutes = Int(offset),
+                  (-5256000...5256000).contains(minutes) else { return nil }
+            correction = .shift(seconds: minutes * 60)
+        case .reference:
+            guard let shift = TimeCorrection.align(from: lib.active?.displayCapture ?? "", to: target) else { return nil }
+            correction = shift
+        case .events:
+            guard let suggestion = events.suggestion(in: selection) else { return nil }
+            correction = .shift(seconds: suggestion.seconds)
+            review = suggestion
+        case .reset: correction = .reset
         }
+        let targets = review?.targets(in: selection) ?? selection.filter { correction.preview($0) != nil }
+        guard let first = targets.first, let after = correction.preview(first) else { return nil }
+        return TimePlan(correction: correction, targets: Set(targets.map(\.id)), before: first.displayCapture,
+                        after: after, suggestion: review)
     }
 
     var title: String {
@@ -42,9 +61,11 @@ struct Dialog: View {
     }
 
     var body: some View {
-        StudioPresentation { space in
+        let plan = timePlan
+        return StudioPresentation { space in
             let compact = sheet == .album || sheet == .rename || sheet == .credit
-            let width = min(space.width, min(compact ? 420 : 580, max(390, space.width * 0.47)))
+            let normal = min(compact ? 420 : 580, max(390, space.width * 0.47))
+            let width = min(space.width, sheet == .time && mode == .events ? 580 : normal)
             HStack(spacing: 1) {
                 if sheet == .export {
                     ImportBrowser(folder: Binding(get: { destination ?? .picturesDirectory },
@@ -56,7 +77,8 @@ struct Dialog: View {
                     Divider()
                     StudioForm { fields }
                     Divider()
-                    actions
+                    if sheet == .time { timeSummary(plan) }
+                    actions(plan)
                 }
                 .padding(space.height < 400 ? 12 : 20)
                 .frame(width: width)
@@ -68,14 +90,36 @@ struct Dialog: View {
         }
     }
 
-    private var actions: some View {
+    private func actions(_ plan: TimePlan?) -> some View {
         HStack {
             Text("\(lib.selected.count) selected").foregroundStyle(.secondary)
             Spacer()
             Button("Cancel") { lib.sheet = nil }.keyboardShortcut(.cancelAction)
             Button(sheet == .export ? "Export" : "Save") {
-                submit()
-            }.buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction).disabled(!valid)
+                submit(plan)
+            }.buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction).disabled(!valid(plan))
+        }
+    }
+
+    private func timeSummary(_ plan: TimePlan?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let suggestion = plan?.suggestion {
+                let seconds = abs(suggestion.seconds)
+                let shift = String(format: "%@%02d:%02d:%02d", suggestion.seconds < 0 ? "−" : "+",
+                                   seconds / 3600, seconds / 60 % 60, seconds % 60)
+                Text("\(shift)  ·  \(suggestion.support) supporting events  ·  \(suggestion.residual) s max. drift")
+                    .monospacedDigit().foregroundStyle(Color.selectionInk)
+                Text("Adjust \(plan?.targets.count ?? 0) selected frames from \(suggestion.targetSerial) only.")
+                    .lineLimit(1).truncationMode(.middle)
+            } else if mode == .events {
+                Text("Match at least two distinct events. Only the camera under Adjust will change.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("\(plan?.targets.count ?? 0) will change. Original EXIF stays intact.").foregroundStyle(.secondary)
+            }
+            if let plan {
+                Text(plan.before + " → " + plan.after).monospacedDigit()
+            }
         }
     }
 
@@ -119,23 +163,19 @@ struct Dialog: View {
             case .time:
                 HStack {
                     Text("Change")
-                    StudioPicker("Change", selection: $mode, options: [0, 1, 2]) {
-                        ["Offset", "Set reference", "Reset"][$0]
-                    }
+                    StudioPicker("Change", selection: $mode, options: ClockMode.allCases) { $0.rawValue }
                 }
-                if mode == 0 {
+                if mode == .offset {
                     TextField("Signed minutes", text: $offset)
                     Text("Minutes to add or subtract, e.g. -330").font(.caption)
                 }
-                if mode == 1 {
+                if mode == .reference {
                     Text("Set the active photo’s time. The same shift applies to all selected photos.")
                     TextField("yyyy:MM:dd HH:mm:ss", text: $target).onAppear { target = lib.active?.displayCapture ?? "" }
                 }
-                let preview = timePreview
-                if let first = preview.first {
-                    Text(first.0 + " → " + first.1).monospacedDigit()
+                if mode == .events {
+                    SharedEventFields(selection: lib.selection, engine: lib.viewer, events: $events)
                 }
-                Text("\(preview.count) will change. Original EXIF stays intact.").foregroundStyle(.secondary)
             case .credit:
                 TextField("Photographer · leave blank to remove", text: $name)
                     .onAppear { name = lib.active?.photographer ?? "" }
@@ -143,24 +183,25 @@ struct Dialog: View {
         }
     }
 
-    var valid: Bool {
+    private func valid(_ plan: TimePlan?) -> Bool {
         switch sheet {
         case .ingest, .statistics: false
         case .export: destination != nil && (try? options.plan(lib.selection).contains { !$0.filenames.isEmpty }) == true
-        case .time: !timePreview.isEmpty
+        case .time: plan != nil
         case .rename: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !lib.albums.contains(name.trimmingCharacters(in: .whitespacesAndNewlines))
         case .album: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .credit: true
         }
     }
 
-    func submit() {
+    private func submit(_ plan: TimePlan?) {
         lib.sheet = nil
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         switch sheet {
         case .ingest, .statistics: break
         case .album: lib.change { $0.albums.insert(value) }
-        case .time: if let correction { lib.change { correction.apply(to: &$0) } }
+        case .time:
+            if let plan { lib.change(plan.targets) { plan.correction.apply(to: &$0) } }
         case .rename: lib.replaceCollection(lib.scope.title, with: value)
         case .credit: lib.change { $0.photographer = value }
         case .export: if let destination { lib.export(to: destination, options: options) }
