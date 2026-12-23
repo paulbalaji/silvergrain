@@ -38,7 +38,7 @@ package enum FolderRecovery {
         var hashes = [FileStamp: String]()
         func digest(_ url: URL, _ stamp: FileStamp) throws -> String {
             if let hash = hashes[stamp] { return hash }
-            let hash = try Imaging.digest(url)
+            let hash = try stamp.verifiedDigest(url)
             hashes[stamp] = hash
             return hash
         }
@@ -85,6 +85,7 @@ package enum FolderRecovery {
                 guard formats.contains(format) else { continue }
                 // A partial search cannot establish uniqueness.
                 guard let stamp = try FileStamp(url) else { throw Failure("The folder changed during the scan.") }
+                if stamp.placeholder { continue }
                 let key = Content(digest: try digest(url, stamp), format: format)
                 guard wanted.contains(key), let index = indices[key] else { continue }
                 candidates[index].append(url)

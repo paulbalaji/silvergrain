@@ -37,6 +37,22 @@ extension Library {
         sheet = .ingest
     }
 
+    func locateFolder(_ root: URL) {
+        guard canUpdateOriginals, !scanningFolders, trackedFolders.contains(root) else { return }
+        locatingFolder = root
+        sheet = .findOriginals
+    }
+
+    func relocateFolder(_ review: FolderRelocation, selected: [FolderMatch]) {
+        run { [self] in
+            status = "Verifying folder…"
+            let result = try await catalogue.relocateFolder(review, selected: selected)
+            trackedFolders = result.folders
+            applyRelinks(result.families)
+            status = "Tracking \(review.destination.lastPathComponent) · Reconnected \(result.families.count)"
+        }
+    }
+
     func reviewMoves() {
         guard canUpdateOriginals, !scanningFolders, !possibleMoves.isEmpty else { return }
         reviewingMoves = true

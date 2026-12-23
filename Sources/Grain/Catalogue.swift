@@ -258,7 +258,7 @@ package final class Catalogue {
 
     @discardableResult
     package func relink(_ photo: Photo, to file: URL) throws -> [Photo] {
-        try commitRelinks(VerifiedMove.verify([(photo, file)]))[photo.url]!
+        try commitRelinks(VerifiedMove.verify([(photo, file)])).families[photo.url]!
     }
 
     @MainActor package func relinkInWorkspace(_ matches: [FolderMatch]) async throws -> [URL: [Photo]] {
@@ -268,34 +268,45 @@ package final class Catalogue {
             }
             return (match.photo, destination)
         }
-        return try await reconnect(requests)
+        return try await reconnect(requests).families
     }
 
     @MainActor package func relinkInWorkspace(_ photo: Photo, to file: URL) async throws -> [Photo] {
-        try await reconnect([(photo, file)])[photo.url]!
+        try await reconnect([(photo, file)]).families[photo.url]!
+    }
+
+    package typealias RelinkResult = (families: [URL: [Photo]], folders: [URL])
+
+    @MainActor package func relocateFolder(_ review: FolderRelocation, selected: [FolderMatch]) async throws -> RelinkResult {
+        try await reconnect(review.requests(for: selected), relocation: review)
     }
 
     // Only the workspace actor uses the live connection. Edits saved while
     // the file reads are in progress are included in the transaction below.
-    @MainActor private func reconnect(_ requests: [(Photo, URL)]) async throws -> [URL: [Photo]] {
-        let check = Task.detached(priority: .userInitiated) { @Sendable [requests] in
-            try VerifiedMove.verify(requests)
+    @MainActor private func reconnect(_ requests: [(Photo, URL)], relocation: FolderRelocation? = nil) async throws -> RelinkResult {
+        let check = Task.detached(priority: .userInitiated) { @Sendable () throws -> [VerifiedMove] in
+            try relocation?.checkDestination()
+            if relocation?.matches.isEmpty == true { return [] }
+            return try VerifiedMove.verify(requests, requireDirect: relocation != nil)
         }
         let moves = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
         try Task.checkCancellation()
-        return try commitRelinks(moves)
+        return try commitRelinks(moves, relocation: relocation)
     }
 
-    private func commitRelinks(_ moves: [VerifiedMove]) throws -> [URL: [Photo]] {
+    private func commitRelinks(_ moves: [VerifiedMove], relocation: FolderRelocation? = nil) throws -> RelinkResult {
         try check(sg_catalogue_begin_relink(db))
         defer { sg_catalogue_rollback(db) }
         let sources = Set(moves.map { $0.photo.url })
         let destinations = Set(moves.map(\.destination))
         var families = [URL: [Photo]]()
+        var linked = Set<URL>()
+        let root = relocation?.source.path
         // Check the whole batch against the original state. In particular a
         // destination cannot be a path that another move would vacate.
         try readPhotos { photo, row in
             try Task.checkCancellation()
+            if let root, sg_folder_contains(root, photo.url.path) { linked.insert(photo.url) }
             guard !destinations.contains(photo.url) else {
                 throw Failure("A destination is already in this project.")
             }
@@ -305,6 +316,14 @@ package final class Catalogue {
                 }
                 families[photo.url, default: []].append(photo)
             }
+        }
+        var folders = [URL]()
+        if let relocation {
+            guard linked == Set(relocation.matches.map({ $0.photo.url })) else {
+                throw Failure("The photos in this folder changed. Search again.")
+            }
+            folders = try relocation.updatedFolders(trackedFolders())
+            try validateFolders(folders)
         }
         for move in moves {
             let original = move.photo
@@ -321,9 +340,15 @@ package final class Catalogue {
             }
             families[original.url] = family
         }
+        if let relocation {
+            let json = String(decoding: try JSONEncoder().encode(folders), as: UTF8.self)
+            try check(sg_catalogue_relink_folders(db, json))
+            for move in moves { try move.checkUnchanged() }
+            try relocation.checkDestination()
+        }
         try Task.checkCancellation()
         try check(sg_catalogue_commit(db))
-        return families
+        return (families, folders)
     }
 
     package func savedFilters() throws -> [SavedFilter] {

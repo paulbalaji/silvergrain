@@ -72,7 +72,10 @@ Choose **File → Track Folder…** or use **+** beside **Folders** in the sideb
 
 - **Review new photos** opens the import grid in Add mode. Choose frames, set photographer credit and confirm the import. Unchecked photos remain available for later review.
 - **Possible moves** opens Find Originals for files whose contents match missing or replaced originals. Review the paths and reconnect verified matches. Cancelling leaves the catalogue untouched.
+- **Locate Folder…** appears below an offline watch and in the right-click menu of any tracked folder. Choose the new location and click **Search Folder**. Check the matches you want, then choose **Update Folder**. Silvergrain verifies those files again and saves their new paths and the watch together. If verification fails, neither changes. Files on disk stay in place.
 - Click the refresh arrow to rescan or right-click a folder and choose **Stop Tracking**. This removes the watch and keeps imported photos and their edits.
+
+Locate Folder searches subfolders, even if the files were renamed. Only the chosen watch changes. Separately tracked subfolders keep their own locations. Unchecked and unresolved photos keep their old links. If the folder has catalogued photos, select at least one verified match to continue. An empty watch can switch locations on its own.
 
 Silvergrain checks again when you reopen the project. A new file must stay unchanged across two scans before review. Finish copying files before importing, since a paused transfer can also look stable. Hidden files, symbolic links and cloud-only placeholders are skipped.
 

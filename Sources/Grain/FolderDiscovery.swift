@@ -27,7 +27,7 @@ package actor FolderDiscovery {
 
     // Darwin's no-follow flag covers every component, including directories
     // replaced with links since enumeration. Expand the system aliases only.
-    private func openLocal(_ url: URL, directory: Bool = false) throws -> FileHandle {
+    static func openLocal(_ url: URL, directory: Bool = false) throws -> FileHandle {
         let path = url.path
         let physical = path.hasPrefix("/var/") || path.hasPrefix("/tmp/") ? "/private" + path : path
         let fd = open(physical, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY | (directory ? O_DIRECTORY : 0))
@@ -60,7 +60,7 @@ package actor FolderDiscovery {
             guard visited.insert(folder.path).inserted else { continue }
             guard root.isFileURL, folder.path != "/", folder.path.caseInsensitiveCompare(home) != .orderedSame,
                   excluded.map({ !folder.pathComponents.starts(with: $0) }) ?? true,
-                  let handle = try? openLocal(folder, directory: true) else {
+                  let handle = try? Self.openLocal(folder, directory: true) else {
                 offline.append(root)
                 continue
             }
@@ -109,10 +109,7 @@ package actor FolderDiscovery {
                 verified[stamp] = cached
                 return cached
             }
-            let handle = try openLocal(url)
-            defer { try? handle.close() }
-            let value = try Imaging.digest(handle)
-            guard try FileStamp(url) == stamp else { throw Failure("File changed during discovery.") }
+            let value = try stamp.verifiedDigest(url)
             verified[stamp] = value
             return value
         }
@@ -158,7 +155,7 @@ package actor FolderDiscovery {
         let changed = Failure("File changed or is incomplete. Scan the folder again.")
         guard reviewed.contains(url), let stamp = previous[url], !stamp.placeholder,
               try FileStamp(url) == stamp else { throw changed }
-        let handle = try openLocal(url)
+        let handle = try Self.openLocal(url)
         defer { try? handle.close() }
         if ["jpg", "jpeg"].contains(url.pathExtension.lowercased()) {
             // ImageIO can report a truncated JPEG as complete. Require an

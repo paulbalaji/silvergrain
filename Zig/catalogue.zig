@@ -7,6 +7,10 @@ const photos_schema = "CREATE TABLE IF NOT EXISTS photos(path TEXT PRIMARY KEY, 
 const filters_schema = "CREATE TABLE IF NOT EXISTS saved_filters(id INTEGER PRIMARY KEY, record TEXT NOT NULL)";
 const metadata_schema = "CREATE TABLE IF NOT EXISTS catalogue_metadata(key TEXT PRIMARY KEY, record TEXT NOT NULL)";
 const settings_schema = filters_schema ++ ";" ++ metadata_schema;
+const save_folders =
+    \\INSERT INTO catalogue_metadata(key,record) VALUES('tracked_folders',?)
+    \\ON CONFLICT(key) DO UPDATE SET record=excluded.record
+;
 const project_schema = std.fmt.comptimePrint("PRAGMA application_id = {d}; {s}", .{ application_id, photos_schema });
 const open_failure = "Cannot open the Silvergrain catalogue.";
 
@@ -17,7 +21,7 @@ const Catalogue = struct {
     db: ?*c.sqlite3 = null,
     writer: ?*c.sqlite3_stmt = null,
     version: c_int = 0,
-    writing: bool = false,
+    writing: enum { none, normal, relink } = .none,
     message: [*c]const u8 = "",
     owned: [*c]u8 = null,
 
@@ -79,7 +83,7 @@ const Catalogue = struct {
 
     fn begin(self: *Catalogue, sql: [*:0]const u8) Error!void {
         try self.exec("BEGIN IMMEDIATE");
-        self.writing = true;
+        self.writing = .normal;
         errdefer self.rollback();
         // Only commits from *other* connections advance this connection's data_version.
         const version = try self.dataVersion();
@@ -106,18 +110,32 @@ const Catalogue = struct {
         self.writer = null;
     }
 
+    fn relinkFolders(self: *Catalogue, record: [*:0]const u8) Error!void {
+        if (self.writing != .relink or c.sqlite3_get_autocommit(self.db) != 0)
+            return self.fail("No folder relink is active.");
+        errdefer self.rollback();
+        // Switch statements under the existing write lock. A root may have
+        // no photos, so the photo statement may never have been stepped.
+        self.finishWriter();
+        self.writing = .normal;
+        self.writer = try self.prepare(save_folders);
+        defer self.finishWriter();
+        try self.put(&.{record});
+        if (c.sqlite3_changes(self.db) != 1) return self.fail("Could not update the tracked folders.");
+    }
+
     fn commit(self: *Catalogue) Error!void {
         self.finishWriter();
         errdefer self.rollback();
         try self.exec("COMMIT");
-        self.writing = false;
+        self.writing = .none;
     }
 
     // Leaves message alone: it describes the failure that caused the rollback.
     fn rollback(self: *Catalogue) void {
         self.finishWriter();
-        if (self.writing) _ = c.sqlite3_exec(self.db, "ROLLBACK", null, null, null);
-        self.writing = false;
+        if (self.writing != .none) _ = c.sqlite3_exec(self.db, "ROLLBACK", null, null, null);
+        self.writing = .none;
     }
 
     fn next(self: *Catalogue, rows: *Rows, record: *[*c]const u8, length: *usize) Error!bool {
@@ -236,10 +254,7 @@ pub export fn sg_catalogue_query_tracked_folders(self: *Catalogue) ?*Rows {
 }
 
 pub export fn sg_catalogue_save_tracked_folders(self: *Catalogue, record: [*:0]const u8) i32 {
-    self.begin(
-        \\INSERT INTO catalogue_metadata(key,record) VALUES('tracked_folders',?)
-        \\ON CONFLICT(key) DO UPDATE SET record=excluded.record
-    ) catch return -1;
+    self.begin(save_folders) catch return -1;
     defer self.rollback();
     self.put(&.{record}) catch return -1;
     return status(self.commit());
@@ -266,16 +281,22 @@ pub export fn sg_catalogue_begin_photos(self: *Catalogue) i32 {
 pub export fn sg_catalogue_begin_relink(self: *Catalogue) i32 {
     // Replace only the file URL, including when a newer build has stored
     // extra keys the current Swift model does not decode.
-    return status(self.begin(
+    self.begin(
         \\UPDATE OR ABORT photos SET path=?, record=json_replace(record,'$.url',?)
         \\WHERE path=? AND json_type(record,'$.url')='text'
-    ));
+    ) catch return -1;
+    self.writing = .relink;
+    return 0;
 }
 
 pub export fn sg_catalogue_relink_photo(self: *Catalogue, old: [*:0]const u8, new: [*:0]const u8, url: [*:0]const u8) i32 {
     self.put(&.{ new, url, old }) catch return -1;
     if (c.sqlite3_changes(self.db) != 1) return status(self.fail("The original is no longer in this catalogue."));
     return 0;
+}
+
+pub export fn sg_catalogue_relink_folders(self: *Catalogue, record: [*:0]const u8) i32 {
+    return status(self.relinkFolders(record));
 }
 
 pub export fn sg_catalogue_begin_filters(self: *Catalogue) i32 {
@@ -352,6 +373,7 @@ test "records round trip in insertion order and updates keep their place" {
 test "relink rejects stale keys and conflicts without losing versions or changing order" {
     const self = try testOpen(":memory:", false, true);
     defer sg_catalogue_close(self);
+    try self.exec("INSERT INTO catalogue_metadata VALUES('future','keep')");
     try testing.expectEqual(0, sg_catalogue_begin_photos(self));
     try testing.expectEqual(0, sg_catalogue_put_photo(self, "/a", "{\"url\":\"master\",\"extra\":1}"));
     try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", "{\"url\":\"other\",\"extra\":1}"));
@@ -368,8 +390,58 @@ test "relink rejects stale keys and conflicts without losing versions or changin
     try testing.expectEqual(0, sg_catalogue_begin_relink(self));
     try testing.expectEqual(0, sg_catalogue_relink_photo(self, "/a", "/new", "moved"));
     try testing.expectEqual(0, sg_catalogue_relink_photo(self, "v:/a", "v:/new", "edited"));
+    const folders = "[\"file:///new/\",\"file:///b/\"]";
+    try testing.expectEqual(0, sg_catalogue_relink_folders(self, folders));
     try testing.expectEqual(0, sg_catalogue_commit(self));
+    try expectRecords(sg_catalogue_query_tracked_folders(self), self, &.{folders});
+    try testing.expect(scalarEquals(self.db, "SELECT record FROM catalogue_metadata WHERE key='future'", "keep"));
     try expectRecords(sg_catalogue_query_photos(self), self, &.{ "{\"url\":\"moved\",\"extra\":1}", "{\"url\":\"other\",\"extra\":1}", "{\"url\":\"edited\",\"extra\":1}" });
+}
+
+test "tracked folders require a relink and can move without photos" {
+    const self = try testOpen(":memory:", false, true);
+    defer sg_catalogue_close(self);
+    const folders = "[\"file:///new/\"]";
+    try testing.expectEqual(-1, sg_catalogue_relink_folders(self, folders));
+    try testing.expectEqual(0, sg_catalogue_begin_photos(self));
+    try testing.expectEqual(-1, sg_catalogue_relink_folders(self, folders));
+    sg_catalogue_rollback(self);
+    try expectRecords(sg_catalogue_query_tracked_folders(self), self, &.{});
+    try testing.expectEqual(0, sg_catalogue_begin_relink(self));
+    try testing.expectEqual(0, sg_catalogue_relink_folders(self, folders));
+    try testing.expectEqual(0, sg_catalogue_commit(self));
+    try testing.expectEqual(-1, sg_catalogue_relink_folders(self, "[]"));
+    try expectRecords(sg_catalogue_query_tracked_folders(self), self, &.{folders});
+    try expectRecords(sg_catalogue_query_photos(self), self, &.{});
+}
+
+test "cancelled and failed folder writes roll back the photo moves too" {
+    const self = try testOpen(":memory:", false, true);
+    defer sg_catalogue_close(self);
+    const before = "[\"file:///old/\"]";
+    const after = "[\"file:///new/\"]";
+    try testing.expectEqual(0, sg_catalogue_save_tracked_folders(self, before));
+    try self.exec("INSERT INTO photos VALUES('/old/a','{\"url\":\"old\"}')");
+    for ([_]bool{ false, true }) |reject| {
+        if (reject) try self.exec(
+            \\CREATE TRIGGER reject_update BEFORE UPDATE ON catalogue_metadata
+            \\BEGIN SELECT RAISE(ABORT,'metadata rejected'); END
+        );
+        try testing.expectEqual(0, sg_catalogue_begin_relink(self));
+        try testing.expectEqual(0, sg_catalogue_relink_photo(self, "/old/a", "/new/a", "new"));
+        if (reject) {
+            try testing.expectEqual(-1, sg_catalogue_relink_folders(self, after));
+            try expectMessage("metadata rejected", self);
+            try testing.expect(c.sqlite3_get_autocommit(self.db) != 0);
+        } else {
+            try testing.expectEqual(0, sg_catalogue_relink_folders(self, after));
+            try testing.expect(c.sqlite3_get_autocommit(self.db) == 0);
+        }
+        sg_catalogue_rollback(self);
+        try expectRecords(sg_catalogue_query_tracked_folders(self), self, &.{before});
+        try expectRecords(sg_catalogue_query_photos(self), self, &.{"{\"url\":\"old\"}"});
+        try testing.expect(scalarEquals(self.db, "SELECT path FROM photos", "/old/a"));
+    }
 }
 
 test "rollback discards the write, keeps the message and allows another write" {
@@ -500,6 +572,8 @@ test "a commit from another connection blocks later writes" {
     try testing.expectEqual(-1, sg_catalogue_begin_photos(first));
     try expectMessage("The catalogue changed elsewhere. Reopen it before saving.", first);
     try testing.expectEqual(-1, sg_catalogue_save_tracked_folders(first, "[]"));
+    try testing.expectEqual(-1, sg_catalogue_begin_relink(first));
+    try testing.expectEqual(-1, sg_catalogue_relink_folders(first, "[]"));
     try expectRecords(sg_catalogue_query_tracked_folders(first), first, &.{});
     // The rejected write released its lock.
     try testing.expectEqual(0, sg_catalogue_begin_filters(second));

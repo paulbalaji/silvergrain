@@ -32,6 +32,23 @@ fn valid(path: []const u8) bool {
     return true;
 }
 
+pub export fn sg_folder_contains(root: [*:0]const u8, candidate: [*:0]const u8) bool {
+    const folder = mem.span(root);
+    const path = mem.span(candidate);
+    return folder.len > 1 and path.len > folder.len and path[folder.len] == '/' and
+        mem.startsWith(u8, path, folder) and valid(folder) and valid(path);
+}
+
+test "match whole folders without crossing siblings, volumes or dot components" {
+    const root = "/Volumes/A/Shoot";
+    try std.testing.expect(sg_folder_contains(root, root ++ "/Night/1.dng"));
+    try std.testing.expect(!sg_folder_contains(root, root));
+    try std.testing.expect(!sg_folder_contains(root, root ++ "out/1.dng"));
+    try std.testing.expect(!sg_folder_contains(root, "/Volumes/B/Shoot/1.dng"));
+    try std.testing.expect(!sg_folder_contains(root, root ++ "/../1.dng"));
+    try std.testing.expect(!sg_folder_contains("/", "/1.dng"));
+}
+
 // Return the byte length of the deepest shared directory. A slash sorts
 // before any filename byte, keeping e.g. /A/x next to /A and before /A-1.
 fn common(a: []const u8, b: []const u8) ?usize {

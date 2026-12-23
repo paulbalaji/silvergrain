@@ -56,6 +56,9 @@ int32_t sg_catalogue_begin_photos(sg_catalogue *catalogue);
 int32_t sg_catalogue_begin_relink(sg_catalogue *catalogue);
 int32_t sg_catalogue_relink_photo(sg_catalogue *catalogue, const char *old_path,
                                   const char *new_path, const char *url);
+// Optional final write after zero or more relink_photo calls. The caller
+// still commits or rolls back the complete relink, including this record.
+int32_t sg_catalogue_relink_folders(sg_catalogue *catalogue, const char *record);
 int32_t sg_catalogue_begin_filters(sg_catalogue *catalogue);
 int32_t sg_catalogue_put_photo(sg_catalogue *catalogue, const char *path,
                                const char *record);

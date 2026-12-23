@@ -186,16 +186,26 @@ private struct TrackedFolders: View {
             }
             ForEach(lib.trackedFolders, id: \.self) { url in
                 let offline = lib.offlineFolders.contains(url)
-                HStack(spacing: 6) {
-                    Image(systemName: offline ? "externaldrive.badge.xmark" : "folder").frame(width: 16)
-                    Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    if offline { Text("Offline").foregroundStyle(.orange).font(.caption).fixedSize() }
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        Image(systemName: offline ? "externaldrive.badge.xmark" : "folder").frame(width: 16)
+                        Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        if offline { Text("Offline").foregroundStyle(.orange).font(.caption).fixedSize() }
+                    }
+                    .frame(height: 22).accessibilityElement(children: .ignore)
+                    .accessibilityLabel(offline ? "Offline folder, " + url.path : url.path)
+                    if offline {
+                        Button("Locate Folder…") { lib.locateFolder(url) }
+                            .font(.caption).padding(.leading, 22).frame(height: 19)
+                            .accessibilityLabel("Locate folder, " + url.path)
+                            .disabled(!lib.canUpdateOriginals || lib.scanningFolders)
+                    }
                 }
-                .padding(.horizontal, 5).frame(height: 22).contentShape(Rectangle())
-                .help(url.path).accessibilityElement(children: .ignore)
-                .accessibilityLabel(offline ? "Offline folder, " + url.path : url.path)
+                .padding(.horizontal, 5).contentShape(Rectangle()).help(url.path)
                 .contextMenu {
+                    Button("Locate Folder…") { lib.locateFolder(url) }
+                        .disabled(!lib.canUpdateOriginals || lib.scanningFolders)
                     Button("Rescan Tracked Folders", action: lib.scanFolders)
                         .disabled(!lib.canUpdateOriginals || lib.scanningFolders)
                     Button("Stop Tracking") { lib.stopTracking(url) }

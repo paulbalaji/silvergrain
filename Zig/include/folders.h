@@ -1,6 +1,7 @@
 #ifndef SILVERGRAIN_FOLDERS_H
 #define SILVERGRAIN_FOLDERS_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,6 +18,9 @@ typedef struct {
     ptrdiff_t parent; // -1 for a visible root
     size_t end;       // exclusive preorder subtree limit
 } sg_folder_node;
+
+// Both paths must be absolute. Only strict descendants of a non-root folder qualify.
+bool sg_folder_contains(const char *folder, const char *path);
 
 // Path slices refer to the caller's UTF-8 bytes, including output prefixes.
 // Supply unique absolute paths in component order ('/' sorts before all other

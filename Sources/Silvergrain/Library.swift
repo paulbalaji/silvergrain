@@ -100,7 +100,7 @@ final class Library {
     var sheet: Sheet? {
         didSet {
             if sheet != .ingest { reviewAdditions = [] }
-            if sheet != .findOriginals { reviewingMoves = false }
+            if sheet != .findOriginals { reviewingMoves = false; locatingFolder = nil }
         }
     }
     var trackedFolders: [URL]
@@ -110,6 +110,7 @@ final class Library {
     var possibleMoves = [Photo]()
     var moveCandidates = [URL]()
     var reviewAdditions = [URL]()
+    var locatingFolder: URL?
     var reviewingMoves = false
     var offeredCard: URL?
     var importCards = Set<URL>()

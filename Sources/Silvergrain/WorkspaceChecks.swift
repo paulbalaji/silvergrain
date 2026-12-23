@@ -67,6 +67,8 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
     duplicate.rating = 2
     let other = try workspacePhoto(root.appending(path: "other.dng"), bytes: Data("other".utf8))
     try catalogue.save([master, copy, duplicate, other])
+    let watched = duplicate.url.deletingLastPathComponent()
+    try catalogue.saveTrackedFolders([watched])
     let library = try Library(catalogue: catalogue)
     let undo = UndoManager()
     library.undo = undo
@@ -77,6 +79,14 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
     grid.review(library.reviewAdditions, folderCount: 1)
     guard library.sheet == .ingest, grid.selectedFiles == [moved] else { throw Failure("Review new photos") }
     library.cancelPresentation()
+    library.locateFolder(watched)
+    guard library.sheet == .findOriginals, library.locatingFolder == watched, !library.reviewingMoves else {
+        throw Failure("Locate Folder opened the wrong review")
+    }
+    library.cancelPresentation()
+    guard library.locatingFolder == nil, try catalogue.trackedFolders() == [watched] else {
+        throw Failure("Cancelling Locate Folder changed the watch")
+    }
     library.possibleMoves = [master]
     library.moveCandidates = [moved]
     library.reviewMoves()

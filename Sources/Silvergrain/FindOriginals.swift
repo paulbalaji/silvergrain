@@ -9,6 +9,23 @@ struct FindOriginals: View {
     @ViewState private var results = [FolderMatch]()
     @ViewState private var eligible = Set<URL>()
     @ViewState private var checked = Set<URL>()
+    @ViewState private var choseDestination = false
+    @ViewState private var relocation: FolderRelocation?
+
+    private var locating: Bool { lib.locatingFolder != nil }
+    private var canSearch: Bool {
+        if locating { return choseDestination }
+        return lib.reviewingMoves || !lib.selected.isEmpty
+    }
+
+    private var canConfirm: Bool {
+        guard scan == nil, lib.job == nil else { return false }
+        if let root = lib.locatingFolder {
+            guard let relocation, relocation.source.path == root.path else { return false }
+            return relocation.matches.isEmpty || !checked.isEmpty
+        }
+        return !checked.isEmpty
+    }
 
     var body: some View {
         GeometryReader { area in
@@ -16,9 +33,14 @@ struct FindOriginals: View {
             VStack(spacing: 1) {
                 HStack(spacing: 10) {
                     Image(systemName: "folder")
-                    Text("Find Originals").font(.system(size: 16, weight: .medium))
+                    Text(locating ? "Locate Folder" : "Find Originals").font(.system(size: 16, weight: .medium))
                     Spacer()
-                    if lib.reviewingMoves {
+                    if locating {
+                        if let relocation {
+                            Text("Originals  \(results.count)  ·  Folders  \(relocation.folderCount)").monospacedDigit()
+                                .help("Distinct folders containing catalogued originals, including nested folders")
+                        }
+                    } else if lib.reviewingMoves {
                         Text("Originals  \(lib.possibleMoves.count)  ·  Candidates  \(lib.moveCandidates.count)")
                     } else {
                         Text("\(lib.selected.count) selected").foregroundStyle(.secondary).monospacedDigit()
@@ -28,43 +50,28 @@ struct FindOriginals: View {
                     if !lib.reviewingMoves {
                         ImportBrowser(folder: Binding(get: { folder }, set: { path in
                             if path != folder { clear(); folder = path }
-                        }), title: "Folder").frame(width: max(210, width * 0.25))
+                            choseDestination = true
+                        }), title: locating ? "New location" : "Folder").frame(width: max(210, width * 0.25))
                     }
                     VStack(spacing: 0) {
-                        HStack {
-                            if lib.reviewingMoves {
-                                Text("Possible moves in tracked folders")
-                            } else {
-                                Text(folder.path).lineLimit(1).truncationMode(.middle).help(folder.path)
-                            }
-                            Spacer(minLength: 4)
-                            if scan != nil {
-                                Button("Stop", action: clear)
-                            } else {
-                                Button(lib.reviewingMoves ? "Check Again" : "Search Folder", action: search)
-                                    .disabled(lib.job != nil || (!lib.reviewingMoves && lib.selected.isEmpty))
-                            }
-                        }.padding(.horizontal, 12).frame(height: 40).background(Color.panel)
+                        searchBar
                         review.frame(maxWidth: .infinity, maxHeight: .infinity)
                         if !results.isEmpty {
                             HStack {
-                                Text("Verified  \(eligible.count)  ·  Originals  \(results.count)").monospacedDigit()
+                                if locating {
+                                    Text("Verified  \(eligible.count)  ·  Checked  \(checked.count)  ·  Keeping old paths  \(results.count - checked.count)")
+                                        .lineLimit(1).minimumScaleFactor(0.85)
+                                } else {
+                                    Text("Verified  \(eligible.count)  ·  Originals  \(results.count)")
+                                }
                                 Spacer()
                                 Button("All") { checked = eligible }.disabled(checked.count == eligible.count)
                                 Button("None") { checked.removeAll() }.disabled(checked.isEmpty)
-                            }.padding(.horizontal, 12).frame(height: 38).background(Color.panel)
+                            }.monospacedDigit().padding(.horizontal, 12).frame(height: 38).background(Color.panel)
                         }
                     }.background(Color.stage)
                 }
-                HStack {
-                    Text("Reconnecting updates all virtual copies. Files stay in place.")
-                        .foregroundStyle(.secondary).lineLimit(2)
-                    Spacer()
-                    Button("Cancel") { lib.sheet = nil }.keyboardShortcut(.cancelAction)
-                    Button("Reconnect \(checked.count)", action: confirm)
-                        .buttonStyle(StudioButtonStyle(primary: true))
-                        .disabled(checked.isEmpty || scan != nil || lib.job != nil)
-                }.padding(.horizontal, 14).frame(height: 46).background(Color.panel)
+                actions
             }
             .frame(width: width, height: min(max(1, area.size.height - 28), 680))
             .background(.black).border(.black).contentShape(Rectangle())
@@ -75,14 +82,68 @@ struct FindOriginals: View {
         .onDisappear { scan?.cancel() }
     }
 
+    private var searchBar: some View {
+        HStack {
+            if let root = lib.locatingFolder {
+                VStack(alignment: .leading, spacing: 5) {
+                    path("Current", root.path)
+                    path("Proposed", choseDestination ? (relocation?.destination ?? folder).path : "Choose a new folder")
+                }
+            } else if lib.reviewingMoves {
+                Text("Possible moves in tracked folders")
+            } else {
+                Text(folder.path).lineLimit(1).truncationMode(.middle).help(folder.path)
+            }
+            Spacer(minLength: 4)
+            if scan != nil {
+                Button("Stop", action: clear)
+            } else {
+                Button(lib.reviewingMoves ? "Check Again" : "Search Folder", action: search)
+                    .fixedSize()
+                    .disabled(lib.job != nil || !canSearch)
+            }
+        }.padding(.horizontal, 12).frame(height: locating ? 56 : 40).background(Color.panel)
+    }
+
+    private func path(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).frame(width: 58, alignment: .leading).foregroundStyle(.secondary)
+            Text(value).lineLimit(1).truncationMode(.middle).help(value)
+        }.accessibilityElement(children: .combine)
+    }
+
+    private var actions: some View {
+        HStack {
+            if locating {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Only this folder’s tracking changes. Files stay in place.").fontWeight(.medium)
+                    Text("Unchecked and unresolved originals keep their old paths.").foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Reconnecting updates all virtual copies. Files stay in place.")
+                    .foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            Button("Cancel") { lib.sheet = nil }.keyboardShortcut(.cancelAction)
+            Button(locating ? "Update Folder" : "Reconnect \(checked.count)", action: confirm)
+                .buttonStyle(StudioButtonStyle(primary: true)).disabled(!canConfirm)
+        }.padding(.horizontal, 14).frame(height: locating ? 54 : 46).background(Color.panel)
+    }
+
     @ViewBuilder private var review: some View {
         if scan != nil {
             VStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Checking selected originals and verifying matches…")
+                Text(locating ? "Verifying originals in the new folder…" : "Checking selected originals and verifying matches…")
             }
         } else if let problem {
             Text(problem).foregroundStyle(Color.orange).padding()
+        } else if let relocation, relocation.matches.isEmpty {
+            VStack(spacing: 7) {
+                Text("No catalogued originals in this folder.").fontWeight(.medium)
+                Text("Update Folder to track the new location without reconnecting photos.")
+                    .foregroundStyle(.secondary)
+            }.multilineTextAlignment(.center).padding()
         } else if results.isEmpty {
             VStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 28))
@@ -141,18 +202,26 @@ struct FindOriginals: View {
         scan?.cancel()
         scan = nil
         results = []
+        relocation = nil
         eligible = []
         checked = []
         problem = nil
     }
 
     private func search() {
+        guard canSearch, lib.job == nil else { return }
         clear()
-        scan = Task { [folder] in
+        scan = Task { [folder, root = lib.locatingFolder] in
             defer { if !Task.isCancelled { scan = nil } }
             do {
                 let matches: [FolderMatch]
-                if lib.reviewingMoves {
+                if let root {
+                    let review = try await FolderRelocation.scan(from: root, to: folder, catalogue: lib.photos,
+                                                                 viewer: lib.worker)
+                    try Task.checkCancellation()
+                    relocation = review
+                    matches = review.matches
+                } else if lib.reviewingMoves {
                     matches = try await FolderRecovery.scan(lib.possibleMoves, candidates: lib.moveCandidates,
                                                             catalogue: lib.photos)
                 } else {
@@ -163,7 +232,7 @@ struct FindOriginals: View {
                 results = matches
                 eligible = Set(matches.filter(\.canReconnect).map(\.photo.url))
                 checked = eligible
-                if matches.isEmpty { problem = "No selected originals to check." }
+                if matches.isEmpty && root == nil { problem = "No selected originals to check." }
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }
             }
@@ -171,8 +240,14 @@ struct FindOriginals: View {
     }
 
     private func confirm() {
-        guard scan == nil, lib.job == nil else { return }
+        guard canConfirm else { return }
         let matches = results.filter { $0.canReconnect && checked.contains($0.photo.url) }
+        if locating {
+            guard let relocation, relocation.matches.isEmpty || !matches.isEmpty else { return }
+            lib.sheet = nil
+            lib.relocateFolder(relocation, selected: matches)
+            return
+        }
         guard !matches.isEmpty else { return }
         lib.sheet = nil
         lib.reconnect(matches)
