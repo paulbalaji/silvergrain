@@ -78,6 +78,10 @@ int32_t sg_render_framing(const sg_render_bounds *sensor, double degrees, int64_
 int32_t sg_render_crop(const sg_render_rect *extent, double ratio, double center_x,
                        double center_y, sg_render_rect *result);
 
+// Normalized position from a drag translation in display points. Travel is
+// image length minus guide length on the same axis, positive right or down.
+double sg_crop_position(double start, double delta, double travel);
+
 // extent follows every filter. edge <= 0 keeps the full size.
 int32_t sg_render_fit_edge(const sg_render_rect *extent, int64_t edge, sg_render_fit *result);
 

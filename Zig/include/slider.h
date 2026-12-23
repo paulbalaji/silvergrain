@@ -16,6 +16,13 @@ typedef struct {
 // false selects Tone, true selects Presence.
 sg_reset_fields sg_basic_reset_fields(bool presence);
 
+typedef struct { double aperture, iso, shutter; } sg_capture_exposure;
+
+// Shutter in seconds. Writes the absolute Exposure slider value on success.
+// Returns 1 for missing or invalid capture settings, 2 for out-of-range edits.
+int32_t sg_match_exposure(sg_capture_exposure reference, double edit,
+                          sg_capture_exposure target, double *out);
+
 // Coordinates and sizes are points in the local control bounds, including
 // the rail's end insets. Return 0 on success or 1 without writing on error.
 typedef struct {

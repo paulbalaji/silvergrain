@@ -53,11 +53,16 @@ struct AdjustmentTarget {
 
     @MainActor func step(_ direction: Int, coarse: Bool, fine: Bool, in lib: Library) {
         guard let photo = lib.active, lib.draft == nil else { return }
+        // The target can outlive the crop panel or its selected aspect.
+        let crop = name.hasPrefix("Crop/")
+        if crop {
+            guard lib.cropTool, lib.cropEdits.framing == nil, lib.cropEdits.crop != .original else { return }
+        }
         let current = value.wrappedValue
         let next = scale.stepped(current, direction: direction, coarse: coarse, fine: fine)
         guard next != current else { return }
         value.wrappedValue = next
-        if let draft = lib.draft, draft.id == photo.id {
+        if !crop, let draft = lib.draft, draft.id == photo.id {
             lib.commit(photo, draft.edits)
         }
     }

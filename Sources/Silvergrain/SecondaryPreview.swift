@@ -38,7 +38,7 @@ final class SecondaryPreview: NSObject, NSWindowDelegate {
             ZStack {
                 Color.black
                 if let photo = lib.active {
-                    FrameView(engine: lib.viewer, photo: lib.previewPhoto(photo), edge: 2048, before: lib.before)
+                    FrameView(engine: lib.viewer, photo: lib.cropPreview(photo), edge: 2048, before: lib.before)
                 }
             }
         }

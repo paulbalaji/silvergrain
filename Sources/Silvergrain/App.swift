@@ -56,6 +56,21 @@ struct Silvergrain: App {
                 Button("Export…") { library?.sheet = .export }.keyboardShortcut("e")
                     .disabled(library?.job != nil || library?.presenting == true || library?.current == nil)
             }
+            CommandMenu("Settings") {
+                Button("Copy Settings…") { library?.beginSettings(.copySettings) }
+                    .disabled(projects.busy || library?.current == nil)
+                Button("Paste Settings") { library?.paste() }
+                    .disabled(projects.busy || library?.current == nil || library?.copied == nil)
+                Button("Paste Settings from Previous") { library?.applyPrevious() }
+                    .disabled(projects.busy || library?.develop != true || library?.selected.count != 1 ||
+                              library?.previousPhoto == nil)
+                Divider()
+                Button("Sync Settings…") { library?.beginSettings(.syncSettings) }
+                    .disabled(projects.busy || library?.canSync != true)
+                Button("Match Total Exposures") { library?.matchTotalExposures() }
+                    .keyboardShortcut("m", modifiers: [.option, .shift, .command])
+                    .disabled(projects.busy || library?.hasRecipients != true)
+            }
         }
     }
 }
@@ -211,7 +226,7 @@ struct Workspace: View {
                     Button("FIT") { lib.send(.magnify(-1)) }.foregroundStyle(!state.zoom ? .primary : .secondary)
                     Button("2×") { lib.send(.magnify(1)) }.foregroundStyle(state.zoom ? .primary : .secondary)
                 }.font(.caption).buttonStyle(.plain).padding(.horizontal, 10).frame(height: 29)
-                FrameView(engine: lib.viewer, photo: lib.previewPhoto(photo), edge: 512, before: lib.before)
+                FrameView(engine: lib.viewer, photo: lib.cropPreview(photo), edge: 512, before: lib.before)
                     .padding(8).frame(maxWidth: .infinity).frame(height: layout.navigator)
                     .background(Color(white: 0.15)).border(.black.opacity(0.7)).padding(.horizontal, 6)
                     .onTapGesture { lib.send(.space) }
@@ -398,8 +413,9 @@ struct Workspace: View {
                             FrameView(engine: lib.viewer, photo: photo, edge: 2048, before: true)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity).overlay(alignment: .topLeading) { Text("Before").padding(4).background(.black.opacity(0.6)) }
                         }
-                        let frame = FrameView(engine: lib.viewer, photo: lib.previewPhoto(photo), edge: 2048,
+                        let frame = FrameView(engine: lib.viewer, photo: lib.cropPreview(photo, showFullFrame: true), edge: 2048,
                                               before: lib.before && !lib.compare, clipping: lib.clipping,
+                                              cropEditor: lib.cropTool ? lib : nil,
                                               sampling: lib.sampling ? { point in lib.autoAdjust(photo, whiteBalance: true, point: point) } : nil)
                         Group {
                             if state.zoom {
@@ -573,6 +589,7 @@ struct Workspace: View {
         case .copy: lib.beginSettings(.copySettings)
         case .syncSettings: lib.beginSettings(.syncSettings)
         case .syncImmediate: lib.syncImmediately()
+        case .matchTotalExposures: if !projects.busy { lib.matchTotalExposures() }
         case .pastePrevious: lib.applyPrevious()
         case .autoSync: if lib.selected.count > 1 { lib.autoSync = true }
         case .paste: lib.paste()
@@ -587,7 +604,7 @@ struct Workspace: View {
         case .star(let delta): lib.mark { $0.rating = Int(sg_next_rating(Int32(clamping: $0.rating), Int32(delta))) }
         // Consumed above by Zig or the import handler. Enumerate them so
         // adding a command always requires an explicit routing decision.
-        case .grid, .loupe, .develop, .gridStyle, .info, .full, .lights, .clipping, .crop, .balance,
+        case .swapCropAspect, .acceptCrop, .grid, .loupe, .develop, .gridStyle, .info, .full, .lights, .clipping, .crop, .balance,
              .compare, .zoom, .before, .space, .panels, .escape, .header, .strip, .sidebar, .inspector,
              .toolbar, .resize, .magnify, .ingest: return false
         }

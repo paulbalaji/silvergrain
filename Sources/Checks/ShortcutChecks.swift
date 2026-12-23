@@ -55,13 +55,18 @@ extension Checks {
             culling += [("p", .flag(.pick, advance: advance)), ("x", .flag(.reject, advance: advance)),
                         ("u", .flag(.none, advance: advance)), ("6", nil), ("9", nil)]
             try routes(advance ? "cull and advance" : "cull in place", culling, shift)
-            try routes(advance ? "Shift-X never rejects during crop" : "X never rejects during crop",
-                       [("x", nil)], shift, develop: true, single: true, cropping: true)
             try routes(advance ? "extend selection" : "navigate", [
                 (left, .navigate(-1, extend: advance)), (right, .navigate(1, extend: advance))
             ], shift.union([.numericPad, .function]), repeats: true)
         }
 
+        try routes("swap crop aspect and accept crop", [("x", .swapCropAspect), ("\r", .acceptCrop)],
+                   develop: true, single: true, cropping: true)
+        try routes("keypad Enter accepts crop", [("\u{3}", .acceptCrop)], .numericPad,
+                   develop: true, single: true, cropping: true)
+        try routes("Shift protects crop shortcuts", [("X", nil), ("\r", nil), ("\u{3}", nil)], .shift,
+                   develop: true, single: true, cropping: true)
+        try routes("Return and Enter outside crop", [("\r", nil), ("\u{3}", nil)], develop: true, single: true)
         try routes("brackets step stars", [("[", .star(-1)), ("]", .star(1))], repeats: true)
         try routes("Command shortcuts never fall through to bare keys", [
             ("[", .rotate(-1)), ("]", .rotate(1)), ("a", .selectAll), ("u", .auto(whiteBalance: false)),
@@ -78,6 +83,11 @@ extension Checks {
         try routes("Immediate Sync", [("s", .syncImmediate)], [.command, .option], develop: true, single: true)
         try routes("Paste Settings from Previous", [("v", .pastePrevious)], [.command, .option], develop: true, single: true)
         try routes("Auto Sync", [("A", .autoSync)], [.command, .option, .shift], develop: true, single: true)
+        try routes("Match Total Exposures in Develop", [("m", .matchTotalExposures)], [.command, .option, .shift],
+                   develop: true, single: true)
+        try routes("Match Total Exposures in Loupe", [("M", .matchTotalExposures)], [.command, .option, .shift],
+                   single: true)
+        try routes("Match Total Exposures in Grid", [("M", .matchTotalExposures)], [.command, .option, .shift])
         try routes("reserved modifier combinations", [("1", nil), ("2", nil), ("R", nil)], [.command, .option, .shift])
         try routes("Option protects other commands", [("x", nil), ("p", nil), ("1", nil), ("r", nil), ("+", nil)], .option)
 

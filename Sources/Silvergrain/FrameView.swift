@@ -1,5 +1,6 @@
 import SwiftUI
 import Grain
+import GrainZig
 
 struct FrameView: View {
     let engine: Imaging
@@ -7,6 +8,7 @@ struct FrameView: View {
     let edge: Int
     var before = false
     var clipping = false
+    var cropEditor: Library?
     var sampling: ((CGPoint) -> Void)?
     @ViewState private var rendered: (request: Request, image: CGImage)?
     @ViewState private var failure: (request: Request, reason: String)?
@@ -39,6 +41,16 @@ struct FrameView: View {
             if let image {
                 Image(decorative: image, scale: 1).resizable().scaledToFit()
                     .overlay { if clipping { ClippingOverlay(image: image) } }
+                    .overlay {
+                        if let cropEditor, !before, error == nil,
+                           ready != nil || (retained != nil && rendered?.request.edits.turns == request.edits.turns &&
+                                           rendered?.request.edits.framing == request.edits.framing &&
+                                           rendered?.request.edits.crop == request.edits.crop),
+                           cropEditor.cropEdits.framing == nil {
+                            CropGuide(lib: cropEditor, image: image, id: photo.id)
+                                .id(photo.id)
+                        }
+                    }
                     .overlay {
                         if let sampling, ready != nil, error == nil {
                             GeometryReader { geo in
@@ -76,5 +88,66 @@ struct FrameView: View {
                 if !Task.isCancelled { failure = (request, error.localizedDescription) }
             }
         }
+    }
+}
+
+// Use the same crop planner as export. Only the overlay moves during a pan,
+// so the main preview can keep its uncropped pixels.
+private struct CropGuide: View {
+    let lib: Library
+    let image: CGImage
+    let id: String
+    @GestureState private var dragging = false
+    @ViewState private var origin: CGPoint?
+
+    var body: some View {
+        GeometryReader { area in
+            let rect = bounds(in: area.size)
+            Canvas { context, size in
+                var mask = Path(CGRect(origin: .zero, size: size))
+                mask.addRect(rect)
+                context.fill(mask, with: .color(.black.opacity(0.62)), style: FillStyle(eoFill: true))
+                var grid = Path()
+                for fraction in [1.0 / 3, 2.0 / 3] {
+                    let x = rect.minX + fraction * rect.width
+                    let y = rect.minY + fraction * rect.height
+                    grid.move(to: CGPoint(x: x, y: rect.minY))
+                    grid.addLine(to: CGPoint(x: x, y: rect.maxY))
+                    grid.move(to: CGPoint(x: rect.minX, y: y))
+                    grid.addLine(to: CGPoint(x: rect.maxX, y: y))
+                }
+                context.stroke(grid, with: .color(.black.opacity(0.4)), lineWidth: 1.5)
+                context.stroke(grid, with: .color(.white.opacity(0.8)), lineWidth: 0.65)
+                context.stroke(Path(rect.insetBy(dx: 0.5, dy: 0.5)), with: .color(.white), lineWidth: 1)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 2)
+                .updating($dragging) { _, active, _ in active = true }
+                .onChanged { event in
+                    guard lib.cropTool, lib.current == id, lib.cropEdits.crop != .original else { return }
+                    let start = origin ?? CGPoint(x: lib.cropEdits.centerX, y: lib.cropEdits.centerY)
+                    if origin == nil { origin = start }
+                    var edits = lib.cropEdits
+                    edits.centerX = sg_crop_position(start.x, event.translation.width, area.size.width - rect.width)
+                    edits.centerY = sg_crop_position(start.y, event.translation.height, area.size.height - rect.height)
+                    lib.cropEdits = edits
+                })
+            .onChange(of: dragging) { _, active in if !active { origin = nil } }
+            .help("Choose an aspect, then drag to position the crop. Return applies it. Escape cancels.")
+        }
+    }
+
+    private func bounds(in size: CGSize) -> CGRect {
+        let edits = lib.cropEdits
+        var extent = sg_render_rect(x: 0, y: 0, width: Double(image.width), height: Double(image.height))
+        var crop = sg_render_rect()
+        guard let ratio = edits.crop.ratio,
+              sg_render_crop(&extent, ratio, edits.centerX, edits.centerY, &crop) == 0 else {
+            return CGRect(origin: .zero, size: size)
+        }
+        // Core Image uses a bottom-left origin. SwiftUI measures from the top.
+        let x = size.width / extent.width, y = size.height / extent.height
+        return CGRect(x: crop.x * x, y: (extent.height - crop.height - crop.y) * y,
+                      width: crop.width * x, height: crop.height * y)
     }
 }

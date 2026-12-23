@@ -33,7 +33,11 @@ import GrainZig
         try checkBasicReset(root)
         print("PASS Basic group resets, Auto Sync, Undo and Redo")
         try checkSettings(root)
-        print("PASS selective Copy, Paste, Sync and Previous across cameras, Undo and Redo")
+        print("PASS named subsets, selective Copy, Paste, Sync and Previous across cameras, Undo and Redo")
+        try checkCrop(root)
+        print("PASS staged Crop, aspect swap, Cancel, Enter, selection, Auto Sync and Undo")
+        try checkExposureMatch(root)
+        print("PASS Match Total Exposures in Library and Develop, mixed cameras, skips and one-step Undo")
         try checkRelink(library.catalogue, root: root)
         print("PASS tracked folder review, cancellation and selection")
         print("PASS Locate Original preserves undo and redo across moves, reused paths and virtual copies")
@@ -55,6 +59,158 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
         "albums": ["Set"], "edits": try JSONSerialization.jsonObject(with: JSONEncoder().encode(Edits()))
     ]
     return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+}
+
+@MainActor private func checkCrop(_ root: URL) throws {
+    let catalogue = try Catalogue(at: root.appending(path: "Crop"))
+    var first = try workspacePhoto(root.appending(path: "crop-a.jpg"), bytes: Data([1]))
+    first.edits.crop = .classic
+    var second = try workspacePhoto(root.appending(path: "crop-b.jpg"), bytes: Data([2]))
+    second.edits.crop = .portrait
+    second.edits.centerY = 0.3
+    second.edits.turns = 2
+    second.edits.exposure = -1
+    var imported = try workspacePhoto(root.appending(path: "crop-c.jpg"), bytes: Data([3]))
+    imported.edits.framing = CropFraming(rect: [0.1, 0.1, 0.9, 0.9], angle: 5)
+    let original = [first, second, imported].map(\.edits)
+    try catalogue.save([first, second, imported])
+    let lib = try Library(catalogue: catalogue)
+    let undo = UndoManager()
+    lib.undo = undo
+    lib.select(first)
+    lib.send(.develop)
+    func key(_ input: String) throws {
+        guard let action = WorkspaceShortcut.resolve(input, develop: lib.develop, single: true, cropping: lib.cropTool),
+              lib.send(action) else { throw Failure("Unhandled crop key \(input)") }
+    }
+
+    try key("r")
+    try key("x")
+    guard lib.cropTool, lib.cropPreview(first).edits.crop == .classicPortrait, lib.active?.flag == Flag.none,
+          lib.photos.map(\.edits) == original else { throw Failure("Crop swap escaped staging") }
+    try key("\u{1b}")
+    guard !lib.cropTool, lib.cropEdits == first.edits, !undo.canUndo else { throw Failure("Cancel changed crop") }
+
+    try key("r")
+    try key("x")
+    lib.select(second)
+    try key("\r")
+    guard !lib.cropTool, lib.photos.map(\.edits) == original, !undo.canUndo else { throw Failure("Redirected pending crop") }
+    lib.select(imported)
+    try key("r")
+    try key("x")
+    guard !lib.canSwapCropAspect, lib.cropEdits == imported.edits, lib.cropEdits.framing != nil else {
+        throw Failure("Swap replaced imported framing")
+    }
+    try key("\r")
+    guard !undo.canUndo, try catalogue.load().map(\.edits) == original else { throw Failure("Unchanged crop committed") }
+
+    lib.select(first)
+    undo.groupsByEvent = false
+    for accept in [false, true] {
+        try key("r")
+        try key("x")
+        let active = lib.photos[0]
+        var tone = active.edits
+        tone.exposure = accept ? 1 : 0.5
+        undo.beginUndoGrouping()
+        lib.commit(active, tone)
+        undo.endUndoGrouping()
+        guard lib.cropPreview(lib.photos[0]).edits.exposure == tone.exposure else { throw Failure("Stale crop preview") }
+        if accept {
+            undo.beginUndoGrouping()
+            try key("\r")
+            undo.endUndoGrouping()
+            tone.crop = .classicPortrait
+        } else {
+            try key("\u{1b}")
+        }
+        guard !lib.cropTool, lib.active?.edits == tone else { throw Failure("Crop overwrote a tone edit") }
+    }
+    undo.undo()
+    guard lib.active?.edits.exposure == 1, lib.active?.edits.crop == .classic else { throw Failure("Enter crop Undo") }
+    undo.removeAllActions()
+    lib.selected = [first.id, second.id]
+    lib.autoSync = true
+    let prior = lib.photos.map(\.edits)
+    try key("r")
+    try key("x")
+    lib.cropEdits.centerX = 0.8
+    undo.beginUndoGrouping()
+    try key("r")
+    undo.endUndoGrouping()
+    var expected = prior
+    for i in 0...1 {
+        expected[i].crop = .classicPortrait
+        expected[i].centerX = 0.8
+    }
+    guard !lib.cropTool, lib.photos.map(\.edits) == expected, try catalogue.load().map(\.edits) == expected else {
+        throw Failure("Crop Auto Sync changed unrelated fields")
+    }
+    undo.undo()
+    guard !undo.canUndo, try catalogue.load().map(\.edits) == prior else { throw Failure("Crop Auto Sync Undo") }
+}
+
+@MainActor private func checkExposureMatch(_ root: URL) throws {
+    let catalogue = try Catalogue(at: root.appending(path: "Exposure"))
+    var items = try (0..<6).map { i in
+        var p = try workspacePhoto(root.appending(path: "shot-\(i).jpg"), bytes: Data([UInt8(i)]),
+                                   camera: i < 2 ? "A" : "B")
+        var metadata = p.cameraSettings
+        metadata.aperture = 4
+        metadata.shutter = 1.0 / 100
+        metadata.iso = 100
+        p.exif = metadata
+        p.edits.exposure = -0.5
+        return p
+    }
+    items[0].exif?.shutter = 1.0 / 200
+    items[0].edits.crop = .portrait
+    items[1].edits.exposure = 0.35 // Active photo is not first in import order.
+    items[2].exif?.iso = 400
+    items[2].edits.tint = 17
+    items[2].rating = 4
+    items[3].exif?.aperture = nil
+    items[4].exif?.shutter = 1.0 / 6400
+    try catalogue.save(items)
+    let lib = try Library(catalogue: catalogue)
+    let undo = UndoManager()
+    lib.undo = undo
+    lib.select(items[1])
+    lib.matchTotalExposures()
+    guard !undo.canUndo, !lib.hasRecipients else { throw Failure("Matched a single photo") }
+    let selection = Set(items.dropLast().map(\.id))
+    lib.selected = selection
+    lib.current = items[3].id
+    lib.matchTotalExposures()
+    guard !undo.canUndo, lib.status.contains("Active photo") else { throw Failure("Matched without reference EXIF") }
+    lib.current = items[1].id
+    var expected = items.map(\.edits)
+    expected[0].exposure = 1.35
+    expected[2].exposure = -1.65
+    for view in [WorkspaceShortcut.grid, .loupe, .develop] {
+        lib.send(view)
+        lib.autoSync = lib.develop
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        lib.matchTotalExposures()
+        undo.endUndoGrouping()
+        guard lib.photos.map(\.edits) == expected, try catalogue.load().map(\.edits) == expected,
+              lib.status == "Exposure · 2 changed · 1 missing EXIF · 1 outside ±5 EV",
+              lib.photos[2].rating == 4, lib.selected == selection, lib.current == items[1].id else {
+            throw Failure("Exposure match changed unrelated settings or missed a recipient")
+        }
+        undo.groupsByEvent = true
+        lib.matchTotalExposures()
+        guard undo.groupingLevel == 0 else { throw Failure("Repeated exposure match added an undo step") }
+        undo.undo()
+        guard try catalogue.load().map(\.edits) == items.map(\.edits), !undo.canUndo else {
+            throw Failure("Exposure match Undo")
+        }
+        undo.redo()
+        guard try catalogue.load().map(\.edits) == expected else { throw Failure("Exposure match Redo") }
+        undo.undo()
+    }
 }
 
 @MainActor private func checkBasicReset(_ root: URL) throws {
@@ -115,7 +271,31 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
 }
 
 @MainActor private func checkSettings(_ root: URL) throws {
-    let catalogue = try Catalogue(at: root.appending(path: "Settings"))
+    let project = root.appending(path: "Settings.silvergrain")
+    let suite = UUID().uuidString
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure("Temporary subset preferences") }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(["Legacy": ["whiteBalance", "unknownField"], "Malformed": 42], forKey: SettingsSubsets.key)
+    var other = SettingsSubsets(defaults: defaults)
+    var subsets = SettingsSubsets(defaults: defaults)
+    subsets.save([.exposure], as: "  Light ")
+    subsets.save([.crop], as: "LIGHT")
+    subsets.save([.grain], as: "  ")
+    subsets.save([], as: "Empty")
+    subsets.rename("Legacy", to: "Light")
+    subsets.rename("Absent", to: "Missing")
+    guard subsets.names == ["Legacy", "Light"], subsets.groups(named: "Light") == [.exposure],
+          subsets.groups(named: "Absent").isEmpty else { throw Failure("Invalid subset name or overwrite") }
+    other.save([.grain], as: "Texture")
+    subsets.rename("Legacy", to: "Colour")
+    guard subsets.groups(named: "Texture") == [.grain] else { throw Failure("Rename lost a concurrent save") }
+    other.delete("Texture")
+    let stored = defaults.dictionary(forKey: SettingsSubsets.key)
+    guard stored?["Light"] as? [String] == ["exposure"],
+          stored?["Colour"] as? [String] == ["whiteBalance", "unknownField"],
+          stored?["Malformed"] as? Int == 42, stored?.count == 3 else {
+        throw Failure("Subset changes lost fields or overwrote another picker")
+    }
     var source = try workspacePhoto(root.appending(path: "a.jpg"), bytes: Data([1]), camera: "A")
     source.edits.exposure = 1
     source.edits.tint = 12
@@ -125,7 +305,8 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
     target.rating = 3
     var sibling = try workspacePhoto(root.appending(path: "c.jpg"), bytes: Data([3]), camera: "A")
     sibling.edits.warmth = 250
-    try catalogue.save([source, target, sibling])
+    try Catalogue.project(project, cache: root, create: true).save([source, target, sibling])
+    let catalogue = try Catalogue.project(project, cache: root)
     let lib = try Library(catalogue: catalogue)
     let undo = UndoManager()
     lib.undo = undo
@@ -151,14 +332,23 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
     lib.select(source)
     lib.send(.develop)
     lib.beginSettings(.copySettings)
-    lib.confirmSettings([.exposure])
+    subsets = SettingsSubsets(defaults: defaults)
+    lib.confirmSettings(subsets.groups(named: "Light"))
+    subsets.delete("Light")
+    let reopened = SettingsSubsets(defaults: defaults)
+    guard reopened.names == ["Colour"], reopened.groups(named: "Colour") == [.whiteBalance] else {
+        throw Failure("Subset recall or deletion")
+    }
     lib.selected = [target.id, sibling.id]
     lib.beginSettings(.syncSettings)
     guard lib.sheet == nil else { throw Failure("Unselected source offered for Sync") }
     lib.selected = [source.id, target.id, sibling.id]
     lib.beginSettings(.syncSettings)
+    lib.subsetAction = .name(original: "Colour")
     lib.cancelPresentation()
-    lib.confirmSettings([.crop])
+    guard lib.sheet == .syncSettings, lib.subsetAction == nil else { throw Failure("Cancel subset rename") }
+    lib.cancelPresentation()
+    lib.confirmSettings(reopened.groups(named: "Colour"))
     guard lib.previousPhoto == nil, lib.copyGroups == [.exposure], !undo.canUndo else { throw Failure("Cancel Sync") }
     lib.beginSettings(.syncSettings)
     lib.selected.remove(sibling.id)
@@ -172,7 +362,7 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
     c.warmth = 0
     try checkBatch({
         lib.beginSettings(.syncSettings)
-        lib.confirmSettings([.whiteBalance])
+        lib.confirmSettings(reopened.groups(named: "Colour"))
     }, expected: [source.edits, b, c])
     guard lib.copyGroups == [.whiteBalance], lib.sheet == nil else { throw Failure("Remember Sync choices") }
     undo.undo()

@@ -53,7 +53,10 @@ final class Library {
     private(set) var visible = [Photo]()
     var selected = Set<String>()
     var current: String? {
-        didSet { if develop { recordDevelopPhoto() } }
+        didSet {
+            if oldValue != current { pendingCrop = nil }
+            if develop { recordDevelopPhoto() }
+        }
     }
     private var lastDevelopID: String?
     private var previousDevelopID: String?
@@ -90,15 +93,78 @@ final class Library {
 
     @discardableResult
     func send(_ action: WorkspaceShortcut) -> Bool {
+        if cropTool {
+            switch action {
+            case .escape: cancelCrop(); return true
+            case .crop, .acceptCrop: acceptCrop(); return true
+            case .swapCropAspect: swapCropAspect(); return true
+            case .rotate(let turns):
+                cropEdits.turns = Int(sg_rotate(Int32(clamping: cropEdits.turns), Int32(turns)))
+                return true
+            default: break
+            }
+        }
         var next = workspace
         guard sg_workspace_send(&next, action.command) else { return false }
+        if !next.crop { pendingCrop = nil }
         if next.develop && !develop { recordDevelopPhoto() }
         workspace = next
         return true
     }
 
-    func endTools() { sg_end_tools(&workspace) }
+    func endTools() {
+        pendingCrop = nil
+        sg_end_tools(&workspace)
+    }
 
+    // A tonal slider can be dragged while Crop is open. Keep its transient
+    // preview separate and merge just the framing into the latest edits.
+    private var pendingCrop: Edits?
+    var cropEdits: Edits {
+        get { pendingCrop ?? active?.edits ?? Edits() }
+        set {
+            guard cropTool, current != nil else { return }
+            pendingCrop = newValue
+            before = false
+        }
+    }
+
+    var canSwapCropAspect: Bool {
+        cropTool && cropEdits.framing == nil && cropEdits.crop.swapped != cropEdits.crop
+    }
+
+    func swapCropAspect() {
+        if canSwapCropAspect { cropEdits.crop = cropEdits.crop.swapped }
+    }
+
+    func cancelCrop() {
+        if cropTool { endTools() }
+    }
+
+    func acceptCrop() {
+        guard cropTool, !presenting, WorkspaceKeys.finishEntry(), draft == nil else { return }
+        if let pendingCrop, let photo = active {
+            var updated = photo.edits
+            updated.apply(pendingCrop, groups: [.crop])
+            if updated != photo.edits { commit(photo, updated) }
+            if error != nil { return }
+        }
+        endTools()
+    }
+
+    func cropPreview(_ photo: Photo, showFullFrame: Bool = false) -> Photo {
+        var item = previewPhoto(photo)
+        guard cropTool, photo.id == current else { return item }
+        if let pendingCrop { item.edits.apply(pendingCrop, groups: [.crop]) }
+        if showFullFrame, item.edits.framing == nil {
+            item.edits.crop = .original
+            item.edits.centerX = 0.5
+            item.edits.centerY = 0.5
+        }
+        return item
+    }
+
+    var subsetAction: SettingsSubsets.Action?
     private(set) var copyGroups = EditGroup.standard
     private(set) var copied: (edits: Edits, groups: Set<EditGroup>)?
     private var pendingSettings: (source: String, edits: Edits, selection: Set<String>)?
@@ -113,11 +179,13 @@ final class Library {
 
     func cancelPresentation() {
         if error != nil { error = nil }
+        else if subsetAction != nil { subsetAction = nil }
         else { sheet = nil }
     }
 
     var sheet: Sheet? {
         didSet {
+            subsetAction = nil
             if sheet != .copySettings && sheet != .syncSettings { pendingSettings = nil }
             if sheet != .ingest { reviewAdditions = [] }
             if sheet != .findOriginals { reviewingMoves = false; locatingFolder = nil }
@@ -373,14 +441,14 @@ final class Library {
         let sync = sg_sync_selection(workspace, selected.contains(photo.id))
         // A control can be neutral on the active photo and adjusted on a sibling.
         // Reset the group independently instead of copying the active photo's changes.
-        updateEdits(sync ? selected : [photo.id]) { $0.reset(group) }
+        updateEdits(sync ? selected : [photo.id]) { $0.edits.reset(group) }
     }
 
-    private func updateEdits(_ targets: Set<String>, _ update: (inout Edits) -> Void) {
+    private func updateEdits(_ targets: Set<String>, _ update: (inout Photo) -> Void) {
         var indices = [Int](), changed = [Photo]()
         for i in photos.indices where targets.contains(photos[i].id) {
             var item = photos[i]
-            update(&item.edits)
+            update(&item)
             guard item.edits != photos[i].edits else { continue }
             indices.append(i)
             changed.append(item)
@@ -426,8 +494,43 @@ final class Library {
         change(sg_mark_selection(workspace) ? selected : [current], update)
     }
 
-    private var canSync: Bool {
-        develop && selected.count > 1 && current.map(selected.contains) == true
+    var hasRecipients: Bool { selected.count > 1 && current.map(selected.contains) == true }
+    var canSync: Bool { develop && hasRecipients }
+
+    func matchTotalExposures() {
+        guard hasRecipients, !presenting, job == nil, draft == nil else { return }
+        // AppKit also tries a menu key equivalent after a text view declines
+        // the chord. A deliberate menu click may finish a numeric entry.
+        if NSApp?.keyWindow?.firstResponder is NSTextView {
+            guard let event = NSApp.currentEvent, event.type != .keyDown,
+                  WorkspaceKeys.finishEntry() else { return }
+        }
+        guard let source = active else { return }
+        switch source.matchedExposure(to: source) {
+        case .missingMetadata:
+            status = "Active photo needs aperture, shutter speed and ISO"
+            return
+        case .outOfRange:
+            status = "Active exposure is outside ±5 EV"
+            return
+        case .matched: break
+        }
+        var changed = 0, missing = 0, outside = 0
+        updateEdits(selected.subtracting([source.id])) { photo in
+            switch photo.matchedExposure(to: source) {
+            case .matched(let exposure):
+                if photo.edits.exposure != exposure {
+                    photo.edits.exposure = exposure
+                    changed += 1
+                }
+            case .missingMetadata: missing += 1
+            case .outOfRange: outside += 1
+            }
+        }
+        guard error == nil else { return }
+        status = "Exposure · \(changed) changed"
+        if missing > 0 { status += " · \(missing) missing EXIF" }
+        if outside > 0 { status += " · \(outside) outside ±5 EV" }
     }
 
     func syncImmediately() {
@@ -436,7 +539,7 @@ final class Library {
     }
 
     private func syncSettings(from source: Photo, groups: Set<EditGroup>) {
-        updateEdits(selected.subtracting([source.id])) { $0.apply(source.edits, groups: groups) }
+        updateEdits(selected.subtracting([source.id])) { $0.edits.apply(source.edits, groups: groups) }
     }
 
     func beginSettings(_ action: Sheet) {
@@ -467,13 +570,13 @@ final class Library {
     func paste() {
         guard !presenting, WorkspaceKeys.finishEntry(), draft == nil, let copied, let current else { return }
         let batch = sg_mark_selection(workspace) || sg_sync_selection(workspace, selected.contains(current))
-        updateEdits(batch ? selected : [current]) { $0.apply(copied.edits, groups: copied.groups) }
+        updateEdits(batch ? selected : [current]) { $0.edits.apply(copied.edits, groups: copied.groups) }
     }
 
     func applyPrevious() {
         guard develop, !presenting, WorkspaceKeys.finishEntry(), draft == nil, let current, selected == [current],
               let previousPhoto else { return }
-        updateEdits([current]) { $0 = previousPhoto.edits }
+        updateEdits([current]) { $0.edits = previousPhoto.edits }
     }
 
     func neighbor(_ amount: Int) -> Photo? {
@@ -509,6 +612,13 @@ final class Library {
             }
             for (i, p) in zip(indices, changed) {
                 if photos[i].edits != p.edits, p.id == current {
+                    // Undo, Reset or Paste may replace the underlying crop.
+                    // Never reapply a stale guide over that change.
+                    if pendingCrop != nil {
+                        var priorCrop = p.edits
+                        priorCrop.apply(photos[i].edits, groups: [.crop])
+                        if priorCrop != p.edits { pendingCrop = nil }
+                    }
                     history[p.id] = Array(([photos[i].edits] + (history[p.id] ?? [])).prefix(20))
                 }
                 photos[i] = p

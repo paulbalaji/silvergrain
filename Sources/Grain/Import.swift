@@ -105,11 +105,17 @@ extension Imaging {
             guard let number = raw as? Double, number.isFinite, number > 0 else { return nil }
             return number
         }
+        // EXIF caps PhotographicSensitivity at 65535. The wider tags can retain the actual value.
+        func sensitivity(_ raw: Any?) -> Double? {
+            guard let value = positive(raw), value != 65_535 else { return nil }
+            return value
+        }
         let metadata = CameraSettings(
             serial: serial, focalLength: positive(exif[kCGImagePropertyExifFocalLength]),
             aperture: positive(exif[kCGImagePropertyExifFNumber]),
-            iso: positive((exif[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first)
-                ?? positive(exif[kCGImagePropertyExifISOSpeed]),
+            iso: sensitivity((exif[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first)
+                ?? sensitivity(exif[kCGImagePropertyExifISOSpeed])
+                ?? sensitivity(exif[kCGImagePropertyExifRecommendedExposureIndex]),
             shutter: positive(exif[kCGImagePropertyExifExposureTime]))
         var settings = [String]()
         if let mm = metadata.focalLength { settings.append(MetadataField.focalLength.label(.number(mm))) }

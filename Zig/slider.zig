@@ -78,6 +78,33 @@ const Scale = extern struct {
     }
 };
 
+const CaptureExposure = extern struct {
+    aperture: f64,
+    iso: f64,
+    shutter: f64,
+
+    fn stops(self: CaptureExposure) ?f64 {
+        inline for (.{ self.aperture, self.iso, self.shutter }) |value| {
+            if (!finite(value) or value <= 0) return null;
+        }
+        // Older catalogues may store the saturated EXIF short instead of the actual ISO.
+        if (self.iso == 65_535) return null;
+        // The recorded settings already reflect any camera exposure compensation.
+        return @log2(self.shutter) + @log2(self.iso) - 2 * @log2(self.aperture);
+    }
+};
+
+pub export fn sg_match_exposure(reference: CaptureExposure, edit: f64, target: CaptureExposure, out: ?*f64) i32 {
+    const result = out orelse return 1;
+    const source = reference.stops() orelse return 1;
+    const destination = target.stops() orelse return 1;
+    const value = edit + (source - destination);
+    // Allow log subtraction noise at exactly ±5 EV. Never clip a real overrun.
+    if (!finite(edit) or exposure.clamp(edit) != edit or @abs(value - exposure.clamp(value)) > 1e-12) return 2;
+    result.* = exposure.rounded(value);
+    return 0;
+}
+
 fn travel(width: f64) f64 {
     return @max(1, width - 2 * inset);
 }
@@ -337,6 +364,41 @@ pub export fn sg_slider_uniforms(scale: Scale, value: f64, width: f64, height: f
 
 const expect = std.testing.expect;
 const exposure: Scale = .{ .lower = -5, .upper = 5, .neutral = 0, .digits = 2 };
+
+test "match total exposure balances shutter, ISO and squared aperture against the active edit" {
+    const source: CaptureExposure = .{ .aperture = 4, .iso = 100, .shutter = 0.008 };
+    var target = source;
+    var result: f64 = 99;
+    target.shutter /= 2;
+    try expect(sg_match_exposure(source, -0.25, target, &result) == 0 and result == 0.75);
+    target.iso *= 2;
+    try expect(sg_match_exposure(source, -0.25, target, &result) == 0 and result == -0.25);
+    target.aperture = 2.8;
+    try expect(sg_match_exposure(source, -0.25, target, &result) == 0 and result == -1.28);
+    target.aperture = 8;
+    try expect(sg_match_exposure(source, 3, target, &result) == 0 and result == 5);
+    try expect(sg_match_exposure(target, -3, source, &result) == 0 and result == -5);
+    try expect(sg_match_exposure(source, 3.001, target, &result) == 2 and result == -5);
+    try expect(sg_match_exposure(target, -3.001, source, &result) == 2 and result == -5);
+}
+
+test "match total exposure rejects invalid settings on either frame without writing" {
+    const source: CaptureExposure = .{ .aperture = 4, .iso = 100, .shutter = 0.01 };
+    var result: f64 = 99;
+    inline for (@typeInfo(CaptureExposure).@"struct".field_names) |field| {
+        for ([_]f64{ 0, -1, std.math.inf(f64), std.math.nan(f64) }) |bad| {
+            var target = source;
+            @field(target, field) = bad;
+            try expect(sg_match_exposure(source, 0, target, &result) == 1 and result == 99);
+            try expect(sg_match_exposure(target, 0, source, &result) == 1 and result == 99);
+        }
+    }
+    var legacy = source;
+    legacy.iso = 65_535;
+    try expect(sg_match_exposure(source, 0, legacy, &result) == 1 and result == 99);
+    try expect(sg_match_exposure(legacy, 0, source, &result) == 1 and result == 99);
+    try expect(sg_match_exposure(source, std.math.nan(f64), source, &result) == 2 and result == 99);
+}
 
 test "round away from zero, clamp, reset and step across slider kinds" {
     var result: f64 = 0;

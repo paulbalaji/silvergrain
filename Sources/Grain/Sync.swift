@@ -1,34 +1,44 @@
 import GrainZig
 
 package enum EditGroup: String, CaseIterable, Sendable {
-    case profile = "Profile"
-    case whiteBalance = "White Balance"
-    case exposure = "Exposure"
-    case contrast = "Contrast"
-    case highlights = "Highlights"
-    case shadows = "Shadows"
-    case whites = "Whites"
-    case blacks = "Blacks"
-    case texture = "Texture"
-    case clarity = "Clarity"
-    case dehaze = "Dehaze"
-    case vibrance = "Vibrance"
-    case saturation = "Saturation"
-    case parametricCurve = "Parametric Curve"
-    case pointCurve = "Point Curve"
-    case mixer = "Color Mixer"
-    case grading = "Color Grading"
-    case calibration = "Calibration"
-    case sharpening = "Sharpening"
-    case luminanceNoise = "Luminance Noise"
-    case colorNoise = "Color Noise"
-    case lensProfile = "Lens Profile"
-    case distortion = "Distortion"
-    case lensVignette = "Lens Vignetting"
-    case transform = "Transform"
-    case vignette = "Post-Crop Vignette"
-    case grain = "Grain"
-    case crop = "Crop & Rotation"
+    // Raw values are persisted in named subsets, independent of display labels.
+    case profile, whiteBalance, exposure, contrast, highlights, shadows, whites, blacks
+    case texture, clarity, dehaze, vibrance, saturation, parametricCurve, pointCurve
+    case mixer, grading, calibration, sharpening, luminanceNoise, colorNoise
+    case lensProfile, distortion, lensVignette, transform, vignette, grain, crop
+
+    package var title: String {
+        switch self {
+        case .profile: "Profile"
+        case .whiteBalance: "White Balance"
+        case .exposure: "Exposure"
+        case .contrast: "Contrast"
+        case .highlights: "Highlights"
+        case .shadows: "Shadows"
+        case .whites: "Whites"
+        case .blacks: "Blacks"
+        case .texture: "Texture"
+        case .clarity: "Clarity"
+        case .dehaze: "Dehaze"
+        case .vibrance: "Vibrance"
+        case .saturation: "Saturation"
+        case .parametricCurve: "Parametric Curve"
+        case .pointCurve: "Point Curve"
+        case .mixer: "Color Mixer"
+        case .grading: "Color Grading"
+        case .calibration: "Calibration"
+        case .sharpening: "Sharpening"
+        case .luminanceNoise: "Luminance Noise"
+        case .colorNoise: "Color Noise"
+        case .lensProfile: "Lens Profile"
+        case .distortion: "Distortion"
+        case .lensVignette: "Lens Vignetting"
+        case .transform: "Transform"
+        case .vignette: "Post-Crop Vignette"
+        case .grain: "Grain"
+        case .crop: "Crop & Rotation"
+        }
+    }
 
     package static let standard: Set<EditGroup> = {
         let groups = sg_standard_edit_groups()
@@ -183,13 +193,17 @@ extension Edits {
 // independent settings. A point curve is one control per channel.
 extension Edits {
     package mutating func sync(from previous: Edits, to current: Edits) {
-        copyChanges(&self, previous, current, [\.exposure, \.contrast, \.saturation, \.warmth, \.centerX, \.centerY])
+        copyChanges(&self, previous, current, [\.exposure, \.contrast, \.saturation, \.warmth])
         copyChanges(&self, previous, current, [\.tint, \.vibrance])
-        if previous.framing != current.framing || previous.crop != current.crop ||
-            previous.centerX != current.centerX || previous.centerY != current.centerY {
+        if previous.framing != current.framing || previous.crop != current.crop {
             framing = current.framing
+            crop = current.crop
         }
-        copyChanges(&self, previous, current, [\.crop])
+        // An imported rectangle has its own centre and straightening angle.
+        // Panning a preset alone must never remove that rectangle.
+        if framing == nil {
+            copyChanges(&self, previous, current, [\.centerX, \.centerY])
+        }
         copyChanges(&self, previous, current, [\.turns])
         copyChanges(&self, previous, current, [\.lens])
 

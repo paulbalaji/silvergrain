@@ -136,10 +136,31 @@ extension Checks {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let options = ExportOptions()
-        let output = try await engine.deliver(options.plan([framed])[0], folder: folder, options: options)
-        guard let url = output.written.first, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure("Missing framed JPEG.") }
+        func export(_ item: Photo, prefix: String) async throws -> CGImage {
+            var options = ExportOptions()
+            options.prefix = prefix
+            let output = try await engine.deliver(options.plan([item])[0], folder: folder, options: options)
+            guard let url = output.written.first, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure("Missing framed JPEG.") }
+            return image
+        }
+        let image = try await export(framed, prefix: "straightened")
         try expect(image.width == 300 && image.height == 400, "export rotates the already straightened framing")
+
+        try expect(Crop.original.swapped == .original && Crop.square.swapped == .square,
+                   "original and square keep their aspect")
+        let pairs: [(Crop, Crop, Int, Int)] = [
+            (.classic, .classicPortrait, 400, 600), (.portrait, .landscape, 750, 600), (.wide, .tall, 337, 600)
+        ]
+        for (preset, swapped, width, height) in pairs {
+            var item = photo
+            item.edits.crop = preset.swapped
+            let saved = try JSONDecoder().decode(Photo.self, from: JSONEncoder().encode(item))
+            try expect(saved.edits.crop == swapped && swapped.swapped == preset, "save and swap back \(swapped.rawValue)")
+            let preview = try await engine.preview(saved, edge: 2048)
+            let rendered = try await export(saved, prefix: "crop-\(width)")
+            try expect(preview.width == width && preview.height == height && rendered.width == width && rendered.height == height,
+                       "preview and export \(swapped.rawValue) on a 900 × 600 frame")
+        }
     }
 }

@@ -252,7 +252,7 @@ struct Inspector: View {
 
     private var edits: Edits { lib.previewPhoto(photo).edits }
     private var displayed: Photo {
-        var item = lib.previewPhoto(photo)
+        var item = lib.cropPreview(photo)
         if lib.develop && lib.before { item.edits = Edits() }
         return item
     }
@@ -568,29 +568,47 @@ struct Inspector: View {
     private var crop: some View {
         VStack(spacing: 2) {
             HStack(spacing: 6) {
-                Text("Crop")
-                StudioPicker("Crop", selection: setting(\.nativeCrop), options: Crop.allCases.map(Optional.some)) {
+                Text("Aspect")
+                StudioPicker("Crop aspect", selection: $lib.cropEdits.nativeCrop, options: Crop.allCases.map(Optional.some)) {
                     $0?.rawValue ?? "Replace crop…"
                 }
-                Button { rotate(3) } label: { Image(systemName: "rotate.left") }.help("Rotate left")
-                Button { rotate(1) } label: { Image(systemName: "rotate.right") }.help("Rotate right")
+                cropButton("arrow.left.arrow.right", "Swap aspect (X)") { lib.swapCropAspect() }
+                    .disabled(!lib.canSwapCropAspect)
             }
-            if let framing = edits.framing {
-                HStack {
-                    Label("Imported crop", systemImage: "crop")
+            if let framing = lib.cropEdits.framing {
+                HStack(spacing: 5) {
+                    Text("Imported crop")
                     if framing.angle != 0 {
                         Text(String(format: "%+.2f°", framing.angle)).monospacedDigit()
                     }
                     Spacer(minLength: 0)
-                    Button("Reset crop") { setting(\.nativeCrop).wrappedValue = .original }
+                    Button("Reset crop") { lib.cropEdits.nativeCrop = .original }
                         .buttonStyle(StudioButtonStyle()).help("Remove imported crop and straightening")
                 }.lineLimit(1).minimumScaleFactor(0.85).padding(.top, 3)
-            } else if edits.crop != .original {
-                DevelopSlider("Horizontal", value: stage(\.centerX), range: 0...1, neutral: 0.5, digits: 2)
-                DevelopSlider("Vertical", value: stage(\.centerY), range: 0...1, neutral: 0.5, digits: 2)
+            } else if lib.cropEdits.crop != .original {
+                DevelopSlider("Horizontal", value: $lib.cropEdits.centerX, range: 0...1, neutral: 0.5, digits: 2)
+                DevelopSlider("Vertical", value: $lib.cropEdits.centerY, range: 0...1, neutral: 0.5, digits: 2)
             }
-        }.padding(.horizontal, 10).padding(.vertical, 5)
-            .adjustmentGroup("Crop").environment(\.finishEdit, { commit(edits) })
+            HStack(spacing: 6) {
+                cropButton("rotate.left", "Rotate left") { rotate(3) }
+                cropButton("rotate.right", "Rotate right") { rotate(1) }
+                Spacer(minLength: 0)
+                Button("Cancel") { lib.cancelCrop() }.help("Cancel crop (Esc)")
+                Button("Done") { lib.acceptCrop() }.buttonStyle(StudioButtonStyle(primary: true))
+                    .help("Apply crop (Return)")
+            }
+            .buttonStyle(StudioButtonStyle()).padding(.top, 3)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .adjustmentGroup("Crop")
+    }
+
+    private func cropButton(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 13))
+                .frame(width: 24, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(title).accessibilityLabel(title)
     }
 
     private func stage<T>(_ key: WritableKeyPath<Edits, T>) -> Binding<T> {
@@ -644,7 +662,7 @@ struct Inspector: View {
     }
 
     private func rotate(_ turns: Int) {
-        setting(\.turns).wrappedValue = (edits.turns + turns) % 4
+        lib.cropEdits.turns = (lib.cropEdits.turns + turns) % 4
     }
 
     private func commit(_ updated: Edits) {

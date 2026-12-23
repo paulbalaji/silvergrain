@@ -45,6 +45,9 @@ pub const Action = enum(u8) {
     paste_previous = 40,
     auto_sync = 41,
     sync_immediate = 42,
+    match_total_exposures = 43,
+    swap_crop_aspect = 44,
+    accept_crop = 45,
     _,
 };
 
@@ -79,7 +82,11 @@ pub fn resolve(scalar: u32, input: Input) Command {
     // Command chords never fall through to unmodified photo actions.
     if (input.command) {
         if (input.option) {
-            if (shift) return .{ .action = if (input.develop and key == 'a') .auto_sync else .none };
+            if (shift) return .{ .action = switch (key) {
+                'a' => if (input.develop) .auto_sync else .none,
+                'm' => .match_total_exposures,
+                else => .none,
+            } };
             return .{ .action = switch (key) {
                 '1' => .loupe,
                 '2' => .develop,
@@ -116,7 +123,10 @@ pub fn resolve(scalar: u32, input: Input) Command {
     switch (key) {
         '0'...'5' => return .{ .action = .rate, .value = @intCast(key - '0'), .shift = shift },
         'p' => return .{ .action = .flag, .value = 1, .shift = shift },
-        'x' => return if (input.cropping) .{} else .{ .action = .flag, .value = -1, .shift = shift },
+        'x' => {
+            if (input.cropping) return .{ .action = if (shift) .none else .swap_crop_aspect };
+            return .{ .action = .flag, .value = -1, .shift = shift };
+        },
         'u' => return .{ .action = .flag, .shift = shift },
         'l' => return .{ .action = .lights, .value = if (shift) -1 else 1 },
         '\t', 0x19 => return .{ .action = .panels, .shift = shift },
@@ -126,6 +136,7 @@ pub fn resolve(scalar: u32, input: Input) Command {
     if (shift) return .{};
     if (key == '[' or key == ']') return .{ .action = .star, .value = if (key == '[') -1 else 1 };
     return .{ .action = switch (key) {
+        '\r', 0x03 => if (input.cropping) .accept_crop else .none,
         0x1b => .escape,
         0xf708 => .header,
         0xf709 => .strip,
@@ -201,7 +212,7 @@ test "bare keys, function keys and view-specific overlays" {
     for ([_]u32{ 0, '?', 0xf704, 0x1f4f7, 0x110067 }) |key| try expectKey(key, .{}, .{});
 }
 
-test "ratings, flags, crop protection, selection, panels and lighting direction" {
+test "ratings, flags, selection, panels and lighting direction" {
     for ([_]bool{ false, true }) |shift| {
         const input = Input{ .shift = shift };
         for (0..6) |stars| {
@@ -212,13 +223,23 @@ test "ratings, flags, crop protection, selection, panels and lighting direction"
             try expectKey(key, input, .{ .action = .flag, .value = value, .shift = shift });
             try expectKey(key, .{ .shift = shift, .option = true }, .{});
         }
-        try expectKey('x', .{ .cropping = true, .shift = shift }, .{});
         try expectKey('l', input, .{ .action = .lights, .value = if (shift) -1 else 1 });
         for ([_]u32{ 0xf702, 0xf703 }, [_]i8{ -1, 1 }) |key, value| {
             try expectKey(key, input, .{ .action = .navigate, .value = value, .shift = shift });
         }
         for ([_]u8{ '\t', 0x19 }) |key| try expectKey(key, input, .{ .action = .panels, .shift = shift });
     }
+}
+
+test "crop shortcuts require unmodified keys and protect against rejection" {
+    for ([_]u8{ 'X', '\r', 0x03 }, [_]Action{ .swap_crop_aspect, .accept_crop, .accept_crop }) |key, action| {
+        try expectKey(key, .{ .cropping = true }, .{ .action = action });
+        try expectKey(key, .{ .cropping = true, .shift = true }, .{});
+        try expectKey(key, .{ .cropping = true, .option = true }, .{});
+        try expectKey(key, .{ .cropping = true, .command = true }, .{});
+    }
+    try expectKey('\r', .{}, .{});
+    try expectKey(0x03, .{}, .{});
 }
 
 test "command chords take precedence and never trigger bare actions" {
@@ -243,6 +264,19 @@ test "command chords take precedence and never trigger bare actions" {
     }
     for ("pxg13vzc") |key| try expectKey(key, cmd, .{});
     for ("3pxu+Rc") |key| try expectKey(key, option, .{});
+}
+
+test "match total exposures requires exact modifiers in Grid, Loupe and Develop" {
+    const modes = [_]Input{ .{}, .{ .single = true }, .{ .single = true, .develop = true } };
+    for (modes) |mode| {
+        for (0..8) |flags| {
+            var input = mode;
+            input.command = flags & 1 != 0;
+            input.option = flags & 2 != 0;
+            input.shift = flags & 4 != 0;
+            try expectKey('M', input, .{ .action = if (flags == 7) .match_total_exposures else .none });
+        }
+    }
 }
 
 test "sync and previous settings require Develop and exact command modifiers" {

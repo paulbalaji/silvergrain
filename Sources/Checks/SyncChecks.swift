@@ -116,6 +116,10 @@ extension Checks {
         try expect(targetCrop.framing != nil && targetCrop.framing == framed.framing, "sync imported framing")
         var square = Edits()
         square.crop = .square
+        var panned = square
+        panned.centerX = 0.2
+        targetCrop.sync(from: square, to: panned)
+        try expect(targetCrop == framed, "panning a preset preserves a sibling's imported framing")
         targetCrop.sync(from: Edits(), to: square)
         try expect(targetCrop.framing == nil && targetCrop.crop == .square, "native crop replaces imported framing")
         var before = Edits()

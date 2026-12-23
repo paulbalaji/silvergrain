@@ -6,6 +6,10 @@ struct SettingsPicker: View {
     let syncing: Bool
     @ViewState var groups: Set<EditGroup>
 
+    @ViewState private var subsets = SettingsSubsets()
+    @ViewState private var name = ""
+    @FocusState private var editingName: Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
@@ -25,6 +29,7 @@ struct SettingsPicker: View {
                     Text(count == 1 ? "To 1 other photo" : "To \(count) other photos")
                         .fixedSize().foregroundStyle(Color.selectionInk)
                 }
+                subsetMenu.disabled(lib.subsetAction != nil)
             }
             .lineLimit(1).padding(.horizontal, 14).padding(.vertical, 9)
             PanelRule()
@@ -51,25 +56,87 @@ struct SettingsPicker: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            .disabled(lib.subsetAction != nil)
             .padding(.vertical, 14).background(Color(white: 0.215))
             PanelRule()
             HStack(spacing: 6) {
-                Button("Check All") { groups = Set(EditGroup.allCases) }
-                Button("Check None") { groups.removeAll() }
-                Button("Modified") { groups = lib.active?.edits.modifiedGroups ?? [] }
-                    .help("Select only settings that differ from the original defaults")
-                Button("Default") { groups = EditGroup.standard }
-                    .help("Exclude lens corrections, transform, crop and rotation")
-                Spacer(minLength: 8)
-                Button("Cancel") { lib.cancelPresentation() }.keyboardShortcut(.cancelAction)
-                Button(syncing ? "Synchronize" : "Copy") { lib.confirmSettings(groups) }
-                    .buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction)
-                    .disabled(groups.isEmpty)
+                switch lib.subsetAction {
+                case .name(let original):
+                    nameEditor(original)
+                case .delete(let title):
+                    Text("Delete subset “\(title)”?").lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("Cancel") { lib.cancelPresentation() }.keyboardShortcut(.cancelAction)
+                    Button("Delete", role: .destructive) {
+                        subsets.delete(title)
+                        lib.subsetAction = nil
+                    }
+                case nil:
+                    Button("Check All") { groups = Set(EditGroup.allCases) }
+                    Button("Check None") { groups.removeAll() }
+                    Button("Modified") { groups = lib.active?.edits.modifiedGroups ?? [] }
+                        .help("Select only settings that differ from the original defaults")
+                    Button("Default") { groups = EditGroup.standard }
+                        .help("Exclude lens corrections, transform, crop and rotation")
+                    Spacer(minLength: 8)
+                    Button("Cancel") { lib.cancelPresentation() }.keyboardShortcut(.cancelAction)
+                    Button(syncing ? "Synchronize" : "Copy") { lib.confirmSettings(groups) }
+                        .buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction)
+                        .disabled(groups.isEmpty)
+                }
             }.padding(14)
         }
         .font(.system(size: 12)).buttonStyle(StudioButtonStyle())
         .toggleStyle(StudioToggleStyle()).frame(width: 676)
         .background(Color.panel).border(.black).contentShape(Rectangle())
+    }
+
+    private var subsetMenu: some View {
+        let names = subsets.names
+        return Menu("Subsets") {
+            ForEach(names, id: \.self) { title in
+                let saved = subsets.groups(named: title)
+                Button(title) { groups = saved }.disabled(saved.isEmpty)
+            }
+            Divider()
+            Button("Save Checked Settings…") { editName(nil) }.disabled(groups.isEmpty)
+            if !names.isEmpty {
+                Menu("Rename") {
+                    ForEach(names, id: \.self) { title in
+                        Button(title) { editName(title) }
+                    }
+                }
+                Menu("Delete") {
+                    ForEach(names, id: \.self) { title in
+                        Button(title) { lib.subsetAction = .delete(title) }
+                    }
+                }
+            }
+        }
+        .fixedSize()
+    }
+
+    private func editName(_ original: String?) {
+        name = original ?? ""
+        lib.subsetAction = .name(original: original)
+    }
+
+    @ViewBuilder private func nameEditor(_ original: String?) -> some View {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let duplicate = subsets.duplicate(trimmed, excluding: original)
+        Text("Subset name")
+        TextField("Subset name", text: $name)
+            .textFieldStyle(StudioFieldStyle()).focused($editingName)
+            .onAppear { editingName = true }
+        if duplicate { Text("Name already in use").foregroundStyle(.orange) }
+        Button("Cancel") { lib.cancelPresentation() }.keyboardShortcut(.cancelAction)
+        Button(original == nil ? "Save" : "Rename") {
+            if let original { subsets.rename(original, to: trimmed) }
+            else { subsets.save(groups, as: trimmed) }
+            lib.subsetAction = nil
+        }
+        .buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction)
+        .disabled(trimmed.isEmpty || duplicate || trimmed == original)
     }
 
     private func column<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -96,7 +163,7 @@ struct SettingsPicker: View {
         Toggle(isOn: Binding(get: { groups.contains(group) }, set: { on in
             if on { groups.insert(group) } else { groups.remove(group) }
         })) {
-            Text(group.rawValue).lineLimit(1).minimumScaleFactor(0.9)
+            Text(group.title).lineLimit(1).minimumScaleFactor(0.9)
                 .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
         }
     }

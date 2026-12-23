@@ -9,19 +9,22 @@ extension Checks {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let image = try await engine.preview(sample, edge: 128)
-        func frame(_ name: String, serial: String?, iso: Int, at time: String) async throws -> Photo {
+        func frame(_ name: String, serial: String?, iso: Int, at time: String, model: String = "Test Body",
+                   speed: Int? = nil, index: Int? = nil) async throws -> Photo {
             let file = folder.appending(path: name + ".jpg")
             guard let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
             else { throw Failure("Cannot write metadata fixture.") }
             var properties = [CFString: Any]()
             if let serial {
-                properties[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFModel: "Test Body"]
-                let exif: [CFString: Any] = [
+                properties[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFModel: model]
+                var exif: [CFString: Any] = [
                     kCGImagePropertyExifBodySerialNumber: serial,
                     kCGImagePropertyExifLensModel: "Test Zoom", kCGImagePropertyExifFocalLength: 28.5,
                     kCGImagePropertyExifFNumber: 2.8, kCGImagePropertyExifExposureTime: 0.004,
                     kCGImagePropertyExifISOSpeedRatings: [iso], kCGImagePropertyExifDateTimeOriginal: time
                 ]
+                exif[kCGImagePropertyExifISOSpeed] = speed
+                exif[kCGImagePropertyExifRecommendedExposureIndex] = index
                 properties[kCGImagePropertyExifDictionary] = exif
             }
             CGImageDestinationAddImage(destination, image, properties as CFDictionary)
@@ -34,6 +37,32 @@ extension Checks {
         var second = try await frame("A2", serial: "001", iso: 400, at: end)
         var other = try await frame("B1", serial: "002", iso: 400, at: end)
         let empty = try await frame("NoData", serial: nil, iso: 0, at: "")
+
+        var reference = first, target = second
+        reference.edits.exposure = 0.5
+        target.edits.exposure = 3
+        try expect(target.matchedExposure(to: reference) == .matched(-1.82),
+                   "matching ISO 400 to ISO 80 replaces the target edit with the adjusted reference")
+        var mixed = try await frame("C1", serial: "003", iso: 160, at: end, model: "Other Body")
+        try expect(mixed.camera != first.camera && mixed.matchedExposure(to: reference) == .matched(-0.5),
+                   "different camera models use the same capture arithmetic")
+        mixed.exif?.shutter = 0.002
+        mixed.exif?.aperture = 5.6
+        try expect(mixed.matchedExposure(to: reference) == .matched(2.5), "shutter and ISO cancel before aperture")
+        mixed.exif?.shutter = 0.00025
+        try expect(mixed.matchedExposure(to: reference) == .outOfRange, "skip matches beyond the slider")
+        mixed.exif?.iso = nil
+        try expect(mixed.matchedExposure(to: reference) == .missingMetadata &&
+                   target.matchedExposure(to: empty) == .missingMetadata, "incomplete settings on either side skip the match")
+
+        let high = try await frame("High", serial: "001", iso: 65_535, at: start, speed: 102_400)
+        let higher = try await frame("Higher", serial: "001", iso: 65_535, at: start, index: 204_800)
+        let unknown = try await frame("Unknown", serial: "001", iso: 65_535, at: start)
+        try expect(high.exif?.iso == 102_400 && higher.exif?.iso == 204_800 &&
+                   higher.matchedExposure(to: high) == .matched(-1), "read high ISO from JPEG speed and exposure index")
+        try expect(unknown.exif?.iso == nil && unknown.matchedExposure(to: high) == .missingMetadata,
+                   "a saturated JPEG ISO rating alone cannot determine exposure")
+
         first.flag = .pick
         second.flag = .pick
         other.flag = .reject

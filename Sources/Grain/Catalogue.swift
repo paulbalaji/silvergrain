@@ -7,15 +7,33 @@ package struct Failure: LocalizedError {
 }
 
 package enum Crop: String, CaseIterable, Codable, Sendable {
-    case original = "Original", square = "1:1", classic = "3:2", portrait = "4:5", wide = "16:9"
+    case original = "Original", square = "1:1"
+    case classic = "3:2", classicPortrait = "2:3"
+    case portrait = "4:5", landscape = "5:4"
+    case wide = "16:9", tall = "9:16"
 
-    var ratio: Double? {
+    package var swapped: Crop {
+        switch self {
+        case .original, .square: self
+        case .classic: .classicPortrait
+        case .classicPortrait: .classic
+        case .portrait: .landscape
+        case .landscape: .portrait
+        case .wide: .tall
+        case .tall: .wide
+        }
+    }
+
+    package var ratio: Double? {
         switch self {
         case .original: nil
         case .square: 1
         case .classic: 3.0 / 2
+        case .classicPortrait: 2.0 / 3
         case .portrait: 4.0 / 5
+        case .landscape: 5.0 / 4
         case .wide: 16.0 / 9
+        case .tall: 9.0 / 16
         }
     }
 }

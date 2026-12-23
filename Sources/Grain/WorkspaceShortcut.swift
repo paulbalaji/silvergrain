@@ -3,10 +3,11 @@ import GrainZig
 
 package enum WorkspaceShortcut: Equatable {
     case grid, loupe, develop, gridStyle, info, full, lights(Int), clipping, crop, balance, mono, compare, zoom, before
+    case swapCropAspect, acceptCrop
     case navigate(Int, extend: Bool), space, panels(all: Bool), escape, header, strip, sidebar, inspector, toolbar
     case rate(Int, advance: Bool), flag(Flag, advance: Bool), star(Int), rotate(Int)
     case selectAll, copy, paste, reset, ingest, export, auto(whiteBalance: Bool), reveal
-    case syncSettings, syncImmediate, pastePrevious, autoSync
+    case syncSettings, syncImmediate, pastePrevious, autoSync, matchTotalExposures
     case resize(Int), magnify(Int), adjust(Int, coarse: Bool, fine: Bool)
 
     // AppKit remaps arrows and function keys to control characters when stripping
@@ -43,6 +44,8 @@ package enum WorkspaceShortcut: Equatable {
         case SG_ACTION_LIGHTS: self = .lights(value)
         case SG_ACTION_CLIPPING: self = .clipping
         case SG_ACTION_CROP: self = .crop
+        case SG_ACTION_SWAP_CROP_ASPECT: self = .swapCropAspect
+        case SG_ACTION_ACCEPT_CROP: self = .acceptCrop
         case SG_ACTION_BALANCE: self = .balance
         case SG_ACTION_MONO: self = .mono
         case SG_ACTION_COMPARE: self = .compare
@@ -76,6 +79,7 @@ package enum WorkspaceShortcut: Equatable {
         case SG_ACTION_SYNC_IMMEDIATE: self = .syncImmediate
         case SG_ACTION_PASTE_PREVIOUS: self = .pastePrevious
         case SG_ACTION_AUTO_SYNC: self = .autoSync
+        case SG_ACTION_MATCH_TOTAL_EXPOSURES: self = .matchTotalExposures
         case SG_ACTION_RESET: self = .reset
         case SG_ACTION_INGEST: self = .ingest
         case SG_ACTION_EXPORT_FILE: self = .export
@@ -102,6 +106,8 @@ package enum WorkspaceShortcut: Equatable {
         case let .lights(value): return make(SG_ACTION_LIGHTS, value)
         case .clipping: return make(SG_ACTION_CLIPPING)
         case .crop: return make(SG_ACTION_CROP)
+        case .swapCropAspect: return make(SG_ACTION_SWAP_CROP_ASPECT)
+        case .acceptCrop: return make(SG_ACTION_ACCEPT_CROP)
         case .balance: return make(SG_ACTION_BALANCE)
         case .mono: return make(SG_ACTION_MONO)
         case .compare: return make(SG_ACTION_COMPARE)
@@ -128,6 +134,7 @@ package enum WorkspaceShortcut: Equatable {
         case .syncImmediate: return make(SG_ACTION_SYNC_IMMEDIATE)
         case .pastePrevious: return make(SG_ACTION_PASTE_PREVIOUS)
         case .autoSync: return make(SG_ACTION_AUTO_SYNC)
+        case .matchTotalExposures: return make(SG_ACTION_MATCH_TOTAL_EXPOSURES)
         case .reset: return make(SG_ACTION_RESET)
         case .ingest: return make(SG_ACTION_INGEST)
         case .export: return make(SG_ACTION_EXPORT_FILE)

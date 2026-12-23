@@ -62,11 +62,19 @@ When both files in a same-folder RAW and JPEG pair are selected, Silvergrain pla
 
 Copy mode flattens folders into the chosen destination. It checks sizes and SHA-256 hashes against the destination tree and skips byte-identical files already readable elsewhere in the catalogue. A reference to the source card itself does not prevent a copy. Different files with the same destination name are reported as conflicts. In-place import keeps distinct paths and groups byte-identical photos under Duplicates. When a removable camera volume with a DCIM folder mounts, Silvergrain offers to import it. Review the source and destination, then choose whether to put each photographer’s files in their own subfolder. A cancelled import keeps finished files. Reconnect and retry to skip identical copies.
 
+### Frame a photo
+
+Press **R** and choose a fixed aspect. Drag the thirds grid to reposition the crop, or use Horizontal and Vertical. Press **X** to swap 3:2, 4:5 or 16:9 with its opposite orientation. The original and square stay unchanged. For an imported crop, choose a replacement aspect first.
+
+**Return**, **Done** or **R** applies the crop and quarter turns together. **Escape** or **Cancel** discards them while keeping other edits. Finish before switching photos or tools to keep your framing. With Auto Sync on, changes also apply to the selection.
+
 ### Share Develop settings
 
 - **Copy…** (⇧⌘C) takes a snapshot of the checked settings. **Paste** (⇧⌘V) applies them to the selection in Grid or the active photo in Develop and Loupe. Auto Sync extends Paste to the selection.
 - **Sync…** (⇧⌘S) sends the active photo’s checked settings to the other selected photos. Check the source and recipient count before syncing. ⌥⌘S skips the dialog and applies the last confirmed field selection from the current photo. Unchecked settings stay intact. A checked setting also transfers zeroes and resets. Undo once to restore the batch.
 - **Modified** selects settings that differ from Silvergrain’s defaults. **Default** checks 23 of 28 settings and leaves lens corrections, transform, crop and rotation alone. Copy and Sync remember the last confirmed choices for the open project. Sync leaves your copied settings available for Paste.
+- **Subsets** in either picker saves a named list of checked fields on this Mac. Choose a name to recall the fields across projects. Rename and Delete are in the same menu. Each Copy or Sync still reads values from its active photo.
+- **Match Total Exposures** (⌥⇧⌘M) is in the Settings menu in Library and Develop. Select a sequence shot in consistent light and make the reference frame active. Silvergrain sets each other frame’s Exposure using the reference edit and differences in shutter speed, aperture and ISO. It reports missing metadata and adjustments outside ±5 EV and skips those frames. Undo once to restore the batch. Lighting changes and differences between cameras can still affect brightness.
 - **Previous** (⌥⌘V) applies all settings, including crop, from the last different photo you viewed in Develop. Select just one photo to use it.
 - **Auto Sync** applies subsequent adjustments as you make them. Select multiple photos in Develop and use the checkbox or Command-click Sync to toggle it. ⌥⇧⌘A enables it. Click the Auto Sync indicator above the filmstrip to turn it off.
 

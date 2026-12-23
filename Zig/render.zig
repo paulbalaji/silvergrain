@@ -143,6 +143,13 @@ pub export fn sg_render_crop(extent: ?*const Rect, ratio: f64, center_x: f64, ce
     return 0;
 }
 
+pub export fn sg_crop_position(start: f64, delta: f64, travel: f64) f64 {
+    if (!std.math.isFinite(start)) return 0.5;
+    // A rounded preview can leave a sliver on a dimension that already fits.
+    if (!std.math.isFinite(delta) or !std.math.isFinite(travel) or travel < 1) return start;
+    return std.math.clamp(start + delta / travel, 0, 1);
+}
+
 pub export fn sg_render_fit_edge(extent: ?*const Rect, edge: i64, result: ?*Fit) i32 {
     const rect = extent orelse return 1;
     const out = result orelse return 1;
@@ -289,6 +296,33 @@ test "crop honours origin, centre and downward vertical axis" {
     try testing.expectEqual(@as(i32, 0), sg_render_crop(&extent, 2, 0.5, 0.25, &crop));
     try testing.expectEqual(@as(f64, 18), crop.y); // 37.5 rounds to 38
     try testing.expectEqual(@as(i32, 1), sg_render_crop(&extent, 0, 0.5, 0.5, &crop));
+}
+
+test "drag moves a preset within its spare width or height and stops at either edge" {
+    const extent = Rect{ .x = 0, .y = 0, .width = 300, .height = 200 };
+    var crop: Rect = undefined;
+    try testing.expectEqual(@as(i32, 0), sg_render_crop(&extent, 1, 0.5, 0.5, &crop));
+    const x = sg_crop_position(0.5, 25, extent.width - crop.width);
+    try testing.expectEqual(@as(i32, 0), sg_render_crop(&extent, 1, x, 0.5, &crop));
+    try testing.expectEqual(@as(f64, 75), crop.x);
+    try testing.expectEqual(@as(f64, 0.5), sg_crop_position(0.5, 25, extent.height - crop.height));
+
+    try testing.expectEqual(@as(i32, 0), sg_render_crop(&extent, 2, 0.5, 0.5, &crop));
+    const y = sg_crop_position(0.5, 10, extent.height - crop.height);
+    try testing.expectEqual(@as(i32, 0), sg_render_crop(&extent, 2, 0.5, y, &crop));
+    try testing.expectEqual(@as(f64, 15), crop.y);
+    try testing.expectEqual(@as(f64, 0), sg_crop_position(y, -100, 50));
+    try testing.expectEqual(@as(f64, 1), sg_crop_position(y, 100, 50));
+}
+
+test "invalid drag inputs never produce nonfinite crop positions" {
+    try testing.expectEqual(@as(f64, 0.25), sg_crop_position(0.25, 10, -1));
+    try testing.expectEqual(@as(f64, 0.25), sg_crop_position(0.25, 10, 0.5));
+    for ([_]f64{ std.math.nan(f64), std.math.inf(f64), -std.math.inf(f64) }) |bad| {
+        try testing.expectEqual(@as(f64, 0.5), sg_crop_position(bad, 10, 50));
+        try testing.expectEqual(@as(f64, 0.25), sg_crop_position(0.25, bad, 50));
+        try testing.expectEqual(@as(f64, 0.25), sg_crop_position(0.25, 10, bad));
+    }
 }
 
 test "crop floors its size and rounds its offset" {
