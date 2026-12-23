@@ -135,7 +135,19 @@ struct Sidebar: View {
     }
 }
 
+private struct InspectorLayoutKey: EnvironmentKey {
+    static let defaultValue = WorkspaceLayout.Inspector(size: .zero, cropping: false)
+}
+
+extension EnvironmentValues {
+    var inspectorLayout: WorkspaceLayout.Inspector {
+        get { self[InspectorLayoutKey.self] }
+        set { self[InspectorLayoutKey.self] = newValue }
+    }
+}
+
 struct Inspector: View {
+    @ViewState private var panelWidth: CGFloat = 0
     @Bindable var lib: Library
     let photo: Photo
 
@@ -153,23 +165,21 @@ struct Inspector: View {
     }
 
     private func inspector(size: CGSize) -> some View {
-        let compact = size.height < 540
-        let height = max(40, min((size.width - 28) * 0.35, size.height * 0.16 - (lib.cropTool ? 20 : 0)))
+        let layout = WorkspaceLayout.Inspector(size: size, cropping: lib.cropTool, panelWidth: panelWidth)
         return VStack(spacing: 0) {
-            histogram(height: height.rounded())
+            histogram(layout)
             if lib.develop {
                 PanelRule()
                 HStack(spacing: 0) {
                     tool("slider.horizontal.3", "Edit", !lib.cropTool && !lib.sampling) {
-                        lib.cropTool = false
-                        lib.sampling = false
+                        lib.endTools()
                     }
-                    tool("crop", "Crop (R)", lib.cropTool) { lib.cropTool.toggle() }
-                    tool("eyedropper", "White balance (W)", lib.sampling) { lib.sampling.toggle() }
-                    tool("exclamationmark.triangle", "Clipping (J)", lib.clipping) { lib.clipping.toggle() }
-                    tool("eye", "Original", lib.before) { lib.before.toggle() }
+                    tool("crop", "Crop (R)", lib.cropTool) { lib.send(.crop) }
+                    tool("eyedropper", "White balance (W)", lib.sampling) { lib.send(.balance) }
+                    tool("exclamationmark.triangle", "Clipping (J)", lib.clipping) { lib.send(.clipping) }
+                    tool("eye", "Original", lib.before) { lib.send(.before) }
                 }
-                .padding(.horizontal, 12).frame(height: compact ? 30 : 36).background(Color(white: 0.245))
+                .padding(.horizontal, 12).frame(height: layout.toolbox).background(Color(white: 0.245))
                 if lib.cropTool { crop }
             }
             PanelRule()
@@ -177,6 +187,7 @@ struct Inspector: View {
                 VStack(alignment: .leading, spacing: 0) {
                 if lib.develop { adjustments }
                 heading("Metadata")
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panelWidth = $0 }
                 VStack(alignment: .leading, spacing: 6) {
                     detail("Camera", photo.camera)
                     detail("Body serial", photo.exif?.serial ?? "")
@@ -209,7 +220,7 @@ struct Inspector: View {
                         field("Folder")
                         Text(folder).lineLimit(1).truncationMode(.middle).help(folder).textSelection(.enabled)
                     }
-                }.padding(10).panelSurface()
+                }.padding(layout.panelInset).panelSurface()
                 heading("Analysis")
                 VStack(alignment: .leading, spacing: 6) {
                     detail("Sharpness", photo.focus.formatted(.number.precision(.fractionLength(1))))
@@ -218,9 +229,9 @@ struct Inspector: View {
                     if lib.duplicates.contains(photo.digest) {
                         Label("Identical file in library", systemImage: "square.on.square").foregroundStyle(Color.selectionInk)
                     }
-                }.padding(10).panelSurface()
+                }.padding(layout.panelInset).panelSurface()
                 }
-                .padding(.leading, 10).padding(.trailing, 18).padding(.bottom, 7)
+                .padding(.leading, layout.leading).padding(.trailing, layout.trailing).padding(.bottom, 7)
             }
             if lib.develop {
                 PanelRule()
@@ -233,11 +244,12 @@ struct Inspector: View {
                         Text("Reset").frame(maxWidth: .infinity)
                     }.buttonStyle(StudioButtonStyle()).disabled(edits == Edits())
                 }
-                .font(.system(size: 12.5)).padding(.horizontal, 10).frame(height: compact ? 32 : 41)
+                .font(.system(size: 12.5)).padding(.horizontal, 10).frame(height: layout.footer)
             }
         }
         .font(.system(size: 11.5)).controlSize(.small).buttonStyle(.plain)
         .toggleStyle(StudioToggleStyle())
+        .environment(\.inspectorLayout, layout)
         .foregroundStyle(Color(white: 0.86)).background(Color(white: 0.193))
         .onChange(of: photo.id) { lib.draft = nil }
         .onDisappear { lib.draft = nil }
@@ -245,7 +257,7 @@ struct Inspector: View {
 
     @ViewState private var histogramOpen = true
 
-    private func histogram(height: CGFloat) -> some View {
+    private func histogram(_ layout: WorkspaceLayout.Inspector) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
                 Button { NSWorkspace.shared.activateFileViewerSelecting([photo.url]) } label: {
@@ -260,14 +272,14 @@ struct Inspector: View {
                 }
             }.frame(height: 28).foregroundStyle(Color(white: 0.75))
             if histogramOpen {
-                Histogram(viewer: lib.viewer, photo: displayed).frame(height: height).border(.black)
+                Histogram(viewer: lib.viewer, photo: displayed).frame(height: layout.histogram).border(.black)
                 if !photo.settings.isEmpty {
                     Text(photo.settings).lineLimit(1).minimumScaleFactor(0.8).monospacedDigit().frame(height: 22)
                         .help(photo.settings)
                 }
             }
             if !lib.develop { rating.padding(.top, 6) }
-        }.padding(.leading, 10).padding(.trailing, 18).padding(.bottom, 6)
+        }.padding(.leading, layout.leading).padding(.trailing, layout.trailing).padding(.bottom, 6)
     }
 
     private func tool(_ icon: String, _ title: String, _ active: Bool, action: @escaping () -> Void) -> some View {
@@ -349,7 +361,7 @@ struct Inspector: View {
             HStack(spacing: 7) {
                 Button {
                     lib.before = false
-                    lib.sampling.toggle()
+                    lib.send(.balance)
                 } label: {
                     Image(systemName: "eyedropper").font(.system(size: 23, weight: .light))
                         .foregroundStyle(lib.sampling ? .white : Color(white: 0.8))
@@ -565,6 +577,7 @@ private extension View {
 }
 
 private struct Fold<Content: View>: View {
+    @Environment(\.inspectorLayout) private var layout
     let title: String
     let lib: Library
     let photo: Photo
@@ -607,7 +620,7 @@ private struct Fold<Content: View>: View {
             }
             .foregroundStyle(Color(white: 0.73)).shadow(color: .black.opacity(0.5), radius: 1, y: 1)
             if open {
-                content().padding(.horizontal, 10).padding(.vertical, 6).panelSurface()
+                content().padding(.horizontal, layout.panelInset).padding(.vertical, 6).panelSurface()
             } else {
                 Rectangle().fill(.black.opacity(0.83)).frame(height: 1)
             }

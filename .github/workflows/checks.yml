@@ -5,6 +5,20 @@ permissions:
   contents: read
 
 jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise portable application logic without the macOS SDK
+        run: |
+          python3 -m venv .build/toolchain
+          .build/toolchain/bin/python -m pip install ziglang==0.17.1
+          .build/toolchain/bin/python-zig fmt --check build.zig Zig
+          .build/toolchain/bin/python-zig test Zig/portable.zig -Osafe
+
   check:
     runs-on: macos-15
     timeout-minutes: 15
@@ -12,29 +26,42 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: swift --version
-      - run: swift run Checks
-      - run: Scripts/package.sh
-      - run: codesign --verify --strict .build/Silvergrain.app
-      - run: swift build --product RenderPairs
+      - name: Install the Apple Silicon build and comparison tools
+        run: |
+          swift --version
+          python3 -m venv .build/toolchain
+          .build/toolchain/bin/python -m pip install ziglang==0.17.1 'numpy>=2,<3' 'Pillow>=11.1,<13'
+          .build/toolchain/bin/python-zig version
+      - name: Test the Zig core, rendering parity and Swift integration
+        run: Scripts/zig.sh test
+      - name: Package and verify the macOS app
+        run: |
+          Scripts/package.sh
+          codesign --verify --strict .build/Silvergrain.app
+          .build/Silvergrain.app/Contents/MacOS/Silvergrain --check-workspace
       - name: Check comparison metrics on synthetic data
+        run: .build/toolchain/bin/python -W error -m unittest discover -s Scripts -p 'test_*.py' -v
+      - name: Render a synthetic frame with an XMP adjustment
         run: |
-          python3 -m venv .build/metrics-env
-          .build/metrics-env/bin/python -m pip install 'numpy>=2,<3' 'Pillow>=11.1,<13'
-          .build/metrics-env/bin/python -W error -m unittest discover -s Scripts -p 'test_*.py' -v
+          .build/toolchain/bin/python - <<'PY'
+          import json
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from PIL import Image
 
-  zig:
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Install Zig for the optional Apple Silicon build
-        run: |
-          python3 -m venv .build/zig-env
-          .build/zig-env/bin/python -m pip install ziglang==0.15.2
-      - run: ZIG_OPTIMIZE=ReleaseSafe Scripts/zig.sh bench --check-only
-      - run: Scripts/zig.sh check
-      - run: Scripts/package.sh --zig
-      - run: codesign --verify --strict .build/zig/Silvergrain.app
+          with tempfile.TemporaryDirectory() as scratch:
+              root = Path(scratch)
+              source, settings = root / "source.jpg", root / "settings.xmp"
+              Image.new("RGB", (96, 64), (80, 80, 80)).save(source)
+              settings.write_text('''<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+                  crs:Exposure2012="1.0"/></rdf:RDF>''')
+              (root / "inputs.json").write_text(json.dumps([{"raw": str(source), "settings": str(settings)}]))
+              subprocess.run(["Scripts/zig.sh", "render", "--", scratch], check=True)
+              result = json.loads((root / "0.json").read_text())
+              assert result["written"] and "Exposure2012" in result["supported"], result
+              with Image.open(root / "0/frame-0001.jpg") as output:
+                  assert output.size == (96, 64)
+                  assert output.convert("RGB").getpixel((48, 32))[0] > 80
+          PY

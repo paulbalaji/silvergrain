@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+import GrainZig
 
 package struct Failure: LocalizedError {
     package let errorDescription: String?
@@ -73,13 +73,12 @@ package struct Photo: Identifiable, Codable, Sendable {
 }
 
 // One portable JSON record per original. SQLite only needs to index the absolute path.
+// Zig/catalogue.zig owns the connection, schema and transactions.
 package final class Catalogue {
     private let db: OpaquePointer
     package let previews: URL
 
     package let projectURL: URL?
-    private var openedVersion: Int32 = 0
-    private static let applicationID = 0x5347524E // SGRN
 
     package convenience init(at root: URL) throws {
         try self.init(file: root.appending(path: "Catalogue.sqlite"), cache: root, project: false, create: true)
@@ -105,65 +104,40 @@ package final class Catalogue {
         previews = cache.appending(path: "Previews")
         try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
         var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0)
-        guard sqlite3_open_v2(file.path, &handle, flags, nil) == SQLITE_OK, let handle else {
-            sqlite3_close(handle)
-            throw Failure("Cannot open the Silvergrain catalogue.")
+        guard sg_catalogue_open(file.path, project, create, &handle) == 0, let handle else {
+            // A failed open still hands over its message and must be closed. deinit does not run here.
+            defer { sg_catalogue_close(handle) }
+            throw Failure(String(cString: sg_catalogue_error(handle)))
         }
         db = handle
-        if create {
-            let schema = "CREATE TABLE IF NOT EXISTS photos(path TEXT PRIMARY KEY, record TEXT NOT NULL)"
-            let sql = project ? "PRAGMA application_id = \(Self.applicationID); \(schema)" : schema
-            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-                throw Failure(String(cString: sqlite3_errmsg(db)))
-            }
-        } else {
-            let query = try prepare("PRAGMA application_id")
-            defer { sqlite3_finalize(query) }
-            guard sqlite3_step(query) == SQLITE_ROW, sqlite3_column_int(query, 0) == Self.applicationID,
-                  sqlite3_db_readonly(db, "main") == 0 else {
-                throw Failure("Choose a writable Silvergrain project.")
-            }
-            sqlite3_finalize(try prepare("SELECT path, record FROM photos LIMIT 0"))
-        }
-        let schema = "CREATE TABLE IF NOT EXISTS saved_filters(id INTEGER PRIMARY KEY, record TEXT NOT NULL)"
-        guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else {
-            throw Failure(String(cString: sqlite3_errmsg(db)))
-        }
-        openedVersion = try dataVersion()
     }
 
-    deinit { sqlite3_close(db) }
+    deinit { sg_catalogue_close(db) }
 
-    private func dataVersion() throws -> Int32 {
-        let query = try prepare("PRAGMA data_version")
-        defer { sqlite3_finalize(query) }
-        guard sqlite3_step(query) == SQLITE_ROW else { throw Failure("Cannot read catalogue version.") }
-        return sqlite3_column_int(query, 0)
+    private func failure() -> Failure { Failure(String(cString: sg_catalogue_error(db))) }
+
+    private func check(_ status: Int32) throws {
+        guard status == 0 else { throw failure() }
     }
 
-    private func prepare(_ sql: String) throws -> OpaquePointer {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-            throw Failure(String(cString: sqlite3_errmsg(db)))
-        }
-        return statement
+    private func next(_ rows: OpaquePointer) throws -> Data? {
+        var record: UnsafePointer<CChar>?
+        var length = 0
+        let status = sg_catalogue_next(db, rows, &record, &length)
+        if status == 0 { return nil }
+        guard status == 1, let record else { throw failure() }
+        return Data(bytes: record, count: length)
     }
 
     package func load() throws -> [Photo] {
-        let statement = try prepare("SELECT record FROM photos ORDER BY rowid")
-        defer { sqlite3_finalize(statement) }
+        guard let rows = sg_catalogue_query_photos(db) else { throw failure() }
+        defer { sg_catalogue_rows_close(rows) }
         var photos = [Photo]()
         let decoder = JSONDecoder()
-        while true {
-            switch sqlite3_step(statement) {
-            case SQLITE_DONE: return photos
-            case SQLITE_ROW:
-                let data = Data(bytes: sqlite3_column_text(statement, 0), count: Int(sqlite3_column_bytes(statement, 0)))
-                photos.append(try decoder.decode(Photo.self, from: data))
-            default: throw Failure(String(cString: sqlite3_errmsg(db)))
-            }
+        while let data = try next(rows) {
+            photos.append(try decoder.decode(Photo.self, from: data))
         }
+        return photos
     }
 
     package struct Snapshot: Codable {
@@ -186,66 +160,29 @@ package final class Catalogue {
     }
 
     package func save(_ photos: [Photo]) throws {
-        let statement = try prepare("""
-            INSERT INTO photos(path,record) VALUES(?,?)
-            ON CONFLICT(path) DO UPDATE SET record=excluded.record
-            """)
-        defer { sqlite3_finalize(statement) }
-        try write {
-            let encoder = JSONEncoder()
-            for photo in photos {
-                let json = String(decoding: try encoder.encode(photo), as: UTF8.self)
-                let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-                guard sqlite3_bind_text(statement, 1, photo.id, -1, copy) == SQLITE_OK,
-                      sqlite3_bind_text(statement, 2, json, -1, copy) == SQLITE_OK,
-                      sqlite3_step(statement) == SQLITE_DONE else {
-                    throw Failure(String(cString: sqlite3_errmsg(db)))
-                }
-                sqlite3_reset(statement)
-            }
+        try check(sg_catalogue_begin_photos(db))
+        // Does nothing once committed.
+        defer { sg_catalogue_rollback(db) }
+        let encoder = JSONEncoder()
+        for photo in photos {
+            let json = String(decoding: try encoder.encode(photo), as: UTF8.self)
+            try check(sg_catalogue_put_photo(db, photo.id, json))
         }
+        try check(sg_catalogue_commit(db))
     }
 
     package func savedFilters() throws -> [SavedFilter] {
-        let statement = try prepare("SELECT record FROM saved_filters WHERE id = 1")
-        defer { sqlite3_finalize(statement) }
-        switch sqlite3_step(statement) {
-        case SQLITE_DONE: return []
-        case SQLITE_ROW:
-            let data = Data(bytes: sqlite3_column_text(statement, 0), count: Int(sqlite3_column_bytes(statement, 0)))
-            return try JSONDecoder().decode([SavedFilter].self, from: data)
-        default: throw Failure(String(cString: sqlite3_errmsg(db)))
-        }
+        guard let rows = sg_catalogue_query_filters(db) else { throw failure() }
+        defer { sg_catalogue_rows_close(rows) }
+        guard let data = try next(rows) else { return [] }
+        return try JSONDecoder().decode([SavedFilter].self, from: data)
     }
 
     package func saveFilters(_ filters: [SavedFilter]) throws {
         let json = String(decoding: try JSONEncoder().encode(filters), as: UTF8.self)
-        try write {
-            let statement = try prepare("INSERT OR REPLACE INTO saved_filters(id,record) VALUES(1,?)")
-            defer { sqlite3_finalize(statement) }
-            let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-            guard sqlite3_bind_text(statement, 1, json, -1, copy) == SQLITE_OK, sqlite3_step(statement) == SQLITE_DONE else {
-                throw Failure(String(cString: sqlite3_errmsg(db)))
-            }
-        }
-    }
-
-    private func write(_ update: () throws -> Void) throws {
-        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
-            throw Failure(String(cString: sqlite3_errmsg(db)))
-        }
-        do {
-            // Only commits from *other* connections advance this connection's data_version.
-            guard try dataVersion() == openedVersion else {
-                throw Failure("The catalogue changed elsewhere. Reopen it before saving.")
-            }
-            try update()
-            guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else {
-                throw Failure(String(cString: sqlite3_errmsg(db)))
-            }
-        } catch {
-            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-            throw error
-        }
+        try check(sg_catalogue_begin_filters(db))
+        defer { sg_catalogue_rollback(db) }
+        try check(sg_catalogue_put_filters(db, json))
+        try check(sg_catalogue_commit(db))
     }
 }

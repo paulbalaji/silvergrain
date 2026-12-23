@@ -92,10 +92,12 @@
     <section id="build" aria-labelledby="build-title">
       <div>
         <h2 id="build-title">Build Silvergrain.</h2>
-        <p>You’ll need macOS 14 or later, Git and Swift 6. Run these commands in Terminal. This early preview is available as source only.</p>
+        <p>Use an Apple Silicon Mac with macOS 14 or later, the macOS SDK, Swift 6, Git and Python 3. These commands install Zig 0.17.1 locally and build the source preview.</p>
       </div>
       <pre tabindex="0" aria-label="Build commands"><code>git clone https://github.com/paulbalaji/silvergrain.git
 cd silvergrain
+python3 -m venv .build/toolchain
+.build/toolchain/bin/python -m pip install ziglang==0.17.1
 Scripts/package.sh
 open .build/Silvergrain.app</code></pre>
     </section>

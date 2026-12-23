@@ -24,6 +24,7 @@ private enum CurveMode: String, CaseIterable {
 }
 
 struct CurvePanel: View {
+    @Environment(\.inspectorLayout) private var layout
     @Binding var value: CurveEdits
     let viewer: Imaging
     let photo: Photo
@@ -63,7 +64,7 @@ struct CurvePanel: View {
             VStack(spacing: 0) {
                 graph
                 if mode == .region { crossovers }
-            }.padding(.horizontal, 6)
+            }.padding(.horizontal, layout.curveInset)
             if mode == .region {
                 DevelopSlider("Highlights", value: $value.highlights)
                 DevelopSlider("Lights", value: $value.lights)

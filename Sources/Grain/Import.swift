@@ -66,6 +66,14 @@ extension Imaging {
     }
 
     func read(_ input: URL, digest: String, copyTo folder: URL?, photographer: String) throws -> Photo {
+        // A batch may reuse the same executor thread for many files. Drain ImageIO
+        // and Vision's temporary objects before starting the next original.
+        try autoreleasepool {
+            try readSource(input, digest: digest, copyTo: folder, photographer: photographer)
+        }
+    }
+
+    private func readSource(_ input: URL, digest: String, copyTo folder: URL?, photographer: String) throws -> Photo {
         try Task.checkCancellation()
         guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
@@ -108,6 +116,7 @@ extension Imaging {
         let image = try render(decode(input, edge: 2048, lens: true), edits: Edits(), edge: 2048)
         let sample = try render(CIImage(cgImage: image), edits: Edits(), edge: 512)
         let tags = Self.classify(sample)
+        let sharpness = try Self.focus(sample)
         let file = cache(digest, lens: true)
         try jpeg(image, quality: 0.94).write(to: file, options: .atomic)
 
@@ -123,7 +132,7 @@ extension Imaging {
                      camera: tiff[kCGImagePropertyTIFFModel] as? String ?? "",
                      lens: exif[kCGImagePropertyExifLensModel] as? String ?? aux[kCGImagePropertyExifAuxLensModel] as? String ?? "",
                      capture: exif[kCGImagePropertyExifDateTimeOriginal] as? String ?? "",
-                     settings: settings.joined(separator: "  ·  "), tags: tags, focus: Self.focus(sample),
+                     settings: settings.joined(separator: "  ·  "), tags: tags, focus: sharpness,
                      correctable: raw && CIRAWFilter(imageURL: input)?.isLensCorrectionSupported == true)
         photo.exif = metadata
         let credit = photographer.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -145,36 +154,18 @@ extension Imaging {
     }
 
     // Variance of the discrete Laplacian on a common preview size. Compare similar compositions.
-    package static func focus(_ image: CGImage) -> Double {
+    private static func focus(_ image: CGImage) throws -> Double {
         let w = image.width, h = image.height
         guard w > 2, h > 2 else { return 0 }
         var pixels = [UInt8](repeating: 0, count: w * h)
-        pixels.withUnsafeMutableBytes { bytes in
-            let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
-                                    bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
-            context?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-        #if SILVERGRAIN_ZIG
-        if let score = try? zigFocus(pixels, width: w, height: h, stride: w) { return score }
-        #endif
-        return swiftFocus(pixels, width: w, height: h, stride: w)
-    }
-
-    package static func swiftFocus(_ pixels: [UInt8], width w: Int, height h: Int, stride: Int) -> Double {
-        guard w > 2, h > 2 else { return 0 }
-        var sum = 0.0, squared = 0.0
-        for y in 1..<(h-1) {
-            for x in 1..<(w-1) {
-                let i = y * stride + x
-                let dx = Int(pixels[i-1]) + Int(pixels[i+1])
-                let dy = Int(pixels[i-stride]) + Int(pixels[i+stride])
-                let value = Double(dx + dy - 4 * Int(pixels[i]))
-                sum += value
-                squared += value * value
+        try pixels.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                    bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else {
+                throw Failure("Cannot allocate a focus preview.")
             }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         }
-        let n = Double((w-2) * (h-2))
-        return squared/n - pow(sum/n, 2)
+        return try zigFocus(pixels, width: w, height: h, stride: w)
     }
 }
 

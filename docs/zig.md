@@ -1,47 +1,68 @@
-# Optional Zig kernels on Apple Silicon
+# Zig-first Silvergrain
 
-**Keep Swift as the default.** On one M5 Pro, Zig ran the focus calculation 3.82× to 3.83× faster than tuned Swift and built mixed colour cubes 1.66× to 1.97× faster. Before switching, measure full imports, slider-to-preview latency and batch exports on larger RAW and JPEG libraries. Include cold and warm caches and check rendered output.
+Zig is the default for new application logic. Keep platform services behind a narrow interface where they provide a concrete benefit. Share a pbio package once a second project actually needs the same code and has tests for the same behaviour.
 
-## Reproduce
+## Current boundary
 
-Run from the repository root on an Apple Silicon Mac with Swift and the macOS SDK. The script looks for Zig 0.15.2 via `ZIG`, then the local environment below, then `zig` on `PATH`.
+- [build.zig](../build.zig) builds the engine and the [executable entry point](../Zig/main.zig) for Apple Silicon, targeting macOS 14 with M1 instructions and runtime safety checks. SwiftPM builds a static host and the developer tools. The app, tools and checks use the same Zig object.
+- [Portable Zig](../Zig/portable.zig) handles workspace transitions, layout, selection, shortcuts, slider gestures, capture times, histogram bins, focus, colour tables, curves and render planning. It builds without Apple frameworks. [SQLite](../Zig/catalogue.zig) owns the schema, queries, transactions and writer checks. Swift still encodes the existing JSON records.
+- [Develop sliders](../Sources/Silvergrain/DevelopSlider.swift) use Zig geometry and a [Metal shader](../Zig/slider.metal). Objective-C returns the rendered pixels asynchronously. SwiftUI shows the same geometry while waiting and on machines without Metal. This path still copies a small texture for each changed control.
+- SwiftUI and AppKit own the event loop, views, text, accessibility and native dialogs. Swift still owns projects, photo records, history, jobs and parts of the processing pipeline. Apple frameworks provide RAW decoding, colour management, Vision, Core Image and GPU execution. See the [remaining migration](https://github.com/paulbalaji/silvergrain/issues/64). Keep imaging research and experiments separate in Neuro.
+
+## Verify
+
+Install [Zig 0.17.1](https://ziglang.org/download/) as described in the [build instructions](../README.md#run). With a system install, `zig build` and `Scripts/package.sh` produce the same app. The wrapper uses `ZIG`, the local Python environment or the system binary, in that order.
 
 ```sh
-python3 -m venv .build/zig-env
-.build/zig-env/bin/python -m pip install ziglang==0.15.2
-Scripts/zig.sh check
-Scripts/zig.sh bench --check-only
-Scripts/zig.sh bench | tee .build/zig/results.log
-Scripts/package.sh --zig
-codesign --verify --strict .build/zig/Silvergrain.app
+Scripts/zig.sh test
+Scripts/package.sh
+codesign --verify --strict .build/Silvergrain.app
+.build/Silvergrain.app/Contents/MacOS/Silvergrain --check-workspace
+Scripts/zig.sh bench
 ```
 
-`check` runs Zig unit tests in ReleaseSafe, cross-language parity and the Swift Checks suite. `bench --check-only` runs just parity. The linked library defaults to ReleaseFast. Use `ZIG_OPTIMIZE=ReleaseSafe Scripts/zig.sh check` to check the bridge with runtime safety checks enabled.
+The packaged check opens a temporary catalogue and checks the macOS command bridge. It also samples the Metal output if a device is available. Check the actual Develop window after changing the compositor. A successful shader readback alone cannot verify that controls are visible.
 
-## Integration
+On Linux or macOS, run `zig test Zig/portable.zig -Osafe` to exercise the portable modules alone. The desktop app requires macOS.
 
-[The build script](../Scripts/zig.sh) targets `aarch64-macos.14.0` with `-mcpu=apple_m1`. It keys the static archive by tool version, flags, sources and headers. SwiftPM uses a separate release build under `.build/zig/swift` with `SILVERGRAIN_ZIG` defined. Regular `Scripts/package.sh` still builds `.build/Silvergrain.app` without Zig.
+## Matched workflow comparison
 
-[Swift](../Sources/Grain/ZigKernels.swift) owns the buffers and calls two synchronous [C functions](../Zig/include/grain.h). Zig retains no pointers. The app falls back to Swift on a rejected call. The benchmark fails on rejection.
+Apple M5 Pro, macOS 27.3, Swift 6.4.4 release, Zig 0.17.1 safe. The [same driver](../Sources/WorkflowBench/WorkflowBench.swift) ran against Swift commit `94502a0` and the Zig cutover. It used one synthetic 3072 × 2048 JPEG, local disk, a fresh project per process and 20 edits varying exposure, curves and the colour mixer. Both builds opened each other's project, preserving ratings, flags, album and edits. Source bytes, sharpness, all 20 preview raster hashes and all 20 decoded export hashes matched across six runs.
 
-- **Focus** computes the variance of a four-neighbour Laplacian on 8-bit grayscale previews. Tuned Swift and Zig sum edge differences and use 16-lane SIMD for the squared terms.
-- **Colour** builds a 33³ RGBA Float lookup table for Core Image. Tuned Swift and Zig precompute 65 grading tints. The app skips neutral edits and reuses the most recent matching cube.
+Three processes per build ran in A/B, B/A, A/B order. Each stage used three warmups followed by 20 samples per process. Times below pool 60 samples per stage per build. Each p95 is the 57th sorted sample. Hashing and verification run outside the timed interval.
 
-## Local measurements
+| Stage | Swift median (ms/image) | Cutover median (ms/image) | Swift p95 (ms/image) | Cutover p95 (ms/image) |
+|---|---:|---:|---:|---:|
+| Ingest including local classification | 67.01 | 67.15 | 73.58 | 73.12 |
+| Cached 2048 px preview | 4.97 | 4.78 | 5.89 | 5.36 |
+| Full-size JPEG delivery | 53.14 | 53.20 | 58.28 | 56.88 |
 
-Apple M5 Pro, macOS 27.3, Apple Swift 6.4.4 release, Zig 0.15.2 ReleaseFast. [KernelBench](../Sources/KernelBench/KernelBench.swift) rotated execution order for 10 warmups and 100 measured calls per implementation per case. All 26 comparisons against original Swift had zero absolute error across five focus inputs including padded rows and eight cubes of 143,748 floats each. All sampled checksums matched.
+| Median of three process peaks | Swift (MiB/process) | Cutover (MiB/process) | Reduction |
+|---|---:|---:|---:|
+| Peak memory footprint | 1141.36 | 397.24 | 65.2% |
+| Maximum resident set | 2222.38 | 1623.56 | 26.9% |
 
-Times are **µs per call**. Speedups divide each Swift median by the Zig median before rounding. Focus used two synthetic 512 × 341 frames. Cube timings include uncached generation, Swift bridging and output allocation. Timing excludes fixture creation, checksums, image decoding, disk I/O and Core Image rendering.
+Memory fell after adding per-image autorelease pools around native import, preview and JPEG work. Before that change the Zig build also peaked around 1140 MiB of footprint. Ingest and delivery medians were essentially unchanged. Preview generation was 1.04× faster in this sample. These timings exclude window presentation. Real RAW shoots, cold storage and [input-to-display latency](https://github.com/paulbalaji/silvergrain/issues/75) still need measurement.
 
-| Case | Swift median | Tuned Swift median | Zig median | Swift p95 | Tuned Swift p95 | Zig p95 | Zig vs Swift | Zig vs tuned Swift |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| scene-512x341 | 189.15 | 35.46 | 9.29 | 202.08 | 38.58 | 10.12 | 20.36× | 3.82× |
-| texture-512x341 | 184.98 | 35.42 | 9.25 | 196.50 | 38.21 | 9.42 | 20.00× | 3.83× |
-| cube-neutral | 310.92 | 146.67 | 33.00 | 324.42 | 159.54 | 36.71 | 9.42× | 4.44× |
-| cube-grade | 314.38 | 150.08 | 33.08 | 330.33 | 157.71 | 34.33 | 9.50× | 4.54× |
-| cube-mixed | 737.17 | 629.23 | 379.19 | 780.83 | 673.83 | 412.21 | 1.94× | 1.66× |
-| cube-extreme | 824.04 | 719.58 | 377.02 | 844.96 | 740.08 | 390.58 | 2.19× | 1.91× |
-| cube-random-1 | 841.62 | 740.04 | 375.21 | 866.33 | 774.08 | 389.67 | 2.24× | 1.97× |
-| cube-random-2 | 762.94 | 655.04 | 375.71 | 787.92 | 680.58 | 390.50 | 2.03× | 1.74× |
-| cube-random-3 | 754.52 | 651.58 | 373.92 | 777.75 | 668.25 | 389.92 | 2.02× | 1.74× |
-| cube-random-4 | 792.96 | 695.27 | 372.50 | 818.46 | 716.79 | 387.17 | 2.13× | 1.87× |
+### Reproduce on the same Mac
+
+Use a new directory for each run. Keep the driver and Apple SDK identical. Compare projects in both directions before using timings. The following builds the historical engine from the local git history and runs one pair.
+
+```sh
+scratch=$(mktemp -d)
+mkdir "$scratch/baseline"
+git archive 94502a0 | tar -x -C "$scratch/baseline"
+(cd "$scratch/baseline" && swift build -c release --product Checks)
+old="$scratch/baseline/.build/release"
+swiftc -O -swift-version 6 -package-name baseline -parse-as-library -I "$old" \
+  "$old/Grain.o" Sources/WorkflowBench/WorkflowBench.swift -o "$scratch/previous"
+Scripts/zig.sh workflow -- run "$scratch/warmup"
+current="$(swift build -c release --show-bin-path)/WorkflowBench"
+/usr/bin/time -l "$scratch/previous" run "$scratch/a" > "$scratch/a.json"
+/usr/bin/time -l "$current" run "$scratch/b" > "$scratch/b.json"
+"$scratch/previous" verify "$scratch/b"
+"$current" verify "$scratch/a"
+cmp "$scratch/a/evidence.json" "$scratch/b/evidence.json"
+```
+
+The historical Swift build used Swift Build's combined `Grain.o` on this machine. The timing JSON includes the individual samples. The generated projects contain local paths and should stay private.

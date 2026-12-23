@@ -107,7 +107,7 @@ fn checkReference(p: []const u8, width: usize, height: usize, stride: usize) !vo
 }
 
 test "reject null, short, invalid stride or overflowing spans without writing" {
-    const p = [_]u8{0} ** 12;
+    const p: [12]u8 = @splat(0);
     const max = std.math.maxInt(usize);
     var result: f64 = -1;
     try std.testing.expectEqual(1, sg_focus(null, p.len, 3, 3, 3, &result));
@@ -136,7 +136,7 @@ test "zero or one interior sample has no variance" {
 }
 
 test "constant and alternating frames produce known variance" {
-    var p = [_]u8{201} ** (512 * 512);
+    var p: [512 * 512]u8 = @splat(201);
     var result: f64 = -1;
     try std.testing.expectEqual(0, sg_focus(&p, p.len, 512, 512, 512, &result));
     try std.testing.expectEqual(0, result);

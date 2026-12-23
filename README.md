@@ -4,15 +4,17 @@ A local photography workstation for macOS. Reference a folder or copy a card, cu
 
 Early source preview. Keep a separate backup of your originals. The catalogue format is still evolving.
 
-[Lightroom workflow and shortcut audit](docs/lightroom-coverage.md) · [Roadmap](https://github.com/paulbalaji/silvergrain/issues/42) · [Optional Zig benchmarks](docs/zig.md)
+[Lightroom workflow and shortcut audit](docs/lightroom-coverage.md) · [Roadmap](https://github.com/paulbalaji/silvergrain/issues/42) · [Zig architecture and measurements](docs/zig.md)
 
 ## Run
 
-Use macOS 14 or later with the Swift 6 toolchain and macOS SDK.
+Use an Apple Silicon Mac running macOS 14 or later with Swift 6, the macOS SDK and [Zig 0.17.1](https://ziglang.org/download/). The example installs Zig locally using Python 3. Skip the two Python commands if that version of Zig is already on your path.
 
 ```sh
 git clone https://github.com/paulbalaji/silvergrain.git
 cd silvergrain
+python3 -m venv .build/toolchain
+.build/toolchain/bin/python -m pip install ziglang==0.17.1
 Scripts/package.sh
 open .build/Silvergrain.app
 ```
@@ -53,17 +55,18 @@ The importer maps supported Basic controls, parametric and RGB point curves, HSL
 
 - Originals remain ordinary files. The app stores paths, metadata, tags, credits, ratings, collection membership and edit settings as JSON records in SQLite. Back up `~/Library/Application Support/Silvergrain/Catalogue.sqlite` with the app closed. The adjacent `Previews` folder is disposable when originals are available. It currently has no automatic size limit.
 - Set `SILVERGRAIN_HOME` to use a separate catalogue directory. Paths are absolute. Moving a source can leave a cached image visible while export fails. Export checks the source hash before rendering.
-- SwiftUI and AppKit provide the UI. Core Image uses Metal when available. Browsing uses cached JPEG previews up to 2048 px. Export renders the original again, so RAW highlights and colour can differ from the preview.
+- Zig owns the executable entry point, workspace decisions, layout, SQLite transactions, image kernels and render planning. SwiftUI and AppKit host the workspace. Metal draws Develop sliders and accelerates Core Image when available. Browsing uses cached JPEG previews up to 2048 px. Export renders the original again, so RAW highlights and colour can differ from the preview.
 - Vision supplies local subject labels when available. Sharpness uses edge variance on a reduced image. Compare similar compositions. Texture and noise can score highly. The app never rejects a photo automatically.
 - RAW decoding depends on the installed macOS version. Leica Q3 DNG and Canon EOS R6 Mark III CR3 passed full-size decode and export on macOS 27.3. [Camera verification](https://github.com/paulbalaji/silvergrain/issues/3) continues for colour, lens correction and Nikon ZR NEF stills. No video workflow is included.
 
 ## Check
 
 ```sh
-swift run Checks
+Scripts/zig.sh test
+.build/Silvergrain.app/Contents/MacOS/Silvergrain --check-workspace
 ```
 
-The executable creates temporary fixtures, checks the catalogue, image processing, copy and export paths, and exits nonzero on failure. Pass local image paths after `Checks` for additional decode and classification smoke tests. Keep camera files and personal catalogues out of git.
+The test suite creates temporary fixtures, checks the catalogue, image processing, copy and export paths, and exits nonzero on failure. Pass local image paths after `Scripts/zig.sh test --` for additional decode and classification smoke tests. Keep camera files and personal catalogues out of git.
 
 ## Compare with Lightroom locally
 

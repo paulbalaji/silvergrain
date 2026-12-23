@@ -25,7 +25,7 @@ package struct BasicEdits: Hashable, Codable, Sendable {
         return true
     }
 
-    func apply(_ input: CIImage) -> CIImage {
+    func apply(_ input: CIImage) throws -> CIImage {
         var image = input
         if highlights != 0 || shadows != 0 || blacks != 0 || whites != 0 {
             // Keep each interior anchor in its own region to preserve tonal order.
@@ -37,7 +37,7 @@ package struct BasicEdits: Hashable, Codable, Sendable {
             curve.composite.place(CurvePoint(0.5, 0.5))
             curve.composite.place(CurvePoint(0.7, 0.7 + highlights * 0.0011))
             curve.composite.place(CurvePoint(0.9, 0.9 + whites * 0.0008))
-            image = curve.apply(image)
+            image = try curve.apply(image)
         }
         let scale = max(input.extent.width, input.extent.height) / 2048
         for (amount, radius) in [(texture, 1.4), (clarity, 14.0)] where amount != 0 {

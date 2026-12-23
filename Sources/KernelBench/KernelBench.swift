@@ -1,7 +1,6 @@
 import Foundation
 import Grain
 
-#if SILVERGRAIN_ZIG
 private struct Generator {
     var state: UInt64 = 0x53494C564552
     mutating func sample(_ extent: Double) -> Double {
@@ -87,7 +86,7 @@ private func presets() -> [(String, ColourEdits)] {
     return cases
 }
 
-private let components = 33 * 33 * 33 * 4
+private let components = referenceDimension * referenceDimension * referenceDimension * 4
 
 private func verify(_ focus: [(String, Frame)], _ cubes: [(String, ColourEdits)]) throws {
     for (name, frame) in focus {
@@ -182,19 +181,13 @@ private func run() throws {
     }
     #endif
 }
-#endif
 
 @main enum KernelBench {
     static func main() {
-        #if SILVERGRAIN_ZIG
         do { try run() }
         catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
             exit(1)
         }
-        #else
-        FileHandle.standardError.write(Data("Run Scripts/zig.sh bench [--check-only] to enable the Zig kernels.\n".utf8))
-        exit(1)
-        #endif
     }
 }

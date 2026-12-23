@@ -60,7 +60,7 @@ def prepare(raw_dir, exports, scratch, preset=None):
 
 def render(pairs, scratch):
     (scratch / "inputs.json").write_text(json.dumps(pairs))
-    subprocess.run(["swift", "run", "-c", "release", "RenderPairs", str(scratch)], check=True, cwd=ROOT,
+    subprocess.run(["Scripts/zig.sh", "render", "--", str(scratch)], check=True, cwd=ROOT,
                    stdout=sys.stderr)
 
 

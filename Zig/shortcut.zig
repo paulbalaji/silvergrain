@@ -1,0 +1,254 @@
+const std = @import("std");
+
+// Fixed ABI tags shared with include/shortcut.h.
+pub const Action = enum(u8) {
+    none = 0,
+    grid = 1,
+    loupe = 2,
+    develop = 3,
+    grid_style = 4,
+    info = 5,
+    full = 6,
+    lights = 7,
+    clipping = 8,
+    crop = 9,
+    balance = 10,
+    mono = 11,
+    compare = 12,
+    zoom = 13,
+    before = 14,
+    navigate = 15,
+    space = 16,
+    panels = 17,
+    escape = 18,
+    header = 19,
+    strip = 20,
+    sidebar = 21,
+    inspector = 22,
+    toolbar = 23,
+    rate = 24,
+    flag = 25,
+    star = 26,
+    rotate = 27,
+    select_all = 28,
+    copy = 29,
+    paste = 30,
+    reset = 31,
+    ingest = 32,
+    export_file = 33,
+    auto = 34,
+    reveal = 35,
+    resize = 36,
+    magnify = 37,
+    adjust = 38,
+    _,
+};
+
+pub const Command = extern struct {
+    action: Action = .none,
+    value: i8 = 0,
+    shift: bool = false,
+    option: bool = false,
+};
+
+pub const Input = extern struct {
+    command: bool = false,
+    shift: bool = false,
+    option: bool = false,
+    control: bool = false,
+    develop: bool = false,
+    single: bool = false,
+    cropping: bool = false,
+    typing: bool = false,
+};
+
+pub fn resolve(scalar: u32, input: Input) Command {
+    if (input.typing or input.control) return .{};
+    const key = if (scalar >= 'A' and scalar <= 'Z') scalar + ('a' - 'A') else scalar;
+    const shift = input.shift;
+    const direction: i8 = switch (key) {
+        '+', '=' => 1,
+        '-', '−', '_' => -1,
+        else => 0,
+    };
+
+    // Command chords never fall through to unmodified photo actions.
+    if (input.command) {
+        if (input.option) {
+            if (shift) return .{};
+            return .{ .action = switch (key) {
+                '1' => .loupe,
+                '2' => .develop,
+                else => .none,
+            } };
+        }
+        if (direction != 0 and input.single) return .{ .action = .magnify, .value = direction };
+        if (key == 'u') return .{ .action = .auto, .shift = shift };
+        if (shift) return .{ .action = switch (key) {
+            'i' => .ingest,
+            'e' => .export_file,
+            'c' => .copy,
+            'v' => .paste,
+            'r' => .reset,
+            else => .none,
+        } };
+        return switch (key) {
+            'a' => .{ .action = .select_all },
+            'r' => .{ .action = .reveal },
+            '[', ']' => .{ .action = .rotate, .value = if (key == '[') -1 else 1 },
+            else => .{},
+        };
+    }
+
+    if (direction != 0) {
+        if (input.develop) return .{ .action = .adjust, .value = direction, .shift = shift, .option = input.option };
+        if (!input.single and !input.option) return .{ .action = .resize, .value = direction };
+        return .{};
+    }
+    if (input.option) return .{};
+    switch (key) {
+        '0'...'5' => return .{ .action = .rate, .value = @intCast(key - '0'), .shift = shift },
+        'p' => return .{ .action = .flag, .value = 1, .shift = shift },
+        'x' => return if (input.cropping) .{} else .{ .action = .flag, .value = -1, .shift = shift },
+        'u' => return .{ .action = .flag, .shift = shift },
+        'l' => return .{ .action = .lights, .value = if (shift) -1 else 1 },
+        '\t', 0x19 => return .{ .action = .panels, .shift = shift },
+        0xf702, 0xf703 => return .{ .action = .navigate, .value = if (key == 0xf702) -1 else 1, .shift = shift },
+        else => {},
+    }
+    if (shift) return .{};
+    if (key == '[' or key == ']') return .{ .action = .star, .value = if (key == '[') -1 else 1 };
+    return .{ .action = switch (key) {
+        0x1b => .escape,
+        0xf708 => .header,
+        0xf709 => .strip,
+        0xf70a => .sidebar,
+        0xf70b => .inspector,
+        ' ' => .space,
+        't' => .toolbar,
+        'g' => .grid,
+        'e' => .loupe,
+        'd' => .develop,
+        'f' => .full,
+        'j' => if (input.develop) .clipping else if (!input.single) .grid_style else .none,
+        'i' => if (input.single) .info else .none,
+        'r' => .crop,
+        'w' => .balance,
+        'v' => .mono,
+        'y' => .compare,
+        'z' => .zoom,
+        '\\' => if (input.develop) .before else .none,
+        else => .none,
+    } };
+}
+
+pub fn allowsRepeat(action: Action) bool {
+    return switch (action) {
+        .adjust, .navigate, .star, .resize => true,
+        else => false,
+    };
+}
+
+pub export fn sg_shortcut(key: u32, input: Input) Command {
+    return resolve(key, input);
+}
+
+pub export fn sg_shortcut_repeats(action: Action) bool {
+    return allowsRepeat(action);
+}
+
+fn expectKey(key: u32, context: Input, expected: Command) !void {
+    try std.testing.expectEqual(expected, sg_shortcut(key, context));
+    var blocked = context;
+    blocked.typing = true;
+    try std.testing.expectEqual(Command{}, sg_shortcut(key, blocked));
+    blocked = context;
+    blocked.control = true;
+    try std.testing.expectEqual(Command{}, sg_shortcut(key, blocked));
+}
+
+test "command ABI and key repeat policy" {
+    try std.testing.expectEqual(4, @sizeOf(Command));
+    try std.testing.expectEqual(8, @sizeOf(Input));
+    for (0..256) |i| {
+        const action: Action = @fromBackingInt(@intCast(i));
+        const expected = action == .navigate or action == .star or action == .resize or action == .adjust;
+        try std.testing.expectEqual(expected, sg_shortcut_repeats(action));
+    }
+}
+
+test "bare keys, function keys and view-specific overlays" {
+    const keys = [_]u32{ 'g', 'e', 'D', 'f', 'r', 'w', 'v', 'y', 'z', ' ', 't', 0x1b, 0xf708, 0xf709, 0xf70a, 0xf70b };
+    const actions = [_]Action{ .grid, .loupe, .develop, .full, .crop, .balance, .mono, .compare, .zoom, .space, .toolbar, .escape, .header, .strip, .sidebar, .inspector };
+    for (keys, actions) |k, action| {
+        try expectKey(k, .{}, .{ .action = action });
+        try expectKey(k, .{ .shift = true }, .{});
+        try expectKey(k, .{ .option = true }, .{});
+    }
+    const modes = [_]Input{ .{}, .{ .single = true }, .{ .single = true, .develop = true } };
+    for (modes, [_]Action{ .grid_style, .none, .clipping }, [_]Action{ .none, .info, .info }, [_]Action{ .none, .none, .before }) |mode, j, i, before| {
+        try expectKey('j', mode, .{ .action = j });
+        try expectKey('i', mode, .{ .action = i });
+        try expectKey('\\', mode, .{ .action = before });
+    }
+    for ([_]u32{ 0, '?', 0xf704, 0x1f4f7, 0x110067 }) |key| try expectKey(key, .{}, .{});
+}
+
+test "ratings, flags, crop protection, selection, panels and lighting direction" {
+    for ([_]bool{ false, true }) |shift| {
+        const input = Input{ .shift = shift };
+        for (0..6) |stars| {
+            try expectKey(@intCast('0' + stars), input, .{ .action = .rate, .value = @intCast(stars), .shift = shift });
+        }
+        try expectKey('6', input, .{});
+        for ("pXu", [_]i8{ 1, -1, 0 }) |key, value| {
+            try expectKey(key, input, .{ .action = .flag, .value = value, .shift = shift });
+            try expectKey(key, .{ .shift = shift, .option = true }, .{});
+        }
+        try expectKey('x', .{ .cropping = true, .shift = shift }, .{});
+        try expectKey('l', input, .{ .action = .lights, .value = if (shift) -1 else 1 });
+        for ([_]u32{ 0xf702, 0xf703 }, [_]i8{ -1, 1 }) |key, value| {
+            try expectKey(key, input, .{ .action = .navigate, .value = value, .shift = shift });
+        }
+        for ([_]u8{ '\t', 0x19 }) |key| try expectKey(key, input, .{ .action = .panels, .shift = shift });
+    }
+}
+
+test "command chords take precedence and never trigger bare actions" {
+    const cmd = Input{ .command = true };
+    const shifted = Input{ .command = true, .shift = true };
+    const option = Input{ .command = true, .option = true, .single = true, .develop = true };
+    for ("[]", [_]i8{ -1, 1 }) |key, value| {
+        try expectKey(key, .{}, .{ .action = .star, .value = value });
+        try expectKey(key, cmd, .{ .action = .rotate, .value = value });
+        try expectKey(key, shifted, .{});
+    }
+    try expectKey('a', cmd, .{ .action = .select_all });
+    try expectKey('r', cmd, .{ .action = .reveal });
+    try expectKey('u', cmd, .{ .action = .auto });
+    try expectKey('u', shifted, .{ .action = .auto, .shift = true });
+    for ("ieCvR", [_]Action{ .ingest, .export_file, .copy, .paste, .reset }) |key, action| {
+        try expectKey(key, shifted, .{ .action = action });
+    }
+    for ("12", [_]Action{ .loupe, .develop }) |key, action| {
+        try expectKey(key, option, .{ .action = action });
+        try expectKey(key, .{ .command = true, .option = true, .shift = true }, .{});
+    }
+    for ("pxg13vzc") |key| try expectKey(key, cmd, .{});
+    for ("3pxu+Rc") |key| try expectKey(key, option, .{});
+}
+
+test "size keys distinguish grid, loupe, magnification and slider step modifiers" {
+    for ([_]u32{ '+', '=', '-', '−', '_' }, [_]i8{ 1, 1, -1, -1, -1 }) |key, value| {
+        for ([_]bool{ false, true }) |shift| {
+            try expectKey(key, .{ .shift = shift }, .{ .action = .resize, .value = value });
+            try expectKey(key, .{ .single = true, .shift = shift }, .{});
+            try expectKey(key, .{ .command = true, .shift = shift }, .{});
+            try expectKey(key, .{ .command = true, .shift = shift, .single = true, .develop = true }, .{ .action = .magnify, .value = value });
+            try expectKey(key, .{ .option = true, .shift = shift }, .{});
+            for ([_]bool{ false, true }) |option| {
+                try expectKey(key, .{ .develop = true, .single = true, .shift = shift, .option = option }, .{ .action = .adjust, .value = value, .shift = shift, .option = option });
+            }
+        }
+    }
+}

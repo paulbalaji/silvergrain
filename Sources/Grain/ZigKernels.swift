@@ -1,4 +1,3 @@
-#if SILVERGRAIN_ZIG
 import Foundation
 import GrainZig
 
@@ -39,4 +38,3 @@ extension ColourEdits {
         return samples.withUnsafeBytes { Data($0) }
     }
 }
-#endif

@@ -1,0 +1,13 @@
+comptime {
+    _ = @import("histogram.zig");
+    _ = @import("render.zig");
+    _ = @import("curve.zig");
+    _ = @import("shortcut.zig");
+    _ = @import("layout.zig");
+    _ = @import("slider.zig");
+    _ = @import("workspace.zig");
+    _ = @import("selection.zig");
+    _ = @import("capture.zig");
+    _ = @import("focus.zig");
+    _ = @import("colour.zig");
+}

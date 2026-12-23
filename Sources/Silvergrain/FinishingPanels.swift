@@ -2,6 +2,7 @@ import SwiftUI
 import Grain
 
 struct DetailPanel: View {
+    @Environment(\.inspectorLayout) private var layout
     @Binding var value: FinishingEdits
     let viewer: Imaging
     let photo: Photo
@@ -21,9 +22,9 @@ struct DetailPanel: View {
                 Color(white: 0.13).aspectRatio(1, contentMode: .fit)
                     .overlay {
                         FrameView(engine: viewer, photo: photo, edge: 2048)
-                            .frame(width: 810, height: 810)
+                            .frame(width: layout.detailMagnified, height: layout.detailMagnified)
                     }
-                    .clipped().border(.black).padding(.horizontal, 34).padding(.bottom, 10)
+                    .clipped().border(.black).padding(.horizontal, layout.detailInset).padding(.bottom, 10)
             }
             PanelRule()
             PanelTitle("Sharpening")

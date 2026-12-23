@@ -1,5 +1,6 @@
 import SwiftUI
 import Grain
+import GrainZig
 
 enum Scope: Hashable {
     case all, picks, rejects, duplicates, album(String)
@@ -33,16 +34,38 @@ final class Library {
     private(set) var visible = [Photo]()
     var selected = Set<String>()
     var current: String?
-    var develop = false
-    var loupe = false
-    var cropTool = false
-    var sampling = false
-    var clipping = false
-    var autoSync = false
+    private(set) var workspace = sg_workspace_init()
+    var develop: Bool { workspace.develop }
+    var loupe: Bool { workspace.loupe }
+    var cropTool: Bool { workspace.crop }
+    var sampling: Bool { workspace.sampling }
+    var clipping: Bool { workspace.clipping }
+    var compare: Bool { workspace.compare }
+    var autoSync: Bool {
+        get { workspace.auto_sync }
+        set { workspace.auto_sync = newValue }
+    }
+    var before: Bool {
+        get { workspace.before }
+        set { workspace.before = newValue }
+    }
+    var thumbnail: Double {
+        get { workspace.thumbnail }
+        set { workspace.thumbnail = newValue }
+    }
+
+    @discardableResult
+    func send(_ action: WorkspaceShortcut) -> Bool {
+        var next = workspace
+        guard sg_workspace_send(&next, action.command) else { return false }
+        workspace = next
+        return true
+    }
+
+    func endTools() { sg_end_tools(&workspace) }
+
     var copied: Edits?
-    var compare = false
     var history = [String: [Edits]]()
-    var before = false
     var draft: Photo?
 
     func previewPhoto(_ item: Photo) -> Photo {
@@ -156,34 +179,57 @@ final class Library {
         case .rating: visible.sort { $0.rating > $1.rating }
         case .time: visible.sort { $0.displayCapture < $1.displayCapture }
         }
-        selected.formIntersection(visible.map(\.id))
-        if current == nil || !selected.contains(current ?? "") {
-            current = visible.first(where: { selected.contains($0.id) })?.id ?? visible.first?.id
-            if let current { selected.insert(current) }
-        }
-        if visible.isEmpty { develop = false; loupe = false }
+        selected.formIntersection(visible.lazy.map(\.id))
+        reconcileAnchor()
     }
 
-    func select(_ photo: Photo, modifiers: NSEvent.ModifierFlags = []) {
-        if modifiers.contains(.shift), let start = visible.firstIndex(where: { $0.id == current }),
-           let end = visible.firstIndex(where: { $0.id == photo.id }) {
-            selected = Set(visible[min(start,end)...max(start,end)].map(\.id))
-        } else if modifiers.contains(.command) {
-            if selected.contains(photo.id), selected.count > 1 {
-                selected.remove(photo.id)
-                current = selected.first
-                return
-            }
-            selected.insert(photo.id)
-        } else { selected = [photo.id] }
-        current = photo.id
+    private func reconcileAnchor() {
+        let activeSelected = current.map { selected.contains($0) } ?? false
+        switch sg_selection_anchor(visible.count, selected.count, activeSelected) {
+        case SG_ANCHOR_KEEP: return
+        case SG_ANCHOR_FIRST_SELECTED:
+            current = visible.first { selected.contains($0.id) }?.id
+        case SG_ANCHOR_FIRST_VISIBLE:
+            current = visible.first?.id
+            if let current { selected.insert(current) }
+        case SG_ANCHOR_NONE:
+            current = nil
+            send(.grid)
+        default: preconditionFailure("Unknown selection anchor")
+        }
+    }
+
+    func select(_ photo: Photo, modifiers: NSEvent.ModifierFlags = [], extending: Bool = false) {
+        let id = photo.id
+        let shift = modifiers.contains(.shift)
+        // Resolve positions only for Shift-click. Ordinary clicks and keyboard
+        // extension can update the ID set directly.
+        let input = sg_selection_input(
+            visible_count: visible.count, selected_count: selected.count,
+            anchor: shift ? visible.firstIndex { $0.id == current } ?? -1 : -1,
+            target: shift ? visible.firstIndex { $0.id == id } ?? -1 : -1,
+            shift: shift, command: modifiers.contains(.command), extend: extending, selected: selected.contains(id)
+        )
+        let plan = sg_select(input)
+        switch plan.action {
+        case SG_SELECT_IGNORE: return
+        case SG_SELECT_ONLY: selected = [id]
+        case SG_SELECT_RANGE: selected = Set(visible[plan.lower..<plan.upper].lazy.map(\.id))
+        case SG_SELECT_ADD: selected.insert(id)
+        case SG_SELECT_REMOVE:
+            selected.remove(id)
+            reconcileAnchor()
+            return
+        default: preconditionFailure("Unknown selection action")
+        }
+        current = id
         before = false
     }
 
     func commit(_ photo: Photo, _ edits: Edits, reset: Bool = false) {
         draft = nil
         before = false
-        let sync = autoSync && selected.contains(photo.id)
+        let sync = sg_sync_selection(workspace, selected.contains(photo.id))
         change(sync ? selected : [photo.id]) { item in
             if item.id == photo.id || reset { item.edits = edits }
             else { item.edits.sync(from: photo.edits, to: edits) }
@@ -207,7 +253,7 @@ final class Library {
     }
 
     func autoAdjust(_ photo: Photo, whiteBalance: Bool, point: CGPoint? = nil) {
-        sampling = false
+        endTools()
         run { [self] in
             let reading = try await viewer.meter(photo, point: point)
             try Task.checkCancellation()
@@ -223,18 +269,24 @@ final class Library {
 
     func mark(_ update: (inout Photo) -> Void) {
         guard let current else { return }
-        change(develop || loupe ? [current] : selected, update)
+        change(sg_mark_selection(workspace) ? selected : [current], update)
     }
 
     func paste() {
         guard let copied, let active else { return }
-        if develop || loupe { commit(active, copied, reset: true) }
+        if !sg_mark_selection(workspace) { commit(active, copied, reset: true) }
         else { change { $0.edits = copied }; before = false }
     }
 
-    func step(_ amount: Int) {
-        guard let i = visible.firstIndex(where: { $0.id == current }), visible.indices.contains(i + amount) else { return }
-        select(visible[i + amount])
+    func neighbor(_ amount: Int) -> Photo? {
+        guard let index = visible.firstIndex(where: { $0.id == current }) else { return nil }
+        let next = sg_neighbor(index, visible.count, amount)
+        return next < 0 ? nil : visible[next]
+    }
+
+    func step(_ amount: Int, extend: Bool = false) {
+        guard let next = neighbor(amount) else { return }
+        select(next, extending: extend)
     }
 
     func change(_ targets: Set<String>? = nil, _ update: (inout Photo) -> Void) {

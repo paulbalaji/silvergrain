@@ -1,4 +1,5 @@
 import AppKit
+import GrainZig
 
 package enum WorkspaceShortcut: Equatable {
     case grid, loupe, develop, gridStyle, info, full, lights(Int), clipping, crop, balance, mono, compare, zoom, before
@@ -20,90 +21,112 @@ package enum WorkspaceShortcut: Equatable {
     package static func resolve(_ input: String, modifiers: NSEvent.ModifierFlags = [],
                                 develop: Bool = false, single: Bool = false, cropping: Bool = false,
                                 typing: Bool = false) -> Self? {
-        guard !typing, !modifiers.contains(.control) else { return nil }
-        let key = input.lowercased()
-        let shift = modifiers.contains(.shift)
-        let option = modifiers.contains(.option)
-        let direction = ["+", "="].contains(key) ? 1 : ["-", "−", "_"].contains(key) ? -1 : 0
-        if modifiers.contains(.command) {
-            if option {
-                guard !shift else { return nil }
-                switch key {
-                case "1": return .loupe
-                case "2": return .develop
-                default: return nil
-                }
-            }
-            if direction != 0, single { return .magnify(direction) }
-            if shift {
-                switch key {
-                case "i": return .ingest
-                case "e": return .export
-                case "c": return .copy
-                case "v": return .paste
-                case "r": return .reset
-                case "u": return .auto(whiteBalance: true)
-                default: return nil
-                }
-            }
-            switch key {
-            case "a": return .selectAll
-            case "u": return .auto(whiteBalance: false)
-            case "r": return .reveal
-            case "[": return .rotate(-1)
-            case "]": return .rotate(1)
+        guard let key = input.unicodeScalars.first, input.unicodeScalars.count == 1 else { return nil }
+        let context = sg_shortcut_input(command: modifiers.contains(.command), shift: modifiers.contains(.shift),
+                                        option: modifiers.contains(.option), control: modifiers.contains(.control),
+                                        develop: develop, single: single, cropping: cropping, typing: typing)
+        return Self(sg_shortcut(key.value, context))
+    }
+
+    package var allowsRepeat: Bool { sg_shortcut_repeats(command.action) }
+
+    package init?(_ command: sg_command) {
+        let value = Int(command.value)
+        switch command.action {
+        case SG_ACTION_GRID: self = .grid
+        case SG_ACTION_LOUPE: self = .loupe
+        case SG_ACTION_DEVELOP: self = .develop
+        case SG_ACTION_GRID_STYLE: self = .gridStyle
+        case SG_ACTION_INFO: self = .info
+        case SG_ACTION_FULL: self = .full
+        case SG_ACTION_LIGHTS: self = .lights(value)
+        case SG_ACTION_CLIPPING: self = .clipping
+        case SG_ACTION_CROP: self = .crop
+        case SG_ACTION_BALANCE: self = .balance
+        case SG_ACTION_MONO: self = .mono
+        case SG_ACTION_COMPARE: self = .compare
+        case SG_ACTION_ZOOM: self = .zoom
+        case SG_ACTION_BEFORE: self = .before
+        case SG_ACTION_NAVIGATE: self = .navigate(value, extend: command.shift)
+        case SG_ACTION_SPACE: self = .space
+        case SG_ACTION_PANELS: self = .panels(all: command.shift)
+        case SG_ACTION_ESCAPE: self = .escape
+        case SG_ACTION_HEADER: self = .header
+        case SG_ACTION_STRIP: self = .strip
+        case SG_ACTION_SIDEBAR: self = .sidebar
+        case SG_ACTION_INSPECTOR: self = .inspector
+        case SG_ACTION_TOOLBAR: self = .toolbar
+        case SG_ACTION_RATE: self = .rate(value, advance: command.shift)
+        case SG_ACTION_FLAG:
+            let flag: Flag
+            switch value {
+            case -1: flag = .reject
+            case 0: flag = .none
+            case 1: flag = .pick
             default: return nil
             }
-        }
-        if direction != 0 {
-            if develop { return .adjust(direction, coarse: shift, fine: option) }
-            if !single && !option { return .resize(direction) }
-            return nil
-        }
-        guard !option else { return nil }
-        if let value = Int(key), (0...5).contains(value) { return .rate(value, advance: shift) }
-        switch key {
-        case "p": return .flag(.pick, advance: shift)
-        case "x" where !cropping: return .flag(.reject, advance: shift)
-        case "u": return .flag(.none, advance: shift)
-        case "l": return .lights(shift ? -1 : 1)
-        case "\t", "\u{19}": return .panels(all: shift)
-        case "\u{f702}": return .navigate(-1, extend: shift)
-        case "\u{f703}": return .navigate(1, extend: shift)
-        default: break
-        }
-        guard !shift else { return nil }
-        switch key {
-        case "\u{1b}": return .escape
-        case "\u{f708}": return .header
-        case "\u{f709}": return .strip
-        case "\u{f70a}": return .sidebar
-        case "\u{f70b}": return .inspector
-        case " ": return .space
-        case "t": return .toolbar
-        case "[": return .star(-1)
-        case "]": return .star(1)
-        case "g": return .grid
-        case "e": return .loupe
-        case "d": return .develop
-        case "f": return .full
-        case "j" where develop: return .clipping
-        case "j" where !single: return .gridStyle
-        case "i" where single: return .info
-        case "r": return .crop
-        case "w": return .balance
-        case "v": return .mono
-        case "y": return .compare
-        case "z": return .zoom
-        case "\\" where develop: return .before
+            self = .flag(flag, advance: command.shift)
+        case SG_ACTION_STAR: self = .star(value)
+        case SG_ACTION_ROTATE: self = .rotate(value)
+        case SG_ACTION_SELECT_ALL: self = .selectAll
+        case SG_ACTION_COPY: self = .copy
+        case SG_ACTION_PASTE: self = .paste
+        case SG_ACTION_RESET: self = .reset
+        case SG_ACTION_INGEST: self = .ingest
+        case SG_ACTION_EXPORT_FILE: self = .export
+        case SG_ACTION_AUTO: self = .auto(whiteBalance: command.shift)
+        case SG_ACTION_REVEAL: self = .reveal
+        case SG_ACTION_RESIZE: self = .resize(value)
+        case SG_ACTION_MAGNIFY: self = .magnify(value)
+        case SG_ACTION_ADJUST: self = .adjust(value, coarse: command.shift, fine: command.option)
         default: return nil
         }
     }
 
-    package var allowsRepeat: Bool {
+    package var command: sg_command {
+        func make(_ action: sg_action, _ value: Int = 0, shift: Bool = false, option: Bool = false) -> sg_command {
+            sg_command(action: action, value: Int8(clamping: value), shift: shift, option: option)
+        }
         switch self {
-        case .adjust, .navigate, .star, .resize: true
-        default: false
+        case .grid: return make(SG_ACTION_GRID)
+        case .loupe: return make(SG_ACTION_LOUPE)
+        case .develop: return make(SG_ACTION_DEVELOP)
+        case .gridStyle: return make(SG_ACTION_GRID_STYLE)
+        case .info: return make(SG_ACTION_INFO)
+        case .full: return make(SG_ACTION_FULL)
+        case let .lights(value): return make(SG_ACTION_LIGHTS, value)
+        case .clipping: return make(SG_ACTION_CLIPPING)
+        case .crop: return make(SG_ACTION_CROP)
+        case .balance: return make(SG_ACTION_BALANCE)
+        case .mono: return make(SG_ACTION_MONO)
+        case .compare: return make(SG_ACTION_COMPARE)
+        case .zoom: return make(SG_ACTION_ZOOM)
+        case .before: return make(SG_ACTION_BEFORE)
+        case let .navigate(value, extend): return make(SG_ACTION_NAVIGATE, value, shift: extend)
+        case .space: return make(SG_ACTION_SPACE)
+        case let .panels(all): return make(SG_ACTION_PANELS, shift: all)
+        case .escape: return make(SG_ACTION_ESCAPE)
+        case .header: return make(SG_ACTION_HEADER)
+        case .strip: return make(SG_ACTION_STRIP)
+        case .sidebar: return make(SG_ACTION_SIDEBAR)
+        case .inspector: return make(SG_ACTION_INSPECTOR)
+        case .toolbar: return make(SG_ACTION_TOOLBAR)
+        case let .rate(value, advance): return make(SG_ACTION_RATE, value, shift: advance)
+        case let .flag(flag, advance):
+            return make(SG_ACTION_FLAG, flag == .pick ? 1 : flag == .reject ? -1 : 0, shift: advance)
+        case let .star(value): return make(SG_ACTION_STAR, value)
+        case let .rotate(value): return make(SG_ACTION_ROTATE, value)
+        case .selectAll: return make(SG_ACTION_SELECT_ALL)
+        case .copy: return make(SG_ACTION_COPY)
+        case .paste: return make(SG_ACTION_PASTE)
+        case .reset: return make(SG_ACTION_RESET)
+        case .ingest: return make(SG_ACTION_INGEST)
+        case .export: return make(SG_ACTION_EXPORT_FILE)
+        case let .auto(whiteBalance): return make(SG_ACTION_AUTO, shift: whiteBalance)
+        case .reveal: return make(SG_ACTION_REVEAL)
+        case let .resize(value): return make(SG_ACTION_RESIZE, value)
+        case let .magnify(value): return make(SG_ACTION_MAGNIFY, value)
+        case let .adjust(value, coarse, fine): return make(SG_ACTION_ADJUST, value, shift: coarse, option: fine)
         }
     }
 }

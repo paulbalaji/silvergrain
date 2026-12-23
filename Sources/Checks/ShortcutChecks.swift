@@ -19,7 +19,12 @@ extension Checks {
                 }
                 guard resolve(modifiers, typing: true) == nil else { throw Failure("\(context) intercepted text input") }
                 guard resolve(modifiers.union(.control)) == nil else { throw Failure("\(context) intercepted Control") }
-                if let actual, actual.allowsRepeat != repeats { throw Failure("\(context) incorrect key repeat policy") }
+                if let actual {
+                    guard WorkspaceShortcut(actual.command) == actual else {
+                        throw Failure("\(context) lost command data in the Swift/Zig bridge")
+                    }
+                    if actual.allowsRepeat != repeats { throw Failure("\(context) incorrect key repeat policy") }
+                }
             }
             print("PASS shortcuts · \(title)")
         }
@@ -28,7 +33,8 @@ extension Checks {
             ("g", .grid), ("e", .loupe), ("d", .develop), ("f", .full), ("l", .lights(1)),
             ("r", .crop), ("w", .balance), ("v", .mono), ("y", .compare), ("z", .zoom),
             (" ", .space), ("t", .toolbar), ("\t", .panels(all: false)), ("\u{1b}", .escape),
-            ("j", .gridStyle), ("\\", nil), ("", nil), ("?", nil)
+            ("j", .gridStyle), ("i", nil), ("\\", nil), ("", nil), ("?", nil),
+            ("+1", nil), ("05", nil), ("d\u{301}", nil), ("📷", nil)
         ])
         try routes("Develop-only overlays", [("j", .clipping), ("i", .info), ("\\", .before)], develop: true, single: true)
         try routes("loupe ignores Develop overlays", [("j", nil), ("\\", nil)], single: true)

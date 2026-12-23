@@ -83,7 +83,7 @@ struct CalibrationPanel: View {
 struct GradingPanel: View {
     @Binding var value: ColourEdits
     @ViewState private var selected = "Three-way"
-    @ViewState private var diameter: CGFloat = 90
+    @Environment(\.inspectorLayout) private var layout
 
     var body: some View {
         VStack(spacing: 9) {
@@ -97,10 +97,6 @@ struct GradingPanel: View {
                 Divider().frame(height: 13)
                 tab("Global", "circle.lefthalf.filled")
             }.buttonStyle(.plain).padding(.vertical, 3).frame(maxWidth: .infinity)
-                .onGeometryChange(for: CGFloat.self) { geo in
-                    // Leave room for the hue indicator outside each wheel.
-                    max(60, floor(geo.size.width / 2) - 26)
-                } action: { diameter = $0 }
             if selected == "Three-way" {
                 wheel("Midtones")
                 HStack(spacing: 0) {
@@ -145,7 +141,7 @@ struct GradingPanel: View {
     }
 
     private func wheel(_ name: String, single: Bool = false) -> some View {
-        GradeWheel(label: name, size: single ? diameter * 1.7 : diameter, showRail: !single,
+        GradeWheel(label: name, size: single ? layout.singleWheel : layout.wheel, showRail: !single,
                    control: $value.grading.channel(name))
     }
 }

@@ -1,42 +1,37 @@
-import Foundation
+import GrainZig
 
 package enum TimeCorrection: Sendable {
     case shift(seconds: Int)
     case reset
 
-    // EXIF DateTimeOriginal is a camera wall clock. A fixed zone keeps offsets independent
-    // of the Mac's location and daylight saving transitions.
-    private static let formatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
-        return formatter
-    }()
-
-    private static func parse(_ text: String) -> Date? {
-        guard text.utf8.count == 19, let date = formatter.date(from: text),
-              formatter.string(from: date) == text else { return nil }
-        return date
-    }
-
     package static func align(from reference: String, to target: String) -> Self? {
-        guard let start = parse(reference), let end = parse(target) else { return nil }
-        return .shift(seconds: Int(end.timeIntervalSince(start)))
+        var from = reference, to = target
+        var seconds: Int64 = 0
+        let aligned = from.withUTF8 { a in
+            to.withUTF8 { b in
+                sg_capture_align(a.baseAddress, a.count, b.baseAddress, b.count, &seconds)
+            }
+        }
+        return aligned ? .shift(seconds: Int(seconds)) : nil
     }
 
-    // Only include frames whose displayed time would change in the preview count.
+    // The preview and catalogue commit must skip exactly the same frames.
     package func preview(_ photo: Photo) -> String? {
-        switch self {
-        case .reset:
-            return photo.capture == photo.displayCapture ? nil : photo.capture
-        case .shift(let seconds):
-            guard seconds != 0, let start = Self.parse(photo.displayCapture) else { return nil }
-            let end = start.addingTimeInterval(Double(seconds))
-            let text = Self.formatter.string(from: end)
-            guard Self.parse(text) == end else { return nil }
-            return text
+        let (reset, seconds): (Bool, Int64) = switch self {
+        case .shift(let offset): (false, Int64(offset))
+        case .reset: (true, 0)
+        }
+        var original = photo.capture, displayed = photo.displayCapture
+        var result = original.withUTF8 { a in
+            displayed.withUTF8 { b in
+                sg_capture_adjust(a.baseAddress, a.count, b.baseAddress, b.count, reset, seconds)
+            }
+        }
+        switch result.action {
+        case SG_CAPTURE_RESTORE: return original
+        case SG_CAPTURE_SHIFT:
+            return withUnsafeBytes(of: &result.timestamp) { String(decoding: $0, as: UTF8.self) }
+        default: return nil
         }
     }
 

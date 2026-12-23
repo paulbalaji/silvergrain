@@ -1,4 +1,5 @@
 import CoreImage
+import GrainZig
 import ImageIO
 import Metal
 import UniformTypeIdentifiers
@@ -68,49 +69,66 @@ package actor Imaging {
         return image
     }
 
+    private static func planned(_ status: Int32) throws {
+        guard status == 0 else { throw Failure("Invalid render settings.") }
+    }
+
+    private static func extent(_ image: CIImage) -> sg_render_rect {
+        let rect = image.extent
+        return sg_render_rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
+    }
+
     func render(_ source: CIImage, edits: Edits, edge: Int, geometryOnly: Bool = false) throws -> CGImage {
-        var image = source.oriented([.up, .right, .down, .left][edits.turns % 4])
+        // Zig decides each step. Swift supplies the extents only Core Image knows, then executes.
+        var settings = sg_render_settings(
+            turns: Int64(edits.turns), exposure: edits.exposure, contrast: edits.contrast,
+            saturation: edits.saturation, warmth: edits.warmth, tint: edits.tint ?? 0,
+            vibrance: edits.vibrance ?? 0, has_tint: edits.tint == nil ? 0 : 1,
+            has_vibrance: edits.vibrance == nil ? 0 : 1, has_finishing: edits.finishing == nil ? 0 : 1,
+            geometry_only: geometryOnly ? 1 : 0)
+        var steps = sg_render_steps()
+        try Self.planned(sg_render_plan(&settings, &steps))
+        let orientations: [CGImagePropertyOrientation] = [.up, .right, .down, .left]
+        var image = source.oriented(orientations[Int(steps.quarter_turns)])
         if let finishing = edits.finishing { image = finishing.geometry(image) }
         if let ratio = edits.crop.ratio {
-            let rect = image.extent
-            let w = floor(min(rect.width, rect.height * ratio))
-            let h = floor(min(rect.height, rect.width / ratio))
-            image = image.cropped(to: CGRect(
-                x: rect.minX + round((rect.width - w) * edits.centerX),
-                y: rect.minY + round((rect.height - h) * (1 - edits.centerY)),
-                width: w, height: h))
+            var extent = Self.extent(image), crop = sg_render_rect()
+            try Self.planned(sg_render_crop(&extent, ratio, edits.centerX, edits.centerY, &crop))
+            image = image.cropped(to: CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height))
         }
-        if edits.exposure != 0 {
-            image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: edits.exposure])
+        if steps.apply_exposure == 1 {
+            image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: steps.exposure])
         }
-        if edits.warmth != 0 || (edits.tint ?? 0) != 0 {
+        if steps.apply_temperature == 1 {
             image = image.applyingFilter("CITemperatureAndTint", parameters: [
-                "inputNeutral": CIVector(x: 6500 + edits.warmth, y: edits.tint ?? 0),
-                "inputTargetNeutral": CIVector(x: 6500, y: 0)
+                "inputNeutral": CIVector(x: steps.neutral_temperature, y: steps.neutral_tint),
+                "inputTargetNeutral": CIVector(x: steps.target_temperature, y: steps.target_tint)
             ])
         }
-        if let vibrance = edits.vibrance, vibrance != 0 {
-            image = image.applyingFilter("CIVibrance", parameters: ["inputAmount": vibrance])
+        if steps.apply_vibrance == 1 {
+            image = image.applyingFilter("CIVibrance", parameters: ["inputAmount": steps.vibrance])
         }
-        if edits.saturation != 1 || edits.contrast != 1 {
+        if steps.apply_controls == 1 {
             image = image.applyingFilter("CIColorControls", parameters: [
-                kCIInputContrastKey: edits.contrast, kCIInputSaturationKey: edits.saturation
+                kCIInputContrastKey: steps.contrast, kCIInputSaturationKey: steps.saturation
             ])
         }
-        if let basic = edits.basic { image = basic.apply(image) }
-        if let curves = edits.curves { image = curves.apply(image) }
-        if let colour = edits.colour { image = colour.apply(image) }
-        if !geometryOnly, let finishing = edits.finishing { image = finishing.apply(image) }
-        let bounds = image.extent
-        image = image.transformed(by: CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
-        let longest = max(bounds.width, bounds.height)
-        if edge > 0, longest > CGFloat(edge) {
+        if let basic = edits.basic { image = try basic.apply(image) }
+        if let curves = edits.curves { image = try curves.apply(image) }
+        if let colour = edits.colour { image = try colour.apply(image) }
+        if steps.apply_finishing == 1, let finishing = edits.finishing { image = finishing.apply(image) }
+        var bounds = Self.extent(image), fit = sg_render_fit()
+        try Self.planned(sg_render_fit_edge(&bounds, Int64(edge), &fit))
+        image = image.transformed(by: CGAffineTransform(translationX: fit.translate_x, y: fit.translate_y))
+        if fit.resize == 1 {
             image = image.applyingFilter("CILanczosScaleTransform", parameters: [
-                kCIInputScaleKey: CGFloat(edge) / longest, kCIInputAspectRatioKey: 1
+                kCIInputScaleKey: fit.scale, kCIInputAspectRatioKey: 1
             ])
         }
         let size = image.extent.size
-        let rect = CGRect(x: 0, y: 0, width: size.width.rounded(), height: size.height.rounded())
+        var output = sg_render_rect()
+        try Self.planned(sg_render_output(size.width, size.height, &output))
+        let rect = CGRect(x: output.x, y: output.y, width: output.width, height: output.height)
         guard let result = context.createCGImage(image, from: rect, format: .RGBA8, colorSpace: Self.rgb) else {
             throw Failure("Could not render image.")
         }
@@ -129,6 +147,13 @@ package actor Imaging {
     }
 
     package func preview(_ photo: Photo, edge: Int, original: Bool = false, geometryOnly: Bool = false) throws -> CGImage {
+        // Keep the returned image and active frame, release temporary filter graphs per edit.
+        try autoreleasepool {
+            try makePreview(photo, edge: edge, original: original, geometryOnly: geometryOnly)
+        }
+    }
+
+    private func makePreview(_ photo: Photo, edge: Int, original: Bool, geometryOnly: Bool) throws -> CGImage {
         try Task.checkCancellation()
         let edits = original ? Edits() : photo.edits
         let file = cache(photo.digest, lens: edits.lens)
@@ -154,12 +179,14 @@ package actor Imaging {
     }
 
     func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws {
-        guard try Self.digest(photo.url) == photo.digest else {
-            throw Failure("Original changed since import. Export skipped.")
+        try autoreleasepool {
+            guard try Self.digest(photo.url) == photo.digest else {
+                throw Failure("Original changed since import. Export skipped.")
+            }
+            let full = try decode(photo.url, edge: 0, lens: photo.edits.lens)
+            let result = try render(full, edits: photo.edits, edge: options.longEdge)
+            try Task.checkCancellation()
+            try jpeg(result, quality: options.quality).write(to: destination, options: .withoutOverwriting)
         }
-        let full = try decode(photo.url, edge: 0, lens: photo.edits.lens)
-        let result = try render(full, edits: photo.edits, edge: options.longEdge)
-        try Task.checkCancellation()
-        try jpeg(result, quality: options.quality).write(to: destination, options: .withoutOverwriting)
     }
 }

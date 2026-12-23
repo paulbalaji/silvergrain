@@ -50,6 +50,29 @@ extension Checks {
         let invalid = try frame("2025:02:29 05:30:00")
         try expect(shift.preview(invalid) == nil && TimeCorrection.align(from: original, to: "12:00") == nil,
                    "malformed timestamps are excluded")
+        for bad in ["1900:02:29 12:00:00", "2024:04:31 00:00:00", "2026:02:28 24:01:00",
+                    "2026:02:28 00:60:00", "2026:02:28 00:00:60", "2026:02:28 00:00:0\0",
+                    "2026:02:28 00:00:00Z", "2026-02-28 00:00:00", "２０２６:02:28 00:00:00"] {
+            let item = try frame(bad)
+            guard shift.preview(item) == nil, TimeCorrection.align(from: bad, to: original) == nil else {
+                throw Failure("Invalid EXIF date accepted for time correction")
+            }
+        }
+        let century = try frame("2000:02:29 23:59:59")
+        let spring = try frame("2026:03:29 00:30:00")
+        try expect(TimeCorrection.shift(seconds: 1).preview(century) == "2000:03:01 00:00:00" &&
+                   TimeCorrection.shift(seconds: 3600).preview(spring) == "2026:03:29 01:30:00",
+                   "leap centuries and camera wall times ignore the local DST transition")
+        try expect(TimeCorrection.shift(seconds: .max).preview(century) == nil &&
+                   TimeCorrection.shift(seconds: .min).preview(century) == nil &&
+                   TimeCorrection.shift(seconds: 0).preview(century) == nil,
+                   "overflow and zero offsets leave the catalogue unchanged")
+        var undo = century
+        shift.apply(to: &undo)
+        TimeCorrection.shift(seconds: -1800).apply(to: &undo)
+        let restored = try JSONSerialization.jsonObject(with: JSONEncoder().encode(undo)) as? [String: Any]
+        try expect(undo.displayCapture == century.capture && restored?["correctedCapture"] == nil,
+                   "reversing the offset clears the stored correction")
         try expect(try Data(contentsOf: sample.url) == bytes, "capture correction preserves source bytes")
     }
 }

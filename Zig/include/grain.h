@@ -3,6 +3,16 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "shortcut.h"
+#include "layout.h"
+#include "slider.h"
+#include "workspace.h"
+#include "selection.h"
+#include "capture.h"
+#include "histogram.h"
+#include "render.h"
+#include "curve.h"
+#include "catalogue.h"
 
 #ifdef __cplusplus
 extern "C" {

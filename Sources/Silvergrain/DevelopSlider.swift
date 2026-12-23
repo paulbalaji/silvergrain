@@ -1,4 +1,6 @@
 import Grain
+import Metal
+import StudioMetal
 import SwiftUI
 
 private struct FinishEditKey: EnvironmentKey {
@@ -28,24 +30,23 @@ struct DevelopSlider: View {
     private let title: String
     @Binding private var value: Double
     private let scale: SliderScale
-    private let neutral: Double
     private let colors: [Color]
     private let compact: Bool
+    @Environment(\.self) private var environment
     @Environment(\.finishEdit) private var finishEdit
     @Environment(\.targetAdjustment) private var targetAdjustment
     @Environment(\.activeAdjustment) private var activeAdjustment
-    @ViewState private var drag: SliderScale.Drag?
-    @ViewState private var changed = false
+    @ViewState private var drag = SliderScale.Drag()
     @ViewState private var editing = false
     @ViewState private var hovering = false
+    @ViewState private var rendered: (RailRequest, CGImage)?
     @FocusState private var focused: Bool
 
     init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = -100...100,
          neutral: Double = 0, digits: Int = 0, colors: [Color] = [], compact: Bool = false) {
         self.title = title
         _value = value
-        self.scale = SliderScale(range, digits: digits)
-        self.neutral = neutral
+        self.scale = SliderScale(range, digits: digits, neutral: neutral)
         self.colors = colors
         self.compact = compact
     }
@@ -64,7 +65,7 @@ struct DevelopSlider: View {
 
     private func reset() {
         focused = true
-        commit(neutral)
+        commit(scale.neutral)
     }
 
     private func step(_ direction: Int, coarse: Bool = false, fine: Bool = false) {
@@ -72,7 +73,8 @@ struct DevelopSlider: View {
     }
 
     var body: some View {
-        HStack(spacing: 7) {
+        let row = SliderScale.row
+        HStack(spacing: row.gap) {
             if !compact {
                 let active = activeAdjustment == title
                 Text(title)
@@ -80,7 +82,7 @@ struct DevelopSlider: View {
                     .foregroundStyle(active ? Color.white : Color(white: 0.78))
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .shadow(color: .black.opacity(0.65), radius: 0.6, y: 1)
-                    .frame(width: 60, height: 20, alignment: .trailing).contentShape(Rectangle())
+                    .frame(width: row.label_width, height: row.label_height, alignment: .trailing).contentShape(Rectangle())
                     .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { gesture in
                         focused = true
                         switch gesture {
@@ -91,21 +93,13 @@ struct DevelopSlider: View {
                     .help("Click to target \(title) for + and −. Double-click to reset.")
             }
             GeometryReader { geo in
-                let span = max(1, geo.size.width - 12)
-                let x = 6 + span * scale.fraction(value)
-                ZStack(alignment: .leading) {
-                    track(span: span)
-                    SliderThumb()
-                        .fill(LinearGradient(colors: [Color(white: 0.84), Color(white: 0.58), Color(white: 0.34)],
-                                             startPoint: .top, endPoint: .bottom))
-                        .brightness(drag != nil || hovering ? 0.12 : 0)
-                        .overlay(SliderThumb().stroke(.black, lineWidth: 1))
-                        .shadow(color: .black.opacity(0.55), radius: 1, y: 1)
-                        .frame(width: 10, height: 10).offset(x: x - 5)
+                ZStack {
+                    rail(geo.size).allowsHitTesting(false)
+                    Color.clear
                 }
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
+                .frame(width: geo.size.width, height: geo.size.height)
                 .contentShape(Rectangle())
-                .gesture(slide(span: span))
+                .gesture(slide(width: geo.size.width))
                 .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
                 .onHover { hovering = $0 }
                 .accessibilityElement().accessibilityLabel(title).accessibilityValue(label)
@@ -120,16 +114,16 @@ struct DevelopSlider: View {
                         }
                     } else {
                         Text(label).monospacedDigit()
-                            .foregroundStyle(scale.rounded(value) == neutral ? Color(white: 0.7) : .white)
+                            .foregroundStyle(scale.rounded(value) == scale.neutral ? Color(white: 0.7) : .white)
                             .shadow(color: .black.opacity(0.75), radius: 0.6, y: 1)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                            .contentShape(Rectangle()).gesture(slide(span: nil))
+                            .contentShape(Rectangle()).gesture(slide(width: nil))
                             .help("Click to type a value or drag to adjust. Hold Shift for fine control.")
                     }
-                }.frame(width: 40, height: 18)
+                }.frame(width: row.field_width, height: row.field_height)
             }
         }
-        .font(.system(size: 11.5)).frame(height: compact ? 16 : 20)
+        .font(.system(size: 11.5)).frame(height: compact ? row.rail_height : row.label_height)
         .focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { key in
             guard !editing else { return .ignored }
@@ -139,66 +133,149 @@ struct DevelopSlider: View {
         }
     }
 
-    private func track(span: Double) -> some View {
+    private struct RailRequest: Equatable {
+        let size: CGSize
+        let displayScale: CGFloat
+        let scheme: ColorScheme
+        let contrast: ColorSchemeContrast
+        let range: ClosedRange<Double>
+        let value: Double
+        let highlighted: Bool
+        let colors: [Color]
+    }
+
+    private func rail(_ size: CGSize) -> some View {
+        let request = RailRequest(size: size, displayScale: environment.displayScale,
+                                  scheme: environment.colorScheme, contrast: environment.colorSchemeContrast,
+                                  range: scale.range, value: value, highlighted: drag.active || hovering, colors: colors)
+        return Group {
+            if let rendered, rendered.0 == request {
+                Image(decorative: rendered.1, scale: request.displayScale)
+                    .resizable().interpolation(.none)
+            } else {
+                fallbackRail(width: size.width)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .task(id: request) {
+            guard !Task.isCancelled, SliderSurface.ready, rendered?.0 != request,
+                  let parameters = scale.uniforms(
+                    request.value, width: size.width, height: size.height, highlighted: request.highlighted,
+                    stops: request.colors.map { color in
+                        let c = color.resolve(in: environment)
+                        return SIMD4(c.red, c.green, c.blue, c.opacity)
+                    }
+                  ) else { return }
+            let width = UInt(ceil(size.width * request.displayScale))
+            let height = UInt(ceil(size.height * request.displayScale))
+            guard let data = await SGSliderRenderer.render(parameters, width: width, height: height),
+                  !Task.isCancelled,
+                  let image = SliderSurface.image(data, width: Int(width), height: Int(height)) else { return }
+            rendered = (request, image)
+        }
+    }
+
+    private func fallbackRail(width: Double) -> some View {
+        let layout = scale.layout(value, width: width)
+        let thumb = Path { path in
+            path.move(to: CGPoint(x: layout.tip.x, y: layout.tip.y))
+            path.addLine(to: CGPoint(x: layout.right_shoulder.x, y: layout.right_shoulder.y))
+            path.addQuadCurve(to: CGPoint(x: layout.right_base.x, y: layout.right_base.y),
+                              control: CGPoint(x: layout.right_control.x, y: layout.right_control.y))
+            path.addLine(to: CGPoint(x: layout.left_base.x, y: layout.left_base.y))
+            path.addQuadCurve(to: CGPoint(x: layout.left_shoulder.x, y: layout.left_shoulder.y),
+                              control: CGPoint(x: layout.left_control.x, y: layout.left_control.y))
+            path.closeSubpath()
+        }
+        return ZStack(alignment: .leading) {
+            track(width: width, height: layout.track_height, inset: layout.track_inset,
+                  ticks: Int(layout.tick_count))
+            thumb
+                .fill(LinearGradient(colors: [Color(white: 0.84), Color(white: 0.58), Color(white: 0.34)],
+                                     startPoint: .top, endPoint: .bottom))
+                .brightness(drag.active || hovering ? 0.12 : 0)
+                .overlay(thumb.stroke(.black, lineWidth: 1))
+                .shadow(color: .black.opacity(0.55), radius: 1, y: 1)
+                .frame(width: layout.thumb_size, height: layout.thumb_size).offset(x: layout.thumb_x)
+        }
+    }
+
+    private func track(width: Double, height: Double, inset: Double, ticks: Int) -> some View {
         let stops = colors.isEmpty ? [Color(white: 0.17), Color(white: 0.33), Color(white: 0.59)] : colors
-        return Capsule().fill(.black.opacity(0.62)).frame(height: 4)
+        return Capsule().fill(.black.opacity(0.62)).frame(height: height)
             .overlay {
                 Capsule().fill(LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing))
-                    .opacity(colors.isEmpty ? 1 : 0.72).padding(0.9)
+                    .opacity(colors.isEmpty ? 1 : 0.72).padding(inset)
             }
             .shadow(color: .white.opacity(0.13), radius: 0, y: 0.5)
             .overlay(alignment: .leading) {
-                ForEach(0..<11, id: \.self) { i in
-                    Rectangle().fill(.black.opacity(0.42)).frame(width: 0.8, height: i % 5 == 0 ? 3 : 2)
-                        .offset(x: 5.6 + span * Double(i) / 10, y: -4)
+                ForEach(0..<ticks, id: \.self) { i in
+                    let tick = scale.tick(i, width: width)
+                    Rectangle().fill(.black.opacity(0.42)).frame(width: tick.width, height: tick.height)
+                        .offset(x: tick.x, y: tick.y)
                 }
             }
     }
 
-    private func slide(span: Double?) -> some Gesture {
+    private func slide(width: Double?) -> some Gesture {
         DragGesture(minimumDistance: 0).onChanged { event in
-            let inset = span == nil ? 0.0 : 6.0
-            if drag == nil {
-                // A numeric click opens the editor. Only turn it into a scrub after motion.
-                if span == nil && abs(event.translation.width) < 2 { return }
-                focused = true
-                drag = scale.start(value, x: event.startLocation.x - inset, width: span)
-            }
-            guard var state = drag else { return }
-            let next = scale.move(&state, x: event.location.x - inset, fine: NSEvent.modifierFlags.contains(.shift))
-            drag = state
-            if next != scale.rounded(value) {
+            if let next = scale.update(&drag, value: value, startX: event.startLocation.x,
+                                       x: event.location.x, width: width, fine: NSEvent.modifierFlags.contains(.shift)) {
                 value = next
-                changed = true
             }
+            if drag.active { focused = true }
         }.onEnded { _ in
-            if drag != nil {
-                drag = nil
-                if changed {
-                    changed = false
-                    finishEdit()
-                }
-            } else if span == nil {
+            switch drag.end(scrub: width == nil) {
+            case .commit: finishEdit()
+            case .edit:
                 focused = true
                 editing = true
+            case .idle: break
             }
         }
     }
 }
 
-private struct SliderThumb: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path { path in
-            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX - 0.6, y: rect.midY))
-            path.addQuadCurve(to: CGPoint(x: rect.maxX - 3, y: rect.maxY),
-                              control: CGPoint(x: rect.maxX + 1, y: rect.maxY - 1))
-            path.addLine(to: CGPoint(x: rect.minX + 3, y: rect.maxY))
-            path.addQuadCurve(to: CGPoint(x: rect.minX + 0.6, y: rect.midY),
-                              control: CGPoint(x: rect.minX - 1, y: rect.maxY - 1))
-            path.closeSubpath()
-        }
+@MainActor private enum SliderSurface {
+    static let ready = SGSliderRenderer.prepare(shader: SliderScale.shader, uniformSize: UInt(SliderScale.uniformSize))
+    static let space = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    static func image(_ data: Data, width: Int, height: Int) -> CGImage? {
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        let format = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: space, bitmapInfo: CGBitmapInfo(rawValue: format), provider: provider,
+                       decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
+}
+
+/// Exercise the same pipeline as the live rail, without a visible window.
+@MainActor func checkSliderMetal() throws -> Bool {
+    guard MTLCreateSystemDefaultDevice() != nil else { return false }
+    guard SliderSurface.ready else { throw Failure("Metal slider pipeline unavailable.") }
+    let scale = SliderScale(-5...5, digits: 2)
+    func render(_ value: Double, highlighted: Bool) throws -> Data {
+        let stops: [SIMD4<Float>] = [[1, 0, 0, 1], [0, 0, 1, 1]]
+        guard let parameters = scale.uniforms(value, width: 112, height: 20, highlighted: highlighted, stops: stops),
+              let bytes = SGSliderRenderer.sample(parameters, width: 224, height: 40),
+              bytes.count == 224 * 40 * 4,
+              let image = SliderSurface.image(bytes, width: 224, height: 40),
+              let displayed = image.dataProvider?.data else { throw Failure("Metal slider sample failed.") }
+        return displayed as Data
+    }
+    let middle = try render(0, highlighted: false)
+    let right = try render(5, highlighted: true)
+    // BGRA, with points mapped to two pixels. Check transparency, a tick,
+    // both ends of the gradient, and movement of the opaque silver thumb.
+    func index(_ x: Int, _ y: Int) -> Int { (y * 2 * 224 + x * 2) * 4 }
+    let left = index(10, 10), blue = index(100, 10), centre = index(56, 10), end = index(106, 10)
+    guard middle[3] == 0, middle[index(6, 6) + 3] > 0,
+          middle[left + 2] > middle[left], middle[blue] > middle[blue + 2],
+          middle[centre + 3] == 255, middle[centre + 1] > 90,
+          right[centre + 1] < 10, right[end + 1] > middle[centre + 1] else {
+        throw Failure("Metal slider geometry or colour mismatch.")
+    }
+    return true
 }
 
 /// AppKit provides explicit select-all on first activation on macOS 14.

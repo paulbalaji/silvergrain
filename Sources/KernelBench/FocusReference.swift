@@ -1,8 +1,27 @@
-#if SILVERGRAIN_ZIG
+import Foundation
+import Grain
+
 extension Imaging {
+    static func swiftFocus(_ pixels: [UInt8], width w: Int, height h: Int, stride: Int) -> Double {
+        guard w > 2, h > 2 else { return 0 }
+        var sum = 0.0, squared = 0.0
+        for y in 1..<(h-1) {
+            for x in 1..<(w-1) {
+                let i = y * stride + x
+                let dx = Int(pixels[i-1]) + Int(pixels[i+1])
+                let dy = Int(pixels[i-stride]) + Int(pixels[i+stride])
+                let value = Double(dx + dy - 4 * Int(pixels[i]))
+                sum += value
+                squared += value * value
+            }
+        }
+        let n = Double((w-2) * (h-2))
+        return squared/n - pow(sum/n, 2)
+    }
+
     // Matched Swift baseline for the Zig kernel. The Laplacian sum telescopes
     // to edge differences. Only the sum of squares needs a full image pass.
-    package static func optimizedFocus(_ pixels: [UInt8], width w: Int, height h: Int, stride: Int) -> Double {
+    static func optimizedFocus(_ pixels: [UInt8], width w: Int, height h: Int, stride: Int) -> Double {
         guard w > 2, h > 2 else { return 0 }
         return pixels.withUnsafeBytes { bytes -> Double in
             @inline(__always) func load(_ offset: Int) -> SIMD16<Int16> {
@@ -44,4 +63,3 @@ extension Imaging {
         }
     }
 }
-#endif

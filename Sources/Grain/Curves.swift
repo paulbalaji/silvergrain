@@ -1,4 +1,5 @@
 import CoreImage
+import GrainZig
 
 package struct CurvePoint: Codable, Hashable, Sendable {
     package var x, y: Double
@@ -45,31 +46,15 @@ package struct PointCurve: Codable, Hashable, Sendable {
         if index > 0 && index < points.count - 1 { points.remove(at: index) }
     }
 
-    // Shape-preserving cubic Hermite interpolation. Harmonic tangents flatten
-    // at changes of direction so a steep segment cannot cause colour reversals.
+    fileprivate var knots: [sg_curve_point] { points.map { sg_curve_point(x: $0.x, y: $0.y) } }
+
+    // Shape-preserving cubic Hermite interpolation, shared with the lookup table in Zig/curve.zig.
     package func sample(_ input: Double) -> Double {
-        guard let right = points.firstIndex(where: { $0.x >= input }), right > 0 else {
-            return input <= 0 ? points.first?.y ?? 0 : points.last?.y ?? 1
+        var result = 0.0
+        let status = knots.withUnsafeBufferPointer {
+            sg_curve_sample($0.baseAddress, $0.count, input, &result)
         }
-        let a = points[right - 1], b = points[right]
-        let width = b.x - a.x
-        guard width > 0 else { return a.y }
-        let t = (input - a.x) / width
-        let slope = (b.y - a.y) / width
-        func tangent(_ other: Double) -> Double {
-            slope * other > 0 ? 2 * slope * other / (slope + other) : 0
-        }
-        var start = slope, end = slope
-        if right > 1 {
-            let left = points[right - 2]
-            start = tangent((a.y - left.y) / (a.x - left.x))
-        }
-        if right + 1 < points.count {
-            let next = points[right + 1]
-            end = tangent((next.y - b.y) / (next.x - b.x))
-        }
-        return a.y + (b.y - a.y) * t * t * (3 - 2 * t)
-            + width * t * (1 - t) * ((1 - t) * start - t * end)
+        return status == 0 ? result : input
     }
 }
 
@@ -113,20 +98,21 @@ package struct CurveEdits: Codable, Hashable, Sendable {
         return curve
     }
 
-    package func apply(_ image: CIImage) -> CIImage {
+    package func apply(_ image: CIImage) throws -> CIImage {
         let linear = PointCurve()
         let neutral = shadows == 0 && darks == 0 && lights == 0 && highlights == 0
         guard !neutral || composite != linear || red != linear || green != linear || blue != linear else { return image }
-        let regions = parametric
-        var samples = [Float]()
-        samples.reserveCapacity(1024 * 3)
-        for i in 0..<1024 {
-            let x = Double(i) / 1023
-            let y = composite.sample(neutral ? x : regions.sample(x))
-            samples.append(Float(red.sample(y)))
-            samples.append(Float(green.sample(y)))
-            samples.append(Float(blue.sample(y)))
+        // An empty regions curve skips the parametric stage.
+        let curves = [neutral ? [] : parametric.knots, composite.knots, red.knots, green.knots, blue.knots]
+        let knots = curves.flatMap { $0 }
+        let counts = curves.map(\.count)
+        var samples = [Float](repeating: 0, count: 1024 * 3)
+        let status = samples.withUnsafeMutableBufferPointer { output in
+            knots.withUnsafeBufferPointer { points in
+                sg_curve_lut(points.baseAddress, points.count, counts, counts.count, output.baseAddress, output.count)
+            }
         }
+        guard status == 0 else { throw Failure("Invalid curve table parameters.") }
         return image.applyingFilter("CIColorCurves", parameters: [
             "inputCurvesData": samples.withUnsafeBytes { Data($0) },
             "inputColorSpace": Imaging.rgb

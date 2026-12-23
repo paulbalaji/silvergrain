@@ -1,4 +1,4 @@
-// Uncached counterpart of ColourEdits.makeCube in Sources/Grain/Colour.swift.
+// Colour cube for Core Image. KernelBench keeps the original Swift reference.
 const std = @import("std");
 const RGB = @Vector(3, f64);
 const dimension = 33;
@@ -137,7 +137,7 @@ pub export fn sg_colour_cube(
     return 0;
 }
 
-const neutral = [_]Control{.{ .hue = 0, .saturation = 0, .luminance = 0 }} ** 15;
+const neutral: [15]Control = @splat(.{ .hue = 0, .saturation = 0, .luminance = 0 });
 
 test "neutral cube spans all 33 levels in red-fastest order" {
     var cube: [float_count]f32 = undefined;
