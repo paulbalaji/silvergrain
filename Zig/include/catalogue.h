@@ -25,6 +25,11 @@ int32_t sg_catalogue_open(const char *path, bool project, bool create,
 // Rolls back any active write and releases the connection. NULL is allowed.
 void sg_catalogue_close(sg_catalogue *catalogue);
 
+// Snapshot committed data from an open or closed source into a self-contained
+// project. The caller reserves a fresh empty temporary file, owns its cleanup
+// on failure and publishes it only on success. Neither path is created here.
+int32_t sg_catalogue_backup(const char *source, bool project, const char *temporary);
+
 // Describes the most recent failure. Valid until the next failure or close;
 // rollback leaves it intact. Never NULL, including for a NULL catalogue.
 const char *sg_catalogue_error(const sg_catalogue *catalogue);
@@ -36,6 +41,8 @@ sg_catalogue_rows *sg_catalogue_query_filters(sg_catalogue *catalogue);
 // on these rows, and its length excludes the terminator.
 int32_t sg_catalogue_next(sg_catalogue *catalogue, sg_catalogue_rows *rows,
                           const char **record, size_t *length);
+// Compare the current photo row's stored key with the decoded record's ID.
+bool sg_catalogue_photo_matches(sg_catalogue_rows *rows, const char *key);
 void sg_catalogue_rows_close(sg_catalogue_rows *rows);
 
 // Begin takes the write lock and rejects changes made by other connections.

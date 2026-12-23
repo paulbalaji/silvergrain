@@ -156,13 +156,69 @@ pub export fn sg_catalogue_close(catalogue: ?*Catalogue) void {
     c.sqlite3_free(@ptrCast(self));
 }
 
+fn scalarEquals(db: ?*c.sqlite3, sql: [*:0]const u8, expected: []const u8) bool {
+    var statement: ?*Rows = null;
+    if (c.sqlite3_prepare_v2(db, sql, -1, &statement, null) != c.SQLITE_OK) return false;
+    defer _ = c.sqlite3_finalize(statement);
+    if (c.sqlite3_step(statement) != c.SQLITE_ROW) return false;
+    const text = c.sqlite3_column_text(statement, 0);
+    return text != null and std.mem.eql(u8, std.mem.span(text), expected) and c.sqlite3_step(statement) == c.SQLITE_DONE;
+}
+
+pub export fn sg_catalogue_backup(source: ?[*:0]const u8, project: bool, temporary: ?[*:0]const u8) i32 {
+    const path = source orelse return -1;
+    const temp = temporary orelse return -1;
+    if (path[0] == 0 or temp[0] == 0) return -1;
+    // Swift exclusively reserves this file. SQLite reports one-byte files as empty.
+    var info: std.c.Stat = undefined;
+    if (std.c.stat(temp, &info) != 0 or !std.c.S.ISREG(info.mode) or info.size != 0) return -1;
+    var src: ?*c.sqlite3 = null;
+    defer _ = c.sqlite3_close(src);
+    if (c.sqlite3_open_v2(path, &src, c.SQLITE_OPEN_READONLY, null) != c.SQLITE_OK) return -1;
+    // Pin the same committed snapshot for schema validation and the copy.
+    if (c.sqlite3_exec(src, "BEGIN; SELECT rowid FROM photos LIMIT 0", null, null, null) != c.SQLITE_OK or
+        !scalarEquals(src, "PRAGMA application_id", if (project) std.fmt.comptimePrint("{d}", .{application_id}) else "0") or
+        !scalarEquals(src,
+            \\SELECT EXISTS(SELECT 1 FROM pragma_table_info('photos') WHERE name='path' AND type='TEXT' AND pk=1)
+            \\   AND EXISTS(SELECT 1 FROM pragma_table_info('photos') WHERE name='record' AND type='TEXT' AND pk=0)
+            \\   AND NOT EXISTS(SELECT 1 FROM pragma_table_info('photos') WHERE pk>1)
+            \\   AND (NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='saved_filters')
+            \\       OR (EXISTS(SELECT 1 FROM pragma_table_info('saved_filters') WHERE name='id' AND type='INTEGER' AND pk=1)
+            \\       AND EXISTS(SELECT 1 FROM pragma_table_info('saved_filters') WHERE name='record' AND type='TEXT' AND pk=0)
+            \\       AND NOT EXISTS(SELECT 1 FROM pragma_table_info('saved_filters') WHERE pk>1)))
+        , "1")) return -1;
+
+    var dst: ?*c.sqlite3 = null;
+    defer _ = c.sqlite3_close(dst);
+    if (c.sqlite3_open_v2(temp, &dst, c.SQLITE_OPEN_READWRITE | c.SQLITE_OPEN_NOFOLLOW, null) != c.SQLITE_OK) return -1;
+    const backup = c.sqlite3_backup_init(dst, "main", src, "main") orelse return -1;
+    const step = c.sqlite3_backup_step(backup, -1);
+    if (c.sqlite3_backup_finish(backup) != c.SQLITE_OK or step != c.SQLITE_DONE) return -1;
+    // Release the source read lock before verifying the copy.
+    if (c.sqlite3_exec(src, "COMMIT", null, null, null) != c.SQLITE_OK) return -1;
+
+    // A WAL source must still yield one movable file. Only the copy gets a
+    // project identifier and the missing table from pre-filter catalogues.
+    if (!scalarEquals(dst, "PRAGMA journal_mode=DELETE", "delete") or
+        c.sqlite3_exec(dst, project_schema ++ ";" ++ filters_schema, null, null, null) != c.SQLITE_OK or
+        !scalarEquals(dst, "PRAGMA integrity_check", "ok")) return -1;
+    return 0;
+}
+
 pub export fn sg_catalogue_error(catalogue: ?*const Catalogue) [*c]const u8 {
     const self = catalogue orelse return open_failure;
     return self.message;
 }
 
 pub export fn sg_catalogue_query_photos(self: *Catalogue) ?*Rows {
-    return self.prepare("SELECT record FROM photos ORDER BY rowid") catch null;
+    return self.prepare("SELECT record, path FROM photos ORDER BY rowid") catch null;
+}
+
+pub export fn sg_catalogue_photo_matches(rows: *Rows, key: [*:0]const u8) bool {
+    const path = c.sqlite3_column_text(rows, 1);
+    if (path == null) return false;
+    const n: usize = @intCast(c.sqlite3_column_bytes(rows, 1));
+    return std.mem.eql(u8, path[0..n], std.mem.span(key));
 }
 
 pub export fn sg_catalogue_query_filters(self: *Catalogue) ?*Rows {
@@ -312,6 +368,90 @@ test "rollback discards the write, keeps the message and allows another write" {
     try testing.expectEqual(0, sg_catalogue_put_photo(self, "/a", "two"));
     try testing.expectEqual(0, sg_catalogue_commit(self));
     try expectRecords(sg_catalogue_query_photos(self), self, &.{"two"});
+}
+
+test "backup snapshots committed WAL rows, preserves unknown data and opens as a project" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const source = try testPath(&tmp, "source");
+    defer testing.allocator.free(source);
+    const copy = try testPath(&tmp, "copy");
+    defer testing.allocator.free(copy);
+    const live = try testOpen(source, true, true);
+    defer sg_catalogue_close(live);
+    try live.exec(
+        \\PRAGMA journal_mode=WAL;
+        \\INSERT INTO photos VALUES('/offline','{"extra":true}');
+        \\INSERT INTO saved_filters VALUES(1,'[1]');
+        \\CREATE TABLE future(data BLOB);
+        \\INSERT INTO future VALUES(x'1234');
+    );
+    live.version = try live.dataVersion(); // Switching journal mode changes data_version.
+    try testing.expectEqual(0, sg_catalogue_begin_photos(live));
+    try testing.expectEqual(0, sg_catalogue_put_photo(live, "/offline", "unfinished"));
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "copy", .data = "" });
+    try testing.expectEqual(0, sg_catalogue_backup(source, true, copy));
+    try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "copy-wal", .{}));
+    const restored = try testOpen(copy, true, false);
+    defer sg_catalogue_close(restored);
+    try expectRecords(sg_catalogue_query_photos(restored), restored, &.{"{\"extra\":true}"});
+    try expectRecords(sg_catalogue_query_filters(restored), restored, &.{"[1]"});
+    try testing.expect(scalarEquals(restored.db, "SELECT hex(data) FROM future", "1234"));
+    try testing.expect(scalarEquals(restored.db, "PRAGMA journal_mode", "delete"));
+    try testing.expectEqual(0, sg_catalogue_commit(live));
+    try expectRecords(sg_catalogue_query_photos(live), live, &.{"unfinished"});
+    try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
+    try expectRecords(sg_catalogue_query_photos(restored), restored, &.{"{\"extra\":true}"});
+}
+
+test "backup upgrades only the copy of a default catalogue without saved filters" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const source = try testPath(&tmp, "source");
+    defer testing.allocator.free(source);
+    const copy = try testPath(&tmp, "copy");
+    defer testing.allocator.free(copy);
+    const live = try testOpen(source, false, true);
+    defer sg_catalogue_close(live);
+    try live.exec("DROP TABLE saved_filters; INSERT INTO photos VALUES('/b','two'),('/a','one')");
+    try testing.expectEqual(-1, sg_catalogue_backup(source, false, copy));
+    try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "copy", .{}));
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "copy", .data = "x" });
+    try testing.expectEqual(-1, sg_catalogue_backup(source, false, copy));
+    try testing.expectEqual(1, (try tmp.dir.statFile(testing.io, "copy", .{})).size);
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "copy", .data = "" });
+    try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
+    try testing.expectEqual(0, sg_catalogue_backup(source, false, copy));
+    try testing.expect(scalarEquals(live.db, "PRAGMA application_id", "0"));
+    try testing.expect(scalarEquals(live.db, "SELECT count(*) FROM sqlite_schema WHERE name='saved_filters'", "0"));
+    const restored = try testOpen(copy, true, false);
+    defer sg_catalogue_close(restored);
+    try expectRecords(sg_catalogue_query_photos(restored), restored, &.{ "two", "one" });
+    try expectRecords(sg_catalogue_query_filters(restored), restored, &.{});
+}
+
+test "backup refuses missing, foreign, malformed and integrity-failing sources" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const source = try testPath(&tmp, "source");
+    defer testing.allocator.free(source);
+    const copy = try testPath(&tmp, "copy");
+    defer testing.allocator.free(copy);
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "copy", .data = "" });
+    try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
+    try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "source", .{}));
+    const live = try testOpen(source, true, true);
+    defer sg_catalogue_close(live);
+    try live.exec("PRAGMA application_id=42");
+    try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
+    try testing.expectEqual(-1, sg_catalogue_backup(source, false, copy));
+    try live.exec(project_schema ++ "; DROP TABLE photos; CREATE TABLE photos(path TEXT, record TEXT)");
+    try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
+    try live.exec("DROP TABLE photos;" ++ photos_schema ++ "; DROP TABLE saved_filters; CREATE TABLE saved_filters(bad TEXT)");
+    try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
+    try testing.expectEqual(0, (try tmp.dir.statFile(testing.io, "copy", .{})).size);
+    try live.exec("DROP TABLE saved_filters; CREATE TABLE invalid(x CHECK(x>0)); PRAGMA ignore_check_constraints=ON; INSERT INTO invalid VALUES(-1)");
+    try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
 }
 
 test "a commit from another connection blocks later writes" {

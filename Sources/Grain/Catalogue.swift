@@ -145,6 +145,7 @@ package final class Catalogue {
     private let db: OpaquePointer
     package let previews: URL
 
+    let file: URL
     package let projectURL: URL?
 
     package convenience init(at root: URL) throws {
@@ -166,6 +167,7 @@ package final class Catalogue {
     }
 
     private init(file: URL, cache: URL, project: Bool, create: Bool) throws {
+        self.file = file
         projectURL = project ? file : nil
         // Shared disposable previews are keyed by original digest and lens mode, never by edits.
         previews = cache.appending(path: "Previews")
@@ -197,14 +199,29 @@ package final class Catalogue {
     }
 
     package func load() throws -> [Photo] {
+        var photos = [Photo]()
+        try readPhotos { photo, _ in photos.append(photo) }
+        return photos
+    }
+
+    private func readPhotos(_ visit: (Photo, OpaquePointer) throws -> Void) throws {
         guard let rows = sg_catalogue_query_photos(db) else { throw failure() }
         defer { sg_catalogue_rows_close(rows) }
-        var photos = [Photo]()
         let decoder = JSONDecoder()
         while let data = try next(rows) {
-            photos.append(try decoder.decode(Photo.self, from: data))
+            try visit(decoder.decode(Photo.self, from: data), rows)
         }
-        return photos
+    }
+
+    // Validate one record at a time without loading another catalogue into memory.
+    func verifyBackupRecords() throws {
+        try readPhotos { photo, row in
+            try Task.checkCancellation()
+            guard photo.url.isFileURL, sg_catalogue_photo_matches(row, photo.id) else {
+                throw Failure("A photo does not match its catalogue entry.")
+            }
+        }
+        _ = try savedFilters()
     }
 
     package struct Snapshot: Codable {

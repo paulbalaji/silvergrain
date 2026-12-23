@@ -12,7 +12,8 @@ final class Projects {
         ?? URL.applicationSupportDirectory.appending(path: "Silvergrain")
     private(set) var library: Library?
     private(set) var startupError: String?
-    var busy: Bool { library?.job != nil || library?.presenting == true || library?.draft != nil }
+    private var restoring = false
+    var busy: Bool { restoring || library?.job != nil || library?.presenting == true || library?.draft != nil }
     var current: URL? { library?.catalogue.projectURL }
     var title: String { current?.deletingPathExtension().lastPathComponent ?? "Default catalogue" }
     var recent: [URL] {
@@ -57,6 +58,56 @@ final class Projects {
         if panel.runModal() == .OK, let file = panel.url { open(file, create: create) }
     }
 
+    func backup() {
+        guard let library, !busy else { return }
+        let panel = NSSavePanel()
+        panel.title = "Back Up Catalogue"
+        panel.allowedContentTypes = [.silvergrain]
+        panel.nameFieldStringValue = title + " Backup.silvergrain"
+        panel.message = "Save a private copy of the catalogue, including edits and file paths. Back up originals separately. Choose a new name."
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        library.run {
+            library.status = "Backing up catalogue…"
+            try await library.catalogue.backup(to: destination)
+            library.status = "Verified backup · \(destination.lastPathComponent)"
+        }
+    }
+
+    func restore() {
+        guard !busy else { return }
+        let source = NSOpenPanel()
+        source.title = "Restore Catalogue"
+        source.allowedContentTypes = [.silvergrain]
+        source.message = "Choose a backup. Silvergrain will restore it as a separate project."
+        guard source.runModal() == .OK, let backup = source.url else { return }
+        let output = NSSavePanel()
+        output.title = "Save Restored Project"
+        output.nameFieldStringValue = backup.deletingPathExtension().lastPathComponent + " Restored.silvergrain"
+        output.allowedContentTypes = [.silvergrain]
+        output.message = "Choose a new name. The backup and existing projects stay in place."
+        guard output.runModal() == .OK, let file = output.url else { return }
+
+        // Recovery is available even when the default catalogue failed to open.
+        restoring = true
+        library?.status = "Restoring catalogue…"
+        let task = Task {
+            do {
+                defer { restoring = false; library?.job = nil }
+                try await Catalogue.restore(from: backup, to: file)
+                library?.status = "Restored \(file.lastPathComponent)"
+            } catch is CancellationError {
+                library?.status = "Cancelled"
+                return
+            } catch {
+                if let library { library.error = error.localizedDescription; library.status = "Stopped" }
+                else { startupError = error.localizedDescription }
+                return
+            }
+            if !busy { open(file) }
+        }
+        library?.job = task
+    }
+
     func exportMetadata() {
         guard let library, !busy else { return }
         let panel = NSSavePanel()
@@ -91,6 +142,9 @@ struct ProjectActions: View {
             }
         }.disabled(projects.recent.isEmpty)
         Button("Return to Default Catalogue") { projects.open(nil) }.disabled(projects.current == nil)
+        Divider()
+        Button("Back Up Catalogue…") { projects.backup() }.disabled(projects.library == nil)
+        Button("Restore Catalogue…") { projects.restore() }
         Divider()
         Button("Locate Original…") {
             if let library = projects.library, let photo = library.active { library.locateOriginal(photo) }

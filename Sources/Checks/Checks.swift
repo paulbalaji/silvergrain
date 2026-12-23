@@ -10,7 +10,8 @@ import UniformTypeIdentifiers
         print("PASS", label)
     }
 
-    static func expectError(_ label: String, _ operation: () async throws -> Void) async throws {
+    static func expectError(_ label: String, isolation: isolated (any Actor)? = #isolation,
+                            _ operation: () async throws -> Void) async throws {
         do { try await operation() }
         catch { print("PASS", label); return }
         throw Failure("FAIL \(label)")
@@ -78,6 +79,7 @@ import UniformTypeIdentifiers
         try await cardChecks()
         try await filterChecks(photo, engine: engine)
         try await projectChecks(photo, root: root)
+        try await backupChecks(root: root)
         try await presetChecks(photo, engine: engine)
         try curveChecks()
         try colourChecks()

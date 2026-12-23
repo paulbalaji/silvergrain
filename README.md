@@ -36,6 +36,10 @@ The script makes an ad hoc signed local build. There is no notarised distributio
 
 Start in the default catalogue or use **File → New Project** (⌘N) for a separate `.silvergrain` file. Switch with ⌘O or the project menu in the header. Each project saves edits, ratings, credits, time corrections and collections independently. Two projects can reference the same original. The app saves changes as you work. Close the project before moving it. Keep its linked originals in place. A change from another writer blocks further saves until you reopen.
 
+Choose **File → Back Up Catalogue…** to save the default catalogue or current project as a new `.silvergrain` file. Silvergrain checks the SQLite copy and reads its photo records and saved filters before saving it. The copy includes edits, collections and private paths, even for offline photos. **Back up the original photographs separately.**
+
+To recover, choose **File → Restore Catalogue…**, select the backup, then choose a new project name. Silvergrain opens the restored project and leaves the backup and existing catalogues in place. Opening a backup directly with ⌘O would edit that copy.
+
 **Export Catalogue Metadata** writes a private JSON snapshot of the entire project, including images hidden by filters. Version 1 has `version`, `photos` and `filters` at the top level. Each photo includes its file URL, digest, metadata, tags, albums and edits. Filters contain the saved queries. This is a portable metadata export with no image bytes. It can expose paths, serial numbers and personal information. Keep the SQLite project and originals for recovery.
 
 ## First shoot
