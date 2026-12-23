@@ -141,6 +141,10 @@ package actor Imaging {
             if edge == 2048 { activePreview = (file, frame) }
             source = CIImage(cgImage: frame)
         } else {
+            // A reinserted card can reuse the path. Never cache its frame under another original's digest.
+            guard try Self.digest(photo.url) == photo.digest else {
+                throw Failure("Original changed since import. Preview skipped.")
+            }
             let frame = try render(decode(photo.url, edge: 2048, lens: edits.lens), edits: Edits(), edge: 2048)
             try? jpeg(frame, quality: 0.94).write(to: file, options: .atomic)
             source = CIImage(cgImage: frame)

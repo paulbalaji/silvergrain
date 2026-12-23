@@ -2,7 +2,7 @@ import Foundation
 import Grain
 
 extension Checks {
-    static func presetChecks() throws {
+    static func presetChecks(_ photo: Photo, engine: Imaging) async throws {
         try legacyChecks()
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let folder = root.appending(path: "Collection")
@@ -31,7 +31,7 @@ extension Checks {
         let scan = Preset.discover(in: [root, fixture])
         try expect(scan.presets.count == 1 && scan.failures.isEmpty, "discover nested XMP once across overlapping inputs")
         guard let preset = scan.presets.first else { throw Failure("Expected a preset") }
-        try expect(preset.name == "Test & Verify" && preset.supported.count == 8 &&
+        try expect(preset.name == "Test & Verify" && preset.supported.count == 8 && preset.profileWarning == nil &&
                    preset.unsupported == ["MaskGroupBasedCorrections", "ProcessVersion", "ToneCurvePV2012"],
                    "XMP names, namespaces and unsupported controls")
         var edits = Edits()
@@ -61,10 +61,69 @@ extension Checks {
         try expect(auto?.unsupported.contains("WhiteBalance") == true && existing.warmth == 3500,
                    "white balance modes remain distinct from raw temperature and tint values")
         try pointPresetChecks(fixture)
+        try await profilePresetChecks(photo, engine: engine, folder: folder)
         let external = "<!DOCTYPE x [<!ENTITY sample SYSTEM 'file:///never-read'>]>" + xml
         try Data(external.utf8).write(to: fixture)
         let failed = Preset.discover(in: [fixture])
         try expect(failed.presets.isEmpty && failed.failures.count == 1, "reject XML document types before parsing")
+    }
+
+    private static func profilePresetChecks(_ photo: Photo, engine: Imaging, folder: URL) async throws {
+        func read(_ attributes: String, _ elements: String = "") throws -> Preset {
+            let xml = """
+            <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+              <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/" \(attributes)>
+                \(elements)
+              </r:Description>
+            </r:RDF>
+            """
+            let file = folder.appending(path: "Profile.xmp")
+            try Data(xml.utf8).write(to: file)
+            guard let preset = Preset.discover(in: [file]).presets.first else { throw Failure("Missing profile preset") }
+            return preset
+        }
+        func jpeg(_ input: Photo, _ prefix: String) async throws -> Data {
+            var options = ExportOptions()
+            options.prefix = prefix
+            let plan = try options.plan([input])
+            let report = try await engine.deliver(plan[0], folder: folder, options: options)
+            guard let url = report.written.first else { throw Failure("Missing profile render") }
+            return try Data(contentsOf: url)
+        }
+        let baseline = try await jpeg(photo, "baseline")
+        let unknown = try read(#"c:CameraProfile="Unknown Fixture""#)
+        var edited = photo
+        unknown.apply(to: &edited.edits)
+        let unchanged = try await jpeg(edited, "unsupported")
+        try expect(unknown.profileWarning?.contains("Unknown Fixture") == true &&
+                   unknown.unsupported == ["CameraProfile"] && unknown.supported.isEmpty &&
+                   edited.edits == photo.edits && unchanged == baseline,
+                   "unsupported profile is reported locally and leaves JPEG bytes unchanged")
+        var basic = BasicEdits()
+        basic.profile = .mono
+        edited.edits.basic = basic
+        try expect(try await jpeg(edited, "native") != baseline, "native monochrome profile changes rendered JPEG")
+
+        let mixed = try read(#"c:Exposure2012="0.50" c:CameraProfileDigest="123""#,
+                             "<c:CameraProfile>Vivid</c:CameraProfile>")
+        mixed.apply(to: &edited.edits)
+        try expect(mixed.profileWarning?.contains("Vivid") == true && mixed.supported == ["Exposure2012"] &&
+                   mixed.unsupported == ["CameraProfile", "CameraProfileDigest"] &&
+                   edited.edits.basic?.profile == .mono && edited.edits.exposure == 0.5,
+                   "a matching built-in name cannot substitute for a requested camera profile")
+        let ambiguous = try read(#"c:CameraProfile="First""#, "<c:CameraProfile>Second</c:CameraProfile>")
+        try expect(ambiguous.profileWarning != nil && ambiguous.profileWarning?.contains("First") == false &&
+                   ambiguous.unsupported == ["CameraProfile"], "conflicting profile names are never guessed")
+        let look = try read("", #"<c:Look><r:Description c:Name="Look" c:Exposure2012="3"/></c:Look>"#)
+        try expect(look.profileWarning != nil && look.unsupported == ["Look"] && look.supported.isEmpty,
+                   "creative profile contents cannot leak into global edits")
+        let file = folder.appending(path: "Profile.lrtemplate")
+        let legacy = "s={type='Develop',value={settings={CameraProfile='Unknown Legacy',LensProfileEnable=true}}}"
+        try Data(legacy.utf8).write(to: file)
+        let preset = Preset.discover(in: [file]).presets.first
+        try expect(preset?.profileWarning?.contains("Unknown Legacy") == true &&
+                   preset?.unsupported == ["CameraProfile"] && preset?.supported == ["LensProfileEnable"],
+                   "legacy camera profiles stay distinct from the lens correction toggle")
     }
 
     private static func pointPresetChecks(_ fixture: URL) throws {

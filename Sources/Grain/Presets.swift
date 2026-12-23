@@ -14,6 +14,8 @@ package struct Preset: Identifiable, Sendable {
     package let name: String
     package let supported: [String]
     package let unsupported: [String]
+    // Local UI only. The renderer's diagnostic report must contain field names alone.
+    package let profileWarning: String?
     private let controls: [String: Double]
     private let pointCurves: [Channel: PointCurve]
 
@@ -191,6 +193,19 @@ package struct Preset: Identifiable, Sendable {
                  unmapped: Set<String>) throws {
         var ignored = unmapped
         var settings = [String: Double]()
+        // Camera Raw profiles are independent of our native looks and the lens
+        // correction toggle. Even an identical display name cannot select one.
+        let requested = ignored.contains("CameraProfile") ? nil : fields["CameraProfile"]
+        for key in ["CameraProfile", "CameraProfileDigest", "Look"] where fields[key] != nil { ignored.insert(key) }
+        if ignored.contains("CameraProfile") || ignored.contains("CameraProfileDigest") {
+            let name = (requested ?? "").prefix(120).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let label = name.isEmpty ? "" : " “\(name)”"
+            profileWarning = "Unsupported camera profile\(label). The current profile will be kept."
+        } else if ignored.contains("Look") {
+            profileWarning = "Unsupported creative profile. The current profile will be kept."
+        } else {
+            profileWarning = nil
+        }
         for (key, text) in fields where !ignored.contains(key) && key != "WhiteBalance" {
             guard let value = Double(text), value.isFinite else { ignored.insert(key); continue }
             switch key {
