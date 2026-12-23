@@ -351,6 +351,40 @@ final class Library {
         }
     }
 
+    func locateOriginal(_ photo: Photo) {
+        guard job == nil, !presenting, draft == nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Locate Original"
+        panel.prompt = "Reconnect"
+        panel.message = "Choose the original file for “\(photo.name)”. Reconnecting verifies the file, updates all virtual copies and clears Undo for this catalogue."
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if let type = UTType(filenameExtension: photo.url.pathExtension) { panel.allowedContentTypes = [type] }
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        run { [self] in
+            status = "Verifying \(file.lastPathComponent)…"
+            let family = try await catalogue.relinkInWorkspace(photo, to: file)
+            applyRelink(from: photo.url, family: family)
+            status = "Reconnected \(file.lastPathComponent)"
+        }
+    }
+
+    func applyRelink(from source: URL, family: [Photo]) {
+        // Undo snapshots contain complete records, including the obsolete path.
+        undo?.removeAllActions(withTarget: self)
+        let replacements = Dictionary(uniqueKeysWithValues: family.map { ($0.virtualCopy, $0) })
+        for i in photos.indices where photos[i].url == source {
+            let old = photos[i]
+            guard let updated = replacements[old.virtualCopy] else { continue }
+            if selected.remove(old.id) != nil { selected.insert(updated.id) }
+            if current == old.id { current = updated.id }
+            if draft?.id == old.id { draft = nil }
+            history[updated.id] = history.removeValue(forKey: old.id)
+            photos[i] = updated
+        }
+        index()
+    }
+
     func ingest(_ files: [URL], destination: URL?, photographer: String) {
         run { [self] in
             status = "Preparing import…"

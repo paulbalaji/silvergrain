@@ -92,6 +92,9 @@ struct ProjectActions: View {
         }.disabled(projects.recent.isEmpty)
         Button("Return to Default Catalogue") { projects.open(nil) }.disabled(projects.current == nil)
         Divider()
+        Button("Locate Original…") {
+            if let library = projects.library, let photo = library.active { library.locateOriginal(photo) }
+        }.disabled(projects.library?.current == nil)
         Button("Export Catalogue Metadata…") { projects.exportMetadata() }
             .disabled(projects.library?.photos.isEmpty != false)
     }

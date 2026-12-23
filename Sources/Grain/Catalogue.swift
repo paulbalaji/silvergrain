@@ -234,6 +234,19 @@ package final class Catalogue {
     // so a pending proposal cannot overwrite edits made after the scan.
     @discardableResult
     package func relink(_ photo: Photo, to file: URL) throws -> [Photo] {
+        try commitRelink(photo, to: Self.verifyRelink(photo, to: file))
+    }
+
+    // Keep file reads off the workspace actor. Only that actor uses its open
+    // connection, including edits saved while the replacement is being checked.
+    @MainActor package func relinkInWorkspace(_ photo: Photo, to file: URL) async throws -> [Photo] {
+        let check = Task.detached(priority: .userInitiated) { try Self.verifyRelink(photo, to: file) }
+        let url = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
+        try Task.checkCancellation()
+        return try commitRelink(photo, to: url)
+    }
+
+    private static func verifyRelink(_ photo: Photo, to file: URL) throws -> URL {
         let url = file.standardizedFileURL.resolvingSymlinksInPath()
         guard url.isFileURL, url != photo.url, url.pathExtension.uppercased() == photo.format,
               try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true,
@@ -244,6 +257,10 @@ package final class Catalogue {
            try Imaging.digest(photo.url) == photo.digest {
             throw Failure("The original is already available.")
         }
+        return url
+    }
+
+    private func commitRelink(_ photo: Photo, to url: URL) throws -> [Photo] {
         try check(sg_catalogue_begin_relink(db))
         defer { sg_catalogue_rollback(db) }
         let records = try load()
