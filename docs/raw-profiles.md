@@ -823,6 +823,36 @@ the controlled scores above, including both ambiguous dense tiles.
 No new Lightroom reference, untouched import or desktop result enters
 this comparison.
 
+### Verify R6 sensor samples before demosaicing
+
+Use the same twelve upright ISO 100 conversions as the controlled
+tests above. This standalone probe accepts the measured little-endian
+DNG 1.7 layout. It requires a new output file.
+
+```sh
+"$ZIG" build-exe Zig/r6_mosaic.zig -OReleaseSafe -femit-bin="$work/r6-mosaic"
+"$work/r6-mosaic" "$converted" "$work/sensor.bin"
+```
+
+Read the result as 4,760 rows of 7,144 little-endian unsigned 16-bit
+RGGB samples, without subtracting black or clipping to white. Each
+of 532 tiles has two interleaved components and separate Huffman
+tables. Discard only the tile padding beyond the full sensor. Keep
+the masked margins for comparison.
+
+Unpack both the original CR3 and its converted DNG independently with
+LibRaw 0.23.0-Snapshot202611. Compare all rows of `raw_image` using
+`raw_pitch`, before processing. All three rasters agreed at every
+one of 408,065,280 sites across the twelve exposures.
+
+For the second check, take the 6,986 × 4,664 window starting at
+(158, 96). Subtract 512, clamp negatives to zero, multiply in binary32
+by 65,535 / (13,995 − 512), truncate and saturate at 65,535. Compare
+only the measured channel at each RGGB position with the DNG probe's
+camera RGB before warping. All 390,992,448 samples agreed. This check
+leaves the two interpolated channels per site untested. The decoder
+does not read CR3 files or change desktop import.
+
 ### Read embedded R6 Mark III lens corrections
 
 The offline renderer can apply distortion and shading from the matching
