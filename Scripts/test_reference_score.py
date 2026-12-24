@@ -59,6 +59,7 @@ class ReferenceScoreTests(unittest.TestCase):
         self.assertEqual(plain, report)
         self.assertEqual(sum(b["pairs"] for b in bands), 218 * 235 + 219 * 234)
         self.assertTrue(all(b["mae"] == 0 for b in bands if b["pairs"]))
+        self.assertTrue(all(b["colour"]["mae"] == 0 for b in bands if b["pairs"]))
         self.write(0, np.roll(self.frame, 2, axis=0))
         self.assertNotIn("gradients", self.run_cli(2, "--gradients"))
 
@@ -79,6 +80,53 @@ class ReferenceScoreTests(unittest.TestCase):
         bands = scorer._gradients(src, ref)
         self.assertEqual(bands[-1]["pairs"], 2)
         self.assertEqual(bands[0]["pairs"], 128)
+
+    def test_colour_gradients_ignore_lightness_and_count_both_directions(self):
+        # The reference steps into red and back at a strip boundary. The
+        # candidate moves the step one pixel later, reversing one transition.
+        ref = np.full((131, 1, 3), 2000, dtype=np.uint16)
+        src = ref.copy()
+        ref[128, 0, 0] = src[129, 0, 0] = 5000
+        distance = np.linalg.norm(np.diff(scorer.prophoto.lab(ref[127:129, 0])[:, 1:], axis=0))
+        self.assertGreater(distance, 1)
+        for axis in (0, 1):
+            bands = scorer._gradients(src.swapaxes(0, axis), ref.swapaxes(0, axis))
+            colour = bands[0]["colour"]
+            self.assertEqual((colour["strong"], colour["flat"]), (2, 128))
+            self.assertEqual((colour["missed"], colour["reversed"], colour["spurious"]), (1, 1, 1))
+            self.assertAlmostEqual(colour["mae"], 4 * distance / 130)
+            self.assertTrue(all(b["colour"]["mae"] is None for b in bands[1:]))
+        ref[128] = 65535
+        bright = scorer._gradients(src, ref)[-1]
+        self.assertEqual((bright["strong"], bright["colour"]["flat"]), (2, 2))
+        self.assertEqual(bright["colour"]["spurious"], 1)
+
+    def test_colour_gradient_bands_match_individual_pairs(self):
+        rng = np.random.default_rng(27)
+        ref = rng.integers(0, 65535, (259, 5, 3), dtype=np.uint16)
+        ref[::2] //= 16
+        src = np.roll(ref, 1, axis=1)
+        bands = scorer._gradients(src, ref)
+        y = scorer.prophoto.y(ref)
+        lab, target = map(scorer.prophoto.lab, (src, ref))
+        counts = np.zeros((6, 6), dtype=np.int64)
+        errors = np.zeros(6)
+        for i, j in np.ndindex(y.shape):
+            for row, col in ((i + 1, j), (i, j + 1)):
+                if row == len(y) or col == y.shape[1]:
+                    continue
+                level = max(y[i, j], y[row, col])
+                k = sum(level >= b for b in (.01, 1/64, 1/32, 1/16, 1/8))
+                a, b = (im[row, col, 1:] - im[i, j, 1:] for im in (lab, target))
+                actual, expected = np.linalg.norm(a), np.linalg.norm(b)
+                counts[k] += [1, expected > 1, expected < .25, expected > 1 and actual < .25,
+                              min(actual, expected) > 1 and a @ b < 0, expected < .25 and actual > 1]
+                errors[k] += np.linalg.norm(a - b)
+        for band, row, error in zip(bands, counts, errors):
+            colour = band["colour"]
+            keys = ("strong", "flat", "missed", "reversed", "spurious")
+            self.assertEqual([band["pairs"], *(colour[k] for k in keys)], row.tolist())
+            self.assertAlmostEqual(colour["mae"], error / row[0])
 
     def test_invalid_or_unregistered(self):
         self.write(1, self.frame)

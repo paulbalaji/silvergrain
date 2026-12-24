@@ -122,7 +122,7 @@ def main(argv=None):
     parser.add_argument("--monochrome", action="store_true",
                         help="Replay the Monochrome table and curve with linear Y, omitting Clarity")
     parser.add_argument("--gradients", action="store_true",
-                        help="Report signed luminance edge errors before and after replay")
+                        help="Report luminance and colour edge errors before and after replay")
     parser.add_argument("--neutral", dest="neutral_inputs", type=Path, action="append",
                         help="Use a supplied neutral RGB16 TIFF per frame in capture order")
     try:

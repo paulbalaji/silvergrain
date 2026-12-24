@@ -350,6 +350,16 @@ Each horizontal and vertical neighbour pair counts once. The brighter reference 
 - Divide `spurious` by `flat`. A flat change is below 0.00025 in magnitude. A spurious edge is flat in the reference and strong in the render.
 - Compare `mae`, the mean absolute error between signed changes across all `pairs` in the band. Empty bands report `null`. Skip rates with a zero denominator.
 
+Each band also reports `colour` for the same pairs. Compare the signed
+D50 Lab (a*, b*) change between neighbours, excluding lightness. A strong
+colour change has length above 1 and a flat one has length below 0.25.
+A miss is strong in Lightroom and flat in the render. A spurious change
+is flat in Lightroom and strong in the render. A reversal requires two
+strong vectors with a negative dot product. Use the colour counts for
+the denominators. Colour `mae` averages the length of the difference
+between the two vectors over the band's `pairs`. These distances use
+Lab units. The ΔE00 pass criteria are unchanged.
+
 ### Check clipped edges and automatic black
 
 Repeat the combined neutral and Adobe Color commands above with `--auto-black` and new outputs. Compare each treatment with its own Lightroom pair. This option requires `--measured-tone` and reports the applied linear offset in `shadowBlack`. It samples every 17th pixel in each direction from (8, 8) after warp and before chroma filtering. Use the lowest white-balanced channel at each site. Limit the offset to the smaller of the 0.05th percentile and the gap to the first percentile. Apply exposure, cap at 1/256 and fade the correction to zero by a linear peak of 0.25 before the enhanced Look and measured curve. This is a scene estimate separate from sensor black subtraction.
@@ -1202,6 +1212,13 @@ Y from 0.04 to 0.90 and a fourth-order central gradient magnitude from
 0.02 inclusive to 0.25 exclusive per pixel. The offline change also
 added nine white endpoint disagreements on one frame. Keep the fractional
 centre in both renderers.
+
+The new `gradients[].colour` counts show why per-frame checks matter.
+On those six Adobe Color pairs the filter reduced spurious changes
+from 649,560 to 626,177 of 73,254,030 flat reference pairs. Misses
+rose from 449,881 to 451,501 of 145,349,070 strong reference pairs.
+Neutral misses fell from 431,932 to 431,213 of 142,032,728 strong
+pairs overall, even though four individual frames lost transitions.
 
 ### Isolate reconstruction with matched RGGB and LinearRaw inputs
 

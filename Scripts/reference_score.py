@@ -71,15 +71,19 @@ def _passes(row):
 
 
 def _gradients(candidate, reference):
-    """Compare signed horizontal and vertical changes in linear ProPhoto Y."""
+    """Compare linear Y changes and Lab (a*, b*) vectors on the same pairs."""
     edges = (.01, 1/64, 1/32, 1/16, 1/8)
     size = len(edges) + 1
     counts = np.zeros((size, 6), dtype=np.int64)
     errors = np.zeros(size)
+    colour_counts = np.zeros((size, 5), dtype=np.int64)
+    colour_errors = np.zeros(size)
     for y in range(0, len(reference), 128):
         # The extra row supplies the lower neighbour across the strip boundary.
         a, b = (prophoto.y(rgb[y:y+129]) for rgb in (candidate, reference))
-        for src, ref in ((a.T, b.T), (a[:128], b[:128])):
+        ab, target = (prophoto.lab(rgb[y:y+129])[..., 1:] for rgb in (candidate, reference))
+        for src, ref, ca, cb in ((a.T, b.T, ab.swapaxes(0, 1), target.swapaxes(0, 1)),
+                                 (a[:128], b[:128], ab[:128], target[:128])):
             left, right = ref[:, :-1], ref[:, 1:]
             band = np.searchsorted(edges, np.maximum(left, right).ravel(), side="right")
             actual = np.diff(src, axis=1).ravel()
@@ -94,10 +98,29 @@ def _gradients(candidate, reference):
                 counts[:, i] += np.bincount(band[mask], minlength=size)
             errors += np.bincount(band, weights=np.abs(actual - expected), minlength=size)
 
+
+            # Opposing colour changes can have identical magnitudes. Use
+            # the dot product for direction and keep L* out of both vectors.
+            da, db = np.diff(ca, axis=1).reshape(-1, 2).T
+            ra, rb = np.diff(cb, axis=1).reshape(-1, 2).T
+            strength = ra * ra + rb * rb
+            rendered = da * da + db * db
+            strong = strength > 1
+            flat = strength < .25**2
+            missed = strong & (rendered < .25**2)
+            reversed_edge = strong & (rendered > 1) & (ra * da + rb * db < 0)
+            spurious = flat & (rendered > 1)
+            for i, mask in enumerate((strong, flat, missed, reversed_edge, spurious)):
+                colour_counts[:, i] += np.bincount(band[mask], minlength=size)
+            colour_errors += np.bincount(band, weights=np.hypot(da - ra, db - rb), minlength=size)
+
     result = []
-    for lower, row, error in zip((0, *edges), counts.tolist(), errors):
+    for lower, row, error, colour, distance in zip((0, *edges), counts.tolist(), errors,
+                                                   colour_counts.tolist(), colour_errors):
         pairs, strong, flat, missed, reversed_edge, spurious = row
-        result.append(dict(min_y=lower, pairs=pairs, strong=strong, flat=flat, missed=missed,
+        changes = dict(zip(("strong", "flat", "missed", "reversed", "spurious"), colour))
+        changes["mae"] = distance / pairs if pairs else None
+        result.append(dict(min_y=lower, colour=changes, pairs=pairs, strong=strong, flat=flat, missed=missed,
                            reversed=reversed_edge, spurious=spurious, mae=error / pairs if pairs else None))
     return result
 
@@ -131,7 +154,7 @@ def main(argv=None):
     for name in ("candidate", "reference", "repeat"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--gradients", action="store_true",
-                        help="Report edge errors by reference luminance without changing the score")
+                        help="Report luminance and colour edge errors by reference luminance")
     args = parser.parse_args(argv)
     try:
         report = score(args.candidate, args.reference, args.repeat, gradients=args.gradients)
