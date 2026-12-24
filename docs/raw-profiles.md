@@ -1659,8 +1659,8 @@ All four use As Shot balance, zero user exposure, an estimated +0.35 EV
 baseline, measured optical black and the fitted SDR response. Orientation
 8 rotates the crop to 4480 × 6720. Monochrome omits +8 Clarity. Only the
 untouched import comparison uses cross chroma, green detail, ISO-based
-scene colour filtering and unit-strength RGB sharpening. The high-ISO
-reconstruction experiments below remain separate.
+scene colour filtering and unit-strength RGB sharpening. The [high-ISO Monochrome comparison](#preserve-5d-mark-iv-monochrome-endpoints-at-high-iso)
+uses two reconstructions.
 
 The initial native comparison matched all 52 directional RGB16
 outputs across 13 public originals. The table shows those initial
@@ -1725,10 +1725,53 @@ Extra white pixels fell from 5,800,608 to 2,985 while missed white
 pixels rose from 19 to 61,685. Black endpoint counts stayed fixed.
 
 All seven controls came from two known shoots. We used them to select
-the treatment and check its limits. The six other public originals
+the treatment and check its limits. At this checkpoint the other six files
 retained their previous Monochrome output, including the excluded
 rotated frame. Neutral, Adobe Color and untouched import retained
 their original pixels across all 13 files. Desktop rendering is unchanged.
+
+#### Preserve 5D Mark IV Monochrome endpoints at high ISO
+
+For Adobe Monochrome at ISO 2500 through 8000, the native 5D Mark IV
+comparison keeps the directional render and checks the four optical
+black levels. If each is at least 2047, render a second time using the
+[signed reconstruction](#recover-high-iso-5d-mark-iv-monochrome-detail)
+and [Bayer correction](#correct-the-remaining-bayer-pattern-in-monochrome).
+This adds a second CR2 decode, profile pass and full-frame filtering
+to the offline comparison.
+
+The second render alone lost one dense alignment tile on sample 99
+and added false blacks. Instead, blend the two encoded grey values.
+Increase the second render's weight linearly from zero to one as
+the lower code rises from 1024 to 2048. Multiply by a second ramp
+that falls from one to zero as the higher code rises from 61440 to
+63488. Clamp each ramp to the unit interval and round once to the
+nearest even code on ties. This preserves the original endpoint mask.
+
+| Controlled Adobe Monochrome, five high-ISO frames | Directional | With endpoint protection and detail |
+| --- | ---: | ---: |
+| Frames passing | 0/5 | 5/5 |
+| Mean of frame means, ΔE00 | 1.02265 | 0.63753 |
+| Mean of frame p95 values, ΔE00 | 2.57761 | 1.51429 |
+| Mean Y SSIM | 0.967846 | 0.992496 |
+| Mean linear Y RMSE | 0.013119 | 0.010570 |
+| Pixels at ΔE00 ≥ 3 of 150,528,000 | 4,499,852 | 342,387 |
+| Missed Y changes of 271,705,979 strong pairs | 4,045,776 | 2,260,259 |
+| Reversed Y changes of 271,705,979 strong pairs | 25,646,928 | 5,602,382 |
+| False Y changes of 9,430,618 flat pairs | 3,638,376 | 2,374,030 |
+| Dense tiles aligned at zero | 382/385 | 382/385 |
+
+All 45 required tiles aligned. No frame lost ground on any of the 24
+Y gradient measures or on black or white endpoint disagreements.
+Sample 28 came closest to the 0.99 Y SSIM threshold at 0.990106.
+The rotated sample 54 remained excluded because its required tile
+at (672, 3360) was ambiguous. Both versions aligned 75/77 dense tiles
+on that frame.
+
+Together with the ISO 100 correction, 12/12 eligible public frames
+passed, up from 6/12. These are known scenes used during development.
+Neutral, Adobe Color and untouched import retained the original RGB16
+pixels on all 13 files. Desktop rendering is unchanged.
 
 #### Compare ISO 100 shadow and highlight handling
 
@@ -2207,8 +2250,8 @@ buffers also stayed identical.
 
 The current `--mono-detail` command adds this final correction to
 the preceding experiment. To repeat the earlier result without it,
-use revision `04cedf7`. The correction only applies to the offline
-5D Mark IV detail probe. It uses the image's own grayscale neighbours
+use revision `04cedf7`. The offline 5D Mark IV detail probe and native high-ISO
+Monochrome comparison use the image's own grayscale neighbours
 and the sensor orientation.
 
 An 8 × 8 window diagnostic on 28 put Y SSIM at 0.987458 even with

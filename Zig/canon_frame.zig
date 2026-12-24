@@ -23,24 +23,32 @@ fn crop(active: []const Camera, stride: usize, out: []Camera, width: usize, heig
     }
 }
 
-fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input) ![]Camera {
+fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mono_detail: bool) ![]Camera {
     const active = try allocator.alloc(Camera, cr2.active_width * cr2.active_height);
     defer allocator.free(active);
     {
         const sensor = try render.decode(allocator, input);
         defer allocator.free(sensor);
         // Keep the masked columns for optical black and the active margins
-        // for directional interpolation. The final crop is active-relative.
+        // for reconstruction. The final crop is active-relative.
         const rows = sensor[cr2.top * cr2.sensor_width ..];
-        _ = try frame.develop(rows, cr2.sensor_width, cr2.left, active, input.neutral, false);
+        _ = if (mono_detail)
+            try frame.developMono(true, allocator, rows, cr2.sensor_width, cr2.left, active, input.neutral)
+        else
+            try frame.develop(rows, cr2.sensor_width, cr2.left, active, input.neutral, false);
     }
     const upright = try allocator.alloc(Camera, cr2.width * cr2.height);
     crop(active, cr2.active_width, upright, cr2.width, cr2.height, input.orientation);
     return upright;
 }
 
+/// Match the high-pedestal --mono-detail probe before the profile and Look.
+pub fn monoFrame(allocator: std.mem.Allocator, input: cr2.Input) ![]Camera {
+    return uprightFrame(allocator, input, true);
+}
+
 pub fn cameraFrame(allocator: std.mem.Allocator, input: cr2.Input, imported: bool) ![][3]u16 {
-    const upright = try uprightFrame(allocator, input);
+    const upright = try uprightFrame(allocator, input, false);
     if (!imported) return upright;
     defer allocator.free(upright);
 

@@ -486,7 +486,6 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const transform = Transform.init(p, "Canon EOS 5D Mark IV", 0, input.neutral) catch return 4;
     const allocator = std.heap.page_allocator;
     const camera = canon.cameraFrame(allocator, input, imported) catch return 5;
-    defer allocator.free(camera);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
     const patch = if (mono and input.iso == 100 and input.orientation == 1 and
@@ -494,7 +493,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         headroom.PatchShoulder.init(transform.neutral, @exp2(ev)) catch null
     else
         null;
-    const result = runProfile(.{
+    var job = Render{
         .response = &response,
         .sensor = .{ .canon5d4 = patch },
         .import_iso = if (imported) input.iso else 0,
@@ -505,9 +504,29 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         .width = w,
         .transform = transform,
         .ramp = @exp2(ev),
-    });
-    if (result == 0 and patch != null) canon_mono.finish(rgba[0 .. w * h], w);
-    return result;
+    };
+    const result = runProfile(job);
+    allocator.free(camera);
+    if (result != 0) return result;
+    if (patch != null) canon_mono.finish(job.rgba, w);
+    if (!mono or input.iso < 2500 or input.iso > 8000) return 0;
+
+    // Keep the directional result for near-black and near-white detail.
+    // A high ISO alone does not establish the measured sensor pedestal.
+    job.camera = canon.monoFrame(allocator, input) catch |err| switch (err) {
+        error.ExpectedHighPedestal, error.UnsupportedBlack => return 0,
+        else => return 5,
+    };
+    defer allocator.free(job.camera);
+    const plain = allocator.alloc(u16, job.rgba.len) catch return 6;
+    defer allocator.free(plain);
+    for (plain, job.rgba) |*code, pixel| code.* = pixel[0];
+    const black = estimateFloor(allocator, job.camera, w, transform.neutral, true) catch return 6;
+    job.black = @min(1.0 / 256.0, job.ramp * black);
+    const status = runProfile(job);
+    if (status != 0) return status;
+    @import("canon_mono_detail.zig").finish(allocator, job.rgba, w, input.orientation, plain) catch return 7;
+    return 0;
 }
 
 test "5D IV invalid source or import treatment leaves dimensions and pixels alone" {
@@ -683,6 +702,10 @@ fn percentile(sorted: []const f64, fraction: f64) f64 {
 /// Sample the upright, warped RGB16 crop before chroma filtering.
 /// The offset is in linear camera units, before exposure and the 1/256 cap.
 fn estimateBlack(allocator: std.mem.Allocator, pixels: []const Camera, width: usize, neutral: RGB) !f64 {
+    return estimateFloor(allocator, pixels, width, neutral, false);
+}
+
+fn estimateFloor(allocator: std.mem.Allocator, pixels: []const Camera, width: usize, neutral: RGB, noise: bool) !f64 {
     if (width == 0 or pixels.len % width != 0) return error.InvalidDimensions;
     const height = pixels.len / width;
     if (width <= 8 or height <= 8) return 0;
@@ -707,6 +730,10 @@ fn estimateBlack(allocator: std.mem.Allocator, pixels: []const Camera, width: us
         }
     }
     std.mem.sortUnstable(f64, samples, {}, std.sort.asc(f64));
+    if (noise) {
+        const median = percentile(samples, 0.005);
+        return @min(median / 2, percentile(samples, 0.01) - median);
+    }
     const low = percentile(samples, 0.0005);
     return @min(low, percentile(samples, 0.01) - low);
 }
@@ -740,7 +767,11 @@ test "black estimate preserves flat, small and already black frames" {
     try std.testing.expectEqual(0, try estimateBlack(alloc, &pixels, 170, n));
     pixels[8 * 170 + 8][0] = 100;
     try std.testing.expectApproxEqAbs(40 * (0.01 - 0.0005) * 99 / 65535.0, try estimateBlack(alloc, &pixels, 170, n), 1e-16);
+    // With 100 samples, the darkest interval spans both percentiles.
+    // First the gap limits subtraction, then half the lower percentile.
+    try std.testing.expectApproxEqAbs(40 * 0.005 * 99 / 65535.0, try estimateFloor(alloc, &pixels, 170, n, true), 1e-16);
     pixels[8 * 170 + 8][0] = 0;
+    try std.testing.expectApproxEqAbs(240 * 0.005 * 99 / 2.0 / 65535.0, try estimateFloor(alloc, &pixels, 170, n, true), 1e-16);
     pixels[8 * 170 + 25][0] = 0;
     try std.testing.expectEqual(0, try estimateBlack(alloc, &pixels, 170, n));
     try std.testing.expectError(error.InvalidDimensions, estimateBlack(alloc, &pixels, 0, n));
