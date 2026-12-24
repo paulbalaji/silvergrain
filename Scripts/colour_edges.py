@@ -32,15 +32,15 @@ def _count(row, actual, expected, threshold, supported=True):
     coherent = (strength > threshold**2) & supported
     flat = strength < (threshold / 4)**2
     row["pairs"] += strength.size
-    row["coherent"] += np.count_nonzero(coherent)
-    row["flat"] += np.count_nonzero(flat)
-    row["spurious"] += np.count_nonzero(flat & (rendered > threshold**2))
+    row["coherent"] += int(np.count_nonzero(coherent))
+    row["flat"] += int(np.count_nonzero(flat))
+    row["spurious"] += int(np.count_nonzero(flat & (rendered > threshold**2)))
 
     a, b = actual[coherent], expected[coherent]
     dot = _dot(a, b)
     size = rendered[coherent]
-    row["missed"] += np.count_nonzero(size < (threshold / 4)**2)
-    row["reversed"] += np.count_nonzero((size > threshold**2) & (dot < 0))
+    row["missed"] += int(np.count_nonzero(size < (threshold / 4)**2))
+    row["reversed"] += int(np.count_nonzero((size > threshold**2) & (dot < 0)))
     row["projection"] += float(dot.sum())
     row["energy"] += float(strength[coherent].sum())
     row["error"] += float(np.linalg.norm(a - b, axis=-1).sum())
