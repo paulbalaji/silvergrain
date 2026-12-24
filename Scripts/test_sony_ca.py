@@ -37,6 +37,16 @@ class SonyCATests(unittest.TestCase):
             tif.return_value.__enter__.return_value.pages = [self.main]
             return sony_ca._tables(None, self.meta, distortion)
 
+    def test_directional_requires_uninterpolated_arw2_and_native_levels(self):
+        expected, _ = self.tables()
+        with patch.dict(self.meta, demosaic="a7iv-directional", requestedQuality=-1):
+            actual, _ = self.tables()
+            np.testing.assert_array_equal(expected, actual)
+            for invalid in [dict(requestedQuality=11), dict(demosaic="zr-directional"),
+                            dict(black=[64] * 4), dict(white=16314)]:
+                with self.subTest(change=invalid), patch.dict(self.meta, **invalid), self.assertRaises(ValueError):
+                    self.tables()
+
     def test_vignette_matches_raw_lens_and_apex_aperture(self):
         exif = dict(LensModel="FE 50mm F2.5 G", FocalLength=(500, 10),
                     FocalLengthIn35mmFilm=50, FNumber=(56, 10))

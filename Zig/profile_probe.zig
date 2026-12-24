@@ -197,6 +197,43 @@ export fn sg_gr3_directional(raw: [*]const u16, dst: [*][4]u16, neutral: *const 
     return fillDirectional(@import("bayer.zig").gr3, active, width, dst, neutral.*);
 }
 
+export fn sg_a7iv_directional(raw: [*]const u16, dst: [*][4]u16, neutral: *const [3]f64) bool {
+    return arw2Directional(raw[0 .. 7040 * 4688], 7040, 7028, dst, neutral.*);
+}
+
+// ARW2 decoding can exceed sensor white. Clip only the active interpolation
+// copy. The 512-black RGGB filter rejects zero markers in this copy.
+fn arw2Directional(raw: []const u16, stride: usize, width: usize, dst: [*][4]u16, neutral: RGB) bool {
+    const height = raw.len / stride;
+    const allocator = std.heap.page_allocator;
+    const active = allocator.alloc(u16, width * height) catch return false;
+    defer allocator.free(active);
+    for (0..height) |y| {
+        const row = raw[y * stride ..][0..width];
+        for (active[y * width ..][0..width], row) |*out, sample| out.* = @min(sample, 16383);
+    }
+    return fillDirectional(@import("bayer.zig").demosaic, active, width, dst, neutral);
+}
+
+test "ARW2 skips padding, clips over-white codes only for interpolation and rejects active zeros" {
+    var raw = [_]u16{ 16628, 1000, 0, 2000, 65535, 0 };
+    const original = raw;
+    const neutral = RGB{ 0.5, 1, 0.6 };
+    var dst: [4][4]u16 = @splat(.{ 1, 2, 3, 4 });
+    var control = dst;
+    try std.testing.expect(arw2Directional(&raw, 3, 2, &dst, neutral));
+    try std.testing.expect(fillDirectional(@import("bayer.zig").demosaic, &.{ 16383, 1000, 2000, 16383 }, 2, &control, neutral));
+    try std.testing.expectEqual(original, raw);
+    try std.testing.expectEqual(control, dst);
+    for (dst, [_]usize{ 0, 1, 1, 2 }) |pixel, c| {
+        try std.testing.expectEqual(c + 1, pixel[c]);
+        try std.testing.expectEqual(4, pixel[3]);
+    }
+    raw[3] = 0;
+    try std.testing.expect(!arw2Directional(&raw, 3, 2, &dst, neutral));
+    try std.testing.expectEqual(control, dst);
+}
+
 fn fillDirectional(comptime interpolate: anytype, raw: []const u16, width: usize, dst: [*][4]u16, neutral: [3]f64) bool {
     const count = raw.len;
     const allocator = std.heap.page_allocator;

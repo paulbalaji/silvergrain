@@ -9,12 +9,15 @@ import tifffile
 
 
 def _tables(source, meta, distortion):
+    method, quality = meta.get("demosaic"), meta.get("requestedQuality")
+    supported = (method is None and quality == 11) or (
+        method == "a7iv-directional" and quality == -1 and meta.get("black") == [512] * 4 and meta.get("white") == 16383)
     if (meta["model"] != "Sony ILCE-7M4" or meta["orientation"] != 1
-            or meta.get("decoder") != "sony_arw2_load_raw()" or meta.get("requestedQuality") != 11
+            or meta.get("decoder") != "sony_arw2_load_raw()" or not supported
             or meta["crop"] != [12, 8, 7008, 4672]
             or (meta["width"], meta["height"], meta["rawWidth"], meta["rawHeight"],
                 meta["left"], meta["top"]) != (7028, 4688, 7040, 4688, 0, 0)):
-        raise ValueError("Expected upright full-frame Sony ILCE-7M4 ARW2 DHT probe")
+        raise ValueError("Expected upright full-frame Sony ILCE-7M4 ARW2 DHT or directional probe")
     with tifffile.TiffFile(source) as tif:
         main = tif.pages[0]
         raw, = (p for p in (main.pages or ()) if p.photometric == 32803 and not p.is_reduced)
@@ -130,12 +133,13 @@ def reader(folder, source, meta, library, distortion=False, profile=None):
                      array(np.uint32, shape=(4,), flags="C_CONTIGUOUS"),
                      array(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"), size, size,
                      array(np.int16, shape=(2, 16), flags="C_CONTIGUOUS"), ct.POINTER(ct.c_int16),
-                     ct.POINTER(ct.c_double)]
+                     ct.POINTER(ct.c_double), ct.c_bool]
     warp.restype = ct.c_int
 
     def read(start, stop):
         dst = np.empty((stop - start, meta["crop"][2], 3), np.uint16)
-        if warp(frame, frame.shape[1], frame.shape[0], crop, dst, start, stop - start, tables, radial, shading):
+        if warp(frame, frame.shape[1], frame.shape[0], crop, dst, start, stop - start, tables, radial, shading,
+                meta.get("demosaic") == "a7iv-directional"):
             raise ValueError("Invalid Sony correction or insufficient camera margins")
         return dst
 

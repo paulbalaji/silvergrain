@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -106,6 +107,7 @@ class ProfileProbeTests(unittest.TestCase):
             self.assertNotIn("canonLevels", meta)
             rejected = root / "rejected"
             for flags, status in [(["--zr-directional"], 3), (["--gr3-directional"], 3),
+                                  (["--a7iv-directional"], 3),
                                   (["--canon-levels"], 4), (["--dht", "--canon-levels"], 3),
                                   (["--dht", "--dht-aahd"], 4), (["--dht-aahd", "--canon-levels"], 3)]:
                 with self.subTest(flags=flags):
@@ -139,6 +141,26 @@ class ProfileProbeTests(unittest.TestCase):
             for y, x, channel in ((0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)):
                 np.testing.assert_array_equal(a[y::2, x::2, channel], b[y::2, x::2, channel])
             self.assertFalse(np.array_equal(a, b))
+
+    @unittest.skipUnless(os.getenv("A7IV_ARW"), "requires an upright full-size A7 IV ARW2")
+    def test_a7iv_directional_preserves_every_measured_site(self):
+        self.check_directional(Path(os.environ["A7IV_ARW"]), "Sony ILCE-7M4", "a7iv-directional",
+                               (4688, 7028, 3), 512, 16383, [12, 8, 7008, 4672])
+
+    @unittest.skipUnless(os.getenv("A7IV_ARW"), "requires an upright full-size A7 IV ARW2")
+    def test_a7iv_directional_rejects_rotated_frame(self):
+        script = Path(__file__).with_name("profile-probe.sh").resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            raw, profile, dest = root / "rotated.ARW", root / "identity.dcp", root / "rejected"
+            shutil.copyfile(os.environ["A7IV_ARW"], raw)
+            with tifffile.TiffFile(raw, mode="r+b") as arw:
+                arw.pages[0].tags[274].overwrite(6)
+            identity_profile(profile, "Sony ILCE-7M4")
+            rejected = subprocess.run([script, raw, profile, "auto", "--output", dest,
+                                       "--a7iv-directional"], capture_output=True)
+            self.assertEqual(rejected.returncode, 3)
+            self.assertFalse(dest.exists())
 
     @unittest.skipUnless(os.getenv("GR3_DNG"), "requires an upright full-size GR III DNG")
     def test_gr3_directional_preserves_every_measured_site(self):

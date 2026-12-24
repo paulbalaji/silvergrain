@@ -755,3 +755,36 @@ This comparison starts with the same 48 eligible pairs and the [earlier sensor p
 | Untouched import | 5/16 | 7/16 | 1.103 | 1.057 | 3.037 | 2.882 | 0.99288 | 0.99310 |
 
 The [fitted response](#render-without-a-lightroom-capture) reproduced all 31 passes and 17 misses with the updated pipeline. Several treatments use the same exposure. The 48 comparisons cover 18 scenes, with one each for the GR III, α7 IV and 5D Mark IV. There is no iPhone 18 Pro reference. Untouched R6 Mark III exports remain unstable. This comparison excludes the app and Develop edits.
+
+### Directional interpolation on Sony α7 IV ARW2
+
+Use an upright, full-size ILCE-7M4 compressed ARW2, a matching standalone profile and a lossless DNG conversion of **the same exposure**. The conversion supplies the calibration and baseline exposure. The original supplies the mosaic and lateral chromatic aberration tables. Use fresh destinations for each comparison.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output "$frame" --a7iv-directional
+"$py" Scripts/profile_render.py "$frame" "$dcp" "$out" --reference-dng "$converted" \
+  --lens-source "$raw" --auto-black --patch-shoulder --early-shoulder --recover-green \
+  --measured-tone "$ramp" --prophoto-reference "$neutral"
+"$py" Scripts/reference_score.py "$out" "$neutral" "$repeat"
+```
+
+The verified frame has a 7040 × 4688 stored mosaic, a 7028 × 4688 visible area and a 7008 × 4672 crop at (12, 8). Use black 512 and white 16383. Skip the padded columns and cap the interpolation copy at white. The probe checks all 32,947,264 scaled measured sites against LibRaw, including 57,780 above white. Set `A7IV_ARW` and `LIBRAW_ROOT` for the optional measured-site and orientation tests.
+
+For lateral correction only, the directional probe now uses the [camera warp sampler](../Zig/warp_probe.zig) for each nonidentity plane. Its cubic kernel assigns weight to neighbouring samples even at zero fractional displacement. A zero knot inside a red or blue correction table still needs that footprint. Green and wholly uncorrected planes pass through exactly. The ordinary DHT/DCB and combined distortion paths keep Keys interpolation.
+
+The following results use one 32,741,376-pixel controlled neutral pair with a stable Lightroom repeat. Its conversion confirmed +0.35 EV and unity reference scale. Both arms use the same measured response and camera profile. The earlier arm uses DHT/DCB with cross chroma and green detail. The new arm omits both filters.
+
+| Measurement | Previous | Directional |
+|---|---:|---:|
+| Mean ΔE00 | 1.286 | 0.815 |
+| p95 ΔE00 | 3.509 | 2.213 |
+| Y SSIM | 0.99787 | 0.99866 |
+| Black disagreements in pixels | 5,380 | 5,419 |
+| White disagreements in pixels | 215 | 132 |
+| Passed frames | 0/1 | 1/1 |
+
+Directional interpolation with Keys alone missed at 1.150 mean and 3.458 p95. Changing the sampler alone on the earlier decoder also missed at 1.088 mean and 2.718 p95. Both the measured and fitted curves passed with the changes together. All nine required and 77 additional tiles aligned.
+
+Untouched import remains open. With directional interpolation and distortion enabled, replacing Keys with the same cubic sampler lowered Y SSIM from 0.98418 to 0.98272 and raised mean ΔE00 from 1.372 to 1.377. Keep that change out of the distortion path. Check another scene and lens before generalising.
+
+With this neutral result, the [six-camera offline comparison](#six-camera-offline-comparison) moves from 14/18 to 15/18 neutral passes. Adobe Color stays at 10/14 and untouched import at 7/16. There is still no iPhone 18 Pro comparison or Develop sign-off.
