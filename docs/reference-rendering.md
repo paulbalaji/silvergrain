@@ -158,16 +158,48 @@ Count a pixel once if any channel changes. Every output repeated exactly.
 | α7 IV | Saturation +100 | 32,741,376 | 1,093 | 0 |
 
 The app now skips these global colour adjustments in Monochrome while
-preserving their stored values and applying contrast. Both colour
-controls, with sliders at zero and at +100 together, stayed pixel-identical
-to their previous renders. The six zero-slider Monochrome results above
+preserving their stored values and applying contrast. Reset Presence
+preserves both hidden settings on each Monochrome photo in Auto Sync.
+In colour, the zero-slider render and the render with both sliders at
++100 stayed pixel-identical to their previous versions. The six zero-slider Monochrome results above
 remain unchanged.
 
 Against the fresh Lightroom exports, the app still misses on both cameras.
 Vibrance +100 previously reduced the GR III mean ΔE00 from 2.71589 to
-2.38289 while increasing its p95
-from 4.39500 to 4.95632. At −100 the α7 IV p95 was 9.70055. With the
+2.38289 while increasing its p95 from 4.39500 to 4.95632. At −100 the α7 IV p95 was 9.70055. With the
 fix it stays at 4.75176 at Vibrance −100, 0 and +100.
+
+#### Can one linear grayscale mix improve all six cameras?
+
+We tested a simple model on the six app neutrals above. Convert each
+linear ProPhoto pixel through D50 XYZ to linear sRGB with Bradford
+adaptation. Use the matrices and reference whites from
+[prophoto.py](../Scripts/prophoto.py) and [metrics.py](../Scripts/metrics.py).
+Exclude ProPhoto endpoints and keep all three linear sRGB
+values between 0.001 and 0.999. Use the matching Lightroom Monochrome Y
+as the target. This isolates the projection from clipping and further
+tone adjustments.
+
+For this model a single change in weights cannot reduce linear Y RMSE
+on every camera. Write the projection as
+`G + r(R − G) + b(B − G)` to keep gray fixed. Start with
+`r = 0.2125` and `b = 0.0721`, the app’s approximate coefficients from
+a linear primary test. Each frame’s mean squared error is a convex
+quadratic in r and b. For error `e = predicted Y − reference Y`, the two
+gradient components are `2 mean(e × (R − G))` and `2 mean(e × (B − G))`.
+
+| Frame | Pixels retained | Gradient in r | Gradient in b |
+| --- | ---: | ---: | ---: |
+| GR III | 23,691,522 | −0.00090407 | +0.00162895 |
+| ZR 5 | 23,075,956 | +0.00121061 | −0.00072941 |
+| Q3 B | 53,045,524 | −0.00034668 | −0.00023511 |
+
+The three gradients balance at positive weights of approximately
+0.20458, 0.29584 and 0.49958 respectively. A change that lowered all three
+errors would also lower their weighted sum, which is already at its
+minimum. This result applies only to the linear model on those pixels.
+The native decoder, nonlinear curves and spatial processing can still
+change the result.
 
 ### Embedded lens correction in the app
 
