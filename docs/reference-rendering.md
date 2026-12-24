@@ -134,6 +134,74 @@ and blue by up to 32 codes out of 65,535. Lightroom had equal channels
 throughout. Replacing green with red changed each frame’s mean ΔE00 by
 less than 0.000003 and worsened three frames. Leave the export unchanged.
 
+#### Can a brightness curve fix Monochrome?
+
+We repeated the app test at `cc97cfd` on the same six originals and
+12 more public frames from the calibrated replay study. We used fresh
+Lightroom controls for the first six. These are app exports with the
+manual B&W Mix at zero. The [offline replay](#controlled-monochrome-measurements)
+uses a different pipeline.
+
+| Additional frame | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
+| --- | ---: | ---: | ---: |
+| ZR 2 | 1.82021 | 4.64310 | 0.96574 |
+| Q3 D | 1.62295 | 5.96863 | 0.97251 |
+| Q3 E | 1.63003 | 6.20256 | 0.96845 |
+| R6 Mark III B | 1.92935 | 3.85832 | 0.96840 |
+| ZR 0 | 1.52777 | 3.98217 | 0.97486 |
+| Q3 A | 1.97183 | 5.57834 | 0.97013 |
+| ZR 1 | 1.28602 | 3.64542 | 0.97654 |
+| Q3 C | 2.47644 | 7.37967 | 0.95595 |
+| ZR 3 | 1.24346 | 3.46794 | 0.97711 |
+| Q3 F | 1.07511 | 3.77687 | 0.98959 |
+| ZR 4 | 1.72877 | 4.68295 | 0.97189 |
+| Q3 G | 2.11978 | 4.31251 | 0.97117 |
+
+All 12 additional Monochrome frames repeated exactly in both renderers.
+All 108 required tiles aligned. Of 924 supplementary tiles, 922 aligned.
+One on Q3 E was ambiguous and one on Q3 F was weak. None of the 18
+frames met the absolute gate. No iPhone reference was available.
+
+We tested the best possible error for **one shared curve applied after
+export**. This test allows any output gray for every distinct gray RGB16
+code, even if the mapping is discontinuous or reverses tone order.
+It gives pixels with unequal app channels zero error. It cannot rule
+out using the original colour, higher precision, surrounding pixels
+or a camera profile before conversion.
+
+Run [mono_tone.py](../Scripts/mono_tone.py) with one `--pair` per
+frame, supplying the app TIFF, Lightroom TIFF and its Lightroom repeat
+in that order. The script requires the same dimensions, identical
+reference pixels and nine reliable tiles with no displacement.
+
+For equal-channel pixels the ΔE00 lightness term is
+`abs(L1 - L2) / (1 + 0.015 d² / sqrt(20 + d²))`, where
+`d = abs((L1 + L2) / 2 - 50)`. Group Lightroom L* and possible output
+L* into intervals of width 0.1. Subtract 0.1 from the distance between
+bin centres, flooring at zero, and increase d by 0.05. This bounds the
+error from below for any two values in the bins. For every exact app
+code, minimize the weighted error over all output bins. Separately
+minimize the weight of pixels whose lower bound is at least 3.
+Each frame has equal weight. These are optimistic limits, rounded down.
+
+| Native controls | Frames | Minimum possible mean ΔE00, lower bound | Pixels at ΔE00 ≥ 3, lower bound |
+| --- | ---: | ---: | ---: |
+| Original six | 6 | 1.4960 | 12.94% |
+| Additional frames | 12 | 1.0728 | 6.36% |
+| All frames | 18 | 1.3226 | 11.24% |
+| Q3 only | 7 | 0.9339 | 5.74% |
+
+A common curve cannot get every frame below mean ΔE00 1 and p95
+ΔE00 3. Even a separate curve for Q3 C alone has a mean lower bound
+of 1.1904. Matching a gray level exactly in one region can leave a
+different target for the same gray elsewhere.
+
+We also tested a colour-dependent gain before desaturation. A sampled
+simulation improved mean and p95 ΔE00, linear Y RMSE and SSIM on all 18
+frames. The full native test increased mean ΔE00 on Q3 E by 0.00062
+and p95 on ZR 3 by 0.00073. Missed edges increased on 14 frames.
+We rejected the adjustment. All 18 frames informed the experiment.
+
 #### Check global colour sliders in Monochrome
 
 On fresh copies of the GR III and α7 IV controls, we applied Adobe

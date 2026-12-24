@@ -125,7 +125,7 @@ def _gradients(candidate, reference):
     return result
 
 
-def score(candidate, reference, repeat, *, gradients=False):
+def registered_pair(candidate, reference, repeat):
     """Paths must identify separate files. No resampling or alignment correction."""
     if candidate.samefile(reference) or candidate.samefile(repeat) or reference.samefile(repeat):
         raise ValueError("Expected three separate files")
@@ -141,6 +141,12 @@ def score(candidate, reference, repeat, *, gradients=False):
     report = dict(height=h, width=w, pixels=h * w, eligible=eligible, passed=False, tiles=tiles)
     if not eligible:
         report["error"] = "Expected nine reliable tiles at zero displacement"
+    return a, b, report
+
+
+def score(candidate, reference, repeat, *, gradients=False):
+    a, b, report = registered_pair(candidate, reference, repeat)
+    if not report["eligible"]:
         return report
     row, endpoints = _measure(a, b)
     report.update(metrics=row, passed=_passes(row), endpoint_channels=endpoints)
