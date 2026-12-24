@@ -240,6 +240,10 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--5d4-sdr"
         self.check_sdr_inputs(b"Expected a supported full-size 5D Mark IV CR2", "other.CR2")
 
+    def test_zr_sdr_requires_a_new_tiff_and_a_supported_input(self):
+        self.command[-1] = "--zr-sdr"
+        self.check_sdr_inputs(b"Expected a supported upright lossless Nikon ZR NEF", "other.NEF")
+
     def test_a7iv_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--a7iv-sdr"
         self.check_sdr_inputs("Expected a supported upright full-size α7 IV ARW".encode(), "other.ARW")
@@ -324,6 +328,25 @@ class SDRTests(unittest.TestCase):
                 self.assertIn(b"profile", self.reject(os.environ[f"{camera}_DNG"],
                                                       os.environ[f"{other}_DCP"], self.output))
 
+    @unittest.skipUnless(os.getenv("ZR_NEF") and os.getenv("ZR_DCP"),
+                         "requires an upright lossless ZR NEF and matching local profile")
+    def test_zr_sdr_rejects_invalid_profiles_without_fallback(self):
+        self.command[-1] = "--zr-sdr"
+        self.check_invalid_profiles(os.environ["ZR_NEF"], os.environ["ZR_DCP"])
+
+    @unittest.skipUnless(os.getenv("ZR_SAMPLES") and os.getenv("ZR_DCP"),
+                         "requires the ZR HE star sample and a local profile")
+    def test_zr_sdr_rejects_high_efficiency_star(self):
+        self.command[-1] = "--zr-sdr"
+        raw = Path(os.environ["ZR_SAMPLES"]) / "ZR-HEstar.NEF"
+        self.assertIn(b"lossless Nikon ZR NEF", self.reject(raw, os.environ["ZR_DCP"], self.output))
+
+    @unittest.skipUnless(os.getenv("ZR_NEF") and os.getenv("Q3_DCP"),
+                         "requires a lossless ZR NEF and a Q3 profile")
+    def test_zr_sdr_rejects_another_cameras_dcp(self):
+        self.command[-1] = "--zr-sdr"
+        self.assertIn(b"profile", self.reject(os.environ["ZR_NEF"], os.environ["Q3_DCP"], self.output))
+
     def check_invalid_profiles(self, raw, dcp):
         invalid = self.root / "invalid.dcp"
         invalid.write_bytes(b"invalid")
@@ -399,6 +422,12 @@ class SDRTests(unittest.TestCase):
             images.append(rgb)
         self.assertFalse(identical(*images))
 
+    @unittest.skipUnless(os.getenv("ZR_NEF") and os.getenv("ZR_DCP"),
+                         "requires an upright lossless ZR NEF and matching local profile")
+    def test_zr_sdr_prophoto_and_optional_looks(self):
+        self.command[-1] = "--zr-sdr"
+        self.check_sdr_looks("ZR", "ZR_NEF")
+
     def check_sdr_looks(self, camera, raw_key=None):
         raw = os.environ[raw_key or f"{camera}_DNG"]
         dcp = os.environ[f"{camera}_DCP"]
@@ -416,6 +445,9 @@ class SDRTests(unittest.TestCase):
                 with tifffile.TiffFile(raw) as original:
                     orientation = original.pages[0].tags.valueof(274)
                 self.assertEqual(rgb.shape, {1: (4480, 6720, 3), 8: (6720, 4480, 3)}[orientation])
+            elif camera == "ZR":
+                self.assertIn(b"Nikon ZR directional + relative", result.stdout)
+                self.assertEqual(rgb.shape, (4032, 6048, 3))
             elif camera == "A7IV":
                 self.assertEqual(rgb.shape, (4672, 7008, 3))
             else:
@@ -438,7 +470,7 @@ class SDRTests(unittest.TestCase):
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
-                if variable == f"{camera}_COLOR_XMP" and camera != "A7IV":
+                if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "ZR"):
                     full = render(self.root / "import.tif", os.environ[variable], imported=True)
                     self.assertEqual(full.shape, rgb.shape)
                     self.assertFalse(identical(full, rgb))

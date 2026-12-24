@@ -13,6 +13,7 @@ enum NativeExport {
         case gr3Import = "--gr3-import"
         case eos5d4SDR = "--5d4-sdr"
         case eos5d4Import = "--5d4-import"
+        case zrSDR = "--zr-sdr"
         case a7ivImport = "--a7iv-import"
         case a7ivSDR = "--a7iv-sdr"
         case a7ivMonoNoise = "--a7iv-mono-noise"
@@ -22,12 +23,16 @@ enum NativeExport {
         var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise || self == .a7ivImport }
         var isImport: Bool { self == .q3Import || self == .gr3Import || self == .eos5d4Import || self == .a7ivImport }
         var camera: String {
+            if self == .zrSDR { return "Nikon ZR" }
             if is5D4 { return "5D Mark IV" }
             if isA7IV { return "α7 IV" }
             return isGR3 ? "GR III" : "Q3"
         }
 
-        var original: String { isA7IV ? "ORIGINAL.ARW" : is5D4 ? "ORIGINAL.CR2" : "ORIGINAL.dng" }
+        var original: String {
+            if self == .zrSDR { return "ORIGINAL.NEF" }
+            return isA7IV ? "ORIGINAL.ARW" : is5D4 ? "ORIGINAL.CR2" : "ORIGINAL.dng"
+        }
     }
 
     static func run(_ arguments: [String], mode: Mode) async throws {
@@ -82,6 +87,7 @@ enum NativeExport {
         }
         let interpolation = switch mode {
         case .q3SDR, .q3Import: "relative"
+        case .zrSDR: "directional + relative"
         case .a7ivMonoNoise: "signed reconstruction"
         case .q3Profile, .gr3SDR, .gr3Import, .eos5d4SDR, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
         }
@@ -127,6 +133,8 @@ enum NativeExport {
                 }
             } else if mode.isA7IV {
                 (width, height) = (7008, 4672)
+            } else if mode == .zrSDR {
+                (width, height) = (6048, 4032)
             } else if mode.isGR3 {
                 // Zig accepts only the upright, full-size GR III crop.
                 (width, height) = (6000, 4000)
@@ -150,6 +158,10 @@ enum NativeExport {
                         (look?.points ?? []).withUnsafeBytes { curve in
                             let points = curve.bindMemory(to: UInt8.self).baseAddress
                             let mono = look?.monochrome ?? false
+                            if mode == .zrSDR {
+                                return sg_zr_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                 table.baseAddress, table.count, points, curve.count, mono)
+                            }
                             if mode.isA7IV {
                                 return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                    table.baseAddress, table.count, points, curve.count, mono,
@@ -177,6 +189,7 @@ enum NativeExport {
                 if status == 9 { throw Failure("\(mode.camera) import requires a valid EXIF ISO.") }
                 if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
                 if status == 4 { throw Failure("Unsupported or mismatched \(mode.camera) camera profile.") }
+                if status == 1 && mode == .zrSDR { throw Failure("Expected a supported upright lossless Nikon ZR NEF.") }
                 if status == 1 && mode.isGR3 { throw Failure("Expected a supported upright full-size GR III DNG.") }
                 if status == 1 && mode.isA7IV { throw Failure("Expected a supported upright full-size α7 IV ARW.") }
                 throw Failure("Unsupported \(mode.camera) input or rendering failure (\(status)).")

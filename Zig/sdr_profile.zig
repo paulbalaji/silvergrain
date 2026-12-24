@@ -80,7 +80,7 @@ const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, gr3, canon5d4 },
+    sensor: union(enum) { q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3, canon5d4 },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -94,7 +94,7 @@ const Render = struct {
     fn linearPixel(self: *const Render, i: usize) !RGB {
         const src = headroom.unpack(self.camera[i]);
         var linear = switch (self.sensor) {
-            .q3, .a7iv => |patch| blk: {
+            .q3, .a7iv, .zr => |patch| blk: {
                 const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
                 break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
             },
@@ -150,6 +150,7 @@ const Render = struct {
             const code = switch (self.sensor) {
                 .q3, .a7iv => sharpenLightness(table, original, sharp),
                 .gr3, .canon5d4 => sharp,
+                .zr => unreachable,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
         }
@@ -230,6 +231,10 @@ pub export fn sg_q3_profile(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, w, h, .srgb, null);
 }
 
+fn supportsLook(name: []const u8) bool {
+    return std.mem.eql(u8, name, "Adobe Standard") or std.mem.eql(u8, name, "Adobe Standard v2");
+}
+
 fn readLook(table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool) !?enhanced.Look {
     if (table_len == 0 and points_len == 0 and !mono) return null;
     if (table == null or points == null) return error.MissingLook;
@@ -262,7 +267,7 @@ pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_
     };
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     if (!std.ascii.eqlIgnoreCase(p.model, "Sony ILCE-7M4")) return 4;
-    if (look != null and !std.mem.eql(u8, p.name, "Adobe Standard") and !std.mem.eql(u8, p.name, "Adobe Standard v2")) return 8;
+    if (look != null and !supportsLook(p.name)) return 8;
     // Both measured ARW layouts use +0.35 EV. The converted DNG's
     // camera calibration varies between bodies. Infer the illuminant
     // directly from this original's neutral and the supplied DCP.
@@ -330,6 +335,49 @@ test "Sony rejects mismatched dimensions, treatments and malformed originals bef
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
+const zr = @import("zr_correct.zig");
+const nef = @import("zr_frame.zig");
+
+pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool) c_int {
+    if (w != nef.crop[2] or h != nef.crop[3]) return 2;
+    const look = readLook(table, table_len, points, points_len, mono) catch return 8;
+    defer if (look) |l| l.deinit();
+    const input = zr.parse(bytes[0..len]) catch return 1;
+    const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
+    if (look != null and !supportsLook(p.name)) return 8;
+    // The six matched lossless conversions have identity calibration
+    // and +0.25 EV baseline exposure. Use the original NEF white balance.
+    const ev = 0.25 + p.exposure_offset;
+    if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
+    const transform = Transform.init(p, "Nikon ZR", 0, input.neutral) catch return 4;
+    const ramp = @exp2(ev);
+    const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
+    const allocator = std.heap.page_allocator;
+    const camera = zr.cameraFrame(allocator, input) catch |err| return if (err == error.OutOfMemory) 5 else 1;
+    defer allocator.free(camera);
+    var response: profile.Response = undefined;
+    profile.sg_fitted_response(&response);
+    return runProfile(.{
+        .sensor = .{ .zr = patch },
+        .look = look,
+        .treatment = if (mono) .monochrome else .prophoto,
+        .camera = camera,
+        .rgba = rgba[0 .. w * h],
+        .width = w,
+        .transform = transform,
+        .ramp = ramp,
+        .response = &response,
+    });
+}
+
+test "controlled Nikon ZR rejects wrong crop, missing Monochrome Look and invalid input before writing" {
+    var pixel = [_][4]u16{.{ 1, 2, 3, 4 }};
+    try std.testing.expectEqual(@as(c_int, 2), sg_zr_sdr("", 0, "", 0, &pixel, 6064, 4040, null, 0, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, true));
+    try std.testing.expectEqual(@as(c_int, 1), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, false));
+    try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
+}
+
 pub export fn sg_5d4_dimensions(bytes: [*]const u8, len: usize, width: *usize, height: *usize) bool {
     const input = cr2.parse(bytes[0..len]) catch return false;
     width.*, height.* = canon.dimensions(input.orientation);
@@ -344,7 +392,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
-    if (look != null and !std.mem.eql(u8, p.name, "Adobe Standard") and !std.mem.eql(u8, p.name, "Adobe Standard v2")) return 8;
+    if (look != null and !supportsLook(p.name)) return 8;
     // Match the measured standard and Dual Pixel controls. The standalone
     // DCP supplies its own offset on top of the 5D Mark IV baseline.
     const ev = 0.35 + p.exposure_offset;
@@ -389,7 +437,7 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const input = gr3.parse(bytes[0..len]) catch return 1;
     const iso = if (imported) gr3.importIso(bytes[0..len]) catch return 9 else 0;
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
-    if (look != null and !std.mem.eql(u8, p.name, "Adobe Standard") and !std.mem.eql(u8, p.name, "Adobe Standard v2")) return 8;
+    if (look != null and !supportsLook(p.name)) return 8;
     const ev = input.baseline + p.exposure_offset;
     if (p.curve != null or p.disable_black or !std.math.isFinite(ev) or @abs(ev) > 32) return 4;
     const transform = Transform.init(p, "RICOH GR III", 0, input.neutral) catch return 4;
@@ -457,7 +505,7 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h
     // The fitted SDR response requires default black treatment, no
     // profile tone curve and a non-negative exposure offset for the early shoulder.
     const p = profiles.parse(dcp) catch return 4;
-    if (look != null and !std.mem.eql(u8, p.name, "Adobe Standard") and !std.mem.eql(u8, p.name, "Adobe Standard v2")) return 8;
+    if (look != null and !supportsLook(p.name)) return 8;
     if (p.curve != null or p.disable_black or !(p.exposure_offset >= 0 and p.exposure_offset <= 32)) return 4;
     const transform = Transform.init(p, "LEICA Q3", 0, calibration.neutral) catch return 4;
     const ramp = @exp2(p.exposure_offset);
@@ -490,8 +538,8 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h
 fn runProfile(settings: Render) c_int {
     const allocator = std.heap.page_allocator;
     var job = settings;
-    // The directional CR2 control uses the measured optical black only.
-    if (job.sensor != .canon5d4) {
+    // The CR2 and lossless ZR controls use the sensor black level alone.
+    if (job.sensor != .canon5d4 and job.sensor != .zr) {
         const black = estimateBlack(allocator, job.camera, job.width, job.transform.neutral) catch return 6;
         job.black = @min(1.0 / 256.0, job.ramp * black);
     }
@@ -499,7 +547,7 @@ fn runProfile(settings: Render) c_int {
         const strength = bayer.isoStrength(job.import_iso);
         if (strength > 0) @import("q3_chroma.zig").filter(allocator, job.camera, job.width, job.transform.neutral, strength) catch return 6;
     }
-    if (job.treatment == .imported or (job.sensor == .q3 and job.treatment == .prophoto)) {
+    if (job.treatment == .imported or ((job.sensor == .q3 or job.sensor == .zr) and job.treatment == .prophoto)) {
         const table = allocator.create([65536]f64) catch return 7;
         decodeTable(table);
         job.decode = table;

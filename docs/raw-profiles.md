@@ -1179,7 +1179,7 @@ Replaying the complete As Shot recipes should reproduce the same Silvergrain out
 
 ## Nikon ZR decode check
 
-The optional offline probe uses the pinned LibRaw build above. Supply a ZR lossless or High Efficiency★ NEF and a new file for the full-size RGB16 sRGB TIFF. The JSON on stdout includes the decoder, crop, levels and camera white balance. The probe rejects unknown combinations. It does not install a decoder or apply lens profiles.
+For a direct lossless NEF comparison use [the native SDR command](#render-a-nikon-zr-sdr-comparison). The separate decode probe uses the pinned LibRaw build above. Supply a ZR lossless or High Efficiency★ NEF and a new file for the full-size RGB16 sRGB TIFF. The JSON on stdout includes the decoder, crop, levels and camera white balance. The probe rejects unknown combinations. It does not install a decoder or apply lens profiles.
 
 ```sh
 LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/zr-probe.sh Sample.NEF .build/Probe.tif
@@ -2065,6 +2065,50 @@ Lightroom Classic 16.1, process 15.4. One original per body. All repeats matched
 | ZR import | 1.879 | 1.430 | 4.760 | 4.285 | 0.98052 | 0.98553 |
 
 Black endpoint disagreements on Sony rose by 47 of 32,741,376 pixels. White disagreements on the ZR neutral rose by two of 24,385,536. Other endpoint counts stayed fixed. Test additional scenes, apertures and focus distances before considering a default.
+
+### Render a Nikon ZR SDR comparison
+
+For the tested upright lossless layout, RenderPairs reads the original
+14-bit NEF directly. Supply a matching local Nikon ZR Adobe Standard DCP
+and a new TIFF path. Use the local Adobe Color or Adobe Monochrome XMP
+for the corresponding controlled comparison.
+
+```sh
+Scripts/zig.sh render -- --zr-sdr "$raw" "$dcp" .build/zr-neutral.tif
+Scripts/zig.sh render -- --zr-sdr "$raw" "$dcp" .build/zr-color.tif "$color_xmp"
+Scripts/zig.sh render -- --zr-sdr "$raw" "$dcp" .build/zr-mono.tif "$mono_xmp"
+```
+
+The decoder reads the lossless strip and as-shot gains from the NEF.
+It keeps the 6064 × 4040 sensor margins for the [paired reconstruction](#compare-relative-reconstruction-on-lossless-nikon-zr-files),
+lens correction and shading. The six corresponding DNG conversions
+established identity calibration, black 1008, white 15892 and a +0.25 EV
+baseline. The command applies those assumptions without a DNG conversion
+and writes the 6048 × 4032 crop in 16-bit ProPhoto RGB.
+
+At zero user exposure the fitted response uses the early highlight
+shoulder and green recovery. Neutral and Adobe Color use the bounded
+colour detail pass. Adobe Monochrome omits +8 Clarity. This path requires
+active embedded shading and the supported lens map. It excludes HE and
+HE★, other orientations and [untouched imports](#protect-shadows-on-lossless-zr-imports).
+
+All six public frames passed the three gates in each treatment against
+repeat-matched Lightroom Classic 16.1 exports (process 15.4). Each row
+averages six frames of 24,385,536 pixels. The p95 column averages
+the per-frame percentiles.
+
+| Controlled treatment | Passes | Mean ΔE00 | Average p95 ΔE00 | Mean Y SSIM |
+| --- | ---: | ---: | ---: | ---: |
+| Neutral | 6/6 | 0.78652 | 2.20717 | 0.997820 |
+| Adobe Color | 6/6 | 0.86272 | 2.48106 | 0.997652 |
+| Adobe Monochrome | 6/6 | 0.63085 | 1.87583 | 0.995172 |
+
+These are repeat comparisons on known scenes from one zoom lens. They
+do not add scenes to the earlier offline totals or measure the app.
+To exercise the optional CLI tests in `Scripts/test_reference_render.py`,
+set `RENDER_PAIRS`, `ZR_NEF`, `ZR_DCP`, `ZR_COLOR_XMP` and `ZR_MONO_XMP`.
+`ZR_SAMPLES` selects the directory containing `ZR-HEstar.NEF` for rejection
+testing. `Q3_DCP` enables the mismatched-profile check.
 
 ### Replay the projected ZR lens map
 

@@ -5,7 +5,7 @@ const warp = @import("warp_probe.zig");
 const zr = @import("zr_lens.zig");
 const Lens = zr.Lens;
 
-export fn sg_nikon_warp(
+pub export fn sg_nikon_warp(
     camera: [*]const [3]u16,
     width: usize,
     height: usize,

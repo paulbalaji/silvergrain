@@ -408,14 +408,16 @@ pub export fn sg_q3_geometry(bytes: [*]const u8, len: usize, values: *[17]f64) b
 
 // Nikon ZR lossless, upright full frame. A required correction alone does
 // not imply that the metadata or the decoder crop match this lens model.
-fn zrRatio(bytes: []const u8, offset: usize) !f64 {
+pub fn zrRatio(bytes: []const u8, offset: usize) !f64 {
     const num = std.mem.readInt(i32, bytes[offset..][0..4], .little);
     const den = std.mem.readInt(i32, bytes[offset + 4 ..][0..4], .little);
     if (den <= 0) return error.InvalidWarp;
     return @as(f64, @floatFromInt(num)) / @as(f64, @floatFromInt(den));
 }
 
-fn zrGeometry(data: []const u8) ![17]f64 {
+pub const ZrLayout = struct { raw: Ifd, records: Ifd, lens: zr_lens.Lens };
+
+pub fn zrLayout(data: []const u8) !ZrLayout {
     if (try byteOrder(data) != .little) return error.UnsupportedNef;
     const main = try Ifd.init(data, .little, word(data[4..], .little));
     if (main.find(50706) != null or !try main.matches(274, &.{1}) or
@@ -460,7 +462,7 @@ fn zrGeometry(data: []const u8) ![17]f64 {
         .red = .{ try zrRatio(ca, 44), try zrRatio(ca, 28), try zrRatio(ca, 20) },
         .blue = .{ try zrRatio(ca, 80), try zrRatio(ca, 64), try zrRatio(ca, 56) },
     };
-    return zrRectilinear(lens);
+    return .{ .raw = raw, .records = records, .lens = lens };
 }
 
 fn zrRectilinear(lens: zr_lens.Lens) ![17]f64 {
@@ -496,11 +498,12 @@ fn zrRectilinear(lens: zr_lens.Lens) ![17]f64 {
 }
 
 pub export fn sg_zr_rectilinear(bytes: [*]const u8, len: usize, values: *[17]f64) bool {
-    values.* = zrGeometry(bytes[0..len]) catch return false;
+    const layout = zrLayout(bytes[0..len]) catch return false;
+    values.* = zrRectilinear(layout.lens) catch return false;
     return true;
 }
 
-fn zrPair(data: []u8, offset: usize, num: i32, den: u32) void {
+pub fn zrPair(data: []u8, offset: usize, num: i32, den: u32) void {
     put(data, offset, @bitCast(num), .little);
     put(data, offset + 4, den, .little);
 }

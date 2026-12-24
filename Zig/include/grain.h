@@ -56,6 +56,12 @@ int32_t sg_5d4_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                    const uint8_t *table, size_t table_len, const uint8_t *points,
                    size_t points_len, bool monochrome, bool imported);
 
+// Controlled SDR only. Upright lossless Nikon ZR, 6048 × 4032 crop.
+int32_t sg_zr_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
+                  size_t profile_len, uint16_t *rgba, size_t width, size_t height,
+                  const uint8_t *table, size_t table_len, const uint8_t *points,
+                  size_t points_len, bool monochrome);
+
 // Same SDR layout and Look inputs. α7 IV requires an upright 7008 × 4672 crop.
 // mono_noise requires Adobe Monochrome and a lossless ISO 12800 ARW.
 // Only import supplies LCP rows. Each row has five doubles, sorted by
