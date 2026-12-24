@@ -58,9 +58,11 @@ def verified_catalogue(base, lightroom, process):
     return catalogue
 
 
-def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalogue=None):
+def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalogue=None, look_pair=None):
     if not frames or not all(re.fullmatch(r"\d+\.\d+", v) for v in (lightroom, process)):
         raise ValueError("Specify frames and major.minor versions")
+    if look_pair is not None and (lens_sweep or not look_pair.strip() or not look_pair.isprintable() or look_pair == "-"):
+        raise ValueError("Expected a named Look and no lens sweep")
     root = root.resolve()
     if not str(root).isprintable():
         raise ValueError("Invalid root")
@@ -80,6 +82,10 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     manifest = dict(lightroom=lightroom, process=process, frames=[])
     if catalogue:
         manifest["reuse_catalogue"] = True
+    if look_pair:
+        manifest["look_pair"] = look_pair
+        for stage in ("look", "look_repeat"):
+            (root / stage).mkdir()
     if lens_sweep:
         manifest["lens_sweep"] = True
         for prefix in ("I", "N"):
@@ -97,6 +103,7 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
 
     header = script_header(root, manifest)
     header += f"local reuseCatalogue = {quote(str(catalogue)) if catalogue else 'nil'}\n"
+    header += f"local lookPair = {quote(look_pair) if look_pair else 'nil'}\n"
     switches = "{" + ", ".join(map(quote, LENS_SWITCHES)) + "}" if lens_sweep else "nil"
     header += f"local lensSwitches = {switches}\n"
     script = Path(__file__).with_name("reference_capture.lua").read_text()
@@ -110,10 +117,11 @@ if __name__ == "__main__":
     parser.add_argument("--frame", nargs=2, action="append", metavar=("RAW", "PROFILE"), required=True)
     parser.add_argument("--lightroom", required=True)
     parser.add_argument("--process", required=True)
+    parser.add_argument("--look-pair", help="Also export neutral controls retaining this exact imported Look")
     parser.add_argument("--lens-sweep", action="store_true",
                         help="Diagnostic run with 24 additional lens and lateral CA exports per frame")
     parser.add_argument("--reuse-catalogue", type=Path, metavar="BASE_RUN",
                         help="Use the SilvergrainReference catalogue from a completed original run")
     args = parser.parse_args()
     prepare(args.root, args.frame, args.lightroom, args.process, lens_sweep=args.lens_sweep,
-            reuse_catalogue=args.reuse_catalogue)
+            reuse_catalogue=args.reuse_catalogue, look_pair=args.look_pair)

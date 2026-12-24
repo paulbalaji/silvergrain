@@ -2,12 +2,15 @@
 import argparse
 import json
 from pathlib import Path
+import tempfile
 
 import numpy as np
 
 if __package__:
+    from . import baseline_controls, prophoto, reference_capture, reference_run
     from .tone_metrics import _MIN_Y, _y, exposure_gain, read_tiff
 else:
+    import baseline_controls, prophoto, reference_capture, reference_run
     from tone_metrics import _MIN_Y, _y, exposure_gain, read_tiff
 
 
@@ -40,14 +43,44 @@ def difference(a, b):
                 colour_max_abs_rgb16=delta.max(axis=(1, 2, 3)).tolist())
 
 
-def measured_response(refs):
-    """Local transfer between matched identity and default neutral ramps."""
+def _reference_charts(refs, expected):
+    """Match the two generated controls by content and Lightroom profile."""
+    manifest, build = reference_run.validate(refs)
+    if expected and (manifest["lightroom"], manifest["process"], build) != expected:
+        raise ValueError("Tone controls require the same Lightroom version, process and build")
+    frames = manifest["frames"]
+    if len(frames) != 2 or manifest.get("lens_sweep"):
+        raise ValueError("Expected just the two baseline controls")
+    charts = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        baseline_controls.generate(Path(tmp))
+        for name in ("Identity0", "Default0"):
+            expected = reference_capture.digest(Path(tmp) / "chart" / (name + ".dng"))
+            matches = [f for f in frames if f["sha256"] == expected and f["profile"] == "SG " + name]
+            if len(matches) != 1:
+                raise ValueError(f"Expected the generated SG {name} chart")
+            charts[name] = Path(matches[0]["file"]).with_suffix(".tif")
+    return charts
+
+
+def measured_response(refs, *, expected=None):
+    """Use an isolated ProPhoto capture or the original sRGB chart folders."""
+    charts = _reference_charts(refs, expected) if (refs / "manifest.json").exists() else None
+    if expected and not charts:
+        raise ValueError("Expected a verified Lightroom tone capture")
+
     def ramp(name):
-        rgb = _load(refs, "base", name)
-        if not np.array_equal(rgb, _load(refs, "base2", name)):
+        if charts:
+            rgb, repeat = (prophoto.read_tiff(refs / stage / charts[name], mmap=True)
+                           for stage in ("neutral", "repeat"))
+            if rgb.shape != (1152, 1664, 3):
+                raise ValueError(f"Wrong dimensions for {name}")
+        else:
+            rgb, repeat = (_load(refs, stage, name) for stage in ("base", "base2"))
+        if not np.array_equal(rgb, repeat):
             raise ValueError(f"Repeat pixels changed for {name}")
         band = rgb[128:256, 64:-64]
-        values = np.median(_y(band), axis=0)
+        values = np.median(prophoto.y(band) if charts else _y(band), axis=0)
         if (np.max(np.ptp(band[:, 3:-3], axis=2)) > 512 or values[0] > .001 or values[-1] < .999
                 or np.any(np.diff(values) < 0)):
             raise ValueError(f"Expected a neutral monotonic ramp for {name}")

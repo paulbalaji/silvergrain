@@ -31,6 +31,7 @@ lab="$HOME/Pictures/SilvergrainTests/batch-01"
 | neutral | Specified camera profile, no named Look, As Shot WB, zeroed controls below | Compare with Silvergrain after importing the equivalent XMP. Report unsupported fields. |
 | perturbed | Same controls with +1 EV | Require increased linear luminance over the common midrange. This tests the capture sequence. |
 | repeat | Back to neutral | Require unchanged readback and exact neutral pixels. |
+| look, look_repeat (optional) | Neutral controls with the named imported Look retained | Require matching controls, distinct output from neutral and two exact repeats. See [isolated Look replay](raw-profiles.md#isolate-an-enhanced-look). |
 
 Controlled settings include exposure, contrast, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, saturation, sharpening amount, luminance and colour noise reduction, optional lens profile and auto lateral CA. Mandatory lens corrections can remain active. An unchanged unsupported setting is a gap even if the image score passes.
 
@@ -87,7 +88,7 @@ f=Frame001
 
 The [probe](../Scripts/warp_probe.py) accepts a narrow DNG subset with orientations 1 or 8, a unit-scale integral crop and one mandatory centred, three-plane radial WarpRectilinear. It disables Apple lens correction and uses the reference ICC and dimensions to produce upright linear ProPhoto Float32. The [Zig kernel](../Zig/warp_probe.zig) uses the active area's half-diagonal as radius, subtracts the default crop origin from the active centre and rotates integer sample indices before mapping each RGB channel independently. Bilinear sampling retains extended values until TIFF encoding. Out-of-frame samples fail the run.
 
-Only after rendering does the command use reference pixels to report 77 displacement checks on 320-pixel squares. Keep unreliable tiles in the denominator. Test `--no-sharpening` separately with a different output filename to isolate Apple RAW sharpness. Compare grid quality as well as colour. This experiment warps already rendered colour channels. Camera-plane correction before colour mixing, subpixel accuracy and preview/export equivalence remain open under [#113](https://github.com/paulbalaji/silvergrain/issues/113).
+Only after rendering does the command use reference pixels to report 77 displacement checks on 320-pixel squares. Keep unreliable tiles in the denominator. Test `--no-sharpening` separately with a different output filename to isolate Apple RAW sharpness. Compare grid quality as well as colour. This experiment warps already rendered colour channels. The [camera-space probe](raw-profiles.md#isolate-an-enhanced-look) separately tests correction before colour mixing. Subpixel accuracy and preview/export equivalence remain open under [#113](https://github.com/paulbalaji/silvergrain/issues/113).
 
 ## Differences to resolve in order
 
@@ -106,6 +107,7 @@ Start each loop with one failing stage and one prediction. Keep an unchanged con
 | Reference | What to check |
 | --- | --- |
 | [Adobe DNG SDK](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html) | Check opcode order, active area and crop coordinates before comparing colour stages. |
+| [Lightcraft at 5b3b1fd](https://github.com/storytold/lightcraft/tree/5b3b1fd555b6d19429f33a0da88c37340df22b6f) | Check the [table envelope](https://github.com/storytold/lightcraft/blob/5b3b1fd555b6d19429f33a0da88c37340df22b6f/crates/pipeline/src/color_table/decode.rs), [extended profile values](https://github.com/storytold/lightcraft/blob/5b3b1fd555b6d19429f33a0da88c37340df22b6f/crates/raw/src/profile.rs) and [tone controls](https://github.com/storytold/lightcraft/blob/5b3b1fd555b6d19429f33a0da88c37340df22b6f/docs/default-tone.md). Remeasure on our process version and cameras. |
 | [RawTherapee](https://github.com/RawTherapee/RawTherapee) | Pin the decoder and PP3 switches. Separate profile exposure, tone fallback and demosaicing. |
 | [ART](https://artraweditor.github.io/Reference.html) | Compare DCP table selection and tone placement on the same camera samples. |
 | [darktable](https://github.com/darktable-org/darktable) | Compare edges on different surrounds to distinguish spatial processing from a global curve. |

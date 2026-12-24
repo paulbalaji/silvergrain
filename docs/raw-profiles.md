@@ -54,11 +54,45 @@ The stages are cumulative. The [DNG SDK rendering sequence](https://android.goog
 | `look` | Apply positive combined baseline and profile exposure gain, then the profile LookTable. |
 | `tone` | Apply negative exposure compensation and the profile tone curve while preserving hue. Missing curves use identity. |
 
-The renderer crops and orients the image. A `.npy` file stores linear ProPhoto float32 values. A `.tif` file contains 16-bit sRGB with an embedded ICC profile. The JSON summary records the selected calibration and profile features. The app does not load this renderer or bundle camera profiles.
+The renderer crops and orients the image. A `.npy` file stores linear ProPhoto float32 values. A `.tif` file defaults to 16-bit sRGB with an embedded ICC profile. Use `--prophoto-reference` for the same-size, upright ProPhoto RGB16 target. The renderer checks its dimensions and ICC profile and uses the profile for encoding. The JSON summary records the selected calibration and profile features. The app does not load this renderer or bundle camera profiles.
 
 Use `--reference-dng` only with a lossless mosaic conversion of **the same exposure**. The reader checks model, orientation, dimensions, neutral and levels but cannot establish identity. It takes the default crop and baseline EV from the DNG, adjusts the white scale after demosaicing and supports unity analog balance with constant positive diagonal camera calibration. Matching calibration signatures permit correction of the neutral for illuminant estimation. With no DNG the renderer uses the adapter crop, identity calibration and zero baseline unless given `--baseline` in EV. Use `--kelvin` to override illuminant estimation.
 
-No default Adobe tone curve, enhanced XMP Look, lens warp, sharpening or noise reduction is applied. Compare only accepted profile requests. Confirm the baseline by repeating it. Check geometry first on full-size sRGB16 TIFFs. The nine tiles in `registration.py` measure local displacement in pixels, positive right and down for the candidate. A null offset means the match could not be trusted. The script never shifts the image. Exclude misregistered pairs from colour fitting.
+The default diagnostic omits a fallback curve, enhanced XMP Look, lens warp, sharpening and noise reduction. Compare only accepted profile requests. Confirm the baseline by repeating it. Check geometry first on full-size sRGB16 TIFFs. The nine tiles in `registration.py` measure local displacement in pixels, positive right and down for the candidate. A null offset means the match could not be trusted. The script never shifts the image. Exclude misregistered pairs from colour fitting.
+
+## Isolate an enhanced Look
+
+Use a matching DCP and a local, fixed-amount SDR colour Look XMP. The tools use local profile files only. The reader supports v1 linear 36 × 16 × 16 HSV tables, a composite point curve, and identity channel curves. Inspection can report extra slider edits or monochrome conversion. The rendering experiment rejects them. The app continues to report unsupported profiles.
+
+Set `base` to the original [SilvergrainReference run](reference-rendering.md#reuse-the-silvergrain-catalogue), `raw` to a Q3 DNG, `dcp` to its Adobe Standard v2 profile and `look` to the Adobe Color XMP. Use new output directories. Run each generated Lightroom script once and wait for its `complete` marker before installing the next.
+
+```sh
+py=.build/metrics-env/bin/python
+"$py" Scripts/enhanced_profile.py "$look"
+"$py" Scripts/baseline_controls.py .build/charts
+"$py" Scripts/reference_capture.py .build/ramp --lightroom 16.1 --process 15.4 --reuse-catalogue "$base" \
+  --frame .build/charts/chart/Identity0.dng 'SG Identity0' --frame .build/charts/chart/Default0.dng 'SG Default0'
+"$py" Scripts/reference_capture.py .build/paired --lightroom 16.1 --process 15.4 --reuse-catalogue "$base" \
+  --look-pair 'Adobe Color' --frame "$raw" 'Adobe Standard v2'
+"$py" Scripts/look_replay.py .build/paired "$look" .build/ramp
+```
+
+**Look alone.** The capture keeps the named Look already on import and zeroes the listed [neutral controls](reference-rendering.md#capture-two-baselines). It then clears the Look for the neutral export. Verify the local file separately. Lightroom readback matches by display name and the report records the local XMP digest. The same build and process must supply the calibration. The replay starts with Lightroom neutral pixels, approximately inverts the measured default response, applies the HSV table, restores that response and evaluates the XMP spline on the RGB extremes using the sRGB transfer function. Primaries remain ProPhoto. Clipping cannot be inverted. This is a tested hypothesis about the difference between two exports.
+
+**From the RAW.** Use the local [LibRaw build](#run-the-camera-space-probe). Remove `--dht` for the default demosaic control. The adapter verifies the measured mosaic channel at every pixel. `--camera-warp` applies one supported three-plane radial warp in upright camera RGB before white balance and colour mixing. Use the exact DNG supplied to the probe.
+
+```sh
+raw=.build/paired/inputs/Frame001.dng
+ref=.build/paired/look/Frame001.tif
+LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output .build/dht --dht
+"$py" Scripts/profile_render.py .build/dht "$dcp" .build/colour.tif --reference-dng "$raw" \
+  --camera-warp --measured-tone .build/ramp --enhanced-profile "$look" --prophoto-reference "$ref"
+"$py" Scripts/reference_score.py .build/colour.tif "$ref" .build/paired/look_repeat/Frame001.tif
+```
+
+Compare without `--enhanced-profile` against both the same Look target and the neutral control. The Look experiment requires zero total EV, a matching profile name (Adobe Standard also accepts Adobe Standard v2) and the measured response. Separately test `--preserve-highlights` with unit reference scale and zero total EV. This carries signed and above-white values through the DCP tables, then compresses peaks above 0.5 before the enhanced table and measured tone. It cannot reconstruct missing sensor samples. Compare fine detail on the original clipped mask, since a shoulder alone can turn a clipped plateau into a darker plateau.
+
+**Synthetic controls.** Run `Scripts/profile_ramps.py prepare .build/scales --lightroom 16.1 --process 15.4 --reuse-catalogue "$base"` with the same Python environment. After capture, run `Scripts/profile_ramps.py compare .build/scales`. Compare four constant-hue bands at three map strengths and two baseline exposures. The Zig control starts from the analytic signal, bypassing demosaic and mosaic quantisation. Check ceiling columns, distinct late codes and late slope alongside linear peak error. Keep negative baseline results separate from Develop exposure.
 
 ## Compare baseline exposure
 

@@ -9,11 +9,13 @@ import xml.etree.ElementTree as ET
 
 if __package__:
     from .compare import CRS, RDF, render
+    from .exposure_sweep import identical
     from .prophoto import read_tiff, y
     from .reference_capture import digest
     from .reference_score import score
 else:
     from compare import CRS, RDF, render
+    from exposure_sweep import identical
     from prophoto import read_tiff, y
     from reference_capture import digest
     from reference_score import score
@@ -45,9 +47,25 @@ def validate(root):
         release, revision, build = stream.readline().strip().split("\t")
         if release != manifest["lightroom"] or not revision.isdigit() or not build.isdigit():
             raise ValueError("Unverified Lightroom build")
-        rows = list(csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE))
+        controls = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+        rows = list(controls)
     if len(rows) != len(frames) * len(STAGES):
         raise ValueError("Incomplete readback")
+    look = manifest.get("look_pair")
+    if "look_pair" in manifest:
+        if (not isinstance(look, str) or not look.strip() or not look.isprintable()
+                or look == "-" or manifest.get("lens_sweep")):
+            raise ValueError("Invalid Look pair")
+        with (root / "look.tsv").open(newline="") as stream:
+            reader = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+            header = ["file", "stage", "look", "ProcessVersion", "CameraProfile",
+                      "WhiteBalance", "Temperature", "Tint", *ZERO]
+            if controls.fieldnames != header or reader.fieldnames != header:
+                raise ValueError("Invalid Look readback header")
+            look_rows = list(reader)
+        if len(look_rows) != 2 * len(frames) or any(None in row for row in look_rows):
+            raise ValueError("Incomplete Look readback")
+    seen = set()
     for i, frame in enumerate(frames):
         name = frame["file"]
         if Path(name).stem != f"Frame{i+1:03}" or Path(name).name != name:
@@ -55,21 +73,36 @@ def validate(root):
         if digest(root / "inputs" / name) != frame["sha256"]:
             raise ValueError("Input copy changed")
         wb = None
-        paths = []
-        for j, stage in enumerate(STAGES):
-            row = rows[i * len(STAGES) + j]
+        stages = STAGES
+        records = rows[i * len(STAGES):(i+1) * len(STAGES)]
+        if look:
+            if records[0]["look"] != look:
+                raise ValueError("Imported Look mismatch")
+            stages += ("look", "look_repeat")
+            records += look_rows[2*i:2*i+2]
+        images = {}
+        for stage, row in zip(stages, records):
             if (row["file"], row["stage"], row["ProcessVersion"]) != (name, stage, manifest["process"]):
                 raise ValueError("Unexpected capture order or process")
             path = root / stage / Path(name).with_suffix(".tif")
-            if any(path.samefile(other) for other in paths):
+            stat = path.stat()
+            key = stat.st_dev, stat.st_ino
+            if key in seen:
                 raise ValueError("Reused export")
-            paths.append(path)
+            seen.add(key)
+            images[stage] = read_tiff(path, mmap=True)
             if stage == "imported":
                 imported_row = row
                 continue
             if stage == "imported_repeat":
                 if row != dict(imported_row, stage=stage):
                     raise ValueError("Import readback changed")
+                continue
+            if stage == "neutral":
+                neutral_row = row
+            if stage in ("look", "look_repeat"):
+                if row != dict(neutral_row, stage=stage, look=look):
+                    raise ValueError("Look controls differ from neutral")
                 continue
             expected = dict.fromkeys(ZERO, "0")
             if stage == "perturbed":
@@ -81,9 +114,15 @@ def validate(root):
             if wb is not None and wb != current:
                 raise ValueError("White balance changed")
             wb = current
-        # Validate colour spaces before passing profiles to RenderPairs. score()
-        # checks exact repeats per stage so one bad import cannot hide other rows.
-        _, _, base, plus, _ = [read_tiff(p, mmap=True) for p in paths]
+        # score() checks the import independently of the controlled Look pair.
+        base, plus = images["neutral"], images["perturbed"]
+        if look:
+            if images["look"].shape != base.shape:
+                raise ValueError("Look geometry changed")
+            if not identical(base, images["repeat"]) or not identical(images["look"], images["look_repeat"]):
+                raise ValueError("Look or neutral repeat pixels differ")
+            if identical(base, images["look"]):
+                raise ValueError("Look did not change neutral pixels")
         if plus.shape != base.shape:
             raise ValueError("Exposure control geometry changed")
         if not brightened(base, plus):
@@ -98,6 +137,8 @@ def run(root):
     manifest, build = validate(root)
     report = dict(lightroom=manifest["lightroom"], build=build, process=manifest["process"], frames=[],
                   lens_sweep=manifest.get("lens_sweep", False), reuse_catalogue=manifest.get("reuse_catalogue", False))
+    if "look_pair" in manifest:
+        report["look_pair"] = manifest["look_pair"]
     with tempfile.TemporaryDirectory() as folder:
         scratch = Path(folder)
         pairs = []

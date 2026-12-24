@@ -20,5 +20,6 @@ comptime {
 test {
     _ = @import("profile_probe.zig");
     _ = @import("profile_render.zig");
+    _ = @import("enhanced_profile.zig");
     _ = @import("local_tone.zig");
 }

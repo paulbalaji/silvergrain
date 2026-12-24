@@ -6,11 +6,11 @@ fn unit(x: f64) f64 {
     return @min(1, @max(0, x));
 }
 
-fn encode(v: f64) f64 {
+pub fn encode(v: f64) f64 {
     return if (v <= 0.0031308) 12.92 * v else 1.055 * std.math.pow(f64, v, 1.0 / 2.4) - 0.055;
 }
 
-fn decode(v: f64) f64 {
+pub fn decode(v: f64) f64 {
     return if (v <= 0.04045) v / 12.92 else std.math.pow(f64, (v + 0.055) / 1.055, 2.4);
 }
 

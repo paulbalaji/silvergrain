@@ -1,5 +1,5 @@
 // Optional local lab probe. Link the Zig probe object with LibRaw's libraw_r.a and -lz.
-// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY]
+// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--dht]]
 #include <libraw/libraw.h>
 #include <algorithm>
 #include <cmath>
@@ -129,6 +129,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
             << ",\"black\":[" << black << ',' << black << ',' << black << ',' << black << ']'
             << ",\"white\":" << white
             << ",\"linearMax\":[" << linear[0] << ',' << linear[1] << ',' << linear[2] << ',' << linear[3] << ']'
+            << ",\"requestedQuality\":" << data.params.user_qual
             << ",\"decoder\":" << std::quoted(raw.unpack_function_name())
             << ",\"libraw\":" << std::quoted(LibRaw::version())
             << ",\"lowRGB\":[" << low[0] << ',' << low[1] << ',' << low[2] << ']'
@@ -144,7 +145,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
 }
 
 static int probe(const char *source, const char *profile, const char *temperature,
-                 const char *folder, double *stats) {
+                 const char *folder, bool dht, double *stats) {
     double kelvin = 0;
     if (std::strcmp(temperature, "auto")) {
         char *end = nullptr;
@@ -161,6 +162,7 @@ static int probe(const char *source, const char *profile, const char *temperatur
     LibRaw raw(LIBRAW_OPTIONS_NO_DATAERR_CALLBACK);
     auto &data = raw.imgdata;
     auto &p = data.params;
+    if (dht) p.user_qual = 11; // LibRaw DHT on Bayer frames
     p.output_color = 0; // camera RGB
     p.output_bps = 16;
     p.gamm[0] = p.gamm[1] = 1;
@@ -229,8 +231,9 @@ int main(int argc, char **argv) {
     int status = 4;
     double stats[4] = {};
     try {
-        if (argc == 4 || (argc == 6 && std::strcmp(argv[4], "--output") == 0 && *argv[5]))
-            status = probe(argv[1], argv[2], argv[3], argc == 6 ? argv[5] : nullptr, stats);
+        const bool dht = argc == 7 && std::strcmp(argv[6], "--dht") == 0;
+        if (argc == 4 || ((argc == 6 || dht) && std::strcmp(argv[4], "--output") == 0 && *argv[5]))
+            status = probe(argv[1], argv[2], argv[3], argc >= 6 ? argv[5] : nullptr, dht, stats);
     } catch (...) {
         status = 4;
     }

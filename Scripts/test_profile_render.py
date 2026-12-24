@@ -1,19 +1,24 @@
 """Exercise the Zig renderer on a synthetic camera and DCP without LibRaw."""
 import json
 from pathlib import Path
+import struct
 import tempfile
 import unittest
+import zlib
 from unittest.mock import patch
 
 import numpy as np
 import tifffile
 
 if __package__:
-    from . import baseline_metrics
+    from . import baseline_metrics, prophoto
+    from .test_prophoto import profile
     from .profile_render import render
     from .tone_metrics import read_tiff
 else:
     import baseline_metrics
+    import prophoto
+    from test_prophoto import profile
     from profile_render import render
     from tone_metrics import read_tiff
 
@@ -101,6 +106,62 @@ class ProfileRenderTests(unittest.TestCase):
                 # A single forward matrix cancels the diagonal after white balance.
                 np.testing.assert_array_equal(np.load(output), np.load(self.root / "plain.npy"))
 
+    def warp_fixture(self, orientation=1, *, origin=1, bottom=6, factor=.5):
+        meta = dict(self.meta, width=132, height=6, rawWidth=132, rawHeight=6, left=0, top=0,
+                    black=[0]*4, white=65535, crop=[1, 1, 130, 4], orientation=orientation)
+        (self.root / "meta.json").write_text(json.dumps(meta))
+        raw = np.zeros((6, 132, 3), dtype="<u2")
+        raw[1:5, 1:131] = np.arange(130)[:, None] * [41, 91, 63]
+        raw.tofile(self.root / "camera.bin")
+        k = np.zeros((3, 6))
+        k[:, 0] = (factor, 1, .75)
+        op = struct.pack(">6I20d", 1, 1, 0x01030000, 0, 164, 3, *k.flat, .5, .5)
+        tags = [
+            (274, "H", 1, orientation, False), (50706, "B", 4, (1, 4, 0, 0), False),
+            (50708, "s", 0, meta["model"], False), (50714, "H", 1, 0, False),
+            (50717, "I", 1, 65535, False), (50719, "H", 2, (origin, 1), False),
+            (50720, "H", 2, (130, 4), False), (50728, "2I", 3, (1, 3, 1, 1, 2, 3), False),
+            (50829, "I", 4, (0, 0, bottom, 132), False), (51022, 7, len(op), op, False),
+        ]
+        path = self.root / "camera.dng"
+        tifffile.imwrite(path, np.zeros((6, 132), np.uint16), photometric=32803,
+                         metadata=None, extratags=tags)
+        return path
+
+    def test_camera_warp_precedes_profile_and_chroma_filter(self):
+        # Each plane is a linear ramp. A constant radial factor maps it to
+        # another ramp centred on x=65, before the DCP swaps red and blue.
+        x = np.arange(130)[:, None]
+        ramp = np.rint((65 + (x - 65) * [.5, 1, .75]) * [41, 91, 63])
+        for orientation in (1, 8):
+            with self.subTest(orientation=orientation):
+                dng = self.warp_fixture(orientation)
+                source = self.root / "camera.bin"
+                original = source.read_bytes()
+                options = dict(stage="matrix", reference_dng=dng, smooth_chroma=orientation == 8)
+                actual = self.root / f"warp-{orientation}.npy"
+                info = render(self.root, self.profile, actual, camera_warp=True, **options)
+                self.assertTrue(info["cameraWarp"])
+                self.assertEqual(source.read_bytes(), original)
+                expected_camera = np.zeros((6, 132, 3), dtype="<u2")
+                expected_camera[1:5, 1:131] = ramp
+                expected_camera.tofile(source)
+                expected = self.root / f"control-{orientation}.npy"
+                control = render(self.root, self.profile, expected, **options)
+                self.assertFalse(control["cameraWarp"])
+                np.testing.assert_array_equal(np.load(actual), np.load(expected))
+
+    def test_camera_warp_rejects_mismatches_without_partial_output(self):
+        output = self.root / "bad.npy"
+        with self.assertRaisesRegex(ValueError, "reference DNG"):
+            render(self.root, self.profile, output, camera_warp=True)
+        for change in (dict(origin=0), dict(bottom=5), dict(orientation=6), dict(factor=1.1)):
+            with self.subTest(change=change):
+                dng = self.warp_fixture(**change)
+                with self.assertRaises(ValueError):
+                    render(self.root, self.profile, output, reference_dng=dng, camera_warp=True)
+                self.assertFalse(output.exists())
+
     def test_srgb_tiff_and_positive_gain(self):
         output = self.root / "display.tif"
         render(self.root, self.profile, output, kelvin=5000, stage="look", baseline=1.5)
@@ -187,6 +248,34 @@ class ProfileRenderTests(unittest.TestCase):
                 render(self.root, self.profile, output, **options)
             self.assertEqual(output.read_bytes(), before)
 
+    def test_measured_tone_prophoto_output_uses_upright_reference_icc(self):
+        self.write_profile([tag for tag in self.tags if tag[0] != 50940])
+        ref = self.root / "ref.tif"
+        icc = profile()
+        tifffile.imwrite(ref, np.zeros((3, 2, 3), np.uint16), photometric="rgb", iccprofile=icc)
+        output = self.root / "measured.tif"
+        with patch.object(baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097) ** 2):
+            render(self.root, self.profile, output, measured_tone=self.root, prophoto_reference=ref,
+                   baseline=-.5, linear_gain=True)
+        with tifffile.TiffFile(output) as tiff:
+            self.assertEqual(tiff.pages[0].tags.valueof(34675), icc)
+        rgb = prophoto.read_tiff(output)
+        expected = np.rint(np.array([0, .01, .25]) ** (256 / 461) * 65535)
+        np.testing.assert_allclose(rgb[:, 0], np.repeat(expected[:, None], 3, axis=1), atol=1)
+        self.assertGreater(rgb[:, 1].max(), 0)
+
+    def test_prophoto_reference_rejects_wrong_crop_gamma_and_linear_output(self):
+        ref = self.root / "ref.tif"
+        for shape, gamma, suffix, error in [((2, 3, 3), 461, ".tif", "dimensions"),
+                                            ((3, 2, 3), 460, ".tif", "gamma"),
+                                            ((3, 2, 3), 461, ".npy", "TIFF output")]:
+            with self.subTest(error=error):
+                tifffile.imwrite(ref, np.zeros(shape, np.uint16), photometric="rgb", iccprofile=profile(gamma))
+                output = self.root / ("bad" + suffix)
+                with self.assertRaisesRegex(ValueError, error):
+                    render(self.root, self.profile, output, prophoto_reference=ref)
+                self.assertFalse(output.exists())
+
     def test_invalid_input_leaves_no_output(self):
         output = self.root / "bad.npy"
         for extra in (dict(model="other"), dict(neutral=[0, 1, 1]), dict(crop=[3, 0, 3, 2]),
@@ -196,3 +285,57 @@ class ProfileRenderTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     render(self.root, self.profile, output)
                 self.assertFalse(output.exists())
+
+    def test_enhanced_look_and_shoulder_are_explicit_experiments(self):
+        if __package__:
+            from . import look_replay, profile_render, test_enhanced_profile as fixture
+        else:
+            import look_replay
+            import profile_render
+            import test_enhanced_profile as fixture
+        path = self.root / "local.xmp"
+        path.write_text(fixture.XML)
+        with self.assertRaisesRegex(ValueError, "slider edits"):
+            profile_render._look(path)
+        path.write_text(fixture.XML.replace('crs:Clarity2012="+3"', ''))
+        output = self.root / "out.tif"
+        self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)])
+        args = dict(measured_tone=self.root, enhanced_profile=path)
+        ramp = np.linspace(0, 1, 4097) ** 2
+        with patch.object(baseline_metrics, "measured_response", return_value=ramp):
+            with self.assertRaisesRegex(ValueError, "matching DCP"):
+                render(self.root, self.profile, output, **args)
+            self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)]
+                               + [(50936, "s", 0, "Synthetic", False)])
+            ref = self.root / "ref.tif"
+            tifffile.imwrite(ref, np.zeros((3, 2, 3), np.uint16), photometric="rgb", iccprofile=profile())
+            plain = self.root / "plain.tif"
+            render(self.root, self.profile, plain, measured_tone=self.root, prophoto_reference=ref)
+            info = render(self.root, self.profile, output, prophoto_reference=ref, **args)
+            self.assertEqual(info["enhancedProfile"], "Fixture")
+            pixels = prophoto.read_tiff(output)
+            self.assertLess(pixels[1, 0, 0], prophoto.read_tiff(plain)[1, 0, 0])
+            replay = self.root / "replay.tif"
+            look_replay.replay(plain, replay, profile_render._look(path)[1], ramp)
+            np.testing.assert_allclose(prophoto.read_tiff(replay), pixels, atol=2)
+            # A saturated primary must halve before the squared response.
+            # Moving the table behind tone would instead leave a 0.5 peak.
+            altered = bytearray(fixture.RAW)
+            for i in range(15, 36 * 16 * 16, 16):
+                struct.pack_into("<f", altered, 20 + 12*i + 8, .5)
+            table = fixture.encode(fixture.PACKED[:4] + zlib.compress(altered))
+            xml = path.read_text().replace(fixture.encode(fixture.PACKED), table).replace("128, 120", "128, 128")
+            path.write_text(xml)
+            test = self.root / "order.npy"
+            render(self.root, self.profile, test, **args)
+            self.assertAlmostEqual(float(np.load(test)[0, 1].max()), .25, places=5)
+            for flag in ("SupportsNormalDynamicRange", "SupportsColor", "SupportsSceneReferred"):
+                path.write_text(xml.replace("crs:HasSettings", f'crs:{flag}="False" crs:HasSettings'))
+                with self.assertRaisesRegex(ValueError, "colour Look"):
+                    profile_render._look(path)
+            shoulder = self.root / "shoulder.npy"
+            render(self.root, self.profile, shoulder, measured_tone=self.root, preserve_highlights=True)
+            self.assertAlmostEqual(float(np.load(shoulder)[2, 0, 0]), .75**2, places=5)
+            with self.assertRaisesRegex(ValueError, "zero EV"):
+                render(self.root, self.profile, self.root / "bad.npy", preserve_highlights=True,
+                       measured_tone=self.root, baseline=-1)

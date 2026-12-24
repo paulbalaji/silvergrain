@@ -1,4 +1,4 @@
-"""Render a local camera.bin export through a matching DCP, without an XMP look."""
+"""Render a local camera.bin export through a matching DCP, optionally testing an SDR XMP Look."""
 import argparse
 import ctypes as ct
 import json
@@ -11,6 +11,11 @@ from functools import lru_cache
 import numpy as np
 from PIL import ImageCms
 import tifffile
+
+if __package__:
+    from . import prophoto
+else:
+    import prophoto
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGES = ("matrix", "map", "look", "tone")
@@ -29,20 +34,38 @@ def _kernel():
         library = ct.CDLL(str(lib))
         kernel = library.sg_profile_render
         smooth = library.sg_camera_chroma
+        replay = library.sg_look_replay
+    look_args = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_size_t]
+    replay.argtypes = [*look_args, ct.POINTER(ct.c_double),
+                       np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"), ct.c_size_t]
+    replay.restype = ct.c_int
     kernel.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_double,
                        np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"),
                        ct.c_char_p, np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"),
                        ct.c_uint8, ct.c_double, np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"),
                        ct.c_size_t, np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
                        np.ctypeslib.ndpointer(np.float64, shape=(7,), flags="C_CONTIGUOUS,WRITEABLE"),
-                       ct.c_bool, ct.POINTER(ct.c_double)]
+                       ct.c_bool, ct.POINTER(ct.c_double), ct.c_bool, ct.c_char_p, *look_args]
     smooth.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"), ct.c_size_t,
                        np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
                        ct.c_size_t, ct.c_size_t, ct.c_size_t,
                        np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS")]
     smooth.restype = ct.c_int
     kernel.restype = ct.c_int
-    return kernel, smooth
+    return kernel, smooth, replay
+
+
+def _look(path):
+    if __package__:
+        from .enhanced_profile import read_profile
+    else:
+        from enhanced_profile import read_profile
+    meta, blob = read_profile(path)
+    if (not meta["compatible"] or meta["adjustments"] or meta["grayscale"] or meta["supports_amount"]
+            or not meta["tone_curve"] or "\0" in meta["camera_profile"]):
+        raise ValueError("Expected a fixed colour Look with a point curve and no slider edits")
+    points = (np.array(meta["tone_curve"], dtype=np.float32) / 255).tobytes()
+    return meta, (blob, len(blob), points, len(points))
 
 
 def _frame(folder, meta):
@@ -86,14 +109,60 @@ def _srgb(linear):
     return np.rint(encoded * 65535).astype(np.uint16)
 
 
+def _warp_reader(rgb, dng, meta):
+    """Read warped strips from the upright, unbalanced camera crop."""
+    if __package__:
+        from . import warp_probe
+    else:
+        import warp_probe
+
+    info, k = warp_probe._geometry(dng)
+    h, w = rgb.shape[:2]
+    with tifffile.TiffFile(dng) as t:
+        main = t.pages[0]
+        raw, = (p for p in (main, *(main.pages or ())) if p.photometric == 32803)
+        top, left = meta["top"], meta["left"]
+        active = (top, left, top + meta["height"], left + meta["width"])
+        if ((raw.imagewidth, raw.imagelength) != (meta["rawWidth"], meta["rawHeight"])
+                or raw.tags.valueof(50829) != active or info["orientation"] != meta["orientation"]
+                or (info["height"], info["width"]) != (h, w)):
+            raise ValueError("Camera warp requires matching active area and upright crop")
+
+    # The inverse map needs random access. Back its RGBA input with an
+    # anonymous file and keep only the current output strip in memory.
+    warp = warp_probe._kernel()
+    with tempfile.TemporaryFile() as scratch:
+        for y in range(0, h, 128):
+            block = rgb[y:y+128]
+            buf = np.empty((len(block), w, 4), np.float32)
+            buf[..., :3] = block
+            buf[..., 3] = 1
+            scratch.write(buf)
+        scratch.flush()
+        rgba = np.memmap(scratch, mode="r", dtype=np.float32, shape=(h, w, 4))
+
+    def read(start, stop):
+        rows = stop - start
+        dst = np.empty((rows, w, 3), np.float32)
+        status = warp(rgba, w, h, dst, start, rows, info["cx"], info["cy"], info["radius"], k)
+        if status or not 0 <= dst.min() <= dst.max() <= 65535:
+            raise ValueError(f"Invalid camera warp (status {status})")
+        return np.rint(dst).astype(np.uint16)
+
+    return read
+
+
 def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, reference_dng=None,
-           measured_tone=None, linear_gain=False, smooth_chroma=False):
-    """Write a new upright sRGB16 TIFF or linear ProPhoto float32 NumPy array."""
+           measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
+           enhanced_profile=None, preserve_highlights=False):
+    """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if not 0 < profile.stat().st_size <= 64 << 20:
         raise ValueError("Invalid DCP size")
     data = profile.read_bytes()
     meta = json.loads((folder / "meta.json").read_text())
     signature, diagonal, scale = None, np.ones(3), 1
+    if camera_warp and reference_dng is None:
+        raise ValueError("Camera warp requires a reference DNG")
     if reference_dng is not None:
         if __package__:
             from .dng_reference import read_reference
@@ -102,9 +171,13 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         if baseline:
             raise ValueError("Do not combine a reference DNG with an explicit baseline")
         ref = read_reference(reference_dng, meta)
+        if camera_warp and ref["crop"] != meta["crop"]:
+            raise ValueError("Camera warp requires matching crop origin and size")
         meta["crop"], baseline, scale = ref["crop"], ref["baseline"], ref["scale"]
         signature = ref["signature"].encode()
         diagonal = np.ascontiguousarray(ref["diagonal"], dtype=np.float64)
+    if preserve_highlights and scale != 1:
+        raise ValueError("Highlight experiment requires unit reference scale")
     rgb, model, neutral = _frame(folder, meta)
     info = np.empty(7)
     index = STAGES.index(stage)
@@ -122,17 +195,28 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         if samples.shape != (4097,):
             raise ValueError("Expected a 4097-entry transfer curve")
         response = samples.ctypes.data_as(ct.POINTER(ct.c_double))
-    kernel, smooth = _kernel()
+    look, base, args = None, None, (None, 0, None, 0)
+    if enhanced_profile:
+        look, args = _look(enhanced_profile)
+        base = look["camera_profile"].encode()
+    kernel, smooth, _ = _kernel()
     linear = output.suffix.lower() == ".npy"
     if not linear and output.suffix.lower() not in (".tif", ".tiff"):
         raise ValueError("Expected a .tif or .npy output")
+    icc = None
+    if prophoto_reference is not None:
+        if linear:
+            raise ValueError("ProPhoto reference requires TIFF output")
+        icc = prophoto.reference_icc(prophoto_reference, rgb.shape)
     # Bound temporary buffers to one strip, even for transposed portrait frames.
     def strips():
+        warped = _warp_reader(rgb, reference_dng, meta) if camera_warp else None
         for y in range(0, len(rgb), 128):
             end = min(y + 128, len(rgb))
             halo = 2 if smooth_chroma else 0
             start = max(0, y - halo)
-            src = np.ascontiguousarray(rgb[start:end+halo], dtype=np.uint16)
+            stop = min(end + halo, len(rgb))
+            src = warped(start, stop) if warped else np.ascontiguousarray(rgb[start:stop], dtype=np.uint16)
             if scale != 1:
                 src = np.rint(np.minimum(src * float(scale), 65535)).astype(np.uint16)
             if smooth_chroma:
@@ -143,12 +227,20 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 src = filtered
             dst = np.empty(src.shape, np.float64)
             code = kernel(data, len(data), model, kelvin, neutral, signature, diagonal, index, baseline,
-                          src, src.size // 3, dst, info, linear_gain, response)
+                          src, src.size // 3, dst, info, linear_gain, response, preserve_highlights, base, *args)
             if code:
                 raise ValueError({1: "Invalid DCP", 2: "Camera model mismatch",
                                   3: "Unsupported calibration or curve", 4: "Invalid input",
-                                  5: "Measured tone requires a missing curve and default black rendering"}[code])
-            yield dst.astype("<f4") if linear else _srgb(dst)
+                                  5: "Measured tone requires a missing curve and default black rendering",
+                                  6: "Look requires matching DCP, zero total EV and measured tone",
+                                  7: "Highlight experiment requires zero EV and measured tone without linear gain"}[code])
+            if linear:
+                yield dst.astype("<f4")
+            elif prophoto_reference is not None:
+                # Match the float32 stage dump before quantisation.
+                yield prophoto.encode(dst.astype("<f4"))
+            else:
+                yield _srgb(dst)
 
     with output.open("xb") as f:
         try:
@@ -157,7 +249,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 for strip in strips():
                     f.write(strip)
             else:
-                icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+                if icc is None:
+                    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
                 tifffile.imwrite(f, (strip.tobytes() for strip in strips()), shape=rgb.shape, dtype=np.uint16,
                                  rowsperstrip=128, photometric="rgb", iccprofile=icc, metadata=None)
         except BaseException:
@@ -167,6 +260,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 firstWeight=float(info[1]), baselineEV=baseline, profileOffsetEV=float(info[2]),
                 referenceScale=scale, calibrationApplied=bool(info[6]),
                 measuredTone=measured_tone is not None, linearGain=linear_gain, smoothChroma=smooth_chroma,
+                cameraWarp=camera_warp, preserveHighlights=preserve_highlights,
+                enhancedProfile=look and look["name"], enhancedSHA256=look and look["sha256"],
                 hasMap=bool(info[3]), hasLookTable=bool(info[4]), hasCurve=bool(info[5]))
 
 
@@ -180,6 +275,11 @@ if __name__ == "__main__":
     parser.add_argument("--reference-dng", type=Path, help="Lossless DNG conversion of this same capture")
     parser.add_argument("--baseline", type=float, default=0, help="RAW baseline EV before profile offset")
     parser.add_argument("--measured-tone", type=Path, help="Paired baseline chart TIFF directory for missing curves")
+    parser.add_argument("--prophoto-reference", type=Path, help="Use the matched Lightroom RGB16 TIFF's ProPhoto profile")
+    parser.add_argument("--enhanced-profile", type=Path, help="Local SDR Look XMP with HSV table and point curve")
+    parser.add_argument("--preserve-highlights", action="store_true", help="Test extended peaks and a fixed shoulder")
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
+    parser.add_argument("--camera-warp", action="store_true",
+                        help="Apply the matching reference DNG warp in camera RGB before the profile")
     parser.add_argument("--smooth-chroma", action="store_true", help="Test camera chroma smoothing before the matrix")
     print(json.dumps(render(**vars(parser.parse_args())), allow_nan=False))

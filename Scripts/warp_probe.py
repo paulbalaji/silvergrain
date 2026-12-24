@@ -113,10 +113,7 @@ def render(source, reference, output, *, no_sharpening=False):
         raise ValueError("Expected a new TIFF destination")
     info, k = _geometry(source)
     w, h = info["width"], info["height"]
-    if prophoto.read_tiff(reference, mmap=True).shape != (h, w, 3):
-        raise ValueError("Reference dimensions differ from upright default crop")
-    with tifffile.TiffFile(reference) as t:
-        icc = t.pages[0].tags.valueof(34675)
+    icc = prophoto.reference_icc(reference, (h, w, 3))
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "linear.bin"
@@ -143,8 +140,7 @@ def render(source, reference, output, *, no_sharpening=False):
                 status = warp(rgba, w, h, rgb, top, rows, info["cx"], info["cy"], info["radius"], k)
                 if status or not np.isfinite(rgb).all():
                     raise ValueError(f"Unsupported warp or invalid sample (status {status})")
-                encoded = np.clip(rgb.astype(np.float64), 0, 1) ** (256 / prophoto._GAMMA)
-                yield np.rint(encoded * 65535).astype(np.uint16).tobytes()
+                yield prophoto.encode(rgb).tobytes()
 
         with output.open("xb") as f:
             try:

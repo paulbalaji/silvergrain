@@ -26,6 +26,29 @@ local function capture(photo, name, stage, settings, lensBase)
         tasks.sleep(1)
     end
     local actual = photo:getDevelopSettings()
+    -- Lightroom sometimes omits As Shot values on an unselected RAW.
+    -- Only consult Develop for the newly imported input after verifying its selection.
+    if not actual.Temperature or not actual.Tint then
+        local view = import 'LrApplicationView'
+        local ctrl = import 'LrDevelopController'
+        catalog:setSelectedPhotos(photo, {photo})
+        view.switchToModule('develop')
+        for attempt = 1, 30 do
+            tasks.sleep(0.2)
+            checkCatalog()
+            if catalog:getTargetPhoto() == photo and view.getCurrentModuleName() == 'develop' then
+                actual = photo:getDevelopSettings()
+                if actual.Temperature and actual.Tint then break end
+                if attempt >= 10 then
+                    actual.Temperature = ctrl.getValue('Temperature')
+                    actual.Tint = ctrl.getValue('Tint')
+                    if actual.Temperature and actual.Tint then break end
+                end
+            end
+        end
+    end
+    assert(actual.Temperature and actual.Tint, 'Missing white balance in ' .. stage)
+    local isLook = stage == 'look' or stage == 'look_repeat'
     local look = type(actual.Look) == 'table' and actual.Look.Name or '-'
     local fields = {name, stage, look}
     for _, key in ipairs(keys) do table.insert(fields, tostring(actual[key])) end
@@ -34,14 +57,15 @@ local function capture(photo, name, stage, settings, lensBase)
     -- The two switch columns are last. Preserve every other recorded field,
     -- including the actual imported Look, even if it differs between frames.
     local fixed = table.concat(fields, '\t', 3, #fields - 2)
-    local trace = assert(io.open(root .. (lensBase and 'lens.tsv' or 'readback.tsv'), 'a'))
+    local file = isLook and 'look.tsv' or lensBase and 'lens.tsv' or 'readback.tsv'
+    local trace = assert(io.open(root .. file, 'a'))
     trace:write(record, '\n')
     trace:close()
     assert(tostring(actual.ProcessVersion) == process, 'Unexpected process version')
     if lensBase then
         assert(fixed == lensBase, 'Other settings changed in ' .. stage)
     elseif settings then
-        assert(look == '-', 'Unexpected creative Look')
+        assert(look == (isLook and lookPair or '-'), 'Unexpected creative Look')
     end
     if settings then
         for _, key in ipairs(keys) do
@@ -93,6 +117,12 @@ local function run()
     local header = 'file\tstage\tlook\t' .. table.concat(keys, '\t') .. '\n'
     trace:write(header)
     trace:close()
+    if lookPair then
+        assert(not files.exists(root .. 'look.tsv'), 'Look readback exists')
+        local extra = assert(io.open(root .. 'look.tsv', 'w'))
+        extra:write(header)
+        extra:close()
+    end
     if lensSwitches then
         assert(not files.exists(root .. 'lens.tsv'), 'Lens readback exists')
         local lens = assert(io.open(root .. 'lens.tsv', 'w'))
@@ -119,6 +149,12 @@ local function run()
             Whites2012 = 0, Blacks2012 = 0, Texture = 0, Clarity2012 = 0, Dehaze = 0,
             Vibrance = 0, Saturation = 0, Sharpness = 0, LuminanceSmoothing = 0,
             ColorNoiseReduction = 0, LensProfileEnable = 0, AutoLateralCA = 0}
+        if lookPair then
+            settings.Look = nil
+            local withLook = capture(photo, name, 'look', settings)
+            assert(capture(photo, name, 'look_repeat') == withLook, 'Look readback changed')
+            settings.Look = {}
+        end
         local first, neutralBase = capture(photo, name, 'neutral', settings)
         settings.Exposure2012 = 1
         capture(photo, name, 'perturbed', settings)

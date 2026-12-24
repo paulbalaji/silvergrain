@@ -1,7 +1,9 @@
 #!/bin/bash
 set -euo pipefail
-if [[ -z ${LIBRAW_ROOT:-} || ( $# != 3 && ( $# != 5 || ${4:-} != --output || -z ${5:-} ) ) ]]; then
-    echo "Usage: LIBRAW_ROOT=/path/to/LibRaw $0 FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY]" >&2
+if [[ -z ${LIBRAW_ROOT:-} ]] ||
+   [[ $# != 3 && ( ${4:-} != --output || -z ${5:-} ) ]] ||
+   [[ $# -gt 5 && ( $# != 6 || ${6:-} != --dht ) ]]; then
+    echo "Usage: LIBRAW_ROOT=/path/to/LibRaw $0 FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--dht]]" >&2
     exit 4
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)

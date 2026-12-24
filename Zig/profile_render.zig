@@ -5,6 +5,8 @@ const probe = @import("profile_probe.zig");
 const maps = @import("dcp_map.zig");
 const curves = @import("dcp_curve.zig");
 const RGB = probe.RGB;
+const enhanced = @import("enhanced_profile.zig");
+const headroom = @import("profile_headroom.zig");
 const wb = @import("dcp_neutral.zig");
 const Stage = enum(u8) { matrix, map, look, tone };
 
@@ -16,6 +18,43 @@ fn lookup(samples: *const Response, x: f64) f64 {
     if (i >= 4096) return samples[4096];
     const fraction = position - @as(f64, @floatFromInt(i));
     return samples[i] + (samples[i + 1] - samples[i]) * fraction;
+}
+
+fn validResponse(samples: *const Response) bool {
+    var last: f64 = 0;
+    for (samples) |v| {
+        if (!std.math.isFinite(v) or v < last or v > 1) return false;
+        last = v;
+    }
+    return true;
+}
+
+// Only used to isolate a Look from two Lightroom exports. Flat intervals
+// cannot be recovered. Choose the last matching sample on a plateau.
+fn inverse(samples: *const Response, x: f64) f64 {
+    if (x < samples[0]) return 0;
+    if (x >= samples[4096]) return 1;
+    var lo: usize = 0;
+    var hi: usize = 4096;
+    while (hi - lo > 1) {
+        const mid = (lo + hi) / 2;
+        if (x < samples[mid]) hi = mid else lo = mid;
+    }
+    const t = (x - samples[lo]) / (samples[hi] - samples[lo]);
+    return (@as(f64, @floatFromInt(lo)) + t) / 4096;
+}
+
+export fn sg_look_replay(blob: [*]const u8, len: usize, points: [*]const u8, size: usize, samples: *const Response, rgb: [*]RGB, count: usize) c_int {
+    if (!validResponse(samples) or count > std.math.maxInt(usize) / @sizeOf(RGB)) return 4;
+    const look = enhanced.init(blob[0..len], points[0..size]) catch return 6;
+    defer look.deinit();
+    for (rgb[0..count]) |*pixel| {
+        for (pixel.*) |v| if (!(v >= 0 and v <= 1)) return 4;
+        const linear = curves.applyTone(pixel.*, samples, inverse);
+        const mapped = maps.apply(look.table, linear);
+        pixel.* = look.finish(curves.applyTone(mapped, samples, lookup));
+    }
+    return 0;
 }
 
 export fn sg_camera_chroma(
@@ -63,6 +102,12 @@ export fn sg_profile_render(
     info: *[7]f64,
     linear_gain: bool,
     response: ?*const Response,
+    preserve: bool,
+    base_name: ?[*:0]const u8,
+    blob: ?[*]const u8,
+    blob_len: usize,
+    points: ?[*]const u8,
+    size: usize,
 ) c_int {
     if (count == 0 or count > std.math.maxInt(usize) / @sizeOf(RGB) or stage_id > @backingInt(Stage.tone)) return 4;
     const stage: Stage = @fromBackingInt(@intCast(stage_id));
@@ -91,12 +136,17 @@ export fn sg_profile_render(
     // An explicit profile curve or a different black policy needs its own control.
     if (response) |samples| {
         if (stage != .tone or profile.curve != null or profile.disable_black) return 5;
-        var last: f64 = 0;
-        for (samples) |v| {
-            if (!std.math.isFinite(v) or v < last or v > 1) return 4;
-            last = v;
-        }
+        if (!validResponse(samples)) return 4;
     }
+    if (preserve and (response == null or ev != 0 or linear_gain)) return 7;
+    const look = if (blob) |bytes_look| blk: {
+        if (response == null or ev != 0 or points == null or base_name == null) return 6;
+        const base = std.mem.span(base_name.?);
+        if (!std.mem.eql(u8, profile.name, base) and
+            !(std.mem.eql(u8, base, "Adobe Standard") and std.mem.eql(u8, profile.name, "Adobe Standard v2"))) return 6;
+        break :blk enhanced.init(bytes_look[0..blob_len], points.?[0..size]) catch return 6;
+    } else null;
+    defer if (look) |l| l.deinit();
     const ramp = @exp2(if (linear_gain) ev else @max(0, ev));
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)
@@ -120,16 +170,22 @@ export fn sg_profile_render(
     for (input[0..count], output[0..count]) |src, *dst| {
         var camera: RGB = undefined;
         for (&camera, src) |*v, sample| v.* = @as(f64, @floatFromInt(sample)) / 65535;
-        const stages = transform.stages(camera) catch return 4;
-        var rgb = stages.mapped;
-        if (stage == .look or stage == .tone) {
-            for (&rgb) |*v| v.* = @min(1, v.* * ramp);
-            if (profile.look) |table| rgb = maps.apply(table, rgb);
-        }
+        var rgb = if (preserve)
+            headroom.develop(transform, camera, ramp, profile.look) catch return 4
+        else blk: {
+            var mapped = (transform.stages(camera) catch return 4).mapped;
+            if (stage == .look or stage == .tone) {
+                for (&mapped) |*v| v.* = @min(1, v.* * ramp);
+                if (profile.look) |table| mapped = maps.apply(table, mapped);
+            }
+            break :blk mapped;
+        };
+        if (look) |l| rgb = maps.apply(l.table, rgb);
         if (stage == .tone) {
             if (curve != null or (ev < 0 and !linear_gain)) rgb = curves.applyTone(rgb, tone, Tone.evaluate);
             if (response) |samples| rgb = curves.applyTone(rgb, samples, lookup);
         }
+        if (look) |l| rgb = l.finish(rgb);
         for (rgb) |v| if (!std.math.isFinite(v)) return 4;
         dst.* = rgb;
     }

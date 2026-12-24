@@ -74,6 +74,22 @@ def read_tiff(path, *, mmap=False):
         return rgb[..., :3]
 
 
+def reference_icc(path, shape):
+    """Return the validated profile only for a matching, upright reference."""
+    if read_tiff(path, mmap=True).shape != shape:
+        raise ValueError("Reference dimensions differ from upright crop")
+    with tifffile.TiffFile(path) as tiff:
+        return tiff.pages[0].tags.valueof(34675)
+
+
+def encode(linear):
+    """Quantise only at the RGB16 output boundary."""
+    if not np.isfinite(linear).all():
+        raise ValueError("Nonfinite linear ProPhoto samples")
+    encoded = np.clip(linear.astype(np.float64, copy=False), 0, 1) ** (256 / _GAMMA)
+    return np.rint(encoded * 65535).astype(np.uint16)
+
+
 def _linear(rgb):
     if rgb.shape[-1:] != (3,) or rgb.dtype.kind != "u" or rgb.dtype.itemsize != 2:
         raise ValueError("Expected uint16 RGB samples")

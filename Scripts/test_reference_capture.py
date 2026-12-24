@@ -113,6 +113,73 @@ class ReferenceCaptureTests(unittest.TestCase):
         (base / "SilvergrainReference.lua").write_text("unrelated")
         reject(base)
 
+    def look_capture(self):
+        self.root = self.root.parent / "paired"
+        self.manifest = prepare(self.root, self.frames, "16.1", "15.4", look_pair="Adobe Color")
+        self.capture()
+        _, header, _, _, neutral, *_ = (self.root / "readback.tsv").read_text().splitlines()
+        with (self.root / "look.tsv").open("w") as stream:
+            print(header, file=stream)
+            for stage in ("look", "look_repeat"):
+                print(neutral.replace("neutral\t-", stage + "\tAdobe Color"), file=stream)
+                self.write(stage, 28000)
+
+    def test_look_pair(self):
+        self.assertNotIn("look_pair", self.manifest)
+        self.assertFalse((self.root / "look").exists())
+        for name, sweep in (("-", False), ("bad\tname", False), ("Adobe Color", True)):
+            with self.assertRaises(ValueError):
+                prepare(self.root.parent / "invalid", self.frames, "16.1", "15.4",
+                        look_pair=name, lens_sweep=sweep)
+        self.look_capture()
+        self.assertEqual(self.manifest["look_pair"], "Adobe Color")
+        self.assertEqual(validate(self.root), (self.manifest, "123"))
+        script = (self.root / "SilvergrainReference.lua").read_text()
+        self.assertIn('local lookPair = "Adobe Color"', script)
+        self.assertLess(script.index("settings.Look = nil"), script.index("capture(photo, name, 'look',"))
+        self.assertLess(script.index("capture(photo, name, 'look_repeat')"), script.index("settings.Look = {}"))
+
+    def test_look_readback_matches_import_and_neutral(self):
+        self.look_capture()
+        path = self.root / "look.tsv"
+        original = path.read_text()
+        for old, new in (("file", "extra"), ("Adobe Color", "Other"), ("Custom", "Changed"),
+                         ("5500", "5400"), ("look_repeat", "look"), ("15.4", "16.1"),
+                         ("\t0\t0\n", "\t0\t1\n")):
+            path.write_text(original.replace(old, new))
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                validate(self.root)
+        path.write_text(original.rsplit("\n", 2)[0])
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            validate(self.root)
+        path.write_text(original)
+        base = self.root / "readback.tsv"
+        base.write_text(base.read_text().replace("Adobe Color", "Other"))
+        with self.assertRaisesRegex(ValueError, "Imported Look"):
+            validate(self.root)
+
+    def test_look_exports(self):
+        self.look_capture()
+        for stage, value in (("repeat", 25000), ("look_repeat", 28000)):
+            self.write(stage, value + 1)
+            with self.assertRaisesRegex(ValueError, "repeat pixels"):
+                validate(self.root)
+            self.write(stage, value)
+        self.write("look", 25000)
+        self.write("look_repeat", 25000)
+        with self.assertRaisesRegex(ValueError, "did not change"):
+            validate(self.root)
+        path = self.root / "look/Frame001.tif"
+        tifffile.imwrite(path, np.zeros((15, 18, 3), np.uint16), photometric="rgb", iccprofile=profile())
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            validate(self.root)
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            validate(self.root)
+        os.link(self.root / "neutral/Frame001.tif", path)
+        with self.assertRaisesRegex(ValueError, "Reused"):
+            validate(self.root)
+
     def test_rejects_stale_or_inverted_controls(self):
         self.capture()
         for level in (25000, 20000, 65535):

@@ -54,6 +54,13 @@ class ProfileProbeTests(unittest.TestCase):
             for key, value in [("lowRGB", 0), ("highRGB", 65535)]:
                 self.assertEqual(meta[key], (rgb == value).sum(axis=(0, 1)).tolist())
 
+            dht = root / "dht"
+            subprocess.run([*cmd[:-1], dht, "--dht"], check=True, capture_output=True)
+            self.assertEqual(json.loads((dht / "meta.json").read_text())["requestedQuality"], 11)
+            other = np.fromfile(dht / "camera.bin", dtype="<u2").reshape(rgb.shape)
+            self.assertFalse(np.array_equal(rgb, other))
+            for y, x, c in [(0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)]:
+                np.testing.assert_array_equal(other[y::2, x::2, c], expected[y::2, x::2])
             marker = b"keep"
             (dest / "camera.bin").write_bytes(marker)
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 4)
