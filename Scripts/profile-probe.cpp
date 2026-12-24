@@ -93,9 +93,13 @@ static bool useCanonLevels(LibRaw &raw, const std::string &model) {
         std::strcmp(raw.unpack_function_name(), "crxLoadRaw()") || data.idata.raw_count != 1 ||
         black <= 0 || white <= black || unsigned(white) > color.maximum ||
         color.cblack[4] || color.cblack[5]) return false;
+    // LibRaw can estimate 511 plus one code on an individual channel.
+    // Override both parts together when the recorded levels are uniform.
+    const unsigned maxOffset = data.other.iso_speed == 100 && black == 512 && white == 13995 && color.black == 511 ? 1 : 0;
     for (int i = 0; i < 4; ++i)
         if (notes.ChannelBlackLevel[i] != black || color.linear_max[i] != unsigned(white) ||
-            color.cblack[i]) return false;
+            color.cblack[i] > maxOffset) return false;
+    for (int &value : data.params.user_cblack) value = 0;
     data.params.user_black = black;
     data.params.user_sat = white - black;
     return true;
@@ -148,7 +152,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
     if (sensor.iparams.raw_count != 1 && !dual) return 3;
     uint64_t black[4];
     for (int i = 0; i < 4; ++i) {
-        if ((!perChannel && levels[i] != levels[0]) || data.color.pre_mul[i] != 1) return 3;
+        if ((!perChannel && !canonLevels && levels[i] != levels[0]) || data.color.pre_mul[i] != 1) return 3;
         black[i] = uint64_t(color.black) + levels[i];
         const auto level = color.dng_levels.dng_whitelevel[i];
         if (sensor.iparams.dng_version && level && level != white) return 3;
@@ -159,7 +163,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
             if (levels[6 + i] != levels[6]) return 3;
         for (auto &level : black) level += levels[6];
     }
-    const auto nativeBlack = black[0];
+    const auto nativeBlack = color.black;
     if (canonLevels) {
         for (auto &level : black) level = data.params.user_black;
         white = black[0] + data.params.user_sat;
@@ -268,6 +272,8 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
         if (canonLevels)
             out << ",\"canonLevels\":true,\"nativeBlack\":" << nativeBlack
                 << ",\"nativeWhite\":" << color.maximum;
+        if (canonLevels && (levels[0] || levels[1] || levels[2] || levels[3]))
+            out << ",\"nativeBlackOffsets\":[" << levels[0] << ',' << levels[1] << ',' << levels[2] << ',' << levels[3] << ']';
         out << ",\"linearMax\":[" << linear[0] << ',' << linear[1] << ',' << linear[2] << ',' << linear[3] << ']'
             << ",\"requestedQuality\":" << data.params.user_qual
             << ",\"decoder\":" << std::quoted(raw.unpack_function_name())

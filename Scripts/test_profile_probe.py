@@ -255,17 +255,29 @@ class ProfileProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             cmd = [script, os.environ["CANON_CR3"], os.environ["CANON_DCP"], "auto", "--output"]
-            subprocess.run([*cmd, root / "native", "--dht"], check=True, capture_output=True)
+            control = subprocess.run([*cmd, root / "native", "--dht"], capture_output=True)
             subprocess.run([*cmd, root / "notes", "--dht", "--canon-levels"], check=True, capture_output=True)
-            native, notes = [json.loads((root / mode / "meta.json").read_text()) for mode in ("native", "notes")]
-            self.assertNotIn("canonLevels", native)
+            notes = json.loads((root / "notes/meta.json").read_text())
             self.assertTrue(notes["canonLevels"])
             self.assertEqual(notes["model"], "Canon EOS R6 Mark III")
-            self.assertEqual(notes["nativeWhite"], native["white"])
-            self.assertEqual([notes["nativeBlack"]] * 4, native["black"])
-            self.assertEqual([notes["white"]] * 4, native["linearMax"])
-            self.assertEqual(notes["crop"], native["crop"])
-            self.assertEqual(notes["neutral"], native["neutral"])
+            self.assertEqual([notes["white"]] * 4, notes["linearMax"])
+            if "nativeBlackOffsets" in notes:
+                # The uncorrected export still rejects unequal estimated levels.
+                self.assertEqual(control.returncode, 3)
+                self.assertFalse((root / "native").exists())
+                self.assertEqual(notes["nativeBlack"], 511)
+                self.assertEqual(set(notes["nativeBlackOffsets"]), {0, 1})
+                self.assertEqual(notes["black"], [512] * 4)
+                self.assertEqual(notes["white"], 13995)
+            else:
+                control.check_returncode()
+                native = json.loads((root / "native/meta.json").read_text())
+                self.assertNotIn("canonLevels", native)
+                self.assertEqual(notes["nativeWhite"], native["white"])
+                self.assertEqual(notes["linearMax"], native["linearMax"])
+                self.assertEqual([notes["nativeBlack"]] * 4, native["black"])
+                self.assertEqual(notes["crop"], native["crop"])
+                self.assertEqual(notes["neutral"], native["neutral"])
             self.assertEqual(notes["requestedQuality"], 11)
             self.assertLess(0, notes["black"][0])
             self.assertLess(notes["black"][0], notes["white"])

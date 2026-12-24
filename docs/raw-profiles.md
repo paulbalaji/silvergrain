@@ -590,6 +590,76 @@ Two separate lens-corrected Adobe Color detail renders also matched the
 CR3 workflow exactly. These checks cover two development scenes and
 leave the desktop renderer unchanged.
 
+### Test the R6 conversion on four more exposures
+
+Freeze the [single-DNG settings](#render-a-converted-r6-mark-iii-dng)
+at `901716e`. Use [Photography Blog’s R6 Mark III samples](https://www.photographyblog.com/reviews/canon_eos_r6_mark_iii_review)
+02, 05, 16 and 24. These are different exposures from the same review
+and RF45mm F1.2 STM lens as B. All are upright at ISO 100. The apertures
+are f/8, f/1.2, f/1.2 and f/1.8 respectively. Keep the settings fixed
+across apertures.
+
+Capture the [two SDR profiles](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
+with neutral, untouched and +1 EV controls. Export a lossless mosaic DNG
+from each copy after its two untouched exports and before editing it.
+Lightroom Classic 16.1 build 202612111216, process 15.4 produced exact
+repeats on all 12 controlled pairs. Each comparison covers 32,294,400
+pixels. All 108 required tiles and 924 dense tiles aligned at zero.
+All four +1 EV controls brightened.
+
+| Sample | Treatment | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM | Result |
+|---|---|---:|---:|---:|---|
+| 02 | Neutral | 1.13553 | 2.93117 | 0.997163 | Miss |
+| 02 | Adobe Color | 1.23312 | 3.15941 | 0.996860 | Miss |
+| 02 | Adobe Monochrome | 0.54088 | 0.96540 | 0.995804 | Pass |
+| 05 | Neutral | 0.87872 | 1.61276 | 0.996382 | Pass |
+| 05 | Adobe Color | 0.93639 | 1.73899 | 0.996150 | Pass |
+| 05 | Adobe Monochrome | 0.49094 | 1.01046 | 0.995708 | Pass |
+| 16 | Neutral | 0.65566 | 1.38932 | 0.998502 | Pass |
+| 16 | Adobe Color | 0.73818 | 1.59395 | 0.998372 | Pass |
+| 16 | Adobe Monochrome | 0.28665 | 0.65338 | 0.997153 | Pass |
+| 24 | Neutral | 0.58799 | 1.13584 | 0.997883 | Pass |
+| 24 | Adobe Color | 0.61490 | 1.19071 | 0.997666 | Pass |
+| 24 | Adobe Monochrome | 0.40228 | 1.06511 | 0.995582 | Pass |
+
+The four DNGs preserved all 136,021,760 sensor samples including the
+margins. The physical crops, Canon gains and recorded levels matched.
+No sensor sample reached 13,995, so this set leaves highlight recovery
+untested. In Monochrome, 05 missed all 428 reference black pixels.
+The other three had 123 false black pixels combined.
+
+On 24 the original CR3 probe refused LibRaw’s black estimate of 511
+with an extra code on blue. Canon recorded 512 on every channel and
+the DNG agreed. With `--canon-levels`, the probe now overrides both
+the common level and the channel offsets for this ISO 100 case. It
+still requires equal recorded levels, matching linear maxima and an
+exact check of each measured photosite. The uncorrected mode still
+rejects unequal estimates. All six CR3 and converted DNG pairs now
+agree on all 97,748,112 camera RGB values per frame.
+
+Three follow-up checks isolate the 02 miss.
+
+* Reducing the final black subtraction by one eighth on 02 lowered
+  Adobe Color mean ΔE00 to 1.16399 but increased black disagreements
+  from 448 to 526. On 05 the mean rose to 0.97618 and p95 rose from
+  1.73899 to 1.79388. Keep the original subtraction.
+* Setting each output L* to the Lightroom value while holding a* and b*
+  fixed leaves Adobe Color at 1.08779 mean and 3.11538 p95 on 02.
+  Even this ideal lightness correction misses both targets. This bound
+  applies only to changes that preserve the final Lab colour coordinates.
+  With disjoint 4 × 4 blocks, variation within blocks accounts for
+  60.5% of squared a* and b* error on 02 versus 31.0% on 05. Compute
+  this fraction as one minus the mean squared block residual divided
+  by the mean squared pixel residual. Test fine colour detail next.
+* Replaying Adobe Color on Lightroom’s neutral TIFFs with the measured
+  ramp gave mean ΔE00 of 0.20079, 0.13741, 0.14542 and 0.07957 in
+  sample order. All four passed. This isolates the Look and leaves
+  the RAW-to-neutral error out of the comparison.
+
+Untouched Lightroom exports changed at 73, 437, 283 and 351 pixels
+respectively. Exclude all four imports. The table covers the offline
+renderer. Independent shoots and other sensitivities remain open.
+
 ### Read embedded R6 Mark III lens corrections
 
 The offline renderer can apply distortion and shading from the matching
