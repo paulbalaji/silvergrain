@@ -2758,13 +2758,33 @@ With the filters retained, directional interpolation also passed neutral using t
 
 Use the three [public rear-camera controls](reference-rendering.md#compare-iphone-18-pro-linear-dngs)
 and a [paired capture](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
-with explicit `--color` and `--monochrome`. The offline renderer needs
-the comparison environment, Zig and a lossless JPEG decoder. Set
+with explicit `--color` and `--monochrome` for scoring. Set
 `pair` to the completed capture. For each frame set `dcp` to its
 installed Adobe Standard DCP. The three model names start with
 `iPhone19,2` and end in `back camera`, `back ultra wide camera` and
 `back telephoto camera` respectively. Set `color_xmp` and `mono_xmp`
 to the local Adobe profiles used for capture.
+
+The native comparison reads the original DNG and local profiles directly.
+It requires no Lightroom export or Python decoder to render. Use new
+TIFF paths for each frame.
+
+```sh
+frame=Frame001
+raw="$pair/inputs/$frame.DNG"
+Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" neutral.tif
+Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" color.tif "$color_xmp"
+Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" mono.tif "$mono_xmp"
+```
+
+The Zig decoder handles the measured big-endian DNG 1.6 layout with
+48 interleaved lossless JPEG tiles, predictor 7 and orientation 6.
+It skips the preview and mask. All nine native renders matched the
+Python comparison below exactly in upright 16-bit ProPhoto RGB.
+Both paths omit the Monochrome Look’s +8 Clarity.
+
+To cross-check using the comparison environment, install a lossless
+JPEG decoder and supply the matching reference TIFF.
 
 ```sh
 py=.build/metrics-env/bin/python
@@ -2780,8 +2800,8 @@ frame=Frame001
 For neutral, omit `--enhanced-profile` and use `neutral` and `repeat`.
 For Monochrome, replace it with `--monochrome-profile "$mono_xmp"`
 and use `mono` and `mono_repeat`. Use a new output file each time.
-The reference provides the output ICC profile and dimensions. The
-renderer omits the Monochrome Look’s +8 Clarity.
+The reference provides the Python renderer with the output ICC profile
+and dimensions.
 
 The three DNGs have a full-size JPEG preview, a tiled 10-bit linear
 RGB image and a separate mask. The reader selects the linear image,

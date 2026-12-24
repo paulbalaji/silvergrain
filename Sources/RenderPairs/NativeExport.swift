@@ -10,6 +10,7 @@ enum NativeExport {
         case q3SDR = "--q3-sdr"
         case q3Import = "--q3-import"
         case q3ImportPair = "--q3-import-pair"
+        case iphoneSDR = "--iphone-sdr"
         case gr3SDR = "--gr3-sdr"
         case gr3Import = "--gr3-import"
         case gr3ImportDetail = "--gr3-import-detail"
@@ -31,6 +32,7 @@ enum NativeExport {
         var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise || isA7IVImport }
         var isImport: Bool { self == .q3Import || self == .q3ImportPair || isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport }
         var camera: String {
+            if self == .iphoneSDR { return "iPhone 18 Pro" }
             if isZR { return "Nikon ZR" }
             if is5D4 { return "5D Mark IV" }
             if isA7IV { return "α7 IV" }
@@ -104,6 +106,7 @@ enum NativeExport {
             }
         }
         let interpolation = switch mode {
+        case .iphoneSDR: "linear DNG"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .q3SDR, .q3Import, .q3ImportPair: "relative"
         case .zrSDR, .zrImport: "directional + relative"
@@ -154,6 +157,8 @@ enum NativeExport {
                 (width, height) = (7008, 4672)
             } else if mode.isZR {
                 (width, height) = (6048, 4032)
+            } else if mode == .iphoneSDR {
+                (width, height) = (6048, 8064)
             } else if mode.isGR3 {
                 guard sg_gr3_dimensions(source, bytes.count, &width, &height) else {
                     throw Failure("Expected a supported full-size GR III DNG.")
@@ -192,6 +197,10 @@ enum NativeExport {
                                                    mode.signedSony, shading?.samples,
                                                    (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false)
                             }
+                            if mode == .iphoneSDR {
+                                return sg_iphone_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                     table.baseAddress, table.count, points, curve.count, mono)
+                            }
                             if mode.isGR3 {
                                 return sg_gr3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                   table.baseAddress, table.count, points, curve.count, mono,
@@ -224,6 +233,7 @@ enum NativeExport {
                 if status == 9 { throw Failure("\(mode.camera) import requires a valid EXIF ISO.") }
                 if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
                 if status == 4 { throw Failure("Unsupported or mismatched \(mode.camera) camera profile.") }
+                if status == 1 && mode == .iphoneSDR { throw Failure("Expected a supported linear iPhone 18 Pro DNG.") }
                 if status == 1 && mode.isZR { throw Failure("Expected a supported upright lossless Nikon ZR NEF.") }
                 if status == 1 && mode.isA7IV { throw Failure("Expected a supported upright full-size α7 IV ARW.") }
                 throw Failure("Unsupported \(mode.camera) input or rendering failure (\(status)).")

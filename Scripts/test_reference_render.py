@@ -298,6 +298,22 @@ class SDRTests(unittest.TestCase):
     def test_q3_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.check_sdr_inputs(b"Expected a supported full-size Q3 DNG")
 
+    def test_iphone_sdr_requires_a_new_tiff_and_a_supported_input(self):
+        self.command[-1] = "--iphone-sdr"
+        self.check_sdr_inputs(b"Expected a supported linear iPhone 18 Pro DNG")
+
+    @unittest.skipUnless(os.getenv("IPHONE_DNG") and os.getenv("IPHONE_DCP"),
+                         "requires a rear iPhone 18 Pro linear DNG and matching local profile")
+    def test_iphone_sdr_prophoto_and_optional_looks(self):
+        self.command[-1] = "--iphone-sdr"
+        self.check_sdr_looks("IPHONE")
+
+    @unittest.skipUnless(os.getenv("IPHONE_DNG") and os.getenv("IPHONE_DCP"),
+                         "requires a rear iPhone 18 Pro linear DNG and matching local profile")
+    def test_iphone_sdr_rejects_invalid_profiles_without_fallback(self):
+        self.command[-1] = "--iphone-sdr"
+        self.check_invalid_profiles(os.environ["IPHONE_DNG"], os.environ["IPHONE_DCP"])
+
     def test_gr3_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--gr3-sdr"
         self.check_sdr_inputs(b"Expected a supported full-size GR III DNG")
@@ -542,6 +558,9 @@ class SDRTests(unittest.TestCase):
                 with tifffile.TiffFile(raw) as original:
                     orientation = original.pages[0].tags.valueof(274)
                 self.assertEqual(rgb.shape, {1: (4480, 6720, 3), 8: (6720, 4480, 3)}[orientation])
+            elif camera == "IPHONE":
+                self.assertIn(b"iPhone 18 Pro linear DNG", result.stdout)
+                self.assertEqual(rgb.shape, (8064, 6048, 3))
             elif camera == "ZR":
                 self.assertIn(b"Nikon ZR directional + relative", result.stdout)
                 self.assertEqual(rgb.shape, (4032, 6048, 3))
@@ -567,7 +586,7 @@ class SDRTests(unittest.TestCase):
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
-                if variable == f"{camera}_COLOR_XMP" and camera != "A7IV":
+                if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "IPHONE"):
                     full = render(self.root / "import.tif", os.environ[variable], imported=True)
                     self.assertEqual(full.shape, rgb.shape)
                     self.assertFalse(identical(full, rgb))

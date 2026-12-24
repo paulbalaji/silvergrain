@@ -155,20 +155,24 @@ fn multiply(m: Matrix, v: Vector) Vector {
 
 // Validate both endpoints even when the inferred white selects just one.
 fn calibration(input: ?Matrix) !Matrix {
-    const m = try normalized(input orelse return error.InvalidMatrix);
-    const det = determinant(m[0..3].*, m[3..6].*, m[6..9].*);
-    if (!std.math.isFinite(det) or @abs(det) < 1e-12) return error.InvalidMatrix;
+    const original = input orelse return error.InvalidMatrix;
+    const m = try normalized(original);
+    // Quantizing a singular matrix can make the rounded result invertible.
+    for ([_]Matrix{ original, m }) |coefficients| {
+        const det = determinant(coefficients[0..3].*, coefficients[3..6].*, coefficients[6..9].*);
+        if (!std.math.isFinite(det) or @abs(det) < 1e-12) return error.InvalidMatrix;
+    }
     for (multiply(m, pcs_white)) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidMatrix;
     return m;
 }
 
-const iphone_models = [_][:0]const u8{
+pub const iphone_models = [_][:0]const u8{
     "iPhone19,2 back camera",
     "iPhone19,2 back ultra wide camera",
     "iPhone19,2 back telephoto camera",
 };
 
-fn iphoneNeutral(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog: Vector) ![4]f64 {
+pub fn iphoneNeutral(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog: Vector) ![4]f64 {
     if (!std.mem.eql(u8, p.model, model)) return error.WrongModel;
     for (iphone_models) |expected| {
         if (std.mem.eql(u8, model, expected)) break;
@@ -421,4 +425,8 @@ test "inverse ColorMatrix rejects invalid endpoints and camera white" {
     for ([_]f64{ 0, -1, std.math.inf(f64), std.math.nan(f64) }) |bad| {
         try std.testing.expectError(error.InvalidNeutral, cameraToProPhoto(dual_fixture, .{ 1, bad, 1 }));
     }
+}
+
+test "iPhone rejects singular calibration before normalization rounds the rows" {
+    try std.testing.expectError(error.InvalidMatrix, calibration(.{ 1, 0, 0, 0, 1, 0.2, 0.5, 0.5, 0.1 }));
 }
