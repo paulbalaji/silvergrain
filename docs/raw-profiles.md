@@ -2127,13 +2127,13 @@ other slider settings need separate checks.
 #### Adjust 5D Mark IV Monochrome detail at +1 EV
 
 The offline `--5d4-sdr` Adobe Monochrome command with `--perturbed`
-now passes **six of the seven** repeatable, aligned frames in the
+passed **six of the seven** repeatable, aligned frames in the
 original comparison. Mean ΔE00 across those seven fell from 0.841 to
 0.832. Only dkamera 06 changed. Its Y SSIM just clears the 0.99 limit.
 
 We repeated the Lightroom procedure on Photography Blog 28, 54 and
 97. Both export orders agreed on all 27 RGB16 outputs. Frame 54 was
-ambiguous at (672, 3360) on Monochrome. Including 28 and 97 brings the
+ambiguous at (672, 3360) on Monochrome. Including 28 and 97 brought the
 total to six passes in nine repeatable, aligned comparisons. Both
 additional frames still miss Y SSIM. The table covers the three
 changed frames, all at +1 EV. These scenes informed the adjustment.
@@ -2153,6 +2153,12 @@ six brightness bands. On 170,560,191 strong changes, misses fell from
 On 3,920,707 flat pairs, spurious changes fell from 1,243,916 to
 1,237,908.
 
+A separate check on linear Y block means found smaller errors but
+some extra missed changes. With 2 × 2 blocks, misses rose by 249 on
+06 and 341 on 97. At 4 × 4, misses rose by 37 on 06 and 25 on 28.
+False changes rose by 22 on 06 at 4 × 4. Reversals and mean absolute
+gradient error fell on each frame at both sizes.
+
 At ISO 6400 through 8000 on the [high-pedestal path](#preserve-5d-mark-iv-monochrome-endpoints-at-high-iso),
 widen the [Bayer correction](#correct-the-remaining-bayer-pattern-in-monochrome)
 scale from 1024 to 1536 gray codes in low contrast areas. This raises the
@@ -2168,6 +2174,55 @@ phase change to ISO 2500 worsened shadow gradients on 99.
 The zero-exposure comparison, untouched import, Adobe Color and
 desktop rendering keep their previous behaviour. The Monochrome
 comparison still omits +8 Clarity.
+
+#### Check 5D Mark IV Monochrome at ISO 100 and +1 EV
+
+With the ISO 100 adjustment, the same offline comparison passes
+**seven of nine** repeatable, aligned frames. Mean ΔE00 fell from
+0.79908 to 0.74725. All seven in the original set pass. Photography
+Blog 28 and 97 still miss the Y SSIM target. The table covers the
+three affected frames. All three informed the adjustment.
+
+| Frame | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|
+| raw.pixls.us 983 | 1.02344 | 0.84800 | 2.12096 | 1.87975 | 0.992582 | 0.993943 |
+| raw.pixls.us 980 | 0.86000 | 0.73165 | 2.11485 | 1.86796 | 0.993732 | 0.994673 |
+| dkamera 01 | 0.98105 | 0.81840 | 2.00581 | 1.96165 | 0.991645 | 0.993082 |
+
+For upright ISO 100 inputs below the [sensor white threshold](#protect-5d-mark-iv-monochrome-highlights-at-iso-100),
+keep the directional reconstruction. At +1 EV use a 5 × 5 correction
+for each Bayer phase on the encoded grey. The weights estimate the
+centre error relative to the mean error in a 9 × 9 window, fitted
+on 983 alone. Pool reflected offsets, transpose the two greens and
+round the group weights to sixteenths. Apply the same shadow and
+contrast limits as the sensor shoulder detail pass below. For a
+weighted residual `d`, add `0.5 d / (1 + (d / 512)²)`, at most 128
+codes in either direction. Round to nearest even and preserve both
+endpoint masks.
+
+Apply the 384-code midtone lift above. On the lifted grey, subtract
+one eighth of the excess over 49,152 codes, up to 1,024 codes. Fade
+the subtraction linearly to zero over the last 2,048 codes. The lift
+alone increased gradient reversals on 983 and 980. Reusing the sensor
+shoulder detail filter increased reversals on all three frames after
+averaging linear Y in 2 × 2 and 4 × 4 blocks.
+
+All 27 required tiles and 229 of 231 dense tiles aligned at zero,
+unchanged. The 24 luminance gradient checks in the two brightest
+bands improved. All 48 others tied. Linear Y MAE, RMSE and SSIM
+improved on every frame at full size and after averaging in square
+blocks of 2, 4, 8, 16 and 32 pixels per side. Pixels at ΔE00 ≥ 3
+fell from 674,187 to 598,111 of 90,316,800. Endpoint masks stayed
+identical, including 417,396 excess whites. This leaves the
+zero-exposure comparison, import and Adobe Color unchanged.
+
+With the phase correction, missed, reversed and false changes fell
+on each frame at both block sizes. Across 9,074,411 strong pairs
+at 4 × 4, reversals fell from 63,242 to 47,031. There are exceptions
+within brightness bands. At 2 × 2 on dkamera 01, the band from 1/16
+to 1/8 linear Y gained two misses and 24 reversals on 1,903,868
+strong pairs. At 32 × 32, 983 had 30 reversals instead of 28 on
+51,558 strong pairs.
 
 #### Protect 5D Mark IV Monochrome highlights at ISO 100
 

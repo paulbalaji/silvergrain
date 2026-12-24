@@ -670,8 +670,10 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     };
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    const patch = if (!imported and (mono or look != null) and input.iso == 100 and input.orientation == 1 and
-        canon_mono.needsShoulder(camera, w, transform.neutral))
+    const upright_low = input.iso == 100 and input.orientation == 1;
+    const needs_shoulder = !imported and (mono or look != null) and upright_low and
+        canon_mono.needsShoulder(camera, w, transform.neutral);
+    const patch = if (needs_shoulder)
         headroom.PatchShoulder.init(transform.neutral, @exp2(ev)) catch null
     else
         null;
@@ -697,7 +699,13 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         @import("canon_color_detail.zig").finish(allocator, job.rgba, w, input.orientation, perturbed) catch return 7;
         return 0;
     }
-    if (mono and patch != null) canon_mono.finish(job.rgba, w);
+    if (mono and upright_low) {
+        if (patch != null) {
+            canon_mono.finish(job.rgba, w, .sensor_shoulder);
+        } else if (perturbed and !needs_shoulder) {
+            canon_mono.finish(job.rgba, w, .plus_one);
+        }
+    }
     if (!mono or input.iso < 2500 or input.iso > 8000) return 0;
 
     // Keep the directional result for near-black and near-white detail.

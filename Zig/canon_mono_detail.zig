@@ -117,7 +117,7 @@ fn blend(old: u16, corrected: u16) u16 {
 
 // Lift by up to 384 codes in the encoded midtones. The ramps stop before
 // the directional endpoint transitions and keep the response monotone.
-fn midtones(code: u16) u16 {
+pub fn midtones(code: u16) u16 {
     const rise: f64 = @floatFromInt(@min(8192, code -| 24576, 57344 -| code));
     return quantize(@as(f64, @floatFromInt(code)) + rise * (3.0 / 64.0));
 }

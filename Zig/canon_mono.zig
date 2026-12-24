@@ -45,24 +45,51 @@ fn taps(i: usize, n: usize) [5]usize {
     };
 }
 
-fn corrected(centre: u16, low: u16, span: u16, small: i32, large: i32) u16 {
+// Per-site weights in units of 1/128 for red, green and blue. Index
+// by absolute row and column distance. Transpose the second green.
+// Apply to differences from the centre so a constant input is exact.
+const phase_weights = [3][3][3]i32{
+    .{ .{ 0, -24, 8 }, .{ -24, 16, -6 }, .{ 8, -6, 2 } },
+    .{ .{ 0, 32, -20 }, .{ 36, -16, 12 }, .{ -20, 10, -8 } },
+    .{ .{ 0, -10, 8 }, .{ -10, 16, -5 }, .{ 8, -5, 0 } },
+};
+
+fn corrected(centre: u16, low: u16, span: u16, small: i32, large: i32, phase: ?i32) u16 {
     if (low <= 18432 or centre == 65535) return centre;
-    // Take 1/4 of the 3x3 mean residual minus 3/16 of the 5x5
-    // mean residual. Both sums include the centre.
-    const change: f64 = @as(f64, @floatFromInt(100 * small - 27 * large - 225 * @as(i32, centre))) / 3600;
     const weight = @as(f64, @floatFromInt(@min(low - 18432, 4096))) / 4096;
     // At large steps the two averages can nearly cancel even when
     // both are far from the centre. Check the full window as well.
     const contrast = @as(f64, @floatFromInt(@min(32768 -| span, 8192))) / 8192;
+    if (phase) |sum| {
+        // At half strength, the 512-code limiter bounds the step to 128.
+        const change = @as(f64, @floatFromInt(sum)) / 128 * weight * contrast;
+        const t = change / 512;
+        const value = @as(f64, @floatFromInt(centre)) + 0.5 * change / (1 + t * t);
+        const rounded = @import("warp_probe.zig").quantize(@min(65535, value));
+        return if (rounded == 65535) centre else rounded;
+    }
+    // Take 1/4 of the 3x3 mean residual minus 3/16 of the 5x5
+    // mean residual. Both sums include the centre.
+    const change: f64 = @as(f64, @floatFromInt(100 * small - 27 * large - 225 * @as(i32, centre))) / 3600;
     const shift = weight * contrast * change * std.math.clamp((1024 - @abs(change)) / 768, 0, 1);
     const magnitude: i32 = @import("warp_probe.zig").quantize(@abs(shift));
     const value = @as(i32, centre) + (if (shift < 0) -magnitude else magnitude);
     return if (value > 0 and value < 65535) @intCast(value) else centre;
 }
 
+// Without the sensor shoulder, +1 EV leaves bright greys too light.
+// Roll off up to 1024 codes after the midtone lift, fading back to
+// unchanged white over the final 2048 codes.
+fn plusOne(code: u16) u16 {
+    const lifted = @import("canon_mono_detail.zig").midtones(code);
+    if (lifted <= 49152) return lifted;
+    const ramp: f64 = @floatFromInt(@min(8192, lifted - 49152, 4 * (65535 - lifted)));
+    return @import("warp_probe.zig").quantize(@as(f64, @floatFromInt(lifted)) - ramp / 8);
+}
+
 /// Workers have finished. Read the unmodified grey from red and
 /// stage the correction in green so no second frame is needed.
-pub fn finish(pixels: [][4]u16, width: usize) void {
+pub fn finish(pixels: [][4]u16, width: usize, mode: enum { sensor_shoulder, plus_one }) void {
     const height = pixels.len / width;
     std.debug.assert(width >= 3 and height >= 3 and pixels.len % width == 0);
     for (0..height) |y| {
@@ -71,6 +98,9 @@ pub fn finish(pixels: [][4]u16, width: usize) void {
             const cols = taps(x, width);
             const centre = &pixels[y * width + x];
             if (centre[0] <= 18432 or centre[0] == 65535) continue;
+            const distances = [_]usize{ 2, 1, 0, 1, 2 };
+            const weights = phase_weights[(x & 1) + (y & 1)];
+            var sum: i32 = 0;
             var small: i32 = 0;
             var large: i32 = 0;
             var low = centre[0];
@@ -82,6 +112,12 @@ pub fn finish(pixels: [][4]u16, width: usize) void {
                     const code = row[c][0];
                     minimum = @min(minimum, code);
                     maximum = @max(maximum, code);
+                    if (mode == .plus_one) {
+                        const dy = distances[j];
+                        const dx = distances[i];
+                        const k = if (y & 1 == 0) weights[dy][dx] else weights[dx][dy];
+                        sum += k * (@as(i32, code) - centre[0]);
+                    }
                     large += code;
                     if (i > 0 and i < 4 and j > 0 and j < 4) {
                         small += code;
@@ -89,12 +125,47 @@ pub fn finish(pixels: [][4]u16, width: usize) void {
                     }
                 }
             }
-            centre[1] = corrected(centre[0], low, maximum - minimum, small, large);
+            centre[1] = corrected(centre[0], low, maximum - minimum, small, large, if (mode == .plus_one) sum else null);
         }
     }
     for (pixels) |*p| {
-        p[0] = p[1];
-        p[2] = p[1];
+        const code = if (mode == .plus_one) plusOne(p[1]) else p[1];
+        p.* = .{ code, code, code, p[3] };
+    }
+}
+
+test "Canon ISO 100 +1 EV without sensor shoulder preserves endpoints and grey order" {
+    var previous: u16 = 0;
+    for (0..65536) |i| {
+        const code: u16 = @intCast(i);
+        const out = plusOne(code);
+        try std.testing.expect(out >= previous);
+        try std.testing.expectEqual(code == 0, out == 0);
+        try std.testing.expectEqual(code == 65535, out == 65535);
+        if (code <= 24576) try std.testing.expectEqual(code, out);
+        previous = out;
+    }
+    try std.testing.expectEqual(32768 + 384, plusOne(32768));
+    try std.testing.expectEqual(49488, plusOne(49152));
+    try std.testing.expectEqual(57344 - 1024, plusOne(57344));
+    try std.testing.expectEqual(63487 - 1024, plusOne(63487));
+    try std.testing.expectEqual(64511 - 512, plusOne(64511));
+}
+
+test "Canon ISO 100 +1 EV follows RGGB phase before applying both tone ramps" {
+    for (0..4) |phase| {
+        const centre = (4 + phase / 2) * 10 + 4 + phase % 2;
+        const impulse = [_]u16{ 41639, 41554, 41554, 41584 };
+        const offset = [_]u16{ 52866, 52974, 52965, 52872 };
+        var pixels: [10 * 10][4]u16 = @splat(.{ 40960, 40960, 40960, 12345 });
+        pixels[centre] = .{ 41216, 41216, 41216, 50000 };
+        finish(&pixels, 10, .plus_one);
+        const z = impulse[phase];
+        try std.testing.expectEqual([4]u16{ z, z, z, 50000 }, pixels[centre]);
+        @memset(&pixels, .{ 53248, 53248, 53248, 50000 });
+        pixels[centre + 12] = .{ 55296, 55296, 55296, 50000 };
+        finish(&pixels, 10, .plus_one);
+        try std.testing.expectEqual(offset[phase], pixels[centre][0]);
     }
 }
 
@@ -118,7 +189,7 @@ test "detail reads the original grey across rows, reflects the border and preser
     var pixels: [9 * 9][4]u16 = @splat(.{ 30000, 30000, 30000, 65535 });
     pixels[0] = .{ 30900, 30900, 30900, 50000 };
     pixels[4 * 9 + 4] = .{ 30900, 30900, 30900, 65535 };
-    finish(&pixels, 9);
+    finish(&pixels, 9, .sensor_shoulder);
     // Both isolated impulses see one copy of the extra 900 in
     // each window. A neighbour at distance two sees only the outer sum.
     try std.testing.expectEqual([4]u16{ 30862, 30862, 30862, 50000 }, pixels[0]);
@@ -133,13 +204,13 @@ test "detail guards adjacent shadows, endpoints and large displacements" {
     for ([_]u16{ 0, 18432, 65535 }) |v| {
         var copy = pixels;
         copy[24] = .{ v, v, v, 65535 };
-        finish(&copy, 7);
+        finish(&copy, 7, .sensor_shoulder);
         try std.testing.expectEqual(v, copy[24][0]);
         if (v <= 18432) try std.testing.expectEqual(pixels[23], copy[23]);
     }
     for (pixels[0..21]) |*p| p.* = .{ 64000, 64000, 64000, 65535 };
     const original = pixels;
-    finish(&pixels, 7);
+    finish(&pixels, 7, .sensor_shoulder);
     try std.testing.expectEqual(original, pixels);
 }
 
