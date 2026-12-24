@@ -45,6 +45,11 @@ package struct DeliveryReport: Sendable {
 
 extension Photo {
     package var isRaw: Bool { Imaging.raw.contains(url.pathExtension.lowercased()) }
+    // Presets can store explicit zeros, and the lens switch only affects supported RAWs.
+    fileprivate var hasDeliveryEdits: Bool {
+        edits.modifiedGroups.contains { $0 != .lensProfile || correctable }
+    }
+
     fileprivate var isJPEG: Bool { ["JPG", "JPEG"].contains(format) }
 }
 
@@ -64,7 +69,7 @@ extension ExportOptions {
                negative.camera.isEmpty || jpeg.camera.isEmpty || negative.camera == jpeg.camera,
                negative.capture.isEmpty || jpeg.capture.isEmpty || negative.capture == jpeg.capture {
                 raw = negative
-                render = jpeg.edits == Edits() && negative.edits != Edits() ? negative : jpeg
+                render = !jpeg.hasDeliveryEdits && negative.hasDeliveryEdits ? negative : jpeg
                 seen.insert(negative.id)
                 seen.insert(jpeg.id)
             }

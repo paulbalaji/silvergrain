@@ -274,6 +274,39 @@ import UniformTypeIdentifiers
             try expect(planned.count == 1 && report.failed.count == 1 && report.written.isEmpty,
                        "zero detail preset keeps edited RAW as the paired render source")
         }
+        let recipe = """
+        <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/"
+            c:Exposure2012="0" c:Contrast2012="0" c:Highlights2012="0" c:Shadows2012="0"
+            c:Whites2012="0" c:Blacks2012="0" c:Clarity2012="0" c:Texture="0" c:Dehaze="0"
+            c:Vibrance="0" c:Saturation="0" c:Sharpness="0" c:LuminanceSmoothing="0"
+            c:ColorNoiseReduction="0" c:LensProfileEnable="0" c:AutoLateralCA="0"
+            c:ProcessVersion="15.4" c:CameraProfile="Adobe Standard" c:WhiteBalance="As Shot"/>
+        </r:RDF>
+        """
+        try Data(recipe.utf8).write(to: xmp)
+        guard let reset = Preset.discover(in: [xmp]).presets.first else { throw Failure("Missing neutral preset.") }
+        negative.edits = Edits()
+        reset.apply(to: &negative)
+        reset.apply(to: &renderedSibling)
+        for pair in [[negative, renderedSibling], [renderedSibling, negative]] {
+            let planned = try paired.plan(pair)
+            let report = try await engine.deliver(planned[0], folder: folder, options: paired)
+            try expect(planned.count == 1 && report.failed.count == 1 && report.written.isEmpty,
+                       "full neutral recipe keeps edited RAW as the paired render source")
+        }
+        renderedSibling.edits.exposure = 1
+        let editedPair = try paired.plan([negative, renderedSibling])
+        let preferred = try await engine.deliver(editedPair[0], folder: folder, options: paired)
+        try expect(preferred.failed.isEmpty && preferred.written.count == 1, "edited JPEG retains priority")
+        negative.edits = Edits()
+        negative.edits.lens = false
+        negative.edits.vibrance = 0
+        renderedSibling.edits = Edits()
+        paired.prefix = "inert"
+        let inertPair = try paired.plan([negative, renderedSibling])
+        let inert = try await engine.deliver(inertPair[0], folder: folder, options: paired)
+        try expect(inert.failed.isEmpty && inert.written.count == 1, "inert RAW settings preserve the JPEG preference")
         let changed = try options.plan([jpeg, dng])
         let partial = try await engine.deliver(changed[0], folder: folder, options: options)
         try expect(try partial.renderedJPEG?.verifiedURL() == partial.written.first && partial.written.count == 1 && partial.failed.count == 1 &&
