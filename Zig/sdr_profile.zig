@@ -179,7 +179,7 @@ pub const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { iphone, gr3_plus: headroom.PatchShoulder, r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, detail }, canon5d4: ?headroom.PatchShoulder },
+    sensor: union(enum) { iphone, gr3_plus: headroom.PatchShoulder, r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, iso500, detail }, canon5d4: ?headroom.PatchShoulder },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -671,7 +671,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const plain = allocator.alloc(u16, job.rgba.len) catch return 6;
     defer allocator.free(plain);
     for (plain, job.rgba) |*code, pixel| code.* = pixel[0];
-    const black = estimateFloor(allocator, job.camera, w, transform.neutral, true) catch return 6;
+    const black = estimateFloor(allocator, job.camera, w, transform.neutral, .noise) catch return 6;
     job.black = @min(1.0 / 256.0, job.ramp * black);
     const status = runProfile(job);
     if (status != 0) return status;
@@ -764,7 +764,8 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const width, const height = gr3.dimensions(input.orientation);
     if (w != width or h != height) return 2;
     const iso = if (imported) gr3.importIso(bytes[0..len]) catch return 9 else 0;
-    if (detail_import and !gr3_detail.supported(iso, input.black, input.white)) return 9;
+    const iso500 = gr3_detail.supported(iso, input.black, input.white);
+    if (detail_import and !iso500) return 9;
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
     const exposure: f64 = if (perturbed) 1 else 0;
@@ -786,7 +787,7 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         .sensor = if (patch) |curve|
             .{ .gr3_plus = curve }
         else
-            .{ .gr3 = if (detail_import) .detail else .standard },
+            .{ .gr3 = if (detail_import) .detail else if (iso500) .iso500 else .standard },
         .import_iso = iso,
         .look = look,
         .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
@@ -890,7 +891,8 @@ fn runProfile(settings: Render) c_int {
     var job = settings;
     // The CR2 and lossless ZR controls use the sensor black level alone.
     if (job.sensor != .canon5d4 and (job.sensor != .zr or job.treatment == .imported)) {
-        const black = estimateBlack(allocator, job.camera, job.width, job.transform.neutral) catch return 6;
+        const paired = job.sensor == .gr3 and job.sensor.gr3 != .standard;
+        const black = estimateFloor(allocator, job.camera, job.width, job.transform.neutral, if (paired) .gr3_import else .standard) catch return 6;
         // Halve the scene estimate before exposure and the cap on paired ZR imports.
         const floor = if (job.sensor == .zr) black * 0.5 else black;
         job.black = @min(1.0 / 256.0, job.ramp * floor);
@@ -921,10 +923,10 @@ fn percentile(sorted: []const f64, fraction: f64) f64 {
 /// Sample the upright, warped RGB16 crop before chroma filtering.
 /// The offset is in linear camera units, before exposure and the 1/256 cap.
 pub fn estimateBlack(allocator: std.mem.Allocator, pixels: []const Camera, width: usize, neutral: RGB) !f64 {
-    return estimateFloor(allocator, pixels, width, neutral, false);
+    return estimateFloor(allocator, pixels, width, neutral, .standard);
 }
 
-fn estimateFloor(allocator: std.mem.Allocator, pixels: []const Camera, width: usize, neutral: RGB, noise: bool) !f64 {
+fn estimateFloor(allocator: std.mem.Allocator, pixels: []const Camera, width: usize, neutral: RGB, mode: enum { standard, noise, gr3_import }) !f64 {
     if (width == 0 or pixels.len % width != 0) return error.InvalidDimensions;
     const height = pixels.len / width;
     if (width <= 8 or height <= 8) return 0;
@@ -937,8 +939,20 @@ fn estimateFloor(allocator: std.mem.Allocator, pixels: []const Camera, width: us
     if (cols * rows == 1) return 0;
     const samples = try allocator.alloc(f64, cols * rows);
     defer allocator.free(samples);
-    for (0..rows) |y| {
-        const first = (8 + 17 * y) * width + 8;
+    const first = sampleFloor(pixels, width, white, samples, cols, 8, 8, mode == .noise);
+    if (mode != .gr3_import) return first;
+
+    // A GR III quarter turn reverses the long axis. Reflect the grid
+    // along that axis so both orientations use the same two sets of
+    // sites. Take the smaller subtraction to protect shadow detail.
+    const x = if (width > height) (width - 9) % 17 else 8;
+    const y = if (width > height) 8 else (height - 9) % 17;
+    return @min(first, sampleFloor(pixels, width, white, samples, cols, x, y, false));
+}
+
+fn sampleFloor(pixels: []const Camera, width: usize, white: RGB, samples: []f64, cols: usize, x0: usize, y0: usize, noise: bool) f64 {
+    for (0..samples.len / cols) |y| {
+        const first = (y0 + 17 * y) * width + x0;
         for (0..cols) |x| {
             const rgb = pixels[first + 17 * x];
             samples[y * cols + x] = @min(
@@ -976,6 +990,28 @@ test "black estimate matches NumPy on synthetic upright RGB16 crops" {
     }
 }
 
+test "GR III ISO 500 imports use the smaller black estimate in either orientation" {
+    const allocator = std.testing.allocator;
+    const neutral = RGB{ 2, 5, 3 };
+    const height = 45;
+    inline for (.{ 66, 67, 68 }) |width| {
+        var pixels: [width * height]Camera = undefined;
+        var rotated: [pixels.len]Camera = undefined;
+        for (&pixels, 0..) |*rgb, i| {
+            for (rgb, 0..) |*v, c| v.* = @truncate((3 * i + c) * 7919 + 2345);
+            rotated[(width - 1 - i % width) * height + i / width] = rgb.*;
+        }
+        const a = try estimateBlack(allocator, &pixels, width, neutral);
+        const b = try estimateBlack(allocator, &rotated, height, neutral);
+        // One grid wins at width 66, the other at 67. At 68 they coincide.
+        if (width == 66) try std.testing.expect(a < b);
+        if (width == 67) try std.testing.expect(b < a);
+        if (width == 68) try std.testing.expectEqual(a, b);
+        try std.testing.expectEqual(@min(a, b), try estimateFloor(allocator, &pixels, width, neutral, .gr3_import));
+        try std.testing.expectEqual(@min(a, b), try estimateFloor(allocator, &rotated, height, neutral, .gr3_import));
+    }
+}
+
 test "black estimate preserves flat, small and already black frames" {
     var pixels: [170 * 170][3]u16 = undefined;
     @memset(&pixels, .{ 120, 400, 300 });
@@ -988,9 +1024,9 @@ test "black estimate preserves flat, small and already black frames" {
     try std.testing.expectApproxEqAbs(40 * (0.01 - 0.0005) * 99 / 65535.0, try estimateBlack(alloc, &pixels, 170, n), 1e-16);
     // With 100 samples, the darkest interval spans both percentiles.
     // First the gap limits subtraction, then half the lower percentile.
-    try std.testing.expectApproxEqAbs(40 * 0.005 * 99 / 65535.0, try estimateFloor(alloc, &pixels, 170, n, true), 1e-16);
+    try std.testing.expectApproxEqAbs(40 * 0.005 * 99 / 65535.0, try estimateFloor(alloc, &pixels, 170, n, .noise), 1e-16);
     pixels[8 * 170 + 8][0] = 0;
-    try std.testing.expectApproxEqAbs(240 * 0.005 * 99 / 2.0 / 65535.0, try estimateFloor(alloc, &pixels, 170, n, true), 1e-16);
+    try std.testing.expectApproxEqAbs(240 * 0.005 * 99 / 2.0 / 65535.0, try estimateFloor(alloc, &pixels, 170, n, .noise), 1e-16);
     pixels[8 * 170 + 25][0] = 0;
     try std.testing.expectEqual(0, try estimateBlack(alloc, &pixels, 170, n));
     try std.testing.expectError(error.InvalidDimensions, estimateBlack(alloc, &pixels, 0, n));

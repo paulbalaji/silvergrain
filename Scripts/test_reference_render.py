@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -176,6 +177,13 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-import-detail"
         self.assertIn(b"ISO 500", self.reject(os.environ["GR3_DNG"], dcp, self.output, color))
         self.assertFalse(self.output.exists())
+        turned = self.root / "turned.dng"
+        shutil.copyfile(raw, turned)
+        with tifffile.TiffFile(turned, mode="r+b") as source:
+            orientation = source.pages[0].tags.valueof(274)
+            self.assertIn(orientation, (1, 8))
+            source.pages[0].tags[274].overwrite(8 if orientation == 1 else 1)
+
         images = []
         for mode in ("--gr3-import", "--gr3-import-detail"):
             output = self.root / f"{mode}.tif"
@@ -183,7 +191,14 @@ class SDRTests(unittest.TestCase):
                                     check=True, capture_output=True, timeout=300)
             self.assertIn(b"untouched import", result.stdout)
             self.assertEqual(b"ISO 500 detail" in result.stdout, mode == "--gr3-import-detail")
-            images.append(prophoto.read_tiff(output, mmap=True))
+            original = prophoto.read_tiff(output, mmap=True)
+            images.append(original)
+
+            rotated = self.root / f"{mode}-turned.tif"
+            subprocess.run([self.command[0], mode, turned, dcp, rotated, color],
+                           check=True, capture_output=True, timeout=300)
+            expected = np.rot90(original, 1 if orientation == 1 else -1)
+            self.assertTrue(identical(expected, prophoto.read_tiff(rotated, mmap=True)), mode)
         before, after = images
         self.assertEqual(before.shape, after.shape)
         self.assertFalse(identical(before, after))

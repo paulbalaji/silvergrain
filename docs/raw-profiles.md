@@ -3332,10 +3332,10 @@ column can come from different scenes.
 | Controlled neutral | 10/10 | 0.76220 | 2.48938 | 0.998386 |
 | Controlled Adobe Color | 10/10 | 0.88805 | 2.73668 | 0.998202 |
 | Controlled Adobe Monochrome | 10/10 | 0.55822 | 1.76819 | 0.995444 |
-| Untouched Adobe Color import | 8/10 | 1.07094 | 2.44142 | 0.990705 |
+| Untouched Adobe Color import | 8/10 | 1.07076 | 2.44142 | 0.990708 |
 
 Both ISO 500 imports missed the mean ΔE00 limit of 1. Samples 02
-and 44 measured 1.07094 and 1.07006 respectively. Both passed p95
+and 44 measured 1.07076 and 1.07006 respectively. Both passed p95
 and structural similarity. Import used sharpening 40 and colour noise
 reduction 25.
 
@@ -3465,25 +3465,39 @@ is `--gr3-import` in both comparisons.
 
 | Sample | Default mean ΔE00 | Detail mean ΔE00 | Default p95 ΔE00 | Detail p95 ΔE00 | Default Y SSIM | Detail Y SSIM | Default pixels at ΔE00 ≥ 3 | Detail pixels at ΔE00 ≥ 3 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 02 | 1.070942 | 0.998314 | 2.411392 | 2.349620 | 0.990705 | 0.996203 | 530,754 | 496,297 |
+| 02 | 1.070763 | 0.998128 | 2.411234 | 2.349480 | 0.990708 | 0.996206 | 530,582 | 496,144 |
 | 44 | 1.070058 | 0.996707 | 2.371036 | 2.262424 | 0.992217 | 0.995865 | 532,840 | 460,828 |
 
 On each frame, 32 of 48 gradient checks improved and 16 tied across
 47,990,000 adjacent pairs. All 9 required and 77 additional tiles
 aligned. The channel clipping masks stayed identical. Both renders
 repeated exactly in RGB16. We used both scenes to tune the filter.
-The smaller margin on mean ΔE00 was 0.0017. Test independent ISO 500
+The smaller margin on mean ΔE00 was 0.0019. Test independent ISO 500
 files before considering it for the default import.
 
-Keep the original orientation tags when scoring. Turning copies by
-changing the EXIF tag rotated the camera RGB samples exactly but moved
-the automatic black sampling grid on the upright crop. After rotating
-back, both the default and detail outputs differed by up to 449 RGB16
-codes on sample 02 and 540 on sample 44.
+Both ISO 500 import modes use the smaller of two automatic black
+estimates on the supported level pairs. The first samples every 17th
+pixel from (8, 8). The second reflects those sites along the long
+axis. A quarter turn exchanges the two grids. Taking the smaller
+subtraction protects the shadows. Controlled renders keep one grid.
+
+We scored the original orientations against Lightroom. For a separate
+rotation check, we changed only the orientation tag on a copy of each
+DNG and turned the output back. The single grid gave differences up
+to 449 RGB16 codes on sample 02 and 540 on sample 44. The two grids
+gave identical RGB16 pixels in both modes on both frames.
+
+Sample 44 kept its original render. On sample 02, 68 fewer pixels
+disagreed with Lightroom at black in each mode. Compared with the
+previous version, 14 of 48 gradient checks worsened on the default
+import and 13 on detail. The default added 71 spurious brightness
+gradients across 47,990,000 adjacent pairs. Detail reduced the totals
+for missed, reversed and spurious gradients in both brightness and
+colour.
 
 Keep the [offline Q3 replay](#replay-gr-iii-imports-at-iso-400-and-500)
 separate. Feed it the default import. Applying it to the detail output
-raised the count of pixels at ΔE00 ≥ 3 on sample 02 by 5,352 compared
+raised the count of pixels at ΔE00 ≥ 3 on sample 02 by 5,361 compared
 with replay on the default import. It also worsened one colour gradient
 check per frame. The desktop app still uses Apple RAW.
 
@@ -3569,14 +3583,14 @@ We excluded that ISO after testing sample 32 independently.
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 27 | 320 | 0.892219 | 0.835432 | 1.936780 | 1.865081 | 0.994232 | 0.996724 |
 | 33 | 400 | 0.920827 | 0.858256 | 2.067219 | 1.991277 | 0.994429 | 0.997084 |
-| 02 | 500 | 1.070942 | 0.998022 | 2.411392 | 2.307258 | 0.990705 | 0.995241 |
+| 02 | 500 | 1.070763 | 0.997814 | 2.411234 | 2.307023 | 0.990708 | 0.995244 |
 | 44 | 500 | 1.070058 | 0.986669 | 2.371036 | 2.223830 | 0.992217 | 0.995322 |
 
 On each of these four frames, 32 of 48 gradient checks improved and 16 tied.
 All nine required and 77 additional tiles aligned. The RGB16 channel
 endpoint masks stayed identical. Across 96 million pixels, the number
-at ΔE00 ≥ 3 fell from 1,526,168 to 1,310,637. Of those that crossed
-the threshold, 259,152 fell below it and 43,621 newly reached it.
+at ΔE00 ≥ 3 fell from 1,525,996 to 1,310,413. Of those that crossed
+the threshold, 259,205 fell below it and 43,622 newly reached it.
 
 In separate trials, samples 39, 12, 08 and 03
 at ISO 100 or 200 regressed on 1, 7, 5 and 5 checks respectively.
