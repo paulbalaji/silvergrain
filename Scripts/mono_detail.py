@@ -13,7 +13,7 @@ else:
     import prophoto
 
 
-def render(source, output):
+def render(source, output, *, replay=False):
     rgb = prophoto.read_tiff(source, mmap=True)
     icc = prophoto.reference_icc(source, rgb.shape)
     height, width = rgb.shape[:2]
@@ -22,7 +22,8 @@ def render(source, output):
     codes = np.arange(65536, dtype=np.uint16)
     table = prophoto.lab(np.repeat(codes[:, None], 3, axis=1))[:, 0].astype(np.float32)
     light = np.ascontiguousarray(table[rgb[..., 0]])
-    kernel = profile_render._library("mono_detail.zig").sg_mono_detail
+    library = profile_render._library("mono_detail.zig")
+    kernel = library.sg_mono_replay_detail if replay else library.sg_mono_detail
     kernel.argtypes = [np.ctypeslib.ndpointer(np.float32, ndim=2, flags="C_CONTIGUOUS,WRITEABLE"),
                        ct.c_size_t, ct.c_size_t, ct.c_size_t]
     kernel.restype = ct.c_int
@@ -48,4 +49,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--replay", action="store_true",
+                        help="Limit fine detail gain on an unsharpened Silvergrain Monochrome replay")
     render(**vars(parser.parse_args()))

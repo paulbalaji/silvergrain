@@ -489,6 +489,33 @@ Of 266,843,924 strong reference edges, 3,899,990 were reversed before the trial 
 
 To test whether the measured spatial response could help, we added the exact per-pixel Lightroom L\* difference between normal and cancelled Clarity to each original replay. We retained original pixels at existing or proposed RGB16 endpoints. Reversals fell to 3,664,274, with fewer on every frame. This diagnostic requires both reference exports. It cannot render a new exposure or qualify as a parity result.
 
+#### Limit fine detail on Monochrome replays
+
+Use `--replay` on a full-size, unsharpened [Silvergrain Monochrome replay](#controlled-monochrome-measurements) before adding Clarity. For each exposure use the normal Lightroom Monochrome export and repeat from the same Clarity comparison. Renders of the same original from another capture can differ even when the recorded settings match.
+
+```sh
+"$py" Scripts/mono_detail.py "$replay" "$trial" --replay
+"$py" Scripts/reference_score.py "$replay" "$normal" "$repeat" --gradients
+"$py" Scripts/reference_score.py "$trial" "$normal" "$repeat" --gradients
+```
+
+The replay variant reduces isolated lightness differences between adjacent pixels. It restores contrast at the next scale where the surrounding area shows texture. The filter estimates texture from two successive 3×3 binomial blurs of L\*. It limits each difference before blending so strong edges receive less smoothing. The original isolated Clarity experiment is unchanged.
+
+We chose the settings on the six replays above and then tested EOS R6 Mark III B, Q3 E and ZR 2. The six frames cover 203,845,632 pixels and 407,620,848 neighbouring pairs. The other three cover 116,998,656 pixels and 233,959,776 pairs. Each frame has equal weight in the averages. The edge rows count pairs across each group.
+
+| Measure | Six before | Six with replay filter | Three before | Three with replay filter |
+| --- | ---: | ---: | ---: | ---: |
+| Mean ΔE00 | 0.52975 | 0.44340 | 0.72796 | 0.65001 |
+| Average frame p95 ΔE00 | 1.54830 | 1.29922 | 2.10102 | 1.85411 |
+| Mean linear Y SSIM | 0.996013 | 0.996862 | 0.994393 | 0.995320 |
+| Reversed edges | 3,899,990 | 3,833,650 | 2,571,454 | 2,547,060 |
+| Spurious edges | 3,199,634 | 3,136,004 | 1,410,934 | 1,382,060 |
+| Missed edges | 3,446,619 | 3,424,736 | 1,449,263 | 1,446,564 |
+
+Reversed and spurious edges fell on all nine frames. Q3 E mean ΔE00 rose from 0.74204 to 0.76379 and ZR 2 missed 389 more edges. The isolated filter applied to those same six development replays missed fewer edges (3,373,811) but reversed more (3,938,534). Neither filter runs automatically.
+
+On the seven public Q3 Monochrome outputs from the native RenderPairs diagnostic at `6b0578e`, the replay filter lowered average frame mean ΔE00 from 0.53478 to 0.48389. Spurious edges increased on five frames, from 3,138,492 to 3,149,702 in total. These repeated exposures add no camera passes. This trial changes neither the app nor the baseline scores.
+
 ## Diagnose lens repeatability
 
 Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.

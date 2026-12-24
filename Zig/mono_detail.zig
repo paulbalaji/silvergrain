@@ -120,9 +120,82 @@ fn adjust(light: f32, fine: f32, broad: f32) f32 {
     return light + weight / (1 + fourth * fourth) * (fine + broad - 0.2 * @abs(broad));
 }
 
+// Suppress isolated pixel differences in a replay while retaining contrast
+// one scale up. Keep the three rows needed at each blur, so scratch space
+// depends on width alone. Each stage reads reflected image coordinates.
+const Replay = struct {
+    smooth: Plane,
+    middle: Plane,
+    flux: Plane,
+    energy: Plane,
+
+    fn init(allocator: Allocator, width: usize) !Replay {
+        const rows = Plane{ .w = width, .data = try allocator.alloc(f32, 3 * width) };
+        return .{
+            .smooth = rows,
+            .middle = try rows.blank(allocator),
+            .flux = try rows.blank(allocator),
+            .energy = try rows.blank(allocator),
+        };
+    }
+
+    fn bounded(v: f32) f32 {
+        return v / (1 + v * v);
+    }
+
+    fn blur(plane: Plane, x: usize, y: usize, height: usize) f32 {
+        const cols = Plane.taps(x, plane.w);
+        const rows = Plane.taps(y, height);
+        var a: [3]f32 = undefined;
+        for (rows[1..4], &a) |r, *value| {
+            const p = plane.data[(r % plane.height()) * plane.w ..][0..plane.w];
+            value.* = (p[cols[1]] + 2 * p[x] + p[cols[3]]) / 4;
+        }
+        return (a[0] + 2 * a[1] + a[2]) / 4;
+    }
+
+    // Blur two rows ahead and measure activity one row ahead. This
+    // finishes every read of the original row before we overwrite it.
+    fn prepare(self: Replay, src: Plane, i: usize) void {
+        const h = src.height();
+        const w = src.w;
+        if (i < h) {
+            for (0..w) |x| self.smooth.data[i % 3 * w + x] = blur(src, x, i, h);
+        }
+        if (i == 0 or i > h) return;
+        const y = i - 1;
+        const rows = Plane.taps(y, h);
+        const row = src.data[y * w ..][0..w];
+        for (row, 0..) |v, x| {
+            const cols = Plane.taps(x, w);
+            const j = y % 3 * w + x;
+            const high = v - self.smooth.data[j];
+            const mid = self.smooth.data[j] - blur(self.smooth, x, y, h);
+            self.middle.data[j] = bounded(mid);
+            self.energy.data[j] = high * high + 4 * mid * mid;
+            self.flux.data[j] = (bounded(row[cols[1]] - v) + bounded(row[cols[3]] - v) +
+                bounded(src.data[rows[1] * w + x] - v) + bounded(src.data[rows[3] * w + x] - v)) / 4;
+        }
+    }
+
+    fn correction(self: Replay, x: usize, y: usize, height: usize) f32 {
+        const j = y % 3 * self.energy.w + x;
+        const flat = 0.25 / (0.25 + blur(self.energy, x, y, height));
+        return (1.5 + 1.25 * flat) * self.flux.data[j] + 8 * (1 - flat) * self.middle.data[j];
+    }
+};
+
 /// Apply the fixed SDR study in-place on a contiguous L* plane. Use a
 /// full frame, since the broad bands depend on the entire image.
 pub export fn sg_mono_detail(input: ?[*]f32, len: usize, width: usize, height: usize) c_int {
+    return apply(input, len, width, height, false);
+}
+
+pub export fn sg_mono_replay_detail(input: ?[*]f32, len: usize, width: usize, height: usize) c_int {
+    return apply(input, len, width, height, true);
+}
+
+fn apply(input: ?[*]f32, len: usize, width: usize, height: usize, comptime replay: bool) c_int {
     const data = input orelse return 1;
     const count = std.math.mul(usize, width, height) catch return 1;
     if (count != len or count > std.math.maxInt(usize) / @sizeOf(f32) or @min(width, height) < 32) return 1;
@@ -140,12 +213,19 @@ pub export fn sg_mono_detail(input: ?[*]f32, len: usize, width: usize, height: u
     }
     const broad = half.blank(alloc) catch return 2;
     for (broad.data, 0..) |*v, j| v.* = low.expand(j % half.w, j / half.w);
-    for (src.data, 0..) |*v, j| {
-        const x = j % width;
-        const y = j / width;
-        const high = half.expand(x, y);
-        const fine = remap(v.* - high) + mid.expand(x, y);
-        v.* = adjust(v.*, fine, broad.expand(x, y));
+    const guide = if (replay) Replay.init(alloc, width) catch return 2 else {};
+    if (replay) {
+        guide.prepare(src, 0);
+        guide.prepare(src, 1);
+    }
+    for (0..height) |y| {
+        if (replay) guide.prepare(src, y + 2);
+        for (src.data[y * width ..][0..width], 0..) |*v, x| {
+            const high = half.expand(x, y);
+            const fine = remap(v.* - high) + mid.expand(x, y);
+            const correction = if (replay) guide.correction(x, y, height) else 0;
+            v.* = adjust(v.*, fine + correction, broad.expand(x, y));
+        }
     }
     return 0;
 }

@@ -44,7 +44,23 @@ def remap(delta):
     return delta * np.exp(-.5 * (delta / 32)**2)
 
 
-def reference(rgb):
+def replay_correction(light):
+    # Use full 2D arrays here, independent of the native row buffers.
+    def blur(image):
+        windows = np.lib.stride_tricks.sliding_window_view(np.pad(image, 1, mode="reflect"), (3, 3))
+        kernel = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]], dtype=np.float32) / 16
+        return np.einsum("ijab,ab->ij", windows, kernel)
+
+    smooth = blur(light)
+    band = smooth - blur(smooth)
+    flat = 1 / (1 + 4*blur((light-smooth)**2 + 4*band**2))
+    padded = np.pad(light, 1, mode="reflect")
+    delta = np.stack([padded[:-2, 1:-1], padded[2:, 1:-1], padded[1:-1, :-2], padded[1:-1, 2:]]) - light
+    flux = (delta / (1+delta**2)).mean(axis=0)
+    return (1.5 + 1.25*flat)*flux + 8*(1-flat)*band/(1+band**2)
+
+
+def reference(rgb, replay=False):
     light = prophoto.lab(rgb)[..., 0].astype(np.float32)
     depth = math.log2(min(light.shape) / 32)
     levels = math.ceil(depth)
@@ -68,6 +84,8 @@ def reference(rgb):
             broad = expand(expand(detail, plane.shape), light.shape)
             detail = np.zeros_like(detail)
         detail = expand(detail, plane.shape) + band
+    if replay:
+        detail += replay_correction(light)
     gain = .054 * light * (100-light) / 2500 * (1 - (light-50)/180)
     light += gain / (1 + (light/50)**8) * (detail + broad - .2 * np.abs(broad))
     value = light.astype(np.float64)
@@ -106,6 +124,28 @@ class MonoDetailTests(unittest.TestCase):
         expected = reference(rgb)
         self.assertTrue(np.any(expected != grey))
         np.testing.assert_allclose(result[..., 0], expected, atol=1, rtol=0)
+
+    def test_replay_matches_full_frame_at_borders_and_across_rows(self):
+        for h, w in ((32, 33), (33, 48), (131, 74), (257, 129)):
+            with self.subTest(shape=(h, w)):
+                grey = np.random.default_rng(h).integers(19000, 22000, (h, w), dtype=np.uint16)
+                grey[:, w//2:] += 16000
+                grey[:3, -1] = [2000, 46000, 21000]
+                grey[-3:, 2] = [48000, 3200, 62000]
+                grey[:, 0] = 0
+                grey[-1, 4:] = 65535
+                rgb = np.repeat(grey[..., None], 3, axis=-1)
+                self.write(rgb)
+                mono_detail.render(self.source, self.output, replay=True)
+                result = prophoto.read_tiff(self.output)
+                self.output.unlink()
+                expected = reference(rgb, replay=True)
+                self.assertTrue(np.any(expected != reference(rgb)))
+                np.testing.assert_allclose(result[..., 0], expected, atol=1, rtol=0)
+                np.testing.assert_array_equal(result[..., :2], result[..., 1:])
+                for code in (0, 65535):
+                    np.testing.assert_array_equal(result == code, rgb == code)
+                self.source.unlink()
 
     def test_short_side_limit_and_first_coarse_band(self):
         for side in (31, 32, 33, 64, 65):
