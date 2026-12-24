@@ -2392,14 +2392,14 @@ RGB16 hashes after sharing the SDR renderer. Changing only the GR III
 EXIF ISO to 3200 on a test copy gave the same import as the offline
 pipeline. This checks the ISO input and noise filter on the same data.
 
-#### Nine GR III scenes at ISO 100 to 500
+#### Ten GR III scenes at ISO 100 to 500
 
-We added eight public DNGs from the [Photography Blog GR III review](https://www.photographyblog.com/reviews/ricoh_gr_iii_review)
-(samples 39, 12, 08, 03, 27, 33, 02 and 44) to raw.pixls.us #3115.
+We added nine public DNGs from the [Photography Blog GR III review](https://www.photographyblog.com/reviews/ricoh_gr_iii_review)
+(samples 39, 12, 08, 03, 27, 33, 02, 44 and 32) to raw.pixls.us #3115.
 Three needed a quarter turn. We used the DNG black and white levels
 for interpolation and scaling. The measured pairs were 64/16314,
 64/16312, 128/16249, 128/16122, 256/15867 and 512/15355. The two
-ISO 500 files used different pairs. The ISO 320 file contained six
+ISO 500 files used different pairs. Sample 27 at ISO 320 contained six
 zero-valued blue samples with no repair opcode. We preserve them as
 below-black values.
 
@@ -2413,10 +2413,10 @@ column can come from different scenes.
 
 | Treatment | Passed | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest linear Y SSIM |
 |---|---:|---:|---:|---:|
-| Controlled neutral | 9/9 | 0.76220 | 2.48938 | 0.998386 |
-| Controlled Adobe Color | 9/9 | 0.88805 | 2.73668 | 0.998202 |
-| Controlled Adobe Monochrome | 9/9 | 0.55822 | 1.76819 | 0.995444 |
-| Untouched Adobe Color import | 7/9 | 1.07094 | 2.44142 | 0.990705 |
+| Controlled neutral | 10/10 | 0.76220 | 2.48938 | 0.998386 |
+| Controlled Adobe Color | 10/10 | 0.88805 | 2.73668 | 0.998202 |
+| Controlled Adobe Monochrome | 10/10 | 0.55822 | 1.76819 | 0.995444 |
+| Untouched Adobe Color import | 8/10 | 1.07094 | 2.44142 | 0.990705 |
 
 Both ISO 500 imports missed the mean ΔE00 limit of 1. Samples 02
 and 44 measured 1.07094 and 1.07006 respectively. Both passed p95
@@ -2482,18 +2482,18 @@ but the Ricoh scene informed the blending choices. Test independent
 GR III scenes before adopting a correction. Neither the native import
 nor the desktop app uses this replay.
 
-#### Replay GR III imports at ISO 320, 400 and 500
+#### Replay GR III imports at ISO 400 and 500
 
 With the same [local Q3 weights](#calibrate-an-offline-q3-import-replay),
-the offline replay passed 4/4 untouched imports against Lightroom
-Classic 16.1, process 15.4. The native renderer passed 2/4. The guard
+the offline replay passed all three ISO 400 and 500 imports against Lightroom
+Classic 16.1, process 15.4. The native renderer passed 1/3. The guard
 reduced mean ΔE00 below 1 on both ISO 500 scenes.
 
 Supply the original GR III DNG with `--gr3-dng` in place of
 `--orientation`. Use the full-size native import and controlled Adobe
 Color TIFFs from that exposure. Replay reads orientation 1 or 8 and
-accepts only the [measured ISO and sensor levels](#nine-gr-iii-scenes-at-iso-100-to-500)
-for ISO 320, 400 and 500. It leaves the native pixel unchanged when
+accepts only the [measured ISO and sensor levels](#ten-gr-iii-scenes-at-iso-100-to-500)
+for ISO 400 and 500. It leaves the native pixel unchanged when
 the minimum linear Y in its 5 × 5 neighbourhood is at most 0.020.
 Above that floor the colour correction increases more slowly than
 the lightness correction.
@@ -2504,6 +2504,9 @@ the lightness correction.
 "$py" Scripts/reference_score.py .build/gr3-guarded.tif "$imported" "$imported_repeat" --gradients
 ```
 
+The calibration below includes an initial ISO 320 trial on sample 27.
+We excluded that ISO after testing sample 32 independently.
+
 | Sample | ISO | Native mean ΔE00 | Replay mean ΔE00 | Native p95 ΔE00 | Replay p95 ΔE00 | Native Y SSIM | Replay Y SSIM |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 27 | 320 | 0.892219 | 0.835432 | 1.936780 | 1.865081 | 0.994232 | 0.996724 |
@@ -2511,7 +2514,7 @@ the lightness correction.
 | 02 | 500 | 1.070942 | 0.998022 | 2.411392 | 2.307258 | 0.990705 | 0.995241 |
 | 44 | 500 | 1.070058 | 0.986669 | 2.371036 | 2.223830 | 0.992217 | 0.995322 |
 
-On each 24 MP frame, 32 of 48 gradient checks improved and 16 tied.
+On each of these four frames, 32 of 48 gradient checks improved and 16 tied.
 All nine required and 77 additional tiles aligned. The RGB16 channel
 endpoint masks stayed identical. Across 96 million pixels, the number
 at ΔE00 ≥ 3 fell from 1,526,168 to 1,310,637. Of those that crossed
@@ -2521,8 +2524,14 @@ In separate trials, samples 39, 12, 08 and 03
 at ISO 100 or 200 regressed on 1, 7, 5 and 5 checks respectively.
 We used these eight scenes to select the guard and its limits. The
 weights stayed fixed. Sample 02 cleared the mean limit by only 0.002.
-Test more originals before extending the calibration. The native import
-result remains 7/9 and the desktop app still uses Apple RAW.
+
+We then ran the frozen settings on sample 32, a second ISO 320 DNG.
+All four native treatments passed. On untouched import, replay reduced
+mean ΔE00 from 0.874479 to 0.830381. Linear Y RMSE rose from 0.008404
+to 0.008449. Spurious colour changes among the 11,284,230 brightest-band
+pairs rose from 11,048 to 11,223. Both renders repeated exactly.
+Keep the native import at ISO 320. Across all ten scenes the native
+import passed 8/10. The desktop app still uses Apple RAW.
 
 ### Six-camera offline comparison
 

@@ -175,6 +175,12 @@ class GR3GuardTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         qr._gr3_orientation("frame.dng")
 
+            # An independent ISO 320 exposure regressed on bright colour edges.
+            tags[34665] = {"ISOSpeedRatings": 320}
+            sensor.update({50714: (128,)*4, 50717: 16249})
+            with self.assertRaisesRegex(ValueError, "ISO or sensor levels"):
+                qr._gr3_orientation("frame.dng")
+
     def test_transfer_rejects_conflicting_orientation_and_small_renders(self):
         with patch.object(qr, "_gr3_orientation", return_value=1), \
                 patch.object(qr.prophoto, "read_tiff", return_value=np.zeros((240, 320, 3), np.uint16)):

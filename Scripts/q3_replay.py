@@ -245,7 +245,7 @@ def _gr3_orientation(raw):
         white = sensor.valueof(50717)
         iso = exif.get("ISOSpeedRatings")
         if (iso, black, white) not in (
-            (320, (128,)*4, 16249), (400, (128,)*4, 16122),
+            (400, (128,)*4, 16122),
             (500, (256,)*4, 15867), (500, (512,)*4, 15355),
         ):
             raise ValueError("Unsupported GR III ISO or sensor levels")
@@ -319,7 +319,7 @@ def main():
         apply.add_argument(name, type=Path)
     source = apply.add_mutually_exclusive_group(required=True)
     source.add_argument("--orientation", type=int, choices=(1, 8))
-    source.add_argument("--gr3-dng", type=Path, help="Guarded transfer on a measured GR III DNG at ISO 320, 400 or 500")
+    source.add_argument("--gr3-dng", type=Path, help="Guarded transfer on a measured GR III DNG at ISO 400 or 500")
     args = parser.parse_args()
     if args.command == "train":
         train(args.weights, args.example)
