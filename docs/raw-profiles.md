@@ -1496,6 +1496,66 @@ endpoint. Against the directional control, p95 and the count at
 0.54109 to 0.55928. Keep this a manual comparison. Desktop rendering,
 native defaults and the high-ISO detail experiments are unchanged.
 
+#### Compare ISO 100 import sharpening
+
+The DNG converted from public 983 reports BaselineSharpness 1.20.
+Test that value separately on the same seven ISO 100 originals using
+their untouched Adobe Color pairs. With `canon_range` defined above,
+keep both camera filters for this trial. Only import uses the ISO-based
+scene colour filter. Values above 1 in the sharpening stage use a
+wider kernel and restore the original D50 chroma after sharpening.
+
+```sh
+canon_range .build/5d-range-pre.tif --enhanced-profile "$color_xmp" \
+  --prophoto-reference "$imported" --cross-chroma --green-detail --import-iso 100
+"$py" Scripts/import_detail.py .build/5d-range-pre.tif .build/5d-range-import.tif \
+  --stage sharpen --baseline-sharpness 1.20
+"$py" Scripts/reference_score.py .build/5d-range-import.tif "$imported" "$imported_repeat" --gradients
+```
+
+| ISO 100 untouched import | Directional | Adjusted range at 1.00 | Adjusted range at 1.20 |
+| --- | ---: | ---: | ---: |
+| Frames passing | 3/7 | 4/7 | 6/7 |
+| Mean of frame means, ΔE00 | 0.97780 | 0.84830 | 0.82099 |
+| Mean of frame p95 values, ΔE00 | 2.26589 | 2.25580 | 2.19606 |
+| Mean Y SSIM | 0.99193 | 0.99301 | 0.99453 |
+| Pixels at ΔE00 ≥ 3 of 210,739,200 | 5,198,668 | 5,077,114 | 4,749,818 |
+
+With the adjusted range, raising BaselineSharpness improved mean
+ΔE00 and Y SSIM on all seven frames. It moved dkamera 02 and 05
+over the pass thresholds. On 03 the p95 increased from 2.60932 to
+2.62050. Among 99,406,861 strong reference colour changes, reversals rose from 646,808
+to 844,630. Frame 01 still missed at mean 1.06380 and p95 3.00990.
+Keep the default at 1.00.
+
+As a separate check, use the +0.36395 EV span estimate from the
+controlled Color experiment and remove both camera filters. Keep the
+ISO-based scene filter and 1.20 sharpening. Omit the controlled Color
+correction. Adding it to the filtered 1.20 trial at this exposure
+raised dkamera 01 p95 from 3.00964 to 3.03750.
+
+```sh
+"$py" Scripts/profile_render.py "$frame" "$dcp" .build/5d-span-pre.tif \
+  --baseline 0.36395205209930953 --fitted-tone --enhanced-profile "$color_xmp" \
+  --prophoto-reference "$imported" --import-iso 100 --auto-black \
+  --patch-shoulder --early-shoulder --recover-green
+"$py" Scripts/import_detail.py .build/5d-span-pre.tif .build/5d-span-import.tif \
+  --stage sharpen --baseline-sharpness 1.20
+"$py" Scripts/reference_score.py .build/5d-span-import.tif "$imported" "$imported_repeat" --gradients
+```
+
+All seven frames passed. The closest mean was 0.99808 on dkamera 01,
+with p95 2.83246 and Y SSIM 0.99372. Across seven frames the average
+mean ΔE00 fell from 0.82099 to 0.78674 relative to the filtered 1.20
+trial. Spurious colour changes rose from 431,030 to 754,097 out of
+230,538,469 flat reference pairs. Both trials missed all 139,689
+Lightroom high clips. Reject a default change despite the extra pass.
+
+The scores use nine required registration tiles per frame. The separate
+`Scripts.warp_probe.dense_report(candidate, reference)` check found
+zero displacement on 539/539 additional tiles for this import trial and
+539/539 for the corrected controlled Color trial.
+
 ### Check the higher 5D Mark IV black level
 
 We repeated the sensor comparison on six [dkamera CR2s](https://www.dkamera.de/testbericht/canon-eos-5d-mark-iv/beispielaufnahmen.html)

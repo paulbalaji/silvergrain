@@ -96,4 +96,7 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path, help="Full-size candidate RGB16 ProPhoto TIFF")
     parser.add_argument("output", type=Path, help="New TIFF path")
     parser.add_argument("--stage", choices=STAGES, default="both")
+    parser.add_argument("--baseline-sharpness", type=float, default=1.0,
+                        help="DNG BaselineSharpness from 1 to 4/3 for both, sharpen or sharpen-lightness. "
+                             "Values above 1 preserve pre-sharpening chroma.")
     render(**vars(parser.parse_args()))
