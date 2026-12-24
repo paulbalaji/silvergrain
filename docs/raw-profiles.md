@@ -257,6 +257,20 @@ Across the four Q3 imports, mean ΔE00 fell from 1.414 to 1.324. R6 Mark III B w
 
 **Tradeoffs.** Black endpoint disagreements increased by 79 of 417,096,192 neutral pixels, 172 of 305,863,680 Adobe Color pixels and 124 of 352,507,392 import pixels. White disagreements fell by 15, stayed unchanged and rose by two respectively. The four [clipping and surround charts](#check-green-recovery-and-dark-surrounds) retained identical patch scores. A quarter AAHD improved the Q3 but raised Sony neutral mean ΔE00 from 1.298 to 1.344. AAHD alone raised Q3 B from 1.545 to 2.059 and R6 Mark III B from 0.979 to 1.557. These frames informed the blend. Keep the experiment offline and check new shoots before changing any default.
 
+### Weight the missing green samples separately
+
+Run `--dht-aahd-green` instead of `--dht-aahd` in the preceding test. Keep the same camera levels, geometry, profiles, exposure and detail settings. This changes AAHD’s share of missing green to 3/8 while leaving red and blue at 1/8. The probe records `aahdWeightsRGB` as [0.125, 0.375, 0.125]. Both methods check the measured channel at each site. The comparison below excludes the separate lens shading change.
+
+| Target | Frames scored | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after | Passes before | Passes after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Neutral | 10 | 1.241 | 1.185 | 3.358 | 3.170 | 0.99695 | 0.99735 | 3 | 3 |
+| Controlled Adobe Color | 6 | 1.246 | 1.185 | 3.536 | 3.327 | 0.99852 | 0.99882 | 1 | 2 |
+| Untouched import | 8 | 1.436 | 1.404 | 3.723 | 3.612 | 0.98959 | 0.98979 | 1 | 1 |
+
+Mean and p95 improved on all 24 comparisons. Y SSIM improved on 23. The α7 IV import fell from 0.97386 to 0.97368. The two R6 Mark III frames passed both controlled treatments. Frame B reached 0.968 mean ΔE00, 2.672 p95 and 0.99837 Y SSIM with Adobe Color. Neither untouched Canon repeat was stable. The four Q3 imports averaged 1.284 mean ΔE00 and all missed. The same-frame exposure fits on 5D IV and Sony still apply. These are development frames.
+
+On the same 2,586,636 pairs spanning green clipping, mean absolute ΔE00 jump error fell from 0.13473 to 0.13042. Excessive jumps over 3 fell from 2,144 to 1,253. Lost jumps over 3 rose from 1,578 to 1,652. The four clipping and surround chart scores stayed identical. Black endpoint disagreements changed by −39 neutral, +252 controlled Adobe Color and −164 import pixels. White disagreements changed by +2, 0 and −1 respectively. Keep the blend optional. In synthetic gratings below the green sampling limit, missing-green RMS error fell on grey bars but rose on opposing green and magenta bars.
+
 ### Compare untouched import detail
 
 Use the offline Adobe Color candidate from [the green edge test](#check-green-edge-contrast). For each additional camera, retain the [same neutral settings](#compare-the-additional-cameras) and add `--green-detail --enhanced-profile "$look"`. Use the corresponding import ICC. The GR III's negative baseline requires `--linear-gain`. For the α7 IV import, also add `--sony-distortion` because Lightroom enabled the lens profile. Do not use a Lightroom export as the candidate. Run each treatment on the same full-size ProPhoto RGB16 TIFF and use a new output path.
@@ -471,3 +485,20 @@ The Sony and Canon exposures were selected on each test image. Treat them as dia
 | α7 IV | 32,741,376 | 3.920 | 1.305 | 3.378 | 0.99453 |
 | 5D IV | 30,105,600 | 3.013 | 0.870 | 2.071 | 0.99633 |
 | GR III | 24,000,000 | 3.993 | 1.534 | 4.654 | 0.99409 |
+
+### Check lens shading
+
+Two offline tests use the recorded lens data to correct dark corners in linear camera RGB. Apply the same gain to all three channels at the green source position after resampling, before the colour filters. Use a new output and keep the uncorrected version for comparison. Both use [the heavier green blend](#weight-the-missing-green-samples-separately), green detail, the lens settings above and the same tone and detail settings within each treatment.
+
+- **Sony α7 IV import.** Add `--sony-vignette "$lcp"` to `--lens-source "$raw" --sony-distortion`. Supply the matching local RAW LCP for the FE 50mm F2.5 G. This test uses the single centred calibration matching the EXIF aperture at f/5.6. There is no interpolation across aperture or focus distance. Assume a 36 mm frame width. For squared source radius u in focal length units, divide by the profile's relative illumination 1 + au + bu² + cu³. Keep this off for the neutral comparison, where the optional lens profile was disabled. The +0.35 EV exposure was fitted on this frame.
+- **Nikon ZR lossless.** Add `--nikon-vignette` to `--lens-source "$raw"` for both comparisons. Read the even powers in [NEFInfo record 6](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/Nikon.pm#L12257-L12294). Test a linear blend between unity and the eighth-degree polynomial at the corrected radius, using the fraction at offset 96. This interpretation is experimental. Keep the +0.25 EV exposure and 16383 sensor white fixed. The HE★ rescue does not use this correction.
+
+Lightroom Classic 16.1, process 15.4. One original per body. All repeats matched and all 9 registration and 77 dense tiles aligned. None reached all three targets.
+
+| Target | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|
+| α7 IV import | 2.435 | 1.415 | 5.100 | 3.553 | 0.97368 | 0.98485 |
+| ZR neutral | 1.932 | 1.504 | 5.080 | 4.750 | 0.98901 | 0.99275 |
+| ZR import | 1.879 | 1.430 | 4.760 | 4.285 | 0.98052 | 0.98553 |
+
+Black endpoint disagreements on Sony rose by 47 of 32,741,376 pixels. White disagreements on the ZR neutral rose by two of 24,385,536. Other endpoint counts stayed fixed. Test additional scenes, apertures and focus distances before considering a default.

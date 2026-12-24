@@ -6,7 +6,7 @@ import numpy as np
 import tifffile
 
 
-def _records(info):
+def _records(info, shading):
     # ExifTool Nikon::NEFInfo. Only the little-endian version observed in
     # the ZR captures is supported. Offsets refer to the inner TIFF.
     if not info.startswith(b"Nikon\x00\x01\x03\x00\x00II*\x00\x08\x00\x00\x00") or len(info) < 20:
@@ -17,6 +17,8 @@ def _records(info):
     if first > len(data):
         raise ValueError("Truncated Nikon directory")
     lengths = {5: 84, 7: 104, 8: 24, 9: 36, 10: 14, 11: 14, 13: 8}
+    if shading:
+        lengths[6] = 116
     records = {}
     for tag, kind, size, offset in struct.iter_unpack("<HHII", data[10:first-4]):
         if tag not in lengths:
@@ -31,8 +33,8 @@ def _records(info):
     return records
 
 
-def validate_info(info, meta, *, he_star=False):
-    records = _records(info)
+def validate_info(info, meta, *, he_star=False, shading=False):
+    records = _records(info, shading)
 
     def ratio(tag, offset):
         num, den = struct.unpack_from("<ii", records[tag], offset)
@@ -58,10 +60,20 @@ def validate_info(info, meta, *, he_star=False):
             or min(gains) <= 0 or ratio(9, 24) != gains[1]
             or not np.allclose(meta["neutral"], np.reciprocal(gains), rtol=0, atol=1e-6)):
         raise ValueError("NEF compression, crop, black or neutral mismatch")
-    return np.array([ratio(8, 4), ratio(8, 12), 1 / (1 + ratio(5, 64)),
-                     ratio(5, 36), ratio(5, 28), ratio(5, 20),
-                     ratio(7, 44), ratio(7, 28), ratio(7, 20),
-                     ratio(7, 80), ratio(7, 64), ratio(7, 56)], np.float64)
+    lens = [ratio(8, 4), ratio(8, 12), 1 / (1 + ratio(5, 64)),
+            ratio(5, 36), ratio(5, 28), ratio(5, 20),
+            ratio(7, 44), ratio(7, 28), ratio(7, 20),
+            ratio(7, 80), ratio(7, 64), ratio(7, 56)]
+    if shading:
+        # NEFInfo VignetteInfo stores descending powers from r^8 to 1.
+        # Only the observed active, lossless record is supported.
+        strength = ratio(6, 96)
+        if (he_star or records[6][4:6] != b"\x01\x01" or records[6][16] != 8
+                or ratio(6, 8) != ratio(5, 8) or ratio(6, 84) != 1
+                or any(ratio(6, off) for off in (28, 44, 60, 76)) or not 0 < strength <= 1):
+            raise ValueError("Unsupported ZR vignette record")
+        lens.extend([ratio(6, 68), ratio(6, 52), ratio(6, 36), ratio(6, 20), strength])
+    return np.array(lens, np.float64)
 
 
 def read_info(source):
@@ -78,7 +90,7 @@ def read_info(source):
         return tag.value
 
 
-def reader(folder, source, meta, library):
+def reader(folder, source, meta, library, shading=False):
     """Check capture metadata before opening the original DHT camera buffer."""
     if (meta["model"] != "Nikon ZR" or meta["orientation"] != 1 or meta.get("decoder") != "nikon_load_raw()"
             or meta.get("requestedQuality") != 11 or meta.get("white") != 16383
@@ -86,21 +98,22 @@ def reader(folder, source, meta, library):
             or (meta["width"], meta["height"], meta["rawWidth"], meta["rawHeight"],
                 meta["left"], meta["top"]) != (6064, 4040, 6064, 4040, 0, 0)):
         raise ValueError("Expected an upright full-frame Nikon ZR lossless DHT probe")
-    lens = validate_info(read_info(source), meta)
+    lens = validate_info(read_info(source), meta, shading=shading)
+    vignette = (ct.c_double * 5)(*lens[12:]) if shading else None
     frame = np.memmap(folder / "camera.bin", dtype="<u2", mode="r", shape=(meta["height"], meta["width"], 3))
     warp = library.sg_nikon_warp
     array = np.ctypeslib.ndpointer
     size = ct.c_size_t
     warp.argtypes = [array(np.uint16, ndim=3, flags="C_CONTIGUOUS"), size, size, size, size,
                      array(np.float32, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"), size, size,
-                     array(np.float64, shape=(12,), flags="C_CONTIGUOUS")]
+                     array(np.float64, shape=(12,), flags="C_CONTIGUOUS"), ct.POINTER(ct.c_double)]
     warp.restype = ct.c_int
     x, y, width, _ = meta["crop"]
 
     def read(start, stop):
         dst = np.empty((stop - start, width, 3), np.float32)
-        if warp(frame, frame.shape[1], frame.shape[0], x, y, dst, start, stop - start, lens):
-            raise ValueError("Invalid Nikon lens geometry")
+        if warp(frame, frame.shape[1], frame.shape[0], x, y, dst, start, stop - start, lens[:12], vignette):
+            raise ValueError("Invalid Nikon lens geometry or shading")
         return np.rint(np.clip(dst, 0, 65535)).astype(np.uint16)
 
     return read

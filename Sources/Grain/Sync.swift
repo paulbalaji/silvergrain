@@ -136,6 +136,7 @@ extension Edits {
                 channels.shadowTint = sourceColour.shadowTint
             case .sharpening:
                 adjustments.sharpen = sourceFinish.sharpen
+                adjustments.disableRawSharpening = sourceFinish.disableRawSharpening
                 adjustments.radius = sourceFinish.radius
                 adjustments.detail = sourceFinish.detail
                 adjustments.masking = sourceFinish.masking
@@ -234,8 +235,12 @@ extension Edits {
         if previous.finishing != current.finishing {
             let old = previous.finishing ?? FinishingEdits(), new = current.finishing ?? FinishingEdits()
             var target = finishing ?? FinishingEdits()
+            if old.sharpen != new.sharpen || old.disableRawSharpening != new.disableRawSharpening {
+                target.sharpen = new.sharpen
+                target.disableRawSharpening = new.disableRawSharpening
+            }
             copyChanges(&target, old, new, [
-                \.sharpen, \.radius, \.detail, \.masking, \.luminance, \.lumaDetail, \.lumaContrast,
+                \.radius, \.detail, \.masking, \.luminance, \.lumaDetail, \.lumaContrast,
                 \.chroma, \.chromaDetail, \.smoothness, \.distortion, \.lensAmount, \.lensMidpoint,
                 \.vertical, \.horizontal, \.rotation, \.aspect, \.scale, \.offsetX, \.offsetY,
                 \.amount, \.midpoint, \.roundness, \.feather, \.highlights, \.grain, \.size, \.roughness

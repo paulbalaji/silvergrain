@@ -1,4 +1,6 @@
 """Validate the ARW2 lens path without local camera files."""
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -34,6 +36,48 @@ class SonyCATests(unittest.TestCase):
         with patch.object(sony_ca.tifffile, "TiffFile") as tif:
             tif.return_value.__enter__.return_value.pages = [self.main]
             return sony_ca._tables(None, self.meta, distortion)
+
+    def test_vignette_matches_raw_lens_and_apex_aperture(self):
+        exif = dict(LensModel="FE 50mm F2.5 G", FocalLength=(500, 10),
+                    FocalLengthIn35mmFilm=50, FNumber=(56, 10))
+        self.main.tags[34665] = exif
+        # Synthetic calibration. ApertureValue is log2(f-number squared).
+        item = """<r:li><r:Description c:Make="SONY" c:Lens="FE 50mm F2.5 G"
+            c:CameraRawProfile="True" c:SensorFormatFactor="1" c:PreferMetadataDistort="True"
+            c:FocalLength="50" c:ApertureValue="4.970854" c:FocusDistance="3">
+          <c:PerspectiveModel><r:Description c:Version="2">
+            <c:VignetteModel c:VignetteModelParam1="-1" c:VignetteModelParam2="0.5"
+                              c:VignetteModelParam3="-0.25"/>
+          </r:Description></c:PerspectiveModel>
+        </r:Description></r:li>"""
+        packet = """<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+            xmlns:p="http://ns.adobe.com/photoshop/1.0/" xmlns:c="http://ns.adobe.com/photoshop/1.0/camera-profile">
+            <r:RDF><r:Description><p:CameraProfiles><r:Seq>{}</r:Seq></p:CameraProfiles></r:Description></r:RDF>
+        </x:xmpmeta>"""
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sony_ca.tifffile, "TiffFile") as tif:
+            tif.return_value.__enter__.return_value.pages = [self.main]
+            path = Path(tmp) / "lens.lcp"
+            path.write_text(packet.format(item + item.replace("4.970854", "6")))
+            self.assertEqual(sony_ca.vignette(None, path), (50 / 36, -1, .5, -.25))
+            for key, bad in [("LensModel", "Other"), ("FocalLengthIn35mmFilm", 75),
+                             ("FocalLength", (49, 1)), ("FNumber", (28, 10)), ("FNumber", (56, 0))]:
+                with self.subTest(field=key), patch.dict(exif, {key: bad}), self.assertRaises(ValueError):
+                    sony_ca.vignette(None, path)
+            for old, new in [("SONY", "Other"), ("FE 50mm", "FE 55mm"), ("True", "False"),
+                             ('Factor="1"', 'Factor="1.5"'), ('Length="50"', 'Length="55"'),
+                             ("4.970854", "5.6"), ("PerspectiveModel", "FisheyeModel"),
+                             ('c:Version="2"', 'c:Version="2" c:ImageXCenter="0.48"'),
+                             ("Param2", "Param4"), ("-1", "NaN"), ("-1", "-10"), ("-1", "0.1")]:
+                with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                    path.write_text(packet.format(item.replace(old, new)))
+                    sony_ca.vignette(None, path)
+            # Positive derivative inside the frame despite negative derivatives at both endpoints.
+            nonmonotone = item.replace('"0.5"', '"12"').replace('"-0.25"', '"-43"')
+            for xml in ["<", packet.format(nonmonotone),
+                        packet.format(item + item.replace('Distance="3"', 'Distance="9"'))]:
+                with self.assertRaises(ValueError):
+                    path.write_text(xml)
+                    sony_ca.vignette(None, path)
 
     def test_signed_red_and_blue_knots(self):
         ca, radial = self.tables()

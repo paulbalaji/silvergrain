@@ -107,6 +107,29 @@ extension Checks {
         let initial = try proxies()
         try expect(initial.count == 1, "RAW import creates one neutral proxy")
         let baseline = Imaging(previews: cache)
+        let xmp = folder.appending(path: "Detail.xmp")
+        let xml = """
+        <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/" c:Sharpness="0"/>
+        </r:RDF>
+        """
+        try Data(xml.utf8).write(to: xmp)
+        guard let zero = Preset.discover(in: [xmp]).presets.first else { throw Failure("Missing detail preset.") }
+        var unsharpened = neutral
+        zero.apply(to: &unsharpened)
+        for edge in [2048, 512] {
+            let expected = try await rawReference(engine: engine, photo: unsharpened, edge: edge, disableSharpening: true)
+            let actual = try await engine.preview(unsharpened, edge: edge)
+            let before = try await engine.preview(unsharpened, edge: edge, original: true)
+            let untouched = try await baseline.preview(neutral, edge: edge)
+            try expect(try matches(actual, expected) && pixels(before) == pixels(untouched),
+                       "XMP zero uses direct RAW preview and preserves Before at edge \(edge)")
+        }
+        var exposed = unsharpened
+        exposed.edits.exposure = 1
+        let expected = try await rawReference(engine: engine, photo: exposed, edge: 2048, disableSharpening: true)
+        let actual = try await engine.preview(exposed, edge: 2048)
+        try expect(try matches(actual, expected), "RAW exposure keeps explicit zero sharpening")
         var edited = neutral
         for ev in [1.0, -1.0] {
             edited.edits.exposure = ev
@@ -131,6 +154,8 @@ extension Checks {
 
         try manager.removeItem(at: source)
         let cold = Imaging(previews: cache)
+        _ = try await cold.preview(unsharpened, edge: 2048)
+        try expect(cold.cachedPreview(unsharpened, edge: 2048) == nil, "offline sharpening fallback stays uncached")
         for edge in [2048, 512] {
             let fallback = try await cold.preview(edited, edge: edge)
             let before = try await cold.preview(edited, edge: edge, original: true)
@@ -147,10 +172,12 @@ extension Checks {
         try expect(try proxies() == initial, "reconnecting preserves the neutral RAW proxy")
     }
 
-    private static func rawReference(engine: isolated Imaging, photo: Photo, edge: Int) throws -> CGImage {
+    private static func rawReference(engine: isolated Imaging, photo: Photo, edge: Int,
+                                     disableSharpening: Bool = false) throws -> CGImage {
         guard let filter = CIRAWFilter(imageURL: photo.url) else { throw Failure("Cannot open test DNG.") }
         filter.exposure += Float(photo.edits.exposure)
         if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = photo.edits.lens }
+        if disableSharpening, filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
         guard let output = filter.outputImage else { throw Failure("Cannot develop test DNG.") }
         // The synthetic chart fits inside the 2048-pixel Develop frame.
         var remaining = photo.edits

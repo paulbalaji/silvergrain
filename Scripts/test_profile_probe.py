@@ -75,6 +75,17 @@ class ProfileProbeTests(unittest.TestCase):
             for key, value in [("lowRGB", 0), ("highRGB", 65535)]:
                 self.assertEqual(blended[key], (result == value).sum(axis=(0, 1)).tolist())
 
+            green = root / "green"
+            subprocess.run([*cmd[:-1], green, "--dht-aahd-green"], check=True, capture_output=True)
+            details = json.loads((green / "meta.json").read_text())
+            self.assertEqual(details["aahdWeightsRGB"], [.125, .375, .125])
+            self.assertNotIn("aahdWeight", details)
+            weighted = np.fromfile(green / "camera.bin", dtype="<u2").reshape(rgb.shape)
+            np.testing.assert_array_equal(weighted[..., ::2], result[..., ::2])
+            self.assertFalse(np.array_equal(weighted[..., 1], result[..., 1]))
+            for y, x in [(0, 1), (1, 0)]:
+                np.testing.assert_array_equal(weighted[y::2, x::2, 1], expected[y::2, x::2])
+
             self.assertNotIn("canonLevels", meta)
             rejected = root / "rejected"
             for flags, status in [(["--canon-levels"], 4), (["--dht", "--canon-levels"], 3),

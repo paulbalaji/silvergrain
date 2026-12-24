@@ -26,9 +26,13 @@ export fn sg_nikon_warp(
     start: usize,
     rows: usize,
     lens: *const Lens,
+    vignette: ?*const [5]f64, // quadratic through eighth power, then applied strength
 ) c_int {
     if (width > std.math.maxInt(u32) or height > std.math.maxInt(u32) or
         left >= width / 2 or top >= height / 2 or width > std.math.maxInt(usize) / 6 / height) return 1;
+    if (vignette) |v| {
+        if (!(v[4] > 0 and v[4] <= 1)) return 3;
+    }
     const w = width - 2 * left;
     const h = height - 2 * top;
     if (start >= h or rows == 0 or rows > h - start or
@@ -62,9 +66,26 @@ export fn sg_nikon_warp(
                     ty,
                 ) orelse return 2);
             }
+            if (vignette) |v| {
+                // Apply the recorded fraction of the extra gain at the green
+                // source radius, before white balance and colour filtering.
+                const u = (r * scale) * (r * scale);
+                const gain = 1 + v[4] * u * (v[0] + u * (v[1] + u * (v[2] + u * v[3])));
+                if (!(gain >= 1 and gain <= 8)) return 3;
+                for (&out[(y - start) * w + x]) |*channel| {
+                    // Preserve the reader's uint16 quantisation before gain.
+                    const sample = nearestEven(std.math.clamp(channel.*, 0, 65535));
+                    channel.* = @floatCast(nearestEven(@min(65535, sample * gain)));
+                }
+            }
         }
     }
     return 0;
+}
+
+fn nearestEven(value: f64) f64 {
+    const lower = @floor(value);
+    return if (value - lower == 0.5) 2 * @round(value / 2) else @round(value);
 }
 
 test "ZR inverse warp preserves the optical centre and scales channels independently" {
@@ -72,15 +93,15 @@ test "ZR inverse warp preserves the optical centre and scales channels independe
     for (&input, 0..) |*pixel, i| pixel.* = @splat(@intCast(i % 14 * 100));
     var output: [8][3]f32 = undefined;
     var lens = Lens{ .shift = .{ 1, 0 }, .radial = .{ 1, 0, 0, 0 }, .red = .{ 0.25, 0, 0 }, .blue = .{ -0.25, 0, 0 } };
-    try std.testing.expectEqual(0, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 4, 1, &lens));
+    try std.testing.expectEqual(0, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 4, 1, &lens, null));
     try std.testing.expectEqual([3]f32{ 800, 800, 800 }, output[5]);
     try std.testing.expectEqual([3]f32{ 300, 400, 500 }, output[1]);
-    try std.testing.expectEqual(1, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 8, 1, &lens));
+    try std.testing.expectEqual(1, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 8, 1, &lens, null));
     // The packed input fits a 64-bit address space, the float output does not.
     const huge = 1_500_000_000;
-    try std.testing.expectEqual(1, sg_nikon_warp(&input, huge, huge, 0, 0, &output, 0, huge, &lens));
+    try std.testing.expectEqual(1, sg_nikon_warp(&input, huge, huge, 0, 0, &output, 0, huge, &lens, null));
     lens.radial[0] = 2;
-    try std.testing.expectEqual(2, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 4, 1, &lens));
+    try std.testing.expectEqual(2, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 4, 1, &lens, null));
 }
 
 test "ZR uses the half diagonal of the crop and reads its margins" {
@@ -90,6 +111,20 @@ test "ZR uses the half diagonal of the crop and reads its margins" {
     // At the crop corner r = 1. The cubic term expands the radius by
     // one quarter, moving the sample from (3, 3) to (2, 2).
     const lens = Lens{ .shift = .{ 0, 0 }, .radial = .{ 1, 0, 0.25, 0 }, .red = @splat(0), .blue = @splat(0) };
-    try std.testing.expectEqual(0, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 0, 1, &lens));
+    try std.testing.expectEqual(0, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 0, 1, &lens, null));
     try std.testing.expectEqual([3]f32{ 200, 200, 200 }, output[0]);
+}
+
+test "ZR vignette uses green source radius, recorded strength and clipped camera codes" {
+    const input: [14 * 14][3]u16 = @splat(.{ 100, 102, 60000 });
+    var output: [8][3]f32 = undefined;
+    const lens = Lens{ .shift = .{ 0, 0 }, .radial = .{ 0.5, 0, 0, 0 }, .red = .{ 0.25, 0, 0 }, .blue = @splat(0) };
+    var v = [5]f64{ 2, 0, 0, 0, 0.5 };
+    // At the crop corner the green source radius is 1/2 and gain is 1.25.
+    try std.testing.expectEqual(0, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 0, 1, &lens, &v));
+    try std.testing.expectEqual([3]f32{ 125, 128, 65535 }, output[0]);
+    try std.testing.expectEqual(0, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 4, 1, &lens, &v));
+    try std.testing.expectEqual([3]f32{ 100, 102, 60000 }, output[4]);
+    v[0] = -1;
+    try std.testing.expectEqual(3, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 0, 1, &lens, &v));
 }

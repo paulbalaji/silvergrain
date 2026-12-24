@@ -171,13 +171,17 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
-           auto_black=False, green_detail=False, sony_distortion=False):
+           auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if not 0 < profile.stat().st_size <= 64 << 20:
         raise ValueError("Invalid DCP size")
     data = profile.read_bytes()
     meta = json.loads((folder / "meta.json").read_text())
     signature, diagonal, scale = None, np.ones(3), 1
+    if nikon_vignette and (lens_source is None or meta["model"] != "Nikon ZR"):
+        raise ValueError("--nikon-vignette requires --lens-source with a lossless ZR NEF")
+    if sony_vignette is not None and not sony_distortion:
+        raise ValueError("--sony-vignette requires --sony-distortion")
     if sony_distortion and (lens_source is None or meta["model"] != "Sony ILCE-7M4"):
         raise ValueError("--sony-distortion requires --lens-source with an α7 IV ARW")
     if lens_source is not None and (camera_warp or bicubic):
@@ -254,14 +258,18 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 from .nikon_warp import reader
             else:
                 from nikon_warp import reader
-            warped = reader(folder, lens_source, meta, _library("nikon_warp.zig"))
+            warped = reader(folder, lens_source, meta, _library("nikon_warp.zig"), nikon_vignette)
+            if nikon_vignette:
+                lens["vignetteCorrection"] = "nikon-nef"
             lens["lensCorrection"] = "nikon-distortion-ca"
         elif meta["model"] == "Sony ILCE-7M4":
             if __package__:
                 from .sony_ca import reader
             else:
                 from sony_ca import reader
-            warped = reader(folder, lens_source, meta, _library("sony_ca.zig"), sony_distortion)
+            warped = reader(folder, lens_source, meta, _library("sony_ca.zig"), sony_distortion, sony_vignette)
+            if sony_vignette is not None:
+                lens["vignetteCorrection"] = "sony-lcp"
             lens["lensCorrection"] = "sony-distortion-ca" if sony_distortion else "sony-lateral-ca"
         else:
             raise ValueError("Unsupported original lens metadata")
@@ -353,6 +361,10 @@ if __name__ == "__main__":
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
     parser.add_argument("--sony-distortion", action="store_true",
                         help="Add α7 IV radial distortion to the lateral CA correction")
+    parser.add_argument("--nikon-vignette", action="store_true",
+                        help="Correct shading with the lossless ZR NEF metadata from --lens-source")
+    parser.add_argument("--sony-vignette", type=Path, metavar="RAW.lcp",
+                        help="Correct shading with a matching local RAW lens profile after --sony-distortion")
     parser.add_argument("--lens-source", type=Path, metavar="ORIGINAL",
                         help="Test upright ZR lossless NEF geometry or ILCE-7M4 ARW2 lateral CA")
     parser.add_argument("--camera-warp", action="store_true",

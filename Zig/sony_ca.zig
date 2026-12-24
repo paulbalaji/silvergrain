@@ -1,4 +1,4 @@
-//! Offline Sony ARW lateral CA with optional embedded radial distortion.
+//! Offline Sony ARW lateral CA with optional radial distortion and lens shading.
 const std = @import("std");
 const sample4x4 = @import("warp_probe.zig").sample4x4;
 const Pixel = [3]u16;
@@ -40,6 +40,7 @@ export fn sg_sony_ca(
     rows: usize,
     tables: *const Tables,
     distortion: ?*const [16]i16,
+    shading: ?*const [4]f64,
 ) c_int {
     const left: usize = crop[0];
     const top: usize = crop[1];
@@ -51,6 +52,11 @@ export fn sg_sony_ca(
     if (distortion) |table| {
         if (table[0] <= -16384) return 1;
         for (table[1..], table[0..15]) |next, prev| if (next < prev) return 1;
+    }
+    // Focal length in frame widths, then three relative illumination terms.
+    if (shading) |v| {
+        if (distortion == null or !(v[0] > 0)) return 1;
+        for (v) |term| if (!std.math.isFinite(term)) return 1;
     }
     const half_w = @as(f64, @floatFromInt(w)) / 2;
     const half_h = @as(f64, @floatFromInt(h)) / 2;
@@ -81,6 +87,18 @@ export fn sg_sony_ca(
                 const value = sample4x4(camera, width, height, c, @intFromFloat(sx), @intFromFloat(sy), wx, wy) orelse return 2;
                 dst[c] = @intFromFloat(std.math.clamp(@round(value), 0, 65535));
             }
+            if (shading) |v| {
+                // Use the green source position for all three channels. Apply
+                // the inverse falloff before white balance and the profile.
+                const k = radial / (2 * half_w * v[0]);
+                const u = (dx * dx + dy * dy) * (k * k);
+                const illumination = 1 + u * (v[1] + u * (v[2] + u * v[3]));
+                if (!(illumination >= 0.125 and illumination <= 2)) return 3;
+                for (dst) |*value| {
+                    const corrected = @as(f64, @floatFromInt(value.*)) / illumination;
+                    value.* = @intFromFloat(@min(65535, @round(corrected)));
+                }
+            }
         }
     }
     return 0;
@@ -101,12 +119,12 @@ test "Sony CA shifts only red and blue and rejects missing margins" {
     for (&input, 0..) |*p, i| p.* = @splat(@intCast(i % 16 * 1000));
     var output: [8]Pixel = undefined;
     const tables = Tables{ @splat(16384), @splat(-16384) };
-    try std.testing.expectEqual(0, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 4, 1, &tables, null));
+    try std.testing.expectEqual(0, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 4, 1, &tables, null, null));
     try std.testing.expect(output[0][0] < 4000 and output[0][2] > 4000);
     for (output, 0..) |p, x| try std.testing.expectEqual((4 + x) * 1000, p[1]);
     try std.testing.expectEqual(input[6 * 16 + 8], output[4]);
-    try std.testing.expectEqual(2, sg_sony_ca(&input, 16, 12, &.{ 0, 2, 8, 8 }, &output, 4, 1, &tables, null));
-    try std.testing.expectEqual(1, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 8, 1, &tables, null));
+    try std.testing.expectEqual(2, sg_sony_ca(&input, 16, 12, &.{ 0, 2, 8, 8 }, &output, 4, 1, &tables, null, null));
+    try std.testing.expectEqual(1, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 8, 1, &tables, null, null));
 }
 
 test "Sony radial distortion moves all planes and samples CA at the warped radius" {
@@ -120,7 +138,7 @@ test "Sony radial distortion moves all planes and samples CA at the warped radiu
     distortion[15] = 0;
     tables[0][4] = 16384;
     tables[0][5] = 16384;
-    try std.testing.expectEqual(0, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 4, 1, &tables, &distortion));
+    try std.testing.expectEqual(0, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 4, 1, &tables, &distortion, null));
     try std.testing.expect(output[0][0] < 6000);
     try std.testing.expectEqual(6000, output[0][1]);
     try std.testing.expectEqual(6000, output[0][2]);
@@ -132,8 +150,25 @@ test "Sony distortion rejects nonpositive or decreasing radial scales" {
     var output: [1]Pixel = undefined;
     const tables: Tables = @splat(@splat(0));
     var distortion: [16]i16 = @splat(-16384);
-    try std.testing.expectEqual(1, sg_sony_ca(&input, 1, 1, &.{ 0, 0, 1, 1 }, &output, 0, 1, &tables, &distortion));
+    try std.testing.expectEqual(1, sg_sony_ca(&input, 1, 1, &.{ 0, 0, 1, 1 }, &output, 0, 1, &tables, &distortion, null));
     distortion = @splat(0);
     distortion[15] = -1;
-    try std.testing.expectEqual(1, sg_sony_ca(&input, 1, 1, &.{ 0, 0, 1, 1 }, &output, 0, 1, &tables, &distortion));
+    try std.testing.expectEqual(1, sg_sony_ca(&input, 1, 1, &.{ 0, 0, 1, 1 }, &output, 0, 1, &tables, &distortion, null));
+}
+
+test "Sony lens shading follows green source radius and preserves the centre" {
+    const input: [16 * 12]Pixel = @splat(.{ 1500, 3000, 65000 });
+    var output: [8]Pixel = undefined;
+    const crop = [4]u32{ 4, 2, 8, 8 };
+    const tables: Tables = @splat(@splat(0));
+    var distortion: [16]i16 = @splat(-8192);
+    distortion[15] = 0;
+    // At the left edge the offset goes from -4 to -2, giving u = 1/16.
+    const shading = [4]f64{ 1, -1, 0, 0 };
+    try std.testing.expectEqual(0, sg_sony_ca(&input, 16, 12, &crop, &output, 4, 1, &tables, &distortion, &shading));
+    try std.testing.expectEqual(Pixel{ 1600, 3200, 65535 }, output[0]);
+    try std.testing.expectEqual(input[0], output[4]);
+    try std.testing.expectEqual(1, sg_sony_ca(&input, 16, 12, &crop, &output, 4, 1, &tables, null, &shading));
+    try std.testing.expectEqual(1, sg_sony_ca(&input, 16, 12, &crop, &output, 4, 1, &tables, &distortion, &.{ 0, 0, 0, 0 }));
+    try std.testing.expectEqual(3, sg_sony_ca(&input, 16, 12, &crop, &output, 4, 1, &tables, &distortion, &.{ 1, -16, 0, 0 }));
 }

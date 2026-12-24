@@ -140,6 +140,38 @@ extension Checks {
         fixture["url"] = folder.appending(path: "offline.dng").absoluteString
         fixture.removeValue(forKey: "requiresLensWarp")
         var offline = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fixture))
+        let zero = try read(#"c:Sharpness="0""#)
+        var jpegFrame = photo
+        zero.apply(to: &jpegFrame)
+        try expect(jpegFrame.edits.finishing == FinishingEdits(), "zero sharpening preserves JPEG finishing defaults")
+        var raw = offline
+        zero.apply(to: &raw)
+        let disabled = raw.edits
+        try expect(disabled.modifiedGroups == [.sharpening] &&
+                   disabled != jpegFrame.edits, "explicit XMP zero is a RAW sharpening edit")
+        jpegFrame.edits = disabled
+        try expect(jpegFrame.edits == Edits(), "pasting only RAW sharpening leaves JPEG unedited")
+        jpegFrame.edits.exposure = 1
+        jpegFrame.edits.apply(disabled, groups: [.sharpening])
+        try expect(jpegFrame.edits.finishing == nil && jpegFrame.edits.exposure == 1,
+                   "syncing RAW sharpening to JPEG preserves other edits")
+        let saved = try JSONEncoder().encode(disabled)
+        try expect(try JSONDecoder().decode(Edits.self, from: saved) == disabled, "RAW sharpening choice survives reopen")
+        var copied = Edits()
+        copied.apply(disabled, groups: [.sharpening])
+        try expect(copied == disabled, "copy sharpening includes decoder choice")
+        copied.apply(Edits(), groups: [.sharpening])
+        try expect(copied == Edits(), "reset sharpening restores decoder default")
+        tone.apply(to: &raw)
+        try expect(raw.edits.finishing == disabled.finishing, "omitted sharpening preserves decoder choice")
+        try read(#"c:Sharpness="40""#).apply(to: &raw)
+        copied.finishing = raw.edits.finishing
+        copied.sync(from: Edits(), to: disabled)
+        try expect(copied == disabled, "auto sync replaces sibling amount on explicit zero")
+        raw.edits.finishing?.sharpen = 0
+        try expect(raw.edits.finishing == FinishingEdits(), "manual amount returns to decoder default")
+        copied.sync(from: disabled, to: Edits())
+        try expect(copied == Edits(), "auto sync clears explicit zero")
         for prior in [true, false] {
             offline.edits.lens = prior
             off.apply(to: &offline)

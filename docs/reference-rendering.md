@@ -25,14 +25,30 @@ All seven bodies passed the delivery check on at least one sample. The iPhone 18
 
 In a separate exposure test, RenderPairs exported full-size 16-bit sRGB TIFFs at 0, −1, +1 and 0 EV in that order. Sixteen originals covering all seven bodies and two [rescue DNGs](raw-profiles.md#recover-an-unsupported-mosaic) passed. This includes Dual Pixel, mRAW and sRAW on the 5D Mark IV. For each input, mean encoded luma sampled every 31 pixels on both axes increased from −1 through 0 to +1 EV. All 18 repeats at 0 EV matched pixel for pixel. On the initial 11 inputs, applying a 0 EV preset also matched untouched Silvergrain output pixel for pixel in both JPEG and TIFF. Every input retained its original bytes. This checks the direction and repeatability of the edit. Comparing the amount of the change to Lightroom requires separate Develop exports.
 
-Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row uses one original and the app renderer at full size. Neutral uses Adobe Standard with As Shot white balance. [Public samples](https://raw.pixls.us/) 983, 3115 and 6932 are the standard 5D IV CR2, GR III DNG and α7 IV ARW respectively. The ZR lossless NEF came from [dkamera](https://www.dkamera.de/testbericht/nikon-zr/beispielaufnahmen.html).
+Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row uses one original and the app renderer at full size. Neutral uses Adobe Standard in Lightroom with As Shot white balance. Silvergrain uses the Apple camera profile and applies the supported controls, including zero decoder sharpening. [Public samples](https://raw.pixls.us/) 983, 3115 and 6932 are the standard 5D IV CR2, GR III DNG and α7 IV ARW respectively. The ZR lossless NEF came from [dkamera](https://www.dkamera.de/testbericht/nikon-zr/beispielaufnahmen.html).
 
 | Camera | Pixels | Import mean ΔE00 | Neutral mean ΔE00 | Result |
 |---|---:|---:|---:|---|
-| EOS 5D Mark IV | 6720 × 4480 | 2.873 | 3.013 | Miss |
-| GR III | 6000 × 4000 | 3.610 | 3.993 | Miss |
-| α7 IV | 7008 × 4672 | 3.934 | 3.920 | Miss |
+| EOS 5D Mark IV | 6720 × 4480 | 2.873 | 2.985 | Miss |
+| GR III | 6000 × 4000 | 3.610 | 3.777 | Miss |
+| α7 IV | 7008 × 4672 | 3.934 | 3.541 | Miss |
 | ZR | 6048 × 4032 | Excluded | Excluded | Registration failed |
+
+### Explicit zero sharpening in the app
+
+On RAW photos, the app used to apply zero finishing sharpening but leave decoder sharpening active. Compare the neutral recipe above at `28e55bc` with the same XMP after mapping explicit `Sharpness=0` to zero in supported Apple RAW decoders. Other controls and output settings stay fixed. Omitted sharpening and old catalogue records keep their previous behaviour. This is independent of the offline DCP experiments.
+
+| Neutral frame | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|
+| EOS 5D Mark IV | 3.013 | 2.985 | 5.416 | 5.288 | 0.98331 | 0.98832 |
+| GR III | 3.993 | 3.777 | 8.902 | 7.752 | 0.93831 | 0.98096 |
+| α7 IV | 3.920 | 3.541 | 8.890 | 7.281 | 0.96592 | 0.99394 |
+| EOS R6 Mark III A | 3.409 | 3.380 | 6.628 | 6.461 | 0.97626 | 0.98379 |
+| EOS R6 Mark III B | 2.614 | 2.393 | 6.158 | 5.302 | 0.97998 | 0.99419 |
+
+All five scored frames improved on all three measures. None passed. Each Lightroom neutral repeated exactly and all 9 registration and 77 dense tiles aligned. White endpoint disagreements on the 5D IV rose from 0.00100% to 0.00125%. The four Q3 frames and lossless ZR failed registration in both treatments. The 5D IV, GR III and α7 IV untouched import metrics were unchanged. Sony aligned in 76 of 77 dense import tiles. Both R6 Mark III import repeats drifted. Applying zero decoder sharpening to untouched imports made all three scored means worse.
+
+### Additional capture modes
 
 For the 5D IV, the JPEG check also passed on [public archive](https://raw.pixls.us/) samples 980 (Dual Pixel RAW), 981 (sRAW) and 982 (mRAW). Sample 986 (multiple exposure) and the ZR High Efficiency★ sample failed. On both files `CIRAWFilter` reported zero native dimensions and returned no output. The standard 5D IV and lossless ZR controls returned full-size images. Recheck those two variants on each decoder change.
 

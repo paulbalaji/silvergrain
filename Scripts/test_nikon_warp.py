@@ -42,6 +42,30 @@ class NikonWarpTests(unittest.TestCase):
         np.testing.assert_array_equal(coeff, [-.5, .75, 16/15, -3/16, 2/16, 1/16,
                                               3/1024, 2/1024, 1/1024, 6/1024, 5/1024, 4/1024])
 
+    def test_shading_requires_an_active_even_polynomial_and_strength(self):
+        base = nikon_warp.validate_info(self.info(), self.meta)
+        with self.assertRaises(ValueError):
+            nikon_warp.validate_info(self.info(), self.meta, shading=True)
+        v = self.records[6] = bytearray(116)
+        struct.pack_into("<4sBB2xiiI", v, 0, b"0100", 1, 1, 88474, 4096, 8)
+        for i, n in enumerate([4, 0, -3, 0, 2, 0, 1, 0, 16]):
+            struct.pack_into("<ii", v, 20 + i * 8, n, 16)
+        struct.pack_into("<ii", v, 96, 3, 8)
+        result = nikon_warp.validate_info(self.info(), self.meta, shading=True)
+        np.testing.assert_array_equal(result, [*base, 1/16, 2/16, -3/16, 4/16, 3/8])
+        for offset, value in [(0, 0), (4, 0), (5, 2), (8, 0), (16, 6), (24, 0), (28, 1),
+                              (84, 15), (96, 0), (96, 9), (100, 0)]:
+            old = v[offset]
+            v[offset] = value
+            with self.subTest(offset=offset, value=value):
+                np.testing.assert_array_equal(nikon_warp.validate_info(self.info(), self.meta), base)
+                with self.assertRaises(ValueError):
+                    nikon_warp.validate_info(self.info(), self.meta, shading=True)
+            v[offset] = old
+        self.records[13][4], self.records[5][4] = 14, 1
+        with self.assertRaises(ValueError):
+            nikon_warp.validate_info(self.info(), self.meta, he_star=True, shading=True)
+
     def test_bad_records_and_optional_or_he_inputs(self):
         for tag, offset, value in [(5, 4, 1), (13, 4, 14), (8, 8, 0), (7, 52, 4), (5, 0, 0), (9, 0, 1)]:
             data = self.records[tag]

@@ -1,5 +1,8 @@
 """Read lateral CA and optional distortion tables for the upright, full-size ILCE-7M4 ARW2 probe."""
 import ctypes as ct
+import math
+from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import tifffile
@@ -45,8 +48,79 @@ def _tables(source, meta, distortion):
         return ca, (ct.c_int16 * 16)(*knots.value[1:])
 
 
-def reader(folder, source, meta, library, distortion=False):
+def vignette(source, profile):
+    """Read one exact full-frame LCP shading calibration. _tables validates the mosaic separately."""
+    with tifffile.TiffFile(source) as tif:
+        tags = tif.pages[0].tags
+        exif = tags.valueof(34665)
+        if (tags.valueof(271) != "SONY" or tags.valueof(272) != "ILCE-7M4" or tags.valueof(274) != 1
+                or not isinstance(exif, dict) or exif.get("LensModel") != "FE 50mm F2.5 G"
+                or exif.get("FocalLengthIn35mmFilm") != 50):
+            raise ValueError("Expected upright full-frame Sony α7 IV with FE 50mm F2.5 G")
+
+    def rational(key):
+        pair = exif.get(key)
+        if not isinstance(pair, tuple) or len(pair) != 2 or not all(type(v) is int and v > 0 for v in pair):
+            raise ValueError(f"Invalid Sony {key}")
+        return pair[0] / pair[1]
+
+    focal, aperture = rational("FocalLength"), rational("FNumber")
+    if focal != 50 or not 2.5 <= aperture <= 22:
+        raise ValueError("Invalid Sony focal length or aperture")
+    with Path(profile).open("rb") as stream:
+        packet = stream.read((1 << 20) + 1)
+    if len(packet) > 1 << 20 or any(t in packet for t in (b"\0", b"<!DOCTYPE", b"<!ENTITY")):
+        raise ValueError("Invalid Sony lens profile packet")
+    try:
+        root = ET.fromstring(packet.decode("utf-8"))
+    except ET.ParseError as exc:
+        raise ValueError("Invalid Sony lens profile XML") from exc
+
+    cam = "{http://ns.adobe.com/photoshop/1.0/camera-profile}"
+    ns = {"rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#", "ps": "http://ns.adobe.com/photoshop/1.0/"}
+    rows = root.findall("./rdf:RDF/rdf:Description/ps:CameraProfiles/rdf:Seq/rdf:li/rdf:Description", ns)
+    matches = []
+    for row in rows:
+        if (row.get(cam + "Make") != "SONY" or row.get(cam + "Lens") != exif["LensModel"]
+                or row.get(cam + "CameraRawProfile") != "True" or row.get(cam + "SensorFormatFactor") != "1"
+                or row.get(cam + "PreferMetadataDistort") != "True"
+                or float(row.get(cam + "FocalLength", "nan")) != focal
+                or not math.isclose(float(row.get(cam + "ApertureValue", "nan")),
+                                    2 * math.log2(aperture), abs_tol=1e-6)):
+            continue
+        # Distortion-only rows have no shading calibration. Do not interpolate focus distances.
+        if row.find(".//" + cam + "VignetteModel") is not None:
+            matches.append(row)
+    if len(matches) != 1:
+        raise ValueError("Expected one matching Sony RAW vignette calibration")
+    perspective, = matches[0]
+    model, = perspective
+    shading, = model
+    keys = [cam + f"VignetteModelParam{i}" for i in range(1, 4)]
+    if (perspective.tag != cam + "PerspectiveModel" or perspective.attrib
+            or model.tag != "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description"
+            or model.get(cam + "Version") != "2"
+            or model.attrib.keys() - {cam + k for k in ("Version", "ScaleFactor", "RadialDistortParam1",
+                                                         "RadialDistortParam2", "RadialDistortParam3")}
+            or shading.tag != cam + "VignetteModel" or len(shading) or shading.attrib.keys() != set(keys)):
+        raise ValueError("Expected a centred rectilinear Sony vignette model")
+    a, b, c = (float(shading.get(k)) for k in keys)
+    # Require positive, nonincreasing illumination through the 36 x 24 mm frame.
+    # Check the quadratic derivative at its endpoints and any interior maximum.
+    end = (18**2 + 12**2) / focal**2
+    points = [0, end]
+    if c < 0 and 0 < -b / (3 * c) < end:
+        points.append(-b / (3 * c))
+    if (not all(math.isfinite(k) for k in (a, b, c))
+            or not .125 <= 1 + end * (a + end * (b + end * c)) < 1
+            or any(a + u * (2 * b + 3 * c * u) > 0 for u in points)):
+        raise ValueError("Invalid Sony vignette illumination")
+    return focal / 36, a, b, c
+
+
+def reader(folder, source, meta, library, distortion=False, profile=None):
     tables, radial = _tables(source, meta, distortion)
+    shading = (ct.c_double * 4)(*vignette(source, profile)) if profile is not None else None
     frame = np.memmap(folder / "camera.bin", dtype="<u2", mode="r", shape=(meta["height"], meta["width"], 3))
     crop = np.array(meta["crop"], dtype=np.uint32)
     warp = library.sg_sony_ca
@@ -55,12 +129,13 @@ def reader(folder, source, meta, library, distortion=False):
     warp.argtypes = [array(np.uint16, ndim=3, flags="C_CONTIGUOUS"), size, size,
                      array(np.uint32, shape=(4,), flags="C_CONTIGUOUS"),
                      array(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"), size, size,
-                     array(np.int16, shape=(2, 16), flags="C_CONTIGUOUS"), ct.POINTER(ct.c_int16)]
+                     array(np.int16, shape=(2, 16), flags="C_CONTIGUOUS"), ct.POINTER(ct.c_int16),
+                     ct.POINTER(ct.c_double)]
     warp.restype = ct.c_int
 
     def read(start, stop):
         dst = np.empty((stop - start, meta["crop"][2], 3), np.uint16)
-        if warp(frame, frame.shape[1], frame.shape[0], crop, dst, start, stop - start, tables, radial):
+        if warp(frame, frame.shape[1], frame.shape[0], crop, dst, start, stop - start, tables, radial, shading):
             raise ValueError("Invalid Sony correction or insufficient camera margins")
         return dst
 

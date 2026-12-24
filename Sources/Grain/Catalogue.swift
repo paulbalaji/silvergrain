@@ -115,7 +115,15 @@ package struct Photo: Identifiable, Codable, Sendable {
     package let correctable: Bool
     package var requiresLensWarp: Bool?
     var nefWarpChecked: Bool?
-    package var edits = Edits()
+    package var edits = Edits() {
+        didSet {
+            // Sync, paste and Previous can carry decoder settings across formats.
+            if edits.finishing?.disableRawSharpening == true, !isRaw {
+                edits.finishing?.disableRawSharpening = nil
+                if edits.finishing == FinishingEdits() { edits.finishing = nil }
+            }
+        }
+    }
     package var flag = Flag.none
     package var rating = 0
     package var photographer = ""

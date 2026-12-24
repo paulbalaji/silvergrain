@@ -43,6 +43,7 @@ package actor Imaging {
         let stamp: FileStamp
         let url: URL
         let filter: CIRAWFilter
+        let disableSharpening: Bool
         let base: Float
         var decoded: (exposure: Double, lens: Bool, frame: CIImage)?
     }
@@ -80,12 +81,13 @@ package actor Imaging {
         ] as CFDictionary)
     }
 
-    func decode(_ url: URL, edge: Int, lens: Bool, exposure: Double = 0) throws -> CIImage {
+    func decode(_ url: URL, edge: Int, lens: Bool, exposure: Double = 0, disableSharpening: Bool = false) throws -> CIImage {
         let failed = Failure("Cannot decode \(url.lastPathComponent) on this Mac.")
         if Self.raw.contains(url.pathExtension.lowercased()) {
             guard let filter = CIRAWFilter(imageURL: url) else { throw failed }
             if exposure != 0 { filter.exposure += Float(exposure) }
-            guard let output = Self.rawFrame(filter, edge: edge, lens: lens) else { throw failed }
+            guard let output = Self.rawFrame(filter, edge: edge, lens: lens,
+                                             disableSharpening: disableSharpening) else { throw failed }
             return output
         }
         if edge > 0 {
@@ -97,18 +99,20 @@ package actor Imaging {
         return image
     }
 
-    private static func rawFrame(_ filter: CIRAWFilter, edge: Int, lens: Bool) -> CIImage? {
+    private static func rawFrame(_ filter: CIRAWFilter, edge: Int, lens: Bool, disableSharpening: Bool) -> CIImage? {
         let longest = max(filter.nativeSize.width, filter.nativeSize.height)
         guard longest > 0 else { return nil }
         if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = lens }
+        if disableSharpening, filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
         if edge > 0 { filter.scaleFactor = Float(min(1, CGFloat(edge) / longest)) }
         guard let frame = filter.outputImage, !frame.extent.isEmpty else { return nil }
         return frame
     }
 
-    private func exposedPreview(_ photo: Photo) throws -> CIImage? {
+    private func rawPreview(_ photo: Photo, disableSharpening: Bool) throws -> CIImage? {
         guard let stamp = try? FileStamp(photo.url), !stamp.placeholder else { return nil }
-        if activeRAW?.digest != photo.digest || activeRAW?.stamp != stamp || activeRAW?.url != photo.url {
+        if activeRAW?.digest != photo.digest || activeRAW?.stamp != stamp || activeRAW?.url != photo.url ||
+            activeRAW?.disableSharpening != disableSharpening {
             activeRAW = nil
             // A mounted volume can still be unreadable. A verified digest
             // mismatch is different: never develop a replacement file.
@@ -121,15 +125,17 @@ package actor Imaging {
             }
             guard let filter = CIRAWFilter(imageURL: photo.url) else { return nil }
             activeRAW = RawPreview(digest: photo.digest, stamp: stamp, url: photo.url,
-                                   filter: filter, base: filter.exposure)
+                                   filter: filter, disableSharpening: disableSharpening, base: filter.exposure)
         }
         guard let raw = activeRAW else { return nil }
         let edits = photo.edits
+        if edits.exposure == 0, !raw.filter.isSharpnessSupported { return nil }
         if let decoded = raw.decoded, decoded.exposure == edits.exposure, decoded.lens == edits.lens {
             return decoded.frame
         }
         raw.filter.exposure = raw.base + Float(edits.exposure)
-        guard let source = Self.rawFrame(raw.filter, edge: 2048, lens: edits.lens) else { return nil }
+        guard let source = Self.rawFrame(raw.filter, edge: 2048, lens: edits.lens,
+                                         disableSharpening: disableSharpening) else { return nil }
         // Reuse the demosaiced pixels across the histogram, Navigator and
         // downstream slider edits. Only the last exposure is retained.
         let frame = source.insertingIntermediate(cache: true)
@@ -288,9 +294,11 @@ package actor Imaging {
         var cacheable = display
         let image = try autoreleasepool {
             // Filmstrip and grid keep using small cached proxies. Develop,
-            // Navigator and the histogram share the original's exposure stage.
-            if !original, photo.isRaw, photo.edits.exposure != 0, edge == 2048 || edge == 512 {
-                if let source = try exposedPreview(photo) {
+            // Navigator and the histogram share the original's RAW settings.
+            let disableSharpening = !geometryOnly && photo.edits.finishing?.disableRawSharpening == true
+            if !original, photo.isRaw, edge == 2048 || edge == 512,
+               photo.edits.exposure != 0 || disableSharpening {
+                if let source = try rawPreview(photo, disableSharpening: disableSharpening) {
                     try Task.checkCancellation()
                     var remaining = photo.edits
                     remaining.exposure = 0
@@ -353,7 +361,8 @@ package actor Imaging {
             guard photo.isRaw else { throw Failure("Expected RAW.") }
             edits.exposure = 0
         }
-        let full = try decode(photo.url, edge: 0, lens: edits.lens, exposure: delta)
+        let full = try decode(photo.url, edge: 0, lens: edits.lens, exposure: delta,
+                              disableSharpening: edits.finishing?.disableRawSharpening == true)
         return try render(full, edits: edits, edge: edge, format: format, outputSpace: outputSpace)
     }
 
