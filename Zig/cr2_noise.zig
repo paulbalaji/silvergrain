@@ -81,13 +81,21 @@ fn interpolate(rows: [5][]const f64, x: usize, y: usize, detail: *f64) Pair {
     return .{ .a = pixel, .b = pixel * rep(guide(pixel)) };
 }
 
+// The observed high pedestal can round down by one code on any
+// number of planes, including none. Do not extend it above 2048.
+pub fn commonBlack(black: [4]u16) !u16 {
+    const low = std.mem.min(u16, &black);
+    const high = std.mem.max(u16, &black);
+    if ((low == 511 and high <= 512) or (low >= 2047 and high <= 2048)) return low;
+    return error.UnsupportedBlack;
+}
+
 /// Active RGGB mosaic, unpacked without clipping. Black levels use RGBG order.
 /// Compute one new row per stage, retaining only the rows needed downstream.
 pub fn reconstruct(allocator: std.mem.Allocator, raw: []const u16, width: usize, height: usize, black: [4]u16, neutral: [3]f64, rgb: [][3]u16) !void {
     if (neutral[1] != 1) return error.InvalidNeutral;
     for (neutral) |n| if (!(n >= 0.001 and n <= 1)) return error.InvalidNeutral;
-    const common = std.mem.min(u16, &black);
-    if ((common != 511 and common != 2047) or std.mem.max(u16, &black) > common + 1) return error.UnsupportedBlack;
+    const common = try commonBlack(black);
     const scale = 65535.0 / @as(f64, @floatFromInt(16383 - common));
     return signed(allocator, raw, width, height, black, neutral, scale, rgb);
 }
@@ -233,6 +241,11 @@ test "reject invalid active dimensions, calibration and samples" {
     try reject(error.InvalidNeutral, reconstruct(a, src, 4, 4, black, .{ std.math.nan(f64), 1, 1 }, dst));
     try reject(error.UnsupportedBlack, reconstruct(a, src, 4, 4, @splat(512), neutral, dst));
     try reject(error.UnsupportedBlack, reconstruct(a, src, 4, 4, .{ 511, 511, 511, 513 }, neutral, dst));
+    try reject(error.UnsupportedBlack, reconstruct(a, src, 4, 4, .{ 2048, 2048, 2049, 2048 }, neutral, dst));
+    try reject(error.UnsupportedBlack, reconstruct(a, src, 4, 4, .{ 2046, 2047, 2047, 2047 }, neutral, dst));
+    @memset(src, 2049);
+    try reconstruct(a, src, 4, 4, @splat(2048), neutral, dst);
+    for (dst) |pixel| try std.testing.expectEqual([3]u16{ 5, 5, 5 }, pixel);
     raw[15] = 16384;
     try reject(error.InvalidSample, reconstruct(a, src, 4, 4, black, neutral, dst));
 }

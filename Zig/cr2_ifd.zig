@@ -1,4 +1,4 @@
-// Upright EOS 5D Mark IV CR2. Both standard and Dual Pixel files store
+// EOS 5D Mark IV CR2. Both standard and Dual Pixel files store
 // the primary full-resolution mosaic in IFD3, after two preview IFDs.
 const std = @import("std");
 const tiff = @import("dng_warp.zig");
@@ -21,6 +21,7 @@ pub const Input = struct {
     payload: []const u8,
     neutral: [3]f64,
     iso: u16,
+    orientation: u16,
     dual: bool,
 };
 
@@ -116,10 +117,11 @@ pub fn parse(data: []const u8) !Input {
     if (offset > data.len) return error.InvalidOffset;
     const records = data[0..offset];
     const root = try Ifd.init(records, .little, 16);
+    const orientation = tiff.short(try root.read(274, 3, 1), .little);
     if (!try root.matches(256, &.{width}) or !try root.matches(257, &.{height}) or
         !std.mem.eql(u8, try root.read(271, 2, 6), "Canon\x00") or
         !std.mem.eql(u8, try root.read(272, 2, 21), "Canon EOS 5D Mark IV\x00") or
-        !try root.matches(274, &.{1})) return error.UnsupportedCr2;
+        (orientation != 1 and orientation != 8)) return error.UnsupportedCr2;
 
     // Require the TIFF chain and CR2 header to agree on the primary.
     const thumb = next(root, 16);
@@ -149,6 +151,7 @@ pub fn parse(data: []const u8) !Input {
         .payload = primary.bytes,
         .neutral = try asShot(try canonNotes(exif)),
         .iso = try tiff.importIso(root),
+        .orientation = orientation,
         .dual = dual,
     };
 }
@@ -218,6 +221,7 @@ test "5D IV reads the primary strip and averages both green responses" {
     var data = fixture();
     const dual = try parse(&data);
     try std.testing.expect(dual.dual);
+    try std.testing.expectEqual(1, dual.orientation);
     try std.testing.expectEqual(100, dual.iso);
     try std.testing.expectEqual([3]f64{ 2.0 / 3.0, 1, 1.0 / 3.0 }, dual.neutral);
     try std.testing.expectEqualSlices(u8, data[4306..4311], dual.payload);
@@ -229,6 +233,20 @@ test "5D IV reads the primary strip and averages both green responses" {
     const regular = try parse(data[0..4311]);
     try std.testing.expect(!regular.dual);
     try std.testing.expectEqualSlices(u8, dual.payload, regular.payload);
+}
+
+test "5D IV keeps a rotated primary in sensor coordinates" {
+    var data = fixture();
+    data[74] = 8;
+    const dual = try parse(&data);
+    try std.testing.expectEqual(8, dual.orientation);
+    try std.testing.expectEqualSlices(u8, data[4306..4311], dual.payload);
+    @memset(data[3650..3654], 0);
+    const regular = try parse(data[0..4311]);
+    try std.testing.expectEqual(8, regular.orientation);
+    try std.testing.expectEqual(dual.neutral, regular.neutral);
+    data[74] = 6;
+    try std.testing.expectError(error.UnsupportedCr2, parse(data[0..4311]));
 }
 
 test "5D IV rejects unsupported orientation, crop, multiple exposure, reduced RAW and slices" {

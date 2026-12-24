@@ -1,6 +1,7 @@
-// Upright EOS 5D Mark IV primary mosaic. Measure optical black before
+// EOS 5D Mark IV primary mosaic. Measure optical black before
 // removing the left margin, interpolate the active area before the crop.
 const std = @import("std");
+const noise = @import("cr2_noise.zig");
 const bayer = @import("bayer.zig");
 const Camera = [3]u16;
 const white = 16383;
@@ -18,10 +19,7 @@ fn blackLevels(raw: []const u16, stride: usize, left: usize) ![4]u16 {
     const count = (raw.len / stride / 2) * ((left - 4) / 2);
     var black: [4]u16 = undefined;
     for (&black, sums) |*out, sum| out.* = @intCast(sum / count);
-    // Both observed pedestals have at most one code of plane spread.
-    const common = std.mem.min(u16, &black);
-    if ((common != 511 and common != 2047) or std.mem.max(u16, &black) > common + 1)
-        return error.UnsupportedBlack;
+    _ = try noise.commonBlack(black);
     return black;
 }
 
@@ -37,11 +35,11 @@ pub fn developMono(allocator: std.mem.Allocator, raw: []u16, stride: usize, left
     const height = raw.len / stride;
     const black = try blackLevels(raw, stride, left);
     // The low-pedestal control lost its Monochrome pass.
-    if (std.mem.min(u16, &black) != 2047) return error.ExpectedHighPedestal;
+    if (std.mem.min(u16, &black) < 2047) return error.ExpectedHighPedestal;
     for (0..height) |y| {
         @memmove(raw[y * width ..][0..width], raw[y * stride + left ..][0..width]);
     }
-    try @import("cr2_noise.zig").reconstruct(allocator, raw[0 .. width * height], width, height, black, neutral, rgb);
+    try noise.reconstruct(allocator, raw[0 .. width * height], width, height, black, neutral, rgb);
     return black;
 }
 
@@ -64,7 +62,7 @@ pub fn develop(raw: []u16, stride: usize, left: usize, rgb: []Camera, neutral: [
     }
     const active = raw[0 .. width * height];
     switch (common) {
-        inline 511, 2047 => |level| if (relative)
+        inline 511, 2047, 2048 => |level| if (relative)
             try bayer.canon5d4(level, true, active, width, height, rgb, neutral)
         else
             try bayer.canon5d4(level, false, active, width, height, rgb, neutral),
@@ -186,9 +184,36 @@ test "Monochrome uses the original high-pedestal mosaic including both green pha
     var expected: [24]Camera = undefined;
     var actual: [24]Camera = undefined;
     const black = [4]u16{ 2047, 2047, 2047, 2048 };
-    try @import("cr2_noise.zig").reconstruct(alloc, &active, 6, 4, black, neutral, &expected);
+    try noise.reconstruct(alloc, &active, 6, 4, black, neutral, &expected);
     try std.testing.expectEqual(black, try developMono(alloc, &rows, 14, 8, &actual, neutral));
     try std.testing.expectEqual(expected, actual);
     @memset(&rows, 511);
     try std.testing.expectError(error.ExpectedHighPedestal, developMono(alloc, &rows, 14, 8, &actual, neutral));
+}
+
+test "uniform 2048 pedestal uses the measured range on each plane" {
+    const fixture = [_]u16{
+        0, 0, 2048, 2048, 2048, 2048, 0, 0, 2047, 2048,  2049,  9215,
+        0, 0, 2048, 2048, 2048, 2048, 0, 0, 9216, 16382, 16383, 2049,
+    };
+    inline for (.{ false, true }) |relative| {
+        var raw = fixture;
+        var rgb: [8]Camera = undefined;
+        const black = try develop(&raw, 12, 8, &rgb, .{ 0.5, 1, 0.75 }, relative);
+        try std.testing.expectEqual([4]u16{ 2048, 2048, 2048, 2048 }, black);
+        for (rgb, [_]u16{ 0, 0, 4, 32765, 32769, 65530, 65535, 4 }, 0..) |pixel, code, i|
+            try std.testing.expectEqual(code, pixel[(i % 2) + (i / 4)]);
+    }
+    var bad = fixture;
+    bad[2] += 2;
+    try std.testing.expectError(error.UnsupportedBlack, blackLevels(&bad, 12, 8));
+}
+
+test "uniform 2048 mask permits the signed Monochrome path" {
+    var raw: [48]u16 = @splat(2048);
+    for (0..4) |y| @memset(raw[y * 12 + 8 ..][0..4], 2049);
+    var rgb: [16]Camera = undefined;
+    const black = try developMono(std.testing.allocator, &raw, 12, 8, &rgb, .{ 1, 1, 1 });
+    try std.testing.expectEqual([4]u16{ 2048, 2048, 2048, 2048 }, black);
+    for (rgb) |pixel| try std.testing.expectEqual([3]u16{ 5, 5, 5 }, pixel);
 }

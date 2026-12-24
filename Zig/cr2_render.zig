@@ -49,7 +49,7 @@ pub fn main(init: std.process.Init) !void {
         try frame.develop(rows, cr2.sensor_width, cr2.left, pixels, input.neutral, relative);
     const meta = try std.json.Stringify.valueAlloc(arena, .{
         .model = "Canon EOS 5D Mark IV",
-        .orientation = 1,
+        .orientation = input.orientation,
         .width = cr2.active_width,
         .height = cr2.active_height,
         .rawWidth = cr2.sensor_width,

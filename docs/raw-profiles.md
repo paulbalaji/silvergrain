@@ -1266,9 +1266,10 @@ and the original 18-scene benchmark.
 
 ### Decode a 5D Mark IV CR2 in Zig
 
-This offline probe reads the primary 14-bit mosaic from upright full-size
-EOS 5D Mark IV CR2s with the tested two-slice layout. It checks the preview
-and RAW strip boundaries, crop, aspect, exposure mode and As Shot gains.
+This offline probe reads the primary 14-bit mosaic from full-size EOS 5D
+Mark IV CR2s with the tested two-slice layout and EXIF orientation 1 or 8.
+It checks the preview and RAW strip boundaries, crop, aspect, exposure
+mode and As Shot gains.
 It accepts standard RAW and the Dual Pixel primary. The auxiliary Dual
 Pixel image supplies no pixels. Reduced RAW, multiple exposures and other
 layouts are outside this test. Desktop decoding is unchanged.
@@ -1298,10 +1299,10 @@ The decoder predicts four interleaved components in JPEG scan order,
 then joins the two 3440-column slices. It averages masked columns 2
 through 133 over rows 42 through 4543 separately for each Bayer plane.
 Both ISO 100 controls gave RGBG black levels of 512, 511, 511 and 512.
-The probe accepts a measured minimum of 511 or 2047 with at most one
-code of spread. It keeps native white at 16383 for interpolation, then
-restores the measured sites
-using each plane’s own black level and the common scale. Against LibRaw,
+The probe accepts a measured minimum of 511 with at most one code of
+spread, or four levels each in the range 2047 to 2048. It keeps native
+white at 16383 for interpolation, then restores the measured sites using
+each plane’s own black level and the common scale. Against LibRaw,
 all 31,262,720 sensor values and 30,361,488 scaled active sites matched
 on each file. The final 6720 × 4480 crop starts at sensor (148, 54).
 
@@ -1370,6 +1371,35 @@ All 187,576,320 sensor values matched LibRaw. All 182,168,928 active
 measurements matched the independent plane subtraction and scaling
 check. The earlier seven ISO 100 decodes, including Dual Pixel,
 retained identical camera RGB and metadata.
+
+### Verify rotated and high-ISO Dual Pixel files
+
+Five more [Photography Blog samples](https://www.photographyblog.com/reviews/canon_eos_5d_mark_iv_review/sample_images)
+exercise the primary image in Dual Pixel CR2s. The previous decoder
+accepted 28 and 99. It rejected 54 for orientation and 96 and 97 for
+black level.
+
+| Sample | ISO | EXIF orientation | Black levels in RGBG order |
+|---|---:|---:|---|
+| 28 | 6400 | 1 | 2047, 2048, 2048, 2048 |
+| 54 | 2500 | 8 | 2048, 2048, 2047, 2047 |
+| 96 | 4000 | 1 | 2048, 2048, 2048, 2048 |
+| 97 | 8000 | 1 | 2048, 2048, 2048, 2048 |
+| 99 | 2500 | 1 | 2048, 2048, 2048, 2047 |
+
+Keep the full sensor, masked margins, Bayer pattern and crop in sensor
+coordinates. On 54, the profile renderer turns the cropped image
+counterclockwise once to produce 4480 × 6720 pixels. On 96 and 97,
+subtract 2048 and use 14335 as the available range. The upper bound
+remains 2048 on every plane.
+
+All 156,313,600 sensor samples matched the independent LibRaw unpack.
+Both directional and relative interpolation preserved all 151,807,440
+scaled measured sites per method. The Monochrome experiment changes
+measured sites by design. All three methods matched the independent
+crop and orientation check. The previous eight CR2s retained identical
+directional and relative camera RGB and metadata. The earlier ISO 6400
+Monochrome reconstruction also repeated exactly.
 
 ### Compare the 5D Mark IV recipes on six new files
 
@@ -1446,8 +1476,8 @@ canon_sdr .build/5d-noise.tif --prophoto-reference "$monochrome" --monochrome-pr
 "$py" Scripts/reference_score.py .build/5d-noise.tif "$monochrome" "$monochrome_repeat" --gradients
 ```
 
-The decoder requires a minimum plane black level of 2047 for this
-option. It records `5d4-mono-noise` in `meta.json`. The profile renderer
+The decoder requires all four plane black levels to be 2047 or 2048
+for this option. It records `5d4-mono-noise` in `meta.json`. The profile renderer
 requires the Monochrome Look for this reconstruction. The normal
 directional and `--relative` paths keep their measured samples.
 
