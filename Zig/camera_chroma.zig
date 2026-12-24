@@ -36,7 +36,7 @@ const Triplet = @Vector(3, f64);
 /// Filter a warped strip with a one-row halo. The four axial neighbours
 /// together contribute at most half the chroma. Subtracting the balanced
 /// luma difference preserves brightness detail before clipping and rounding.
-pub fn cross(input: []const Pixel, output: []Pixel, width: usize, top: usize, neutral: [3]f64) !void {
+pub fn cross(input: []const Pixel, output: []Pixel, width: usize, top: usize, neutral: [3]f64, green_detail: bool) !void {
     try validate(input, output, width, top, neutral);
     const wb: Triplet = neutral;
     for (output, top * width..) |*dst, i| {
@@ -54,8 +54,15 @@ pub fn cross(input: []const Pixel, output: []Pixel, width: usize, top: usize, ne
             if (i >= width) i - width else i,
             if (i + width < input.len) i + width else i,
         };
+        var colour_change: f64 = 0;
         for (neighbours) |index| {
             const other: Triplet = @floatFromInt(@as(@Vector(3, u16), input[index]));
+            if (green_detail) {
+                // Compare red and blue at matched green without dividing
+                // by either pixel's green. Constant RGB ratios give zero.
+                const diff = other * @as(Triplet, @splat(centre[1])) - centre * @as(Triplet, @splat(other[1]));
+                colour_change = @max(colour_change, @reduce(.Max, @abs(diff)) / @max(1, centre[1] + other[1]));
+            }
             const delta = other - centre;
             const chroma = delta / wb - @as(Triplet, @splat(luminance(delta, neutral)));
             const distance = @reduce(.Max, @abs(chroma)) / threshold;
@@ -68,6 +75,41 @@ pub fn cross(input: []const Pixel, output: []Pixel, width: usize, top: usize, ne
         const strength = @min(1, (65535 - @reduce(.Max, centre)) / (0.05 * 65535));
         const result = centre + sum * @as(Triplet, @splat(strength / total)) * wb;
         inline for (0..3) |j| dst[j] = quantize(@max(0, result[j]));
+        if (!green_detail) continue;
+
+        // DHT green edges overshoot the neutral controls. Use the original
+        // 3x3 binomial residual so the cross filter needs no extra halo.
+        // Fade near black, strong colours and clipped neighbourhoods.
+        const balanced = @as(Triplet, @floatFromInt(@as(@Vector(3, u16), dst.*))) / wb;
+        const hi = @reduce(.Max, balanced);
+        const lo = @reduce(.Min, balanced);
+        if (lo > 256 and hi < 0.95 * 65535 and lo > hi * 0.25) {
+            const weight = @min(1, 4 * lo / hi - 1) * @min(1, 9.5 - hi * (10.0 / 65535.0));
+            var total_g: u32 = 0;
+            var peak: u16 = 0;
+            for ([_]usize{ neighbours[2], i, neighbours[3] }, [_]u32{ 1, 2, 1 }) |row, factor| {
+                const left = if (x > 0) row - 1 else row;
+                const right = if (x + 1 < width) row + 1 else row;
+                total_g += factor * (@as(u32, input[left][1]) + 2 * @as(u32, input[row][1]) + input[right][1]);
+                peak = @max(peak, input[left][1], input[row][1], input[right][1]);
+            }
+            const delta = @as(f64, @floatFromInt(total_g)) / 16 - centre[1];
+            const contrast = delta / (128 + 0.25 * centre[1]);
+            const gain = weight * @min(1, (lo - 256) / 256) * @min(1, @as(f64, @floatFromInt(65535 - peak)) / (0.05 * 65535));
+            // Leave neutral pixels and constant-colour edges alone.
+            // Allow four codes for rounding in either comparison.
+            const limit = @max(0, @min((hi - lo - 4) * wb[1], 2 * (colour_change - 4)));
+            const correction = gain * delta / (8 * (1 + contrast * contrast));
+            const corrected = @as(f64, @floatFromInt(dst[1])) + std.math.clamp(correction, -limit, limit);
+            const green = quantize(@max(0, corrected));
+            if (green == dst[1]) continue;
+
+            // Share half the relative change with red and blue. Leaving
+            // them fixed can create colour fringes on high-contrast edges.
+            const scale = 0.5 + 0.5 * @as(f64, @floatFromInt(green)) / @as(f64, @floatFromInt(dst[1]));
+            inline for (.{ 0, 2 }) |j| dst[j] = quantize(@as(f64, @floatFromInt(dst[j])) * scale);
+            dst[1] = green;
+        }
     }
 }
 
@@ -160,10 +202,10 @@ test "a constant-luminance impulse has a clipped 5x5 footprint" {
 test "cross preserves balanced brightness detail and the sensor ceiling" {
     const input = [_]Pixel{ .{ 0, 0, 0 }, .{ 100, 200, 150 }, .{ 200, 400, 300 } };
     var out: [3]Pixel = undefined;
-    try cross(&input, &out, 1, 0, .{ 0.5, 1, 0.75 });
+    try cross(&input, &out, 1, 0, .{ 0.5, 1, 0.75 }, false);
     try testing.expectEqualSlices(Pixel, &input, &out);
     const clipped = [_]Pixel{ .{ 65535, 64000, 60000 }, .{ 64000, 64000, 64000 }, .{ 65534, 64000, 60000 } };
-    try cross(&clipped, &out, 3, 0, unity);
+    try cross(&clipped, &out, 3, 0, unity, false);
     try testing.expectEqual(clipped[0], out[0]);
     try testing.expectEqual(clipped[2], out[2]);
 }
@@ -173,14 +215,74 @@ test "cross uses axial neighbours and respects coloured edges" {
     input[0] = .{ 3000, 0, 0 };
     input[4] = .{ 1100, 950, 1000 };
     var out: [9]Pixel = undefined;
-    try cross(&input, &out, 3, 0, unity);
+    try cross(&input, &out, 3, 0, unity, false);
     try testing.expectEqual(Pixel{ 1051, 974, 1000 }, out[4]);
     input[4] = .{ 3000, 0, 1000 };
-    try cross(&input, &out, 3, 0, unity);
+    try cross(&input, &out, 3, 0, unity, false);
     try testing.expect(out[4][0] > 2900);
     var strip: [3]Pixel = undefined;
-    try cross(input[0..6], &strip, 3, 0, unity);
+    try cross(input[0..6], &strip, 3, 0, unity, false);
     try testing.expectEqualSlices(Pixel, out[0..3], &strip);
-    try cross(input[3..], &strip, 3, 1, unity);
+    try cross(input[3..], &strip, 3, 1, unity, false);
     try testing.expectEqualSlices(Pixel, out[6..], &strip);
+}
+
+test "green detail damps a nonneutral impulse with the same strip halo" {
+    var input: [9]Pixel = @splat(.{ 9000, 10000, 9000 });
+    input[4] = .{ 11000, 12000, 11000 };
+    var out: [9]Pixel = undefined;
+    try cross(&input, &out, 3, 0, unity, false);
+    try testing.expectEqualSlices(Pixel, &input, &out);
+    try cross(&input, &out, 3, 0, unity, true);
+    try testing.expectEqual(Pixel{ 10930, 11848, 10930 }, out[4]);
+    var strip: [3]Pixel = undefined;
+    try cross(&input, &strip, 3, 1, unity, true);
+    try testing.expectEqualSlices(Pixel, out[3..6], &strip);
+    try cross(input[3..], &strip, 3, 1, unity, true);
+    try testing.expectEqualSlices(Pixel, out[6..], &strip);
+
+    // A clipped diagonal is outside the cross, but protects the whole
+    // green neighbourhood from changes near highlight recovery.
+    input[0][1] = 65535;
+    try cross(&input, &out, 3, 0, unity, true);
+    try testing.expectEqual(input[4], out[4]);
+}
+
+test "green detail leaves deep shadows and saturated colours alone" {
+    const input = [_]Pixel{ .{ 200, 200, 200 }, .{ 500, 10000, 10000 }, .{ 64000, 64000, 64000 } };
+    var before: [3]Pixel = undefined;
+    var after: [3]Pixel = undefined;
+    try cross(&input, &before, 3, 0, unity, false);
+    try cross(&input, &after, 3, 0, unity, true);
+    try testing.expectEqualSlices(Pixel, &before, &after);
+}
+
+test "green detail leaves balanced ramps, steps and impulses neutral" {
+    const wb = [3]f64{ 0.439, 1, 0.615 };
+    var input: [9 * 9]Pixel = undefined;
+    for (0..3) |pattern| {
+        for (&input, 0..) |*pixel, i| {
+            const x = i % 9;
+            const level: f64 = switch (pattern) {
+                0 => @floatFromInt(10001 + 1173 * x),
+                1 => if (x < 4) 10001 else 20003,
+                else => if (i == 40) 20003 else 10001,
+            };
+            for (wb, 0..) |weight, c| pixel[c] = quantize(level * weight);
+        }
+        var before: [input.len]Pixel = undefined;
+        var after: [input.len]Pixel = undefined;
+        try cross(&input, &before, 9, 0, wb, false);
+        try cross(&input, &after, 9, 0, wb, true);
+        try testing.expectEqualSlices(Pixel, &before, &after);
+    }
+}
+
+test "green detail preserves a coloured brightness step" {
+    const input = [_]Pixel{ .{ 8000, 10000, 6000 }, .{ 8000, 10000, 6000 }, .{ 16000, 20000, 12000 }, .{ 16000, 20000, 12000 } };
+    var before: [input.len]Pixel = undefined;
+    var after: [input.len]Pixel = undefined;
+    try cross(&input, &before, input.len, 0, unity, false);
+    try cross(&input, &after, input.len, 0, unity, true);
+    try testing.expectEqualSlices(Pixel, &before, &after);
 }

@@ -157,10 +157,29 @@ class ProfileRenderTests(unittest.TestCase):
     def test_experiment_dependencies(self):
         output = self.root / "bad.npy"
         for change in (dict(bicubic=True), dict(cross_chroma=True, smooth_chroma=True),
-                       dict(early_shoulder=True), dict(recover_green=True)):
+                       dict(early_shoulder=True), dict(recover_green=True), dict(green_detail=True)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 render(self.root, self.profile, output, **change)
             self.assertFalse(output.exists())
+
+    def test_green_detail_is_opt_in_and_uses_the_cross_strip_halo(self):
+        meta = dict(self.meta, orientation=1, height=132, crop=[0, 0, 5, 132])
+        (self.root / "meta.json").write_text(json.dumps(meta))
+        camera = np.full((132, 5, 3), [3600, 12000, 7200], dtype="<u2")
+        camera[[32, 128], 2] = [4600, 15000, 9200]
+        camera.tofile(self.root / "camera.bin")
+        before, after = self.root / "cross.npy", self.root / "detail.npy"
+        args = dict(stage="matrix", cross_chroma=True)
+        self.assertFalse(render(self.root, self.profile, before, **args)["greenDetail"])
+        self.assertTrue(render(self.root, self.profile, after, green_detail=True, **args)["greenDetail"])
+        numeric = self.root / "cross-numeric.npy"
+        info = render(self.root, self.profile, numeric, stage="matrix", cross_chroma=2)
+        self.assertIs(info["crossChroma"], True)
+        self.assertFalse(info["greenDetail"])
+        np.testing.assert_array_equal(np.load(numeric), np.load(before))
+        frame = np.load(after)
+        self.assertLess(frame[128, 2, 1], np.load(before)[128, 2, 1])
+        np.testing.assert_array_equal(frame[31:34], frame[127:130])
 
     def test_recovery_restores_balanced_highlights_before_profile_tables(self):
         self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)])

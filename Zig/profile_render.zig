@@ -66,11 +66,16 @@ export fn sg_camera_chroma(
     width: usize,
     top: usize,
     neutral: *const RGB,
-    cross: bool,
+    mode: u8,
 ) c_int {
     const chroma = @import("camera_chroma.zig");
-    const filter = if (cross) &chroma.cross else &chroma.smooth;
-    filter(input[0..input_count], output[0..output_count], width, top, neutral.*) catch return 4;
+    const src = input[0..input_count];
+    const dst = output[0..output_count];
+    switch (mode) {
+        0 => chroma.smooth(src, dst, width, top, neutral.*) catch return 4,
+        1, 2 => chroma.cross(src, dst, width, top, neutral.*, mode == 2) catch return 4,
+        else => return 4,
+    }
     return 0;
 }
 

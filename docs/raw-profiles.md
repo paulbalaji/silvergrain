@@ -216,6 +216,29 @@ To isolate green recovery, leave automatic black off. On the upright warped RGB1
 
 The two 384-patch green sweeps changed by less than 0.00001 mean ΔE00 each. The two grey surrounds were unchanged. Q3 B and D lost more local contrast at some crossings. No change to the installed decoder follows from these experiments.
 
+### Check green edge contrast
+
+Repeat the [combined experiment](#check-green-recovery-and-dark-surrounds) with automatic black and the [four additional neutral controls](#compare-the-additional-cameras) using their own shadow and exposure settings. Write a second output with `--green-detail` added to `--cross-chroma`. These are offline options. Keep the same input, DCP, geometry, tone and treatment for each pair.
+
+DHT produced excess green contrast on fine edges. Compute the difference between a 3 × 3 binomial average and the centre green sample before the cross filter. Apply up to one eighth of that difference after the filter. Reduce the adjustment at high contrast, near black or clipping and in strong colours. Limit it by the balanced channel spread and changes in RGB ratios across the four axial neighbours. Share half the relative change with red and blue. On two camera profiles, neutral and coloured ramps, impulses and steps kept their original pixel values. Adjusting green alone raised mean ΔE00 on the Sony frame from 1.305 to 1.316.
+
+Lightroom Classic 16.1, process 15.4. All ten neutral and six Adobe Color comparisons improved in mean and p95 ΔE00 and luminance SSIM. Pass counts stayed unchanged. Each reference repeated exactly. All 9 registration tiles and 77 dense tiles per pair aligned at zero. The table averages per-frame means and per-frame percentiles with equal weight. The Sony and 5D IV exposure offsets were fitted on the frames used for scoring.
+
+| Treatment | Frames | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Passes after |
+|---|---:|---:|---:|---:|---:|---:|
+| Q3 neutral | 4 | 1.560 | 1.528 | 4.541 | 4.416 | 0 |
+| Q3 Adobe Color | 4 | 1.637 | 1.604 | 4.902 | 4.771 | 0 |
+| R6 Mark III neutral | 2 | 0.827 | 0.813 | 2.079 | 2.034 | 2 |
+| R6 Mark III Adobe Color | 2 | 0.921 | 0.907 | 2.449 | 2.401 | 1 |
+| ZR neutral | 1 | 2.056 | 2.031 | 5.602 | 5.490 | 0 |
+| 5D Mark IV neutral | 1 | 0.870 | 0.853 | 2.071 | 2.013 | 1 |
+| α7 IV neutral | 1 | 1.305 | 1.298 | 3.378 | 3.359 | 0 |
+| GR III neutral | 1 | 1.534 | 1.482 | 4.654 | 4.458 | 0 |
+
+R6 Mark III B with Adobe Color now meets the p95 target at 2.982. Its mean of 1.072 still misses. Across all 16 comparisons, the black and white endpoint disagreement counts stayed unchanged. The six Q3 and R6 Mark III neutral renders also retained the same jump scores at 2,586,636 clipped-green crossings. Both green sweeps and both grey surround charts returned identical patch scores with this option off and on.
+
+**Untouched import.** Compare each offline Adobe Color render separately with the corresponding untouched export. On four Q3 frames, mean ΔE00 fell from 2.265 to 2.252 while luminance SSIM fell from 0.98621 to 0.98450. All four missed. Exclude the two Canon imports because their repeats differed. Keep the filter off by default and check independently captured fine textures before changing the app.
+
 ### Measure warp phase
 
 Generate four controls from the same Q3 camera tags. The script reads no photograph pixels. Each pair contains the same signal with and without a mandatory three-plane WarpRectilinear at scale 0.999. The eight-pixel border places the optical centre at the centre of the 2048 × 1536 crop. Use a fresh run directory and the [existing catalogue](reference-rendering.md#reuse-the-silvergrain-catalogue).
@@ -370,6 +393,8 @@ Substitute the original CR2 and a different destination for Canon. Import the DN
 | Canon EOS 5D Mark IV multiple exposure | 31,262,720 | 6720 | 4480 | 126.37 | 171.59 |
 
 Each row represents one source. Repeated conversions matched byte for byte. The Nikon path requires the tested optional distortion flag. High Efficiency★ compression may have already discarded detail in camera. The Canon path requires a two-exposure composite with version 13 ColorData. The camera already applied white balance. Record the original gains as AnalogBalance and leave the neutral at unity. The original component exposures cannot be recovered. Both DNGs passed full-size delivery at two exposure settings. Neither has a verified Lightroom colour match.
+
+On the ZR rescue DNG, adding an approximate WarpRectilinear opcode did not restore lens correction in Core Image on macOS 27.3. Compare no opcode with one or three planes, each optional or required. For each file, the decoder reported lens correction unavailable and left it off for both requested settings. All ten 6048 × 4032 RGBA16 results matched byte for byte. Applying the warp independently shifted all 77 reliable tiles by up to 27 pixels. The converter omits this opcode.
 
 ## Compare the additional cameras
 

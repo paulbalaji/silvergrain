@@ -54,7 +54,7 @@ def _kernel():
     smooth.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"), ct.c_size_t,
                        np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
                        ct.c_size_t, ct.c_size_t, ct.c_size_t,
-                       np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"), ct.c_bool]
+                       np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"), ct.c_uint8]
     smooth.restype = ct.c_int
     kernel.restype = ct.c_int
     return kernel, smooth, replay
@@ -171,7 +171,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
-           auto_black=False):
+           auto_black=False, green_detail=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if not 0 < profile.stat().st_size <= 64 << 20:
         raise ValueError("Invalid DCP size")
@@ -182,6 +182,9 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         raise ValueError("Choose the original lens metadata or the DNG warp")
     if bicubic and not camera_warp:
         raise ValueError("Bicubic interpolation requires camera warp")
+    cross_chroma = bool(cross_chroma)
+    if green_detail and not cross_chroma:
+        raise ValueError("--green-detail requires --cross-chroma")
     if smooth_chroma and cross_chroma:
         raise ValueError("Choose one chroma filter")
     if camera_warp and reference_dng is None:
@@ -263,6 +266,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     else:
         warped = _warp_reader(folder, reference_dng, meta, bicubic) if camera_warp else None
 
+    chroma_mode = 2 if green_detail else int(cross_chroma)
+
     def strips():
         camera_black = _camera_black(rgb, warped, neutral, scale) if auto_black else 0.0
         for y in range(0, len(rgb), 128):
@@ -279,7 +284,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             if halo:
                 filtered = np.empty((last - first, rgb.shape[1], 3), np.uint16)
                 if smooth(src, src.size // 3, filtered, filtered.size // 3,
-                          rgb.shape[1], first - start, neutral / neutral.max(), cross_chroma):
+                          rgb.shape[1], first - start, neutral / neutral.max(), chroma_mode):
                     raise ValueError("Invalid chroma input")
                 src = filtered
             dst = np.empty(src.shape, np.float64)
@@ -323,7 +328,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 autoBlack=auto_black, shadowBlack=float(info[7]),
                 cameraWarp=camera_warp, preserveHighlights=preserve_highlights, patchShoulder=patch_shoulder,
                 earlyShoulder=early_shoulder, recoverGreen=recover_green, bicubic=bicubic, crossChroma=cross_chroma,
-                enhancedProfile=look and look["name"], enhancedSHA256=look and look["sha256"],
+                greenDetail=green_detail, enhancedProfile=look and look["name"], enhancedSHA256=look and look["sha256"],
                 hasMap=bool(info[3]), hasLookTable=bool(info[4]), hasCurve=bool(info[5]), **lens)
 
 
@@ -352,5 +357,7 @@ if __name__ == "__main__":
     parser.add_argument("--early-shoulder", action="store_true", help="Apply the patch shoulder before both DCP tables")
     parser.add_argument("--recover-green", action="store_true", help="Estimate clipped green before the patch shoulder")
     parser.add_argument("--cross-chroma", action="store_true", help="Filter camera chroma using four adjacent pixels")
+    parser.add_argument("--green-detail", action="store_true",
+                        help="Attenuate excess green edge contrast with --cross-chroma")
     parser.add_argument("--smooth-chroma", action="store_true", help="Test camera chroma smoothing before the matrix")
     print(json.dumps(render(**vars(parser.parse_args())), allow_nan=False))
