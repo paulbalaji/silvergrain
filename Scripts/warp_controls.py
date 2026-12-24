@@ -18,7 +18,7 @@ PERIODS = (3, 4, 6, 8)
 SCALE = .999
 
 
-def charts(folder, source):
+def charts(folder, source, *, green_plane=False):
     tags = profile_patches.camera_tags(source)
     gains = profile_patches.GAINS[0][1]
     extra = [
@@ -35,15 +35,27 @@ def charts(folder, source):
     edge = (x + (y[1288:] - 1280) // 16) % 48 < 24
     signal[1288:] = np.where(edge[..., None], [.06, .125, .18], [.18, .125, .06])
     rgb = (512 + np.rint(15871 * signal * 1024 / np.array(gains))).astype("<u2")
-    mosaic = np.take_along_axis(rgb, (y % 2 + x % 2)[..., None], axis=2)[..., 0]
-    opcode = struct.pack(">6I20d", 1, 1, 0x01030000, 0, 164, 3, *([SCALE, 0, 0, 0, 0, 0] * 3), .5, .5)
-    for name, planes, pixels in (("bayer", 1, mosaic), ("linear", 3, rgb)):
+    if green_plane:
+        # Only green varies. A red/blue-only warp then isolates the
+        # difference between bypass and resampling at zero phase.
+        rgb[:, :, [0, 2]] = np.rint(.125 * 15871 * 1024 / np.array(gains)[[0, 2]]) + 512
+        inputs = [("linear", 3, rgb)]
+        variants = [("base", None), ("rb", 1), ("all", SCALE), ("near", .999999)]
+    else:
+        mosaic = np.take_along_axis(rgb, (y % 2 + x % 2)[..., None], axis=2)[..., 0]
+        inputs = [("bayer", 1, mosaic), ("linear", 3, rgb)]
+        variants = [("base", None), ("warp", SCALE)]
+    for name, planes, pixels in inputs:
         levels = [(50714, "H", planes, (512,) * planes, False), (50717, "I", planes, (16383,) * planes, False)]
         if planes == 1:
             levels += [(33421, "H", 2, (2, 2), False), (33422, "B", 4, (0, 1, 1, 2), False)]
-        for warp in (False, True):
-            opcodes = [(51022, 7, len(opcode), opcode, False)] if warp else []
-            path = folder / (name + ("-warp.dng" if warp else ".dng"))
+        for variant, green_scale in variants:
+            opcodes = []
+            if green_scale is not None:
+                params = [v for k in (SCALE, green_scale, SCALE) for v in (k, 0, 0, 0, 0, 0)]
+                opcode = struct.pack(">6I20d", 1, 1, 0x01030000, 0, 164, 3, *params, .5, .5)
+                opcodes = [(51022, 7, len(opcode), opcode, False)]
+            path = folder / f"{name}-{variant}.dng"
             with path.open("xb") as out:
                 tifffile.imwrite(out, pixels, photometric=34892 if planes == 3 else 32803,
                                  planarconfig="contig" if planes == 3 else None, metadata=None,
@@ -79,31 +91,41 @@ def trace_errors(base, target, indices):
                 measured=residual(cubic(np.floor(t*32)/32, .4, .9)))
 
 
-def measure(root, source):
+def measure(root, source, *, green_plane=False):
     manifest, build = reference_run.validate(root)
     frames = manifest["frames"]
     if len(frames) != 4 or manifest.get("lens_sweep") or manifest.get("look_pair"):
         raise ValueError("Expected the four warp controls")
     signals = []
+    changed = {}
     with tempfile.TemporaryDirectory() as tmp:
-        for frame, (path, profile) in zip(frames, charts(Path(tmp), source)):
+        for frame, (path, profile) in zip(frames, charts(Path(tmp), source, green_plane=green_plane)):
             if frame["profile"] != profile or frame["sha256"] != reference_capture.digest(path):
                 raise ValueError(f"Expected generated {path.stem} chart and matching profile")
             file = Path(frame["file"]).with_suffix(".tif")
             image = prophoto.read_tiff(root / "neutral" / file, mmap=True)
             if image.shape != (1536, 2048, 3) or not np.array_equal(image, prophoto.read_tiff(root / "repeat" / file, mmap=True)):
                 raise ValueError(f"Unexpected dimensions or changed neutral repeat for {file}")
+            if green_plane:
+                if not signals:
+                    base = image
+                else:
+                    changed[path.stem] = int(np.count_nonzero(np.any(image != base, axis=2)))
             signals.append(prophoto.y(image))
 
     rows = []
-    for name, pair in (("bayer", signals[:2]), ("linear", signals[2:])):
+    pairs = [("linear", (signals[0], signals[2]))] if green_plane else [("bayer", signals[:2]), ("linear", signals[2:])]
+    for name, pair in pairs:
         for j, period in enumerate(PERIODS):
             horizontal = [np.median(a[j*128+36:j*128+92], axis=0) for a in pair]
             vertical = [np.median(a[:, j*512+130:j*512+382], axis=1) for a in pair]
             rows.append(dict(input=name, period=period,
                              horizontal=trace_errors(*horizontal, np.arange(32, 2016)),
                              vertical=trace_errors(*vertical, np.arange(552, 1248))))
-    return dict(lightroom=manifest["lightroom"], process=manifest["process"], build=build, traces=rows)
+    result = dict(lightroom=manifest["lightroom"], process=manifest["process"], build=build, traces=rows)
+    if green_plane:
+        result.update(neutral_changed_pixels=changed, pixels=base.shape[0] * base.shape[1])
+    return result
 
 
 if __name__ == "__main__":
@@ -113,6 +135,7 @@ if __name__ == "__main__":
         command = commands.add_parser(action)
         command.add_argument("root", type=Path)
         command.add_argument("--source", type=Path, required=True)
+        command.add_argument("--green-plane", action="store_true", help="Isolate an identity green plane on LinearRaw")
         if action == "prepare":
             command.add_argument("--lightroom", required=True)
             command.add_argument("--process", required=True)
@@ -121,9 +144,9 @@ if __name__ == "__main__":
     try:
         if args.command == "prepare":
             with tempfile.TemporaryDirectory() as tmp:
-                reference_capture.prepare(args.root, list(charts(Path(tmp), args.source)), args.lightroom,
+                reference_capture.prepare(args.root, list(charts(Path(tmp), args.source, green_plane=args.green_plane)), args.lightroom,
                                           args.process, reuse_catalogue=args.reuse_catalogue)
         else:
-            print(json.dumps(measure(args.root, args.source), allow_nan=False))
+            print(json.dumps(measure(args.root, args.source, green_plane=args.green_plane), allow_nan=False))
     except (ValueError, OSError, KeyError, TypeError) as exc:
         parser.error(str(exc))

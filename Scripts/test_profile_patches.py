@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -113,6 +114,24 @@ class PatchTests(unittest.TestCase):
                 else:
                     for row, col in np.ndindex(2, 2):
                         np.testing.assert_array_equal(mosaic[row::2, col::2], pixels[row::2, col::2, row+col])
+
+    def test_identity_plane_controls(self):
+        charts = list(warp_controls.charts(self.root, self.source, green_plane=True))
+        self.assertEqual(len(charts), 4)
+        for (path, _), green in zip(charts, (None, 1, .999, .999999)):
+            with tifffile.TiffFile(path) as dng:
+                page = dng.pages[0]
+                rgb = page.asarray()
+                if green is None:
+                    self.assertNotIn(51022, page.tags)
+                    base = rgb
+                    self.assertTrue(np.all(rgb[..., 0] == rgb[0, 0, 0]))
+                    self.assertTrue(np.all(rgb[..., 2] == rgb[0, 0, 2]))
+                    self.assertGreater(np.ptp(rgb[..., 1]), 0)
+                else:
+                    np.testing.assert_array_equal(rgb, base)
+                    op = struct.unpack(">6I20d", page.tags.valueof(51022))
+                    self.assertEqual(op[6:24:6], (.999, green, .999))
 
     def test_warp_trace_preserves_phase_and_ignores_dc(self):
         x = np.arange(2048)

@@ -127,7 +127,7 @@ Each of eight Bayer charts varies As Shot gains and includes 16 bands at 24 inpu
 The following options are for the offline camera renderer. The baseline is the DHT render with `--patch-shoulder`. Keep the same RAW input, matching reference DNG, local profile, measured tone and ProPhoto ICC.
 
 1. `--camera-warp` samples each channel before colour mixing. It uses the active margins around the crop, including the offset between the native and converted origins for the two Canon controls. Use `--canon-levels` during CR3 extraction. The DNG must describe the same sensor capture. A metadata match alone is insufficient.
-2. Add `--bicubic` to compare the [measured cubic kernel](#measure-warp-phase) with bilinear interpolation. The full 4 × 4 footprint must be in the active area. Cubic overshoot is bounded when writing camera RGB16, after both axes.
+2. Add `--bicubic` to compare the [measured cubic kernel](#measure-warp-phase) with bilinear interpolation. Planes with exact identity coefficients pass through unchanged. Other planes require the full 4 × 4 footprint in the active area. Cubic overshoot is bounded when writing camera RGB16, after both axes.
 3. Add `--cross-chroma` after the warp. Four axial neighbours supply up to half the chroma. Differences in white-balanced brightness are removed before weighting colour differences. The filter fades out in the final 5% of camera range. Test the older 5 × 5 filter separately.
 4. Add `--early-shoulder` to compress the exposed peak and minimum immediately after the matrix. Undo the exposure multiplier for HueSatMap, then reapply it before LookTable. The measured tone and optional enhanced profile keep their existing order.
 5. Add `--recover-green` to estimate green before the matrix when its white balance gain is one. Add the positive excess of mean white-balanced red and blue above unity. Fade the estimate in from green 0.5 to 0.9. Fade it out as the weaker red or blue falls from two thirds to half of the stronger. This is a colour estimate. Fully clipped detail remains lost.
@@ -181,10 +181,10 @@ Compared with `7e39e07`, the combined camera experiment reduced mean and p95 ΔE
 |---|---:|---:|---:|---:|---:|
 | Q3 neutral | 4 | 2.184 | 1.840 | 1.708 | 0 |
 | Q3 with Adobe Color | 4 | 2.290 | 1.925 | 1.785 | 0 |
-| R6 Mark III neutral | 2 | 1.187 | 1.096 | 1.075 | 1 |
-| R6 Mark III with Adobe Color | 2 | 1.271 | 1.180 | 1.156 | 1 |
+| R6 Mark III neutral | 2 | 1.187 | 1.096 | 1.067 | 1 |
+| R6 Mark III with Adobe Color | 2 | 1.271 | 1.180 | 1.148 | 1 |
 
-All 12 controlled references repeated exactly. All 77 dense tiles per pair registered at zero. The two isolated Look replay reports matched the earlier reports byte for byte. The second Canon frame still misses both colour gates. Check for local colour jumps at clipped edges.
+All 12 controlled references repeated exactly. All 77 dense tiles per pair registered at zero. The two isolated Look replay reports matched the earlier reports byte for byte. The second Canon frame now clears the neutral p95 threshold at 2.837. It still misses neutral mean at 1.311 and both Adobe Color thresholds. Check for local colour jumps at clipped edges.
 
 **Untouched import.** The same offline Adobe Color candidate scored 2.409 mean ΔE00 against the four Q3 imports. None passed. Lightroom kept its default sharpening and colour noise reduction on import. Reject both Canon import comparisons because 308 and 196 pixels changed between repeats. Develop and JPEG delivery remain separate.
 
@@ -206,9 +206,21 @@ The scorer checks the generated inputs, profiles and exact neutral repeats. For 
 | Bayer | 8 | 16.483% | 9.819% | 0.251% |
 | LinearRaw | 8 | 16.606% | 9.813% | 0.319% |
 
-The measured model uses a separable Mitchell-Netravali cubic with B = 0.4 and C = 0.9. Round the fractional position down to a multiple of 1/32 in sensor coordinates. Orientation 8 reverses the upright vertical axis. Even integer positions include neighbouring samples. These rounded parameters approximate observed luminance on the same charts used for fitting. The six photographs separately test the change through the full colour pipeline. Mean and p95 ΔE00 fell and luminance SSIM rose for all 12 controlled pairs compared with Keys.
+The measured model uses a separable Mitchell-Netravali cubic with B = 0.4 and C = 0.9. Round the fractional position down to a multiple of 1/32 in sensor coordinates. Orientation 8 reverses the upright vertical axis. On a corrected plane even integer positions include neighbouring samples. These rounded parameters approximate observed luminance on the same charts used for fitting. The six photographs separately test the change through the full colour pipeline. Mean and p95 ΔE00 fell and luminance SSIM rose for all 12 controlled pairs compared with Keys.
 
-**Next test.** Compare the reserved coloured edges in the unwarped LinearRaw and Bayer charts before changing demosaicing. Inspect false colour around fine branches and clipped highlights. A second chroma pass regressed saturated edges on both Canon frames. Keep the installed decoder and reserve a new shoot for validation.
+### Isolate an unchanged green plane
+
+Repeat the warp procedure in a fresh directory with `--green-plane` on both commands. This generates four LinearRaw DNGs. Red and blue are constant and only green carries the sinusoid. The scorer compares each neutral export with the no-opcode reference and measures the all-channel warp on the eight traces.
+
+| Red and blue scale | Green scale | Changed pixels | Total pixels |
+|---:|---:|---:|---:|
+| 0.999 | 1 | 0 | 3,145,728 |
+| 0.999 | 0.999999 | 2,410,494 | 3,145,728 |
+| 0.999 | 0.999 | 2,609,696 | 3,145,728 |
+
+The first pair also matched pixel for pixel on import and at +1 EV. Bypass the filter only when the plane coefficients are exactly (1, 0, 0, 0). Testing the displacement at each pixel would incorrectly bypass the centre of a corrected plane. The earlier `df71fe9` sampler filtered every plane. Both Canon frames have identity green. Compared with that intermediate sampler, bypass raised Canon A neutral mean ΔE00 from 0.805 to 0.823 and lowered Canon B from 1.346 to 1.311. All Leica planes have nonidentity coefficients.
+
+**Next test.** Inspect false colour around fine branches and clipped highlights. The default LibRaw demosaic slightly improved the synthetic colour edges but raised neutral mean ΔE00 on every real photograph. A second chroma pass regressed saturated edges on both Canon frames. Keep DHT and reserve a new shoot before changing the installed decoder.
 
 ## Compare baseline exposure
 

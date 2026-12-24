@@ -127,6 +127,13 @@ fn warp(
             const r = (dx * dx + dy * dy) / r2;
             const dst = &output[(y - top) * columns + x - left];
             for (coeffs, 0..) |p, c| {
+                // A plane with no correction bypasses the filter entirely.
+                // A nonidentity polynomial can still map a pixel exactly
+                // onto the grid and must use its phase-zero neighbours.
+                if (Pixel == Camera and bicubic and p[0] == 1 and p[1] == 0 and p[2] == 0 and p[3] == 0) {
+                    dst[c] = @floatFromInt(input[y * width + x][c]);
+                    continue;
+                }
                 const scale = p[0] + r * (p[1] + r * (p[2] + r * p[3]));
                 if (!(scale > 0) or !std.math.isFinite(scale)) return 1;
                 // Express displacement relative to the destination so an
@@ -192,10 +199,16 @@ test "camera cubic uses neighbours even at phase zero and returns signed oversho
     var input: [16]Camera = undefined;
     for (&input, 0..) |*pixel, i| pixel.* = row[i % 4];
     var out: [1]RGB = undefined;
-    try testing.expectEqual(2, sg_warp_camera(&input, 4, 4, &out, 0, 1, 1, 1, 0, 1, 2, &identity, true, false));
+    try testing.expectEqual(0, sg_warp_camera(&input, 4, 4, &out, 0, 1, 1, 1, 0, 1, 2, &identity, true, false));
+    try testing.expectEqual(RGB{ 0, 48, 0 }, out[0]);
+    var near = identity;
+    near[2][0] = 0.999999;
+    try testing.expectEqual(2, sg_warp_camera(&input, 4, 4, &out, 0, 1, 1, 1, 0, 1, 2, &near, true, false));
+    try testing.expectEqual(0, sg_warp_camera(&input, 4, 4, &out, 1, 1, 1, 1, 1, 1, 2, &near, true, false));
+    try testing.expectEqual(RGB{ 48, 0, 13 }, out[0]);
     const k: Radial = .{ .{ 1.5, 0, 0, 0 }, .{ 1.5, 0, 0, 0 }, .{ 1, 0, 0, 0 } };
     try testing.expectEqual(0, sg_warp_camera(&input, 4, 4, &out, 1, 1, 1, 1, 0, 1, 2, &k, true, false));
-    try testing.expectEqual(RGB{ 58, -10, 13 }, out[0]);
+    try testing.expectEqual(RGB{ 58, -10, 15 }, out[0]);
 }
 
 test "identity preserves extended linear values at exact edges including one-column frames" {
