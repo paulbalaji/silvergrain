@@ -89,8 +89,17 @@ class NikonWarpTests(unittest.TestCase):
         meta = dict(self.meta, model="Nikon ZR", orientation=1, decoder="nikon_load_raw()",
                     requestedQuality=11, white=1, width=6064, height=4040,
                     rawWidth=6064, rawHeight=4040, left=0, top=0)
-        with self.assertRaisesRegex(ValueError, "DHT probe"):
+        with self.assertRaisesRegex(ValueError, "camera probe"):
             nikon_warp.reader(None, None, meta, None)
+
+    def test_directional_requires_known_mode_and_black(self):
+        meta = dict(self.meta, model="Nikon ZR", orientation=1, decoder="nikon_load_raw()",
+                    requestedQuality=-1, white=16383, width=6064, height=4040,
+                    rawWidth=6064, rawHeight=4040, left=0, top=0, demosaic="zr-directional")
+        for change in (dict(requestedQuality=11), dict(demosaic=None), dict(demosaic="other"),
+                       dict(black=[512] * 4)):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "camera probe"):
+                nikon_warp.reader(None, None, dict(meta, **change), None)
 
     def test_directory_and_crop_mismatch(self):
         blob = self.info()

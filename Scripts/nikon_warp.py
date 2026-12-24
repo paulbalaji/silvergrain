@@ -91,13 +91,17 @@ def read_info(source):
 
 
 def reader(folder, source, meta, library, shading=False):
-    """Check capture metadata before opening the original DHT camera buffer."""
+    """Check capture metadata before opening the camera buffer."""
+    quality = meta.get("requestedQuality")
+    method = meta.get("demosaic")
+    supported = (method is None and quality == 11) or (
+        method == "zr-directional" and quality == -1 and meta.get("black") == [1008] * 4)
     if (meta["model"] != "Nikon ZR" or meta["orientation"] != 1 or meta.get("decoder") != "nikon_load_raw()"
-            or meta.get("requestedQuality") != 11 or meta.get("white") != 16383
+            or not supported or meta.get("white") != 16383
             or meta["crop"] != [8, 4, 6048, 4032]
             or (meta["width"], meta["height"], meta["rawWidth"], meta["rawHeight"],
                 meta["left"], meta["top"]) != (6064, 4040, 6064, 4040, 0, 0)):
-        raise ValueError("Expected an upright full-frame Nikon ZR lossless DHT probe")
+        raise ValueError("Expected an upright full-frame Nikon ZR lossless camera probe")
     lens = validate_info(read_info(source), meta, shading=shading)
     vignette = (ct.c_double * 5)(*lens[12:]) if shading else None
     frame = np.memmap(folder / "camera.bin", dtype="<u2", mode="r", shape=(meta["height"], meta["width"], 3))

@@ -1,9 +1,10 @@
-//! Offline demosaic for the Q3's unrotated 14-bit RGGB active area.
+//! Offline demosaic for unrotated 14-bit RGGB active areas.
 //! Green reconstruction follows Malvar, He and Cutler, "High-Quality Linear Interpolation for
 //! Demosaicing of Bayer-Patterned Color Images" (ICASSP 2004).
 const std = @import("std");
 
-const black = 512;
+const q3_black = 512;
+const zr_black = 1008;
 const white = 16383;
 
 // Reflect about the outermost sample to preserve Bayer phase.
@@ -20,7 +21,7 @@ fn neighbors(i: usize, size: usize) [5]usize {
 }
 
 // The filters sum to 16. Subtract black and round once, after interpolation.
-fn scale(value: i32) u16 {
+fn scale(comptime black: comptime_int, value: i32) u16 {
     const span = 16 * (white - black);
     const signal: i64 = std.math.clamp(value - 16 * black, 0, span);
     return @intCast(@divTrunc(signal * 65535 + span / 2, span));
@@ -29,9 +30,17 @@ fn scale(value: i32) u16 {
 /// Raw and camera RGB must be disjoint and hold exactly width × height pixels.
 /// Reject defect markers until the decoder handles FixBadPixels.
 pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
+    return interpolate(q3_black, raw, width, height, output, neutral);
+}
+
+pub fn zr(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
+    return interpolate(zr_black, raw, width, height, output, neutral);
+}
+
+fn interpolate(comptime black: comptime_int, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
     if (width < 2 or height < 2 or raw.len != output.len or
         raw.len % width != 0 or raw.len / width != height) return error.InvalidDimensions;
-    // Q3 AsShotNeutral is normalized to green.
+    // Both supported layouts normalize camera neutral to green.
     if (neutral[1] != 1) return error.InvalidNeutral;
     for (neutral) |v| if (!(v >= 0.001 and v <= 1)) return error.InvalidNeutral;
     const src = @intFromPtr(raw.ptr);
@@ -49,13 +58,13 @@ pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16,
         for (0..width) |x| {
             const left2, const left, _, const right, const right2 = neighbors(x, width);
             const c: i32 = rows[2][x];
-            const measured = scale(16 * c);
+            const measured = scale(black, 16 * c);
             const pixel = &output[y * width + x];
             if ((x ^ y) & 1 == 0) {
                 const h = Axis.init(rows[2][left], rows[2][right], rows[2][left2] + rows[2][right2]);
                 const v = Axis.init(rows[1][x], rows[3][x], rows[0][x] + rows[4][x]);
                 const interior = x >= 2 and y >= 2 and x + 2 < width and y + 2 < height;
-                const green = greenEstimate(c, if (y & 1 == 0) neutral[0] else neutral[2], h, v, interior);
+                const green = greenEstimate(black, c, if (y & 1 == 0) neutral[0] else neutral[2], h, v, interior);
                 pixel.* = if (y & 1 == 0) .{ measured, green, 0 } else .{ 0, green, measured };
             } else {
                 pixel.* = .{ 0, measured, 0 };
@@ -77,12 +86,12 @@ pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16,
             const r = xs[3];
             const pixel = &output[mid + x];
             if ((x ^ y) & 1 == 0) {
-                pixel[2 - row] = diagonal(output, neutral, pixel.*, 2 - row, .{
+                pixel[2 - row] = diagonal(black, output, neutral, pixel.*, 2 - row, .{
                     above + l, above + r, below + l, below + r,
                 });
             } else {
-                pixel[row] = quantize(average(output, neutral, pixel[1], row, .{ mid + l, mid + r }));
-                pixel[2 - row] = quantize(average(output, neutral, pixel[1], 2 - row, .{ above + x, below + x }));
+                pixel[row] = quantize(average(black, output, neutral, pixel[1], row, .{ mid + l, mid + r }));
+                pixel[2 - row] = quantize(average(black, output, neutral, pixel[1], 2 - row, .{ above + x, below + x }));
             }
         }
     }
@@ -101,9 +110,9 @@ const Axis = struct {
     }
 };
 
-fn greenEstimate(c: i32, n: f64, h: Axis, v: Axis, interior: bool) u16 {
+fn greenEstimate(comptime black: comptime_int, c: i32, n: f64, h: Axis, v: Axis, interior: bool) u16 {
     const base = 8 * c + 4 * (h.greens + v.greens) - 2 * (h.far + v.far);
-    if (!interior or c == white) return scale(base);
+    if (!interior or c == white) return scale(black, base);
     const h2: f64 = @floatFromInt(2 * c - h.far);
     const v2: f64 = @floatFromInt(2 * c - v.far);
     const dh = @as(f64, @floatFromInt(h.gradient)) * n + @abs(h2);
@@ -112,14 +121,14 @@ fn greenEstimate(c: i32, n: f64, h: Axis, v: Axis, interior: bool) u16 {
     const colour_sum: f64 = @floatFromInt(@max(0, 4 * c + h.far + v.far - 8 * black));
     const noise = @sqrt(4 + green_sum * n * n + colour_sum);
     const excess = @abs(dh - dv) - 3 * noise;
-    if (excess <= 0) return scale(base);
+    if (excess <= 0) return scale(black, base);
 
     const weight = excess / (dh + dv);
     const pair: f64 = @floatFromInt(if (dh < dv) h.greens else v.greens);
     const correction = if (dh < dv) h2 else v2;
     const directional = 8 * pair + 4 * correction / n;
     const blended = (1 - weight) * @as(f64, @floatFromInt(base)) + weight * directional;
-    return scale(@intFromFloat(@round(std.math.clamp(blended, 0, 16 * white))));
+    return scale(black, @intFromFloat(@round(std.math.clamp(blended, 0, 16 * white))));
 }
 
 fn jump(a: [3]u16, b: [3]u16, c: usize, scale_g: f64) f64 {
@@ -130,7 +139,7 @@ fn jump(a: [3]u16, b: [3]u16, c: usize, scale_g: f64) f64 {
 
 // At a red or blue site, prefer the diagonal with the smaller change in
 // white-balanced chroma. Leave clipped centres and low-contrast pairs alone.
-fn diagonal(rgb: []const [3]u16, neutral: [3]f64, centre: [3]u16, c: usize, indices: [4]usize) u16 {
+fn diagonal(comptime black: comptime_int, rgb: []const [3]u16, neutral: [3]f64, centre: [3]u16, c: usize, indices: [4]usize) u16 {
     const nw, const ne, const sw, const se = indices;
     const a = jump(rgb[nw], rgb[se], c, neutral[c]);
     const b = jump(rgb[ne], rgb[sw], c, neutral[c]);
@@ -142,21 +151,21 @@ fn diagonal(rgb: []const [3]u16, neutral: [3]f64, centre: [3]u16, c: usize, indi
         const wa = noise + @max(0, b - 3 * noise);
         const wb = noise + @max(0, a - 3 * noise);
         if (wa != wb) {
-            const first = average(rgb, neutral, centre[1], c, .{ nw, se });
-            const second = average(rgb, neutral, centre[1], c, .{ ne, sw });
+            const first = average(black, rgb, neutral, centre[1], c, .{ nw, se });
+            const second = average(black, rgb, neutral, centre[1], c, .{ ne, sw });
             return quantize((wa * first + wb * second) / (wa + wb));
         }
     }
-    const base = average(rgb, neutral, centre[1], c, indices);
+    const base = average(black, rgb, neutral, centre[1], c, indices);
     if (centre[2 - c] == 65535) return quantize(base);
-    const first = slopeCorrection(rgb[nw], rgb[se], centre[1], c, neutral[c]);
-    const second = slopeCorrection(rgb[ne], rgb[sw], centre[1], c, neutral[c]);
+    const first = slopeCorrection(black, rgb[nw], rgb[se], centre[1], c, neutral[c]);
+    const second = slopeCorrection(black, rgb[ne], rgb[sw], centre[1], c, neutral[c]);
     return quantize(base + (first + second) / 2);
 }
 
 // In scaled camera codes the three-sigma test is a comparison of
 // integer products. The largest product is 65535² × 15871.
-inline fn excessEnergy(a: u16, b: u16) i64 {
+inline fn excessEnergy(comptime black: comptime_int, a: u16, b: u16) i64 {
     const delta: i64 = @as(i32, b) - a;
     const sum: i64 = @as(i32, a) + b;
     return delta * delta * (white - black) - 9 * (16 * (white - black) + 65535 * sum);
@@ -166,8 +175,8 @@ inline fn excessEnergy(a: u16, b: u16) i64 {
 // at the camera neutral. On a resolved edge, blend toward the observed
 // slope only when the channels move together and green is bracketed.
 // The target lies between the two measured colours.
-inline fn slopeCorrection(a: [3]u16, b: [3]u16, green: i32, c: usize, n: f64) f64 {
-    if (@min(excessEnergy(a[1], b[1]), excessEnergy(a[c], b[c])) <= 0) return 0;
+inline fn slopeCorrection(comptime black: comptime_int, a: [3]u16, b: [3]u16, green: i32, c: usize, n: f64) f64 {
+    if (@min(excessEnergy(black, a[1], b[1]), excessEnergy(black, a[c], b[c])) <= 0) return 0;
     if ((a[1] < b[1]) != (a[c] < b[c]) or @min(a[c], b[c], a[1], b[1]) == 0 or @max(a[c], b[c], a[1], b[1]) == 65535 or
         green < @min(a[1], b[1]) or green > @max(a[1], b[1])) return 0;
     const scale16 = 65535.0 / @as(f64, white - black);
@@ -187,13 +196,13 @@ fn quantize(value: f64) u16 {
     return @intFromFloat(@round(std.math.clamp(value, 0, 65535)));
 }
 
-inline fn average(rgb: []const [3]u16, neutral: [3]f64, green: i32, channel: usize, indices: anytype) f64 {
+inline fn average(comptime black: comptime_int, rgb: []const [3]u16, neutral: [3]f64, green: i32, channel: usize, indices: anytype) f64 {
     var sum: f64 = 0;
     inline for (indices) |i| {
         const delta: f64 = @floatFromInt(green - rgb[i][1]);
         sum += @as(f64, @floatFromInt(rgb[i][channel])) + neutral[channel] * delta;
     }
-    if (indices.len == 2) return sum / 2 + slopeCorrection(rgb[indices[0]], rgb[indices[1]], green, channel, neutral[channel]);
+    if (indices.len == 2) return sum / 2 + slopeCorrection(black, rgb[indices[0]], rgb[indices[1]], green, channel, neutral[channel]);
     return sum / indices.len;
 }
 
@@ -250,7 +259,7 @@ test "as-shot gains affect interpolation only at missing sites" {
     try demosaic(&raw, 11, 8, &rgb, test_neutral);
     for (rgb, 0..) |pixel, i| {
         const c = (i / 11) % 2 + (i % 11) % 2;
-        try testing.expectEqual(scale(@as(i32, raw[i]) * 16), pixel[c]);
+        try testing.expectEqual(scale(q3_black, @as(i32, raw[i]) * 16), pixel[c]);
     }
 }
 
@@ -260,72 +269,84 @@ test "opposite colour follows the smooth diagonal only on a resolved edge" {
         .{ 0, 10000, 61000 }, .{ 0, 10000, 1000 },
     };
     const centre = [3]u16{ 20000, 10000, 0 };
-    const edge = diagonal(&rgb, test_neutral, centre, 2, .{ 0, 1, 2, 3 });
+    const edge = diagonal(q3_black, &rgb, test_neutral, centre, 2, .{ 0, 1, 2, 3 });
     try testing.expect(edge > 1000 and edge < 2000);
-    try testing.expectEqual(edge, diagonal(&rgb, test_neutral, centre, 2, .{ 1, 0, 3, 2 }));
-    try testing.expectEqual(16000, diagonal(&rgb, test_neutral, .{ 65535, 10000, 0 }, 2, .{ 0, 1, 2, 3 }));
+    try testing.expectEqual(edge, diagonal(q3_black, &rgb, test_neutral, centre, 2, .{ 1, 0, 3, 2 }));
+    try testing.expectEqual(16000, diagonal(q3_black, &rgb, test_neutral, .{ 65535, 10000, 0 }, 2, .{ 0, 1, 2, 3 }));
     rgb[2][2] = 1100;
-    try testing.expectEqual(1025, diagonal(&rgb, test_neutral, centre, 2, .{ 0, 1, 2, 3 }));
+    try testing.expectEqual(1025, diagonal(q3_black, &rgb, test_neutral, centre, 2, .{ 0, 1, 2, 3 }));
 }
 
 test "green follows a resolved edge, retaining the symmetric estimate at borders and saturation" {
     const smooth = Axis.init(3000, 3000, 6000);
     const edge = Axis.init(3000, 15000, 6000);
-    const along = greenEstimate(3000, 0.5, smooth, edge, true);
-    try testing.expectEqual(along, greenEstimate(3000, 0.5, edge, smooth, true));
-    try testing.expect(along >= scale(16 * 3000) and along < scale(16 * 3500));
-    try testing.expectEqual(scale(16 * 6000), greenEstimate(3000, 0.5, smooth, edge, false));
-    try testing.expectEqual(greenEstimate(white, 0.5, smooth, edge, false), greenEstimate(white, 0.5, smooth, edge, true));
-    try testing.expectEqual(scale(16 * 3000), greenEstimate(3000, 0.5, smooth, smooth, true));
+    const along = greenEstimate(q3_black, 3000, 0.5, smooth, edge, true);
+    try testing.expectEqual(along, greenEstimate(q3_black, 3000, 0.5, edge, smooth, true));
+    try testing.expect(along >= scale(q3_black, 16 * 3000) and along < scale(q3_black, 16 * 3500));
+    try testing.expectEqual(scale(q3_black, 16 * 6000), greenEstimate(q3_black, 3000, 0.5, smooth, edge, false));
+    try testing.expectEqual(greenEstimate(q3_black, white, 0.5, smooth, edge, false), greenEstimate(q3_black, white, 0.5, smooth, edge, true));
+    try testing.expectEqual(scale(q3_black, 16 * 3000), greenEstimate(q3_black, 3000, 0.5, smooth, smooth, true));
 }
 
 test "directional green scales curvature by the neutral and bounds large corrections" {
     const edge = Axis.init(3000, 3000, 30000);
     const peak = Axis.init(3000, 3000, 5900);
     const dip = Axis.init(3000, 3000, 6100);
-    try testing.expectEqual(65535, greenEstimate(3000, 0.001, peak, edge, true));
-    try testing.expectEqual(0, greenEstimate(3000, 0.001, dip, edge, true));
-    const half = greenEstimate(3000, 0.5, peak, edge, true);
-    try testing.expect(half > greenEstimate(3000, 1, peak, edge, true));
+    try testing.expectEqual(65535, greenEstimate(q3_black, 3000, 0.001, peak, edge, true));
+    try testing.expectEqual(0, greenEstimate(q3_black, 3000, 0.001, dip, edge, true));
+    const half = greenEstimate(q3_black, 3000, 0.5, peak, edge, true);
+    try testing.expect(half > greenEstimate(q3_black, 3000, 1, peak, edge, true));
 }
 
 test "a resolved edge steers missing colour along either axis or diagonal" {
     const a = [3]u16{ 1000, 1000, 41000 };
     const b = [3]u16{ 41000, 41000, 1000 };
     const pair = [_][3]u16{ a, b };
-    const v = average(&pair, test_neutral, 11000, 0, .{ 0, 1 });
+    const v = average(q3_black, &pair, test_neutral, 11000, 0, .{ 0, 1 });
     // A fixed slope gives 16000, direct interpolation gives 11000.
     try testing.expect(v > 11000 and v < 12000);
-    try testing.expectEqual(v, average(&pair, test_neutral, 11000, 0, .{ 1, 0 }));
+    try testing.expectEqual(v, average(q3_black, &pair, test_neutral, 11000, 0, .{ 1, 0 }));
     const corners = [_][3]u16{ a, b, a, b };
-    try testing.expectEqual(quantize(v), diagonal(&corners, test_neutral, .{ 0, 11000, 20000 }, 0, .{ 0, 1, 2, 3 }));
-    try testing.expectEqual(16000, diagonal(&corners, test_neutral, .{ 0, 11000, 65535 }, 0, .{ 0, 1, 2, 3 }));
+    try testing.expectEqual(quantize(v), diagonal(q3_black, &corners, test_neutral, .{ 0, 11000, 20000 }, 0, .{ 0, 1, 2, 3 }));
+    try testing.expectEqual(16000, diagonal(q3_black, &corners, test_neutral, .{ 0, 11000, 65535 }, 0, .{ 0, 1, 2, 3 }));
 }
 
 test "colour reversals, small jumps, clipping and extrapolation keep the neutral slope" {
     const a = [3]u16{ 1000, 1000, 41000 };
     const b = [3]u16{ 41000, 41000, 1000 };
-    try testing.expectEqual(0, slopeCorrection(a, b, 11000, 2, test_neutral[2]));
-    try testing.expectEqual(0, slopeCorrection(a, .{ 41000, 1100, 0 }, 1050, 0, 0.5));
-    try testing.expectEqual(0, slopeCorrection(a, .{ 1100, 41000, 0 }, 11000, 0, 0.5));
-    try testing.expectEqual(0, slopeCorrection(a, .{ 65535, 41000, 0 }, 11000, 0, 0.5));
-    try testing.expectEqual(0, slopeCorrection(a, b, 42000, 0, 0.5));
-    try testing.expectEqual(0, slopeCorrection(a, b, 500, 0, 0.5));
-    try testing.expectEqual(0, slopeCorrection(a, b, 21000, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(q3_black, a, b, 11000, 2, test_neutral[2]));
+    try testing.expectEqual(0, slopeCorrection(q3_black, a, .{ 41000, 1100, 0 }, 1050, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(q3_black, a, .{ 1100, 41000, 0 }, 11000, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(q3_black, a, .{ 65535, 41000, 0 }, 11000, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(q3_black, a, b, 42000, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(q3_black, a, b, 500, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(q3_black, a, b, 21000, 0, 0.5));
 }
 
 test "integer noise gate matches the original threshold for every RGB16 pair sum" {
     // At a fixed sum both tests are monotone in the absolute difference.
     // Check the nearest attainable differences on either side of the boundary.
-    for (0..2 * 65535 + 1) |sum| {
-        const variance = 16 + @as(f64, @floatFromInt(sum)) * (65535.0 / @as(f64, white - black));
-        const threshold = 9 * variance;
-        const edge = @min(sum, 2 * 65535 - sum, @as(usize, @intFromFloat(@sqrt(threshold))));
-        for (edge -| 1..edge + 3) |delta| {
-            if (sum < delta or sum + delta > 2 * 65535 or (sum + delta) % 2 != 0) continue;
-            const a: u16 = @intCast((sum - delta) / 2);
-            const b: u16 = @intCast((sum + delta) / 2);
-            try testing.expectEqual(@as(f64, @floatFromInt(delta * delta)) > threshold, excessEnergy(a, b) > 0);
+    inline for (.{ q3_black, zr_black }) |black| {
+        for (0..2 * 65535 + 1) |sum| {
+            const variance = 16 + @as(f64, @floatFromInt(sum)) * (65535.0 / @as(f64, white - black));
+            const threshold = 9 * variance;
+            const edge = @min(sum, 2 * 65535 - sum, @as(usize, @intFromFloat(@sqrt(threshold))));
+            for (edge -| 1..edge + 3) |delta| {
+                if (sum < delta or sum + delta > 2 * 65535 or (sum + delta) % 2 != 0) continue;
+                const a: u16 = @intCast((sum - delta) / 2);
+                const b: u16 = @intCast((sum + delta) / 2);
+                try testing.expectEqual(@as(f64, @floatFromInt(delta * delta)) > threshold, excessEnergy(black, a, b) > 0);
+            }
         }
     }
+}
+
+test "ZR 14-bit sites subtract 1008 and clamp under-black" {
+    const raw = [_]u16{ 1007, 1008, 1009, 16383 };
+    var rgb: [4][3]u16 = undefined;
+    try zr(&raw, 2, 2, &rgb, test_neutral);
+    try testing.expectEqual(0, rgb[0][0]);
+    try testing.expectEqual(0, rgb[1][1]);
+    try testing.expectEqual(4, rgb[2][1]);
+    try testing.expectEqual(65535, rgb[3][2]);
 }

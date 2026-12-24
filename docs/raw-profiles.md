@@ -619,3 +619,29 @@ Use fresh output files and the corresponding reference pair for each treatment. 
 | Untouched import | 1/6 | 1.137 | 3.281 | 0.99193 |
 
 The same frame passed neutral (0.99859 mean ΔE00) and untouched import (0.94619). Its Adobe Color mean was 1.06963. The original development exposure had no separate Adobe Color pair. All six still miss the app colour targets.
+
+### Directional interpolation on lossless ZR files
+
+Use the same inputs as [the projected ZR comparison](#replay-the-projected-zr-lens-map) and new output paths. This experiment changes the offline decoder only. The app still uses Apple RAW.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output "$frame" --zr-directional
+"$py" Scripts/profile_render.py "$frame" "$dcp" "$out" --reference-dng "$converted" \
+  --lens-source "$raw" --nikon-vignette --measured-tone "$ramp" --prophoto-reference "$neutral" \
+  --patch-shoulder --early-shoulder --recover-green
+"$py" Scripts/reference_score.py "$out" "$neutral" "$repeat"
+```
+
+LibRaw unpacks the original NEF without interpolating it. The probe accepts only the tested upright, full-size 6064 × 4040 lossless RGGB layout, with black 1008 and white 16383. It checks every measured site before and after using the [Zig Bayer interpolator](../Zig/bayer.zig) for the missing channels. A separate 6048 × 4032 crop and lens correction follow. The camera buffer retains the original white level until the matched conversion sets the reference scale. HE★ and converted DNG inputs do not qualify for this mode.
+
+On the five additional neutral frames, disabling both camera filters alone dropped DHT/DCB from 1/5 to 0/5 passes. With directional interpolation, 2/5 passed with the filters and 4/5 without. Omit `--cross-chroma` and `--green-detail` for the directional comparison. Keep the same local profile, tone, lens, black and highlight settings in both arms.
+
+Including the original frame, these are equal-weight averages of 24,385,536-pixel comparisons on a single zoom lens. The previous column in each pair uses DHT/DCB with the filters. Every mean and p95 colour error decreased and every luminance SSIM increased. All 17 directional outputs repeated exactly in RGB16. All 153 required and 1,309 additional registration tiles aligned at zero displacement.
+
+| Treatment | Passed before | Passed after | Mean ΔE00 before | Mean ΔE00 after | Mean p95 ΔE00 before | Mean p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Neutral | 1/6 | 5/6 | 1.158 | 0.903 | 3.407 | 2.659 | 0.99689 | 0.99761 |
+| Adobe Color | 0/5 | 2/5 | 1.282 | 1.005 | 3.752 | 2.938 | 0.99636 | 0.99715 |
+| Untouched import | 1/6 | 3/6 | 1.137 | 1.031 | 3.281 | 2.945 | 0.99193 | 0.99255 |
+
+The remaining neutral miss measured 1.053 mean and 3.471 p95 ΔE00. Another frame passed narrowly at 0.997 mean. Neutral white endpoint disagreements fell from 17,449 to 16,530 across 146,313,216 pixels, including one frame with two more disagreements. Check another lens and lighting conditions before generalising.

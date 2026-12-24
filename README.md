@@ -174,7 +174,7 @@ On macOS 27.3, at least one original from each model passed full-size JPEG expor
 |---|---|---|
 | Leica Q3 | DNG | Passed. With a local DCP and measured tone curve, the [offline Zig sensor path](docs/raw-profiles.md#compare-the-q3-sensor-path-with-a-local-profile) met both controlled targets on three of four frames. |
 | Canon EOS R6 Mark III | CR3 | Passed |
-| Nikon ZR | NEF | Six upright lossless NEFs passed [lens alignment](docs/reference-rendering.md#nikon-zr-lens-alignment) with one zoom lens. Colour still differs. High Efficiency★ failed in the app. The [LibRaw diagnostic](docs/raw-profiles.md#nikon-zr-decode-check) is separate. |
+| Nikon ZR | NEF | Six upright lossless NEFs passed [lens alignment](docs/reference-rendering.md#nikon-zr-lens-alignment) with one zoom lens. The app missed the colour targets. A separate [offline directional decoder](docs/raw-profiles.md#directional-interpolation-on-lossless-zr-files) passed 5/6 neutral and 3/6 untouched comparisons. High Efficiency★ failed in the app. The [LibRaw diagnostic](docs/raw-profiles.md#nikon-zr-decode-check) is separate. |
 | Canon EOS 5D Mark IV | CR2 | Standard RAW, Dual Pixel RAW, mRAW and sRAW passed. A multiple-exposure CR2 failed. |
 | Sony α7 IV (ILCE-7M4) | ARW | Passed |
 | Ricoh GR III | DNG | Passed |

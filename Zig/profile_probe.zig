@@ -171,3 +171,22 @@ test "zero Kelvin infers D65 from neutral while explicit Kelvin only controls th
     try std.testing.expectEqual(@as(f64, 0), (try warm.stages(red)).linear[2]);
     try std.testing.expectError(error.InvalidTemperature, Transform.init(p, p.model, -1, d65));
 }
+
+// The caller checks the native ZR lossless layout and scaled photosites.
+// Keep LibRaw's exact measured values (truncated, not rounded) and fourth slot.
+export fn sg_zr_directional(raw: [*]const u16, dst: [*][4]u16, neutral: *const [3]f64) bool {
+    const width = 6064;
+    const height = 4040;
+    const count = width * height;
+    const allocator = std.heap.page_allocator;
+    const rgb = allocator.alloc([3]u16, count) catch return false;
+    defer allocator.free(rgb);
+    @import("bayer.zig").zr(raw[0..count], width, height, rgb, neutral.*) catch return false;
+    for (rgb, dst[0..count], 0..) |pixel, *out, i| {
+        const measured = (i & 1) + ((i / width) & 1);
+        inline for (0..3) |c| {
+            if (measured != c) out[c] = pixel[c];
+        }
+    }
+    return true;
+}

@@ -15,6 +15,16 @@ else:
     from synthetic_dng import BLACK, MODEL, WHITE, mosaic, write_target
 
 
+def identity_profile(profile, model):
+    # A standalone profile uses a TIFF directory with a different magic.
+    identity = tuple(v for n in np.eye(3, dtype=int).flat for v in (n, 1))
+    tifffile.imwrite(profile, np.zeros((1, 1), np.uint8), byteorder="<", metadata=None, extratags=[
+        (50708, "s", 0, model, False), (50721, "2i", 9, identity, False),
+        (50778, "H", 1, 21, False), (50964, "2i", 9, identity, False)])
+    with profile.open("r+b") as f:
+        f.write(b"IIRC")
+
+
 @unittest.skipUnless(os.getenv("LIBRAW_ROOT"), "requires a local LibRaw build")
 class ProfileProbeTests(unittest.TestCase):
     def test_unbalanced_active_frame(self):
@@ -29,13 +39,7 @@ class ProfileProbeTests(unittest.TestCase):
                 tags[50728].overwrite((1, 2, 1, 1, 2, 3))
             original = raw.read_bytes()
 
-            # A standalone profile uses a TIFF directory with a different magic.
-            identity = tuple(v for n in np.eye(3, dtype=int).flat for v in (n, 1))
-            tifffile.imwrite(profile, np.zeros((1, 1), np.uint8), byteorder="<", metadata=None, extratags=[
-                (50708, "s", 0, MODEL, False), (50721, "2i", 9, identity, False),
-                (50778, "H", 1, 21, False), (50964, "2i", 9, identity, False)])
-            with profile.open("r+b") as f:
-                f.write(b"IIRC")
+            identity_profile(profile, MODEL)
             cmd = [script, raw, profile, "auto", "--output", dest]
             report = json.loads(subprocess.check_output(cmd))
             self.assertGreater(report["sampled"], 0)
@@ -101,7 +105,7 @@ class ProfileProbeTests(unittest.TestCase):
 
             self.assertNotIn("canonLevels", meta)
             rejected = root / "rejected"
-            for flags, status in [(["--canon-levels"], 4), (["--dht", "--canon-levels"], 3),
+            for flags, status in [(["--zr-directional"], 3), (["--canon-levels"], 4), (["--dht", "--canon-levels"], 3),
                                   (["--dht", "--dht-aahd"], 4), (["--dht-aahd", "--canon-levels"], 3)]:
                 with self.subTest(flags=flags):
                     result = subprocess.run([*cmd[:-1], rejected, *flags], capture_output=True)
@@ -113,6 +117,33 @@ class ProfileProbeTests(unittest.TestCase):
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 4)
             self.assertEqual((dest / "camera.bin").read_bytes(), marker)
             self.assertEqual(raw.read_bytes(), original)
+
+    @unittest.skipUnless(os.getenv("ZR_SAMPLES"), "requires the lossless ZR and HE star samples")
+    def test_zr_directional_preserves_every_measured_site(self):
+        samples = Path(os.environ["ZR_SAMPLES"])
+        script = Path(__file__).with_name("profile-probe.sh").resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            profile = root / "identity.dcp"
+            identity_profile(profile, "Nikon ZR")
+            for method in ("dht-dcb", "zr-directional"):
+                subprocess.run([script, samples / "ZR.NEF", profile, "auto", "--output", root / method,
+                                "--" + method], check=True, capture_output=True)
+            meta = json.loads((root / "zr-directional/meta.json").read_text())
+            self.assertEqual(meta["demosaic"], "zr-directional")
+            self.assertEqual(meta["black"], [1008] * 4)
+            self.assertEqual(meta["crop"], [8, 4, 6048, 4032])
+            a, b = (np.memmap(root / name / "camera.bin", mode="r", dtype="<u2", shape=(4040, 6064, 3))
+                    for name in ("dht-dcb", "zr-directional"))
+            for y, x, channel in ((0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)):
+                np.testing.assert_array_equal(a[y::2, x::2, channel], b[y::2, x::2, channel])
+            self.assertFalse(np.array_equal(a, b))
+            del a, b
+            dest = root / "rejected"
+            rejected = subprocess.run([script, samples / "ZR-HEstar.NEF", profile, "auto", "--output",
+                                       dest, "--zr-directional"], capture_output=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertFalse(dest.exists())
 
     @unittest.skipUnless(os.getenv("CANON_CR2_SAMPLES") and os.getenv("CANON_CR2_DCP"),
                          "requires the Canon EOS 5D Mark IV CR2 fixtures and matching DCP")
