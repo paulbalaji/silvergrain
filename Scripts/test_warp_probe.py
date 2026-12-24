@@ -1,4 +1,5 @@
 """Synthetic WarpRectilinear tests. Mock only the Apple RAW decoder."""
+import json
 from pathlib import Path
 import struct
 import tempfile
@@ -9,9 +10,10 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import prophoto, warp_probe
+    from . import profile_render, prophoto, warp_probe
     from .test_prophoto import profile
 else:
+    import profile_render
     import prophoto
     import warp_probe
     from test_prophoto import profile
@@ -79,6 +81,50 @@ class WarpProbeTests(unittest.TestCase):
         self.assertEqual(report["status"], {"flat": 77})
         self.assertEqual((report["total"], report["reliable"], report["zero"]), (77, 0, 0))
         self.assertIsNone(report["max_axis_px"])
+
+    def test_common_lens_pass_reads_real_border_and_is_strip_independent(self):
+        w, h = 12, 10
+        source = np.full((h+4, w+4, 3), 10000, dtype=np.uint16)
+        source[:2] = 13000
+        source[-2:] = 15000
+        info = dict(width=w, height=h, cx=w/2, cy=h/2)
+        sample = warp_probe.profile_reader(lambda a, b: source[a+2:b+2], info,
+                                           np.hypot(w/2, h/2), np.array([1., 0, 0, 0]),
+                                           profile_render._library("sony_ca.zig"))
+        full = sample(0, h)
+        np.testing.assert_array_equal(full, np.vstack([sample(0, 4), sample(4, h)]))
+        np.testing.assert_array_equal(full[1:-1], 10000)
+        self.assertTrue(np.all(full[-1] > full[0]))
+        self.assertTrue(np.all(full[0] > 10000))
+
+    def test_r6_shading_uses_distorted_source_radius(self):
+        # Use the same aspect ratio as the full-size camera control.
+        w, h = 30, 20
+        info = dict(width=w, height=h, cx=w/2, cy=h/2)
+        radius = np.hypot(w/2, h/2)
+        radial = np.array([1., -.1, 0, 0])
+        knots = np.array([[0., 1.], [.4, .95], [1., .7]])
+        sample = warp_probe.profile_reader(lambda a, b: np.full((b-a, w+4, 3), 10000, np.uint16),
+                                           info, radius, radial, profile_render._library("sony_ca.zig"), knots=knots)
+        y, x = np.indices((h, w)) + .5
+        t = ((x - w/2)**2 + (y - h/2)**2) / radius**2
+        expected = np.rint(10000 / np.interp(np.sqrt(t) * (1 - .1*t), knots[:, 0], knots[:, 1]))
+        np.testing.assert_array_equal(sample(0, h)[..., 1], expected)
+
+    def test_r6_lens_requires_matching_bicubic_camera_warp(self):
+        folder = self.source.parent
+        profile = folder / "test.dcp"
+        profile.write_bytes(b"profile")
+        canon = "Canon EOS R6 Mark III"
+        for model, flags in (("Sony ILCE-7M4", dict(bicubic=True, camera_warp=True)),
+                             (canon, dict(camera_warp=True)),
+                             (canon, dict(bicubic=True)),
+                             (canon, dict(bicubic=True, camera_warp=True, lens_source=self.source))):
+            (folder / "meta.json").write_text(json.dumps(dict(model=model)))
+            with self.subTest(model=model, flags=flags), self.assertRaisesRegex(ValueError, "warp"):
+                profile_render.render(folder, profile, self.output, reference_dng=self.source,
+                                      r6_lens=True, **flags)
+            self.assertFalse(self.output.exists())
 
     def test_upright_linear_warp(self):
         for orientation, cx, cy in ((1, 37, 36), (8, 36, 32)):

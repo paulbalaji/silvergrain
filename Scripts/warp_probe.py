@@ -84,6 +84,38 @@ def _geometry(source):
     return info, np.ascontiguousarray(k[:, :4])
 
 
+def profile_reader(read, info, radius, radial, library, *, shading=None, knots=None):
+    """Second, common-plane pass after the mandatory per-channel DNG warp."""
+    w, h = info["width"], info["height"]
+    cx, cy = info["cx"], info["cy"]
+    # Cache one RGB16 intermediate in bounded strips. The two-pixel
+    # border is produced by the first warp, using actual camera samples.
+    corrected = np.empty((h + 4, w + 4, 3), np.uint16)
+    for y in range(0, h + 4, 128):
+        corrected[y:y+128] = read(y - 2, min(y + 128, h + 4) - 2)
+    warp = library.sg_lens_profile
+    frame = np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS")
+    size = ct.c_size_t
+    warp.argtypes = [frame, size, size, frame, size, size, ct.c_double, ct.c_double, ct.c_double,
+                     np.ctypeslib.ndpointer(np.float64, shape=(4,), flags="C_CONTIGUOUS"), ct.POINTER(ct.c_double),
+                     ct.POINTER(ct.c_double), size]
+    warp.restype = ct.c_int
+    points, count = None, 0
+    if knots is not None:
+        if knots.ndim != 2 or knots.shape[1] != 2:
+            raise ValueError("Expected radius and illumination pairs")
+        knots = np.ascontiguousarray(knots, dtype=np.float64)
+        points, count = knots.ctypes.data_as(ct.POINTER(ct.c_double)), len(knots)
+
+    def sample(start, stop):
+        dst = np.empty((stop - start, w, 3), np.uint16)
+        if warp(corrected, w, h, dst, start, stop - start, cx, cy, radius, radial, shading, points, count):
+            raise ValueError("Invalid lens distortion or shading")
+        return dst
+
+    return sample
+
+
 @lru_cache(maxsize=1)
 def _kernel():
     pinned = ROOT / ".build/toolchain/bin/python-zig"

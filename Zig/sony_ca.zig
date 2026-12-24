@@ -1,4 +1,4 @@
-//! Offline Sony ARW lateral CA with optional radial distortion and lens shading.
+//! Offline Sony ARW lateral CA and common-plane lens corrections for Sony and Canon.
 const std = @import("std");
 const warp = @import("warp_probe.zig");
 const Pixel = [3]u16;
@@ -28,6 +28,10 @@ fn factor(table: [16]i16, radius: f64) f64 {
 
 fn shade(dst: *Pixel, u: f64, v: *const [4]f64) bool {
     const illumination = 1 + u * (v[1] + u * (v[2] + u * v[3]));
+    return brighten(dst, illumination);
+}
+
+fn brighten(dst: *Pixel, illumination: f64) bool {
     if (!(illumination >= 0.125 and illumination <= 2)) return false;
     for (dst) |*value| {
         const corrected = @as(f64, @floatFromInt(value.*)) / illumination;
@@ -36,10 +40,21 @@ fn shade(dst: *Pixel, u: f64, v: *const [4]f64) bool {
     return true;
 }
 
-/// Optional common-plane Sony lens profile. The camera buffer contains
+// Canon XMP stores relative illumination against radius, not radius squared.
+// The caller normalizes the knot radii to the same units as the distortion.
+const Point = [2]f64;
+
+fn piecewise(points: []const Point, r: f64) f64 {
+    for (points[1..], points[0 .. points.len - 1]) |b, a| {
+        if (r <= b[0]) return a[1] + (b[1] - a[1]) * ((r - a[0]) / (b[0] - a[0]));
+    }
+    return 0; // Outside the calibration. Do not extrapolate.
+}
+
+/// Optional common-plane lens profile. The camera buffer contains
 /// the already CA-corrected crop with two real samples on each side.
 /// Unlike WarpRectilinear, this pass measures radii at pixel centres.
-export fn sg_sony_profile(
+export fn sg_lens_profile(
     camera: [*]const Pixel,
     w: usize,
     h: usize,
@@ -51,6 +66,8 @@ export fn sg_sony_profile(
     radius: f64,
     p: *const [4]f64,
     shading: ?*const [4]f64,
+    points: ?[*]const Point,
+    count: usize,
 ) c_int {
     if (w == 0 or h == 0 or w > std.math.maxInt(u32) or h > std.math.maxInt(u32) or
         w + 4 > std.math.maxInt(usize) / @sizeOf(Pixel) / (h + 4) or
@@ -68,6 +85,13 @@ export fn sg_sony_profile(
         if (!(v[0] > 0)) return 1;
         for (v) |term| if (!std.math.isFinite(term)) return 1;
     }
+    if (points) |data| {
+        if (shading != null or count < 2 or count > 64 or data[0][0] != 0 or data[0][1] != 1) return 1;
+        for (1..count) |i| {
+            const r, const light = data[i];
+            if (!std.math.isFinite(r) or !(r > data[i - 1][0] and light >= 0.125 and light <= data[i - 1][1])) return 1;
+        }
+    } else if (count != 0) return 1;
     for (start..start + rows) |y| {
         const fy: f64 = @floatFromInt(y);
         const dy = fy + 0.5 - cy;
@@ -92,6 +116,8 @@ export fn sg_sony_profile(
             if (shading) |lens| {
                 const k = g / (width * lens[0]);
                 if (!shade(dst, rr * (k * k), lens)) return 3;
+            } else if (points) |data| {
+                if (!brighten(dst, piecewise(data[0..count], @sqrt(t) * g))) return 3;
             }
         }
     }
@@ -277,20 +303,20 @@ test "Sony profile samples at pixel centres and retains a true two-pixel border"
     for (&input, 0..) |*pixel, i| pixel.* = @splat(@intCast((i % 8) * 1000));
     const p = [4]f64{ 0.5, 0, 0, 0 };
     var out: [8]Pixel = undefined;
-    try std.testing.expectEqual(0, sg_sony_profile(&input, 4, 2, &out, 0, 2, 1.5, 0.5, 4, &p, null));
+    try std.testing.expectEqual(0, sg_lens_profile(&input, 4, 2, &out, 0, 2, 1.5, 0.5, 4, &p, null, null, 0));
     try std.testing.expectEqual(Pixel{ 2500, 2500, 2500 }, out[0]);
     try std.testing.expectEqual(Pixel{ 3000, 3000, 3000 }, out[1]);
     var strip: [4]Pixel = undefined;
-    try std.testing.expectEqual(0, sg_sony_profile(&input, 4, 2, &strip, 1, 1, 1.5, 0.5, 4, &p, null));
+    try std.testing.expectEqual(0, sg_lens_profile(&input, 4, 2, &strip, 1, 1, 1.5, 0.5, 4, &p, null, null, 0));
     try std.testing.expectEqualSlices(Pixel, out[4..], &strip);
     // A source offset of 1/2 with a focal length of two pixels.
     const shading = [4]f64{ 0.5, -1, 0, 0 };
-    try std.testing.expectEqual(0, sg_sony_profile(&input, 4, 2, &strip, 0, 1, 1.5, 0.5, 4, &p, &shading));
+    try std.testing.expectEqual(0, sg_lens_profile(&input, 4, 2, &strip, 0, 1, 1.5, 0.5, 4, &p, &shading, null, 0));
     try std.testing.expectEqual(Pixel{ 2667, 2667, 2667 }, strip[0]);
     try std.testing.expectEqual(out[1], strip[1]);
     @memset(&input, @splat(0));
     input[2 * 8 + 1] = @splat(45000);
-    try std.testing.expectEqual(0, sg_sony_profile(&input, 4, 2, &strip, 0, 1, 0.5, 0.5, 4, &p, null));
+    try std.testing.expectEqual(0, sg_lens_profile(&input, 4, 2, &strip, 0, 1, 0.5, 0.5, 4, &p, null, null, 0));
     try std.testing.expectEqual(Pixel{ 2600, 2600, 2600 }, strip[0]);
 }
 
@@ -298,9 +324,23 @@ test "Sony profile rejects folded scales, outward displacement and invalid input
     const input: [8 * 6]Pixel = @splat(@splat(1000));
     var out: [4]Pixel = undefined;
     const p = [4]f64{ 0.98, 0, 0, 0 };
-    try std.testing.expectEqual(1, sg_sony_profile(&input, 4, 2, &out, 2, 1, 2, 1, 3, &p, null));
-    try std.testing.expectEqual(1, sg_sony_profile(&input, 4, 2, &out, 0, 1, 2, 1, 0, &p, null));
-    try std.testing.expectEqual(1, sg_sony_profile(&input, 4, 2, &out, 0, 1, 2, 1, 3, &.{ 0.75, -0.5, 0, 0 }, null));
-    try std.testing.expectEqual(2, sg_sony_profile(&input, 4, 2, &out, 0, 1, 2, 1, 3, &.{ 0.99, 0.2, 0, 0 }, null));
-    try std.testing.expectEqual(3, sg_sony_profile(&input, 4, 2, &out, 0, 1, 2, 1, 3, &p, &.{ 1, -10, 0, 0 }));
+    try std.testing.expectEqual(1, sg_lens_profile(&input, 4, 2, &out, 2, 1, 2, 1, 3, &p, null, null, 0));
+    try std.testing.expectEqual(1, sg_lens_profile(&input, 4, 2, &out, 0, 1, 2, 1, 0, &p, null, null, 0));
+    try std.testing.expectEqual(1, sg_lens_profile(&input, 4, 2, &out, 0, 1, 2, 1, 3, &.{ 0.75, -0.5, 0, 0 }, null, null, 0));
+    try std.testing.expectEqual(2, sg_lens_profile(&input, 4, 2, &out, 0, 1, 2, 1, 3, &.{ 0.99, 0.2, 0, 0 }, null, null, 0));
+    try std.testing.expectEqual(3, sg_lens_profile(&input, 4, 2, &out, 0, 1, 2, 1, 3, &p, &.{ 1, -10, 0, 0 }, null, 0));
+}
+
+test "embedded shading uses source radius and requires calibrated coverage" {
+    const input: [8 * 6]Pixel = @splat(.{ 5000, 9000, 65535 });
+    var out: [4]Pixel = undefined;
+    const p = [4]f64{ 0.5, 0, 0, 0 };
+    const points = [_]Point{ .{ 0, 1 }, .{ 0.125, 0.75 }, .{ 0.5, 0.5 } };
+    try std.testing.expectEqual(0, sg_lens_profile(&input, 4, 2, &out, 0, 1, 1.5, 0.5, 4, &p, null, &points, 3));
+    try std.testing.expectEqual(Pixel{ 6667, 12000, 65535 }, out[0]);
+    try std.testing.expectEqual(input[0], out[1]);
+    try std.testing.expectEqual(Pixel{ 7500, 13500, 65535 }, out[3]);
+    try std.testing.expectEqual(3, sg_lens_profile(&input, 4, 2, &out, 0, 1, 1.5, 0.5, 4, &p, null, &points, 2));
+    const invalid = [_]Point{ .{ 0, 1 }, .{ 0, 0.5 } };
+    try std.testing.expectEqual(1, sg_lens_profile(&input, 4, 2, &out, 0, 1, 1.5, 0.5, 4, &p, null, &invalid, 2));
 }

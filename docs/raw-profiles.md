@@ -526,6 +526,86 @@ Each of eight Bayer charts varies As Shot gains and includes 16 bands at 24 inpu
 
 `--patch-shoulder` replaces the fixed `--preserve-highlights` curve. The [Zig experiment](../Zig/profile_headroom.zig) interpolates six rounded knee and width pairs using the largest white balance multiplier times the linear baseline gain. The warm chart checks interpolation. Gains outside 1.5 to 4 are unsupported. Above the knee, compress the peak towards the knee plus one width with an exponential curve, retaining the relative middle channel. This is a hypothesis about neutral highlights. Develop exposure remains a separate experiment.
 
+### Read embedded R6 Mark III lens corrections
+
+The offline renderer can apply distortion and shading from the matching
+converted DNG with `--r6-lens`. The CR3 supplies the camera samples.
+This was checked on two upright, full-size EOS R6 Mark III frames.
+A used the RF50mm F1.4 L VCM at f/7.1 and B the RF45mm F1.2 STM at
+f/5.6. The [reader](../Scripts/r6_lens.py) checks the lens, aperture,
+focal length, crop, optical centre and model before using the embedded
+profile. Verify the conversion against the original sensor samples
+first. The optical metadata alone cannot establish that pairing.
+
+The mandatory per-channel DNG warp leaves green unchanged. Run that
+warp with a two-pixel border from the real sensor margins. The
+[second pass](../Zig/sony_ca.zig) samples the three channels together
+at pixel centres, before the shadow estimate and camera profile.
+
+* Convert focal length to pixels with `F = focal_mm × 6982 / 36`.
+  Use the active width here. The displayed crop is 6960 pixels wide.
+* For distance `r` from the crop centre (3480, 2320), let `t = (r/F)²`.
+  Multiply both offsets by `g = ScaleFactor × (1 + t (k1 + t (k2 + t k3)))`.
+  The three radial terms and scale come from the embedded perspective model.
+* Linearly interpolate the embedded illumination table at the **source**
+  radius `r g / F` and divide each resampled channel by that illumination.
+  Reject uncovered radii instead of extending the table.
+
+The [R6 sweeps](reference-rendering.md#check-both-r6-mark-iii-reference-states)
+separate lens correction from automatic lateral CA. In the reverse neutral
+sweep, the metadata model predicted lens-on to lens-off displacement with
+p95 residuals of 0.107 px on A and 0.048 px on B over 816 patches per frame.
+On B, using the source radius reduced mean absolute error in the green
+channel from 130.46 to 54.70 RGB16 codes over 77,090 smooth midtone
+windows. Neither the distortion coefficients nor the illumination table
+were fitted to those exports.
+
+Set `probe` to the matching `--dht-dcb --canon-levels` output, `converted`
+to the verified lossless conversion, `canon_dcp` to Adobe Standard for this
+camera, `ramp` to the measured tone directory and `look` to Adobe Color.
+Use the reverse sweep's `I10a` as the ProPhoto reference. Compare that
+same output with both orders of the lens-on, automatic CA-off pair.
+
+```sh
+"$py" Scripts/profile_render.py "$probe" "$canon_dcp" "$out" \
+  --reference-dng "$converted" --camera-warp --bicubic --r6-lens \
+  --auto-black --patch-shoulder --early-shoulder --recover-green \
+  --cross-chroma --green-detail --measured-tone "$ramp" \
+  --enhanced-profile "$look" --import-iso 100 --import-detail \
+  --prophoto-reference "$I10a"
+"$py" Scripts/reference_score.py "$out" "$I10a" "$I10b" --gradients
+```
+
+For neutral, omit the enhanced profile, ISO and detail options and use
+`N10a` and `N10b`. Repeat the [77-tile check](#recover-weak-detail-on-lossless-zr-imports)
+with the candidate and each first export. Each comparison below covers
+32,294,400 pixels.
+
+| Frame | Treatment | Order | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM | Linear Y RMSE |
+|---|---|---|---:|---:|---:|---:|
+| A | Neutral | Forward | 0.52538 | 1.16890 | 0.999622 | 0.001165 |
+| A | Neutral | Reverse | 0.52662 | 1.17541 | 0.999632 | 0.001163 |
+| B | Neutral | Forward | 0.79527 | 2.05880 | 0.999178 | 0.002444 |
+| B | Neutral | Reverse | 0.79608 | 2.06133 | 0.999171 | 0.002445 |
+| A | Adobe Color | Forward | 0.60157 | 1.39683 | 0.997975 | 0.002482 |
+| A | Adobe Color | Reverse | 0.60385 | 1.40234 | 0.997982 | 0.002481 |
+| B | Adobe Color | Forward | 0.80255 | 2.36285 | 0.995152 | 0.005847 |
+| B | Adobe Color | Reverse | 0.80287 | 2.36327 | 0.995148 | 0.005847 |
+
+All eight comparisons passed with nine primary and 77 dense tiles at
+zero displacement. These are **two exposures**. The same candidate
+pixels were scored against each order separately. The lens-off R6
+renders and both Sony α7 IV tone variants retained their previous
+RGB16 values.
+
+A separate control used radial and illumination polynomials fitted
+to the forward neutral pairs. The embedded model lowered mean Adobe
+Color error on both frames. On A, reverse p95 rose from 1.40211 to
+1.40234 and the count of pixels at ΔE00 ≥ 3 rose from 136,356 to
+136,504. Both frames also had more missed colour transitions in
+reverse. Keep this an opt-in diagnostic. Automatic lateral CA remains
+off, so neither exposure qualifies for an untouched import score.
+
 ## Check green recovery and dark surrounds
 
 The following options are for the offline camera renderer. The baseline is the DHT render with `--patch-shoulder`. Keep the same RAW input, matching reference DNG, local profile, measured tone and ProPhoto ICC.

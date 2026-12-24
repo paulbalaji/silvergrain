@@ -133,11 +133,12 @@ def _srgb_encode(rgb):
     return np.rint(encoded * 65535).astype(np.uint16)
 
 
-def _warp_reader(folder, dng, meta, bicubic, sony_distortion=False, sony_vignette=None):
+def _warp_reader(folder, dng, meta, bicubic, sony_distortion=False, sony_vignette=None, r6_lens=False):
     """Sample upright camera RGB from the entire active area, including the crop margins."""
     if __package__:
-        from . import sony_ca, warp_probe
+        from . import r6_lens as canon, sony_ca, warp_probe
     else:
+        import r6_lens as canon
         import sony_ca
         import warp_probe
 
@@ -166,7 +167,7 @@ def _warp_reader(folder, dng, meta, bicubic, sony_distortion=False, sony_vignett
 
     # The optional profile resamples the corrected image. Keep real
     # neighbourhoods at the boundary of the final crop for that pass.
-    margin = 2 if sony_distortion else 0
+    margin = 2 if sony_distortion or r6_lens else 0
     w += 2 * margin
 
     def read(start, stop):
@@ -180,6 +181,9 @@ def _warp_reader(folder, dng, meta, bicubic, sony_distortion=False, sony_vignett
         # camera buffer. Bound once after both axes, before quantisation.
         return np.rint(np.clip(dst, 0, 65535)).astype(np.uint16)
 
+    if r6_lens:
+        radius, radial, knots = canon.profile(dng, meta, info, k)
+        return warp_probe.profile_reader(read, info, radius, radial, _library("sony_ca.zig"), knots=knots)
     if sony_distortion:
         return sony_ca.profile_reader(read, dng, meta, info, k, sony_vignette, _library("sony_ca.zig"))
     return read
@@ -222,7 +226,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
            fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False,
-           zr_detail=False, monochrome_profile=None):
+           zr_detail=False, monochrome_profile=None, r6_lens=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if monochrome_profile is not None and (enhanced_profile is not None or import_iso is not None or import_detail):
         raise ValueError("Monochrome requires a controlled render without a colour Look or import filters")
@@ -238,6 +242,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     signature, diagonal, scale = None, np.ones(3), 1
     if nikon_vignette and (lens_source is None or meta["model"] != "Nikon ZR"):
         raise ValueError("--nikon-vignette requires --lens-source with a lossless ZR NEF")
+    if r6_lens and (meta["model"] != "Canon EOS R6 Mark III" or not bicubic):
+        raise ValueError("--r6-lens requires a bicubic R6 Mark III DNG warp")
     if sony_vignette is not None and not sony_distortion:
         raise ValueError("--sony-vignette requires --sony-distortion")
     if sony_distortion and (meta["model"] != "Sony ILCE-7M4" or (lens_source is None and not bicubic)):
@@ -357,7 +363,10 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         else:
             raise ValueError("Unsupported original lens metadata")
     else:
-        warped = _warp_reader(folder, reference_dng, meta, bicubic, sony_distortion, sony_vignette) if camera_warp else None
+        warped = (_warp_reader(folder, reference_dng, meta, bicubic, sony_distortion, sony_vignette, r6_lens)
+                  if camera_warp else None)
+        if r6_lens:
+            lens.update(lensCorrection="r6-embedded", vignetteCorrection="r6-embedded")
         if sony_distortion:
             lens["lensCorrection"] = "sony-dng-ca-distortion"
             if sony_vignette is not None:
@@ -526,6 +535,8 @@ if __name__ == "__main__":
                         help="Apply a single full-area RGB GainMap from the same mosaic DNG")
     parser.add_argument("--camera-warp", action="store_true",
                         help="Apply the matching reference DNG warp in camera RGB before the profile")
+    parser.add_argument("--r6-lens", action="store_true",
+                        help="Apply embedded R6 Mark III distortion and shading after the bicubic DNG warp")
     parser.add_argument("--bicubic", action="store_true", help="Use cubic convolution for the camera warp")
     parser.add_argument("--early-shoulder", action="store_true", help="Apply the patch shoulder before both DCP tables")
     parser.add_argument("--neutralize-white", action="store_true",
