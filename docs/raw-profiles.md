@@ -912,8 +912,8 @@ A strong reference change exceeds 0.001 in magnitude. A flat pair differs
 by less than 0.00025. A miss is strong in the reference and flat in the
 candidate. A spurious change is the reverse. Restricting the boost to
 stronger midtone detail raised misses to 704,313. The original sharpening
-remains in use. A new exposure with independent sharpening and noise
-reduction controls would help distinguish the two effects.
+remains in use. The separate tests below isolate sharpening and colour
+noise reduction on the same four public exposures.
 
 #### Complete the controlled Adobe Color pairs
 
@@ -938,3 +938,43 @@ new comparisons with the earlier saved controls and the import results at
 untouched import passes. That is 38/52 offline comparisons on 18 exposures.
 Two unstable EOS R6 Mark III imports remain excluded. No iPhone 18 Pro
 Lightroom pair, app comparison or Develop result is included.
+
+#### Isolate sharpening and colour noise reduction in Adobe Color
+
+In a separate SDR capture, Lightroom Classic 16.1 (process 15.4) rendered
+the four exposures above with the same As Shot settings and both optional
+lens switches off. After the controlled Adobe Color pair, retain the Look
+and export each combination of `Sharpness` and `ColorNoiseReduction`
+below twice. Compare the full recorded settings to the controlled pair.
+Only the stage name and these two values may differ. Use the two
+independent exports of each treatment as its reference and repeat.
+The readback covers the two amounts. It does not verify radius, detail,
+masking or colour smoothness independently.
+
+Apply `Scripts/import_detail.py` to the measured Adobe Color output
+before any detail filtering. Use `--stage sharpen` for 40/0,
+`--stage chroma` for 0/25 and `--stage both` for 40/25. All 12 Lightroom
+pairs repeated exactly within this capture. All 9 registration tiles
+and all 77 additional tiles aligned for each comparison. The Sony
+exports changed slightly between sessions, so use one batch throughout.
+
+| Camera | Sharpness | Colour NR | Mean ΔE00 | p95 ΔE00 | Y SSIM | Result |
+|---|---:|---:|---:|---:|---:|---|
+| EOS 5D Mark IV | 40 | 0 | 0.82072 | 2.03067 | 0.993056 | Pass |
+| EOS 5D Mark IV | 0 | 25 | 0.64907 | 1.64139 | 0.997115 | Pass |
+| EOS 5D Mark IV | 40 | 25 | 0.68519 | 1.69021 | 0.992408 | Pass |
+| GR III | 40 | 0 | 0.96080 | 3.02090 | 0.994339 | Miss |
+| GR III | 0 | 25 | 0.88004 | 2.32807 | 0.997775 | Pass |
+| GR III | 40 | 25 | 0.98155 | 2.62153 | 0.993248 | Pass |
+| α7 IV | 40 | 0 | 1.14541 | 3.16644 | 0.988235 | Miss |
+| α7 IV | 0 | 25 | 0.90816 | 2.06447 | 0.997643 | Pass |
+| α7 IV | 40 | 25 | 1.14277 | 2.68159 | 0.989503 | Miss |
+| ZR | 40 | 0 | 0.94885 | 3.15292 | 0.996581 | Miss |
+| ZR | 0 | 25 | 0.81591 | 2.46201 | 0.998155 | Pass |
+| ZR | 40 | 25 | 0.88978 | 2.70078 | 0.995794 | Pass |
+
+All four colour-only comparisons passed. Sharpening alone missed the
+p95 limit on the GR III and ZR. The α7 IV missed all three limits with
+sharpening alone. With both filters, it missed mean ΔE00 and Y SSIM.
+The 5D Mark IV still uses its same-frame exposure estimate. These
+diagnostics reuse existing scenes and do not change the 38/52 count.
