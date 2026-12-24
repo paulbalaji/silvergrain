@@ -71,6 +71,11 @@ no direct Adobe Color treatment.
 | Telephoto | Neutral request | 5.13673 | 9.70390 | 0.96721 |
 | Telephoto | Monochrome | 4.70182 | 9.29481 | 0.92549 |
 
+The separate [offline iPhone comparison](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison)
+passed all nine controlled tests from the original DNGs. It uses a
+local Adobe Standard profile for each rear camera. Untouched Apple
+ProRaw and Develop edits remain open.
+
 ### Explicit zero sharpening in the app
 
 On RAW photos, the app used to apply zero finishing sharpening but leave decoder sharpening active. Compare the neutral recipe above at `28e55bc` with the same XMP after mapping explicit `Sharpness=0` to zero in supported Apple RAW decoders. Other controls and output settings stay fixed. Omitted sharpening and old catalogue records keep their previous behaviour. This is independent of the offline DCP experiments.

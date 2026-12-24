@@ -2689,6 +2689,81 @@ The previous arm uses DHT/DCB with cross chroma and green detail. The directiona
 
 With the filters retained, directional interpolation also passed neutral using the fitted response at 0.866 mean and 2.603 p95. With the filters off, both tone choices repeated exactly in RGB16 for each treatment. Black endpoint disagreements increased by 1,092 pixels on neutral and 1,215 on import with the measured response. White disagreements stayed at one and two respectively. Test independent scenes, especially deep shadows, before drawing camera-wide conclusions.
 
+### Render an iPhone 18 Pro SDR comparison
+
+Use the three [public rear-camera controls](reference-rendering.md#compare-iphone-18-pro-linear-dngs)
+and a [paired capture](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
+with explicit `--color` and `--monochrome`. The offline renderer needs
+the comparison environment, Zig and a lossless JPEG decoder. Set
+`pair` to the completed capture. For each frame set `dcp` to its
+installed Adobe Standard DCP. The three model names start with
+`iPhone19,2` and end in `back camera`, `back ultra wide camera` and
+`back telephoto camera` respectively. Set `color_xmp` and `mono_xmp`
+to the local Adobe profiles used for capture.
+
+```sh
+py=.build/metrics-env/bin/python
+"$py" -m pip install --only-binary=:all: imagecodecs
+frame=Frame001
+"$py" Scripts/profile_render.py --iphone-dng "$pair/inputs/$frame.DNG" "$dcp" \
+  .build/phone-color.tif --auto-black --fitted-tone --enhanced-profile "$color_xmp" \
+  --prophoto-reference "$pair/look/$frame.tif"
+"$py" Scripts/reference_score.py .build/phone-color.tif "$pair/look/$frame.tif" \
+  "$pair/look_repeat/$frame.tif" --gradients
+```
+
+For neutral, omit `--enhanced-profile` and use `neutral` and `repeat`.
+For Monochrome, replace it with `--monochrome-profile "$mono_xmp"`
+and use `mono` and `mono_repeat`. Use a new output file each time.
+The reference provides the output ICC profile and dimensions. The
+renderer omits the Monochrome Look’s +8 Clarity.
+
+The three DNGs have a full-size JPEG preview, a tiled 10-bit linear
+RGB image and a separate mask. The reader selects the linear image,
+applies the 1,024-entry linearization table once and turns orientation 6
+upright. All 438,939,648 camera channel values matched LibRaw before
+rotation. The controlled Adobe path omits the Apple profile tone curve,
+gain table and mask.
+
+All three files report a neutral of (1, 1, 1). Treating this as an
+Adobe camera neutral missed on every sampled colour comparison. The
+renderer removes AnalogBalance from that white, solves for the scene
+illuminant with the two embedded colour matrices, then projects it
+through the matching DCP matrices and restores AnalogBalance. The
+estimated temperatures were 5,333 K, 5,161 K and 5,335 K in camera
+order. The renderer uses each file’s baseline exposure, automatic black
+estimate, fitted SDR response and a fixed highlight shoulder.
+
+Each row covers 48,771,072 pixels. All 81 required and 693 additional
+registration tiles matched at zero displacement. The nine renders
+repeated exactly in RGB16.
+
+| Rear camera | Controlled profile | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
+| --- | --- | ---: | ---: | ---: |
+| Main | Neutral | 0.522878 | 1.306443 | 0.998731 |
+| Main | Adobe Color | 0.556493 | 1.394676 | 0.998642 |
+| Main | Adobe Monochrome | 0.817107 | 1.857274 | 0.997108 |
+| Ultra wide | Neutral | 0.514197 | 0.843540 | 0.999335 |
+| Ultra wide | Adobe Color | 0.597923 | 0.888599 | 0.999229 |
+| Ultra wide | Adobe Monochrome | 0.627086 | 1.357853 | 0.998255 |
+| Telephoto | Neutral | 0.353414 | 0.736252 | 0.999356 |
+| Telephoto | Adobe Color | 0.414410 | 0.875726 | 0.999352 |
+| Telephoto | Adobe Monochrome | 0.753159 | 1.444075 | 0.996272 |
+
+The first neutral prototype disagreed with Lightroom about white
+clipping on 945,770 main-camera pixels. Highlight compression reduced
+that count to 3,434. The app still had 1,580 fewer disagreements on
+neutral and 1,575 fewer on Monochrome. Compared with the app across
+the six neutral and Monochrome pairs, 205 gradient checks improved,
+81 tied and two worsened. Both misses were extra luminance edges on
+the main-camera Monochrome frame. A further fade to white reduced its
+clipping disagreement but added false edges. We dropped that change.
+
+These are development frames from one review. Test other orientations,
+light sources and exposure levels before changing the desktop renderer.
+The comparison covers controlled SDR only. The default Apple ProRaw
+import, mosaic files and Develop edits remain separate.
+
 ### Render a GR III SDR comparison
 
 RenderPairs can decode the [GR III sensor layout](#directional-interpolation-on-the-ricoh-gr-iii)

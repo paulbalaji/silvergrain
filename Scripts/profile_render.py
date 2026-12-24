@@ -590,6 +590,47 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 hasMap=bool(info[3]), hasLookTable=bool(info[4]), hasCurve=bool(info[5]), **lens)
 
 
+def render_iphone_dng(folder, profile, output, *, prophoto_reference=None, enhanced_profile=None,
+                      monochrome_profile=None, stage="tone", **options):
+    """Compare a linear iPhone DNG using its own calibration and the matching rear-camera DCP."""
+    if __package__:
+        from . import iphone_dng
+        from .reference_capture import digest
+    else:
+        import iphone_dng
+        from reference_capture import digest
+
+    if (stage != "tone" or output.suffix.lower() not in (".tif", ".tiff") or prophoto_reference is None
+            or not options.pop("fitted_tone", False) or not options.pop("auto_black", False)
+            or any(options.values()) or options.get("import_iso") is not None):
+        raise ValueError("Use --iphone-dng with --prophoto-reference, --fitted-tone and --auto-black only")
+    if enhanced_profile is not None and _look(enhanced_profile)[0]["name"] != "Adobe Color":
+        raise ValueError("Expected Adobe Color for the controlled iPhone comparison")
+    if not 0 < profile.stat().st_size <= 64 << 20:
+        raise ValueError("Invalid DCP size")
+    data = profile.read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        frame = Path(tmp)
+        meta, first, second, analog, baseline = iphone_dng.read(folder, frame)
+        solve = _library("profile_render.zig").sg_iphone_neutral
+        matrix = np.ctypeslib.ndpointer(np.float64, shape=(9,), flags="C_CONTIGUOUS")
+        solve.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, matrix, matrix,
+                          np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"),
+                          np.ctypeslib.ndpointer(np.float64, shape=(4,), flags="C_CONTIGUOUS,WRITEABLE")]
+        solve.restype = ct.c_int
+        result = np.empty(4)
+        if solve(data, len(data), meta["model"].encode(), first, second, analog, result):
+            raise ValueError("Expected a matching iPhone 18 Pro Adobe Standard profile and valid white balance")
+        meta["neutral"] = result[1:].tolist()
+        (frame / "meta.json").write_text(json.dumps(meta, allow_nan=False))
+        report = render(frame, profile, output, baseline=baseline, kelvin=float(result[0]),
+                        fitted_tone=True, auto_black=True, preserve_highlights=True, prophoto_reference=prophoto_reference,
+                        enhanced_profile=enhanced_profile, monochrome_profile=monochrome_profile)
+        report.update(model=meta["model"], sourceSHA256=digest(folder), profileSHA256=digest(profile),
+                      analogBalance=analog.tolist(), profileNeutral=meta["neutral"], linearDNG=True)
+        return report
+
+
 def render_r6_dng(folder, **options):
     """Use one lossless conversion for both the Bayer samples and calibration."""
     if (options.pop("reference_dng", None) is not None or options.get("kelvin")
@@ -628,8 +669,13 @@ def render_r6_dng(folder, **options):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path, help="Probe directory, or the conversion itself with --r6-dng")
-    parser.add_argument("--r6-dng", action="store_true", help="Read a lossless EOS R6 Mark III DNG with LibRaw")
+    parser.add_argument("folder", type=Path, help="Probe directory or DNG for a direct camera comparison")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--r6-dng", action="store_const", const=render_r6_dng, dest="run",
+                        help="Read a lossless EOS R6 Mark III DNG with LibRaw")
+    source.add_argument("--iphone-dng", action="store_const", const=render_iphone_dng, dest="run",
+                        help="Read a linear iPhone 18 Pro DNG for a controlled SDR comparison")
+    parser.set_defaults(run=render)
     parser.add_argument("profile", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--stage", choices=STAGES, default="tone")
@@ -683,5 +729,5 @@ if __name__ == "__main__":
                         help="Attenuate excess green edge contrast with --cross-chroma")
     parser.add_argument("--smooth-chroma", action="store_true", help="Test camera chroma smoothing before the matrix")
     options = vars(parser.parse_args())
-    run = render_r6_dng if options.pop("r6_dng") else render
+    run = options.pop("run")
     print(json.dumps(run(**options), allow_nan=False))

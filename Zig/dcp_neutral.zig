@@ -1,5 +1,5 @@
-// DNG 1.7.1 ch. 6, pp. 101–102. Only three-channel cameras with identity
-// CameraCalibration and unity AnalogBalance are supported by the probe.
+// DNG 1.7.1 ch. 6, pp. 101–102. Three-channel cameras with identity
+// CameraCalibration. The iPhone linear DNG path accounts for AnalogBalance.
 const std = @import("std");
 const dcp = @import("dcp.zig");
 const matrix = @import("dcp_matrix.zig");
@@ -162,6 +162,66 @@ fn calibration(input: ?Matrix) !Matrix {
     return m;
 }
 
+const iphone_models = [_][:0]const u8{
+    "iPhone19,2 back camera",
+    "iPhone19,2 back ultra wide camera",
+    "iPhone19,2 back telephoto camera",
+};
+
+fn iphoneNeutral(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog: Vector) ![4]f64 {
+    if (!std.mem.eql(u8, p.model, model)) return error.WrongModel;
+    for (iphone_models) |expected| {
+        if (std.mem.eql(u8, model, expected)) break;
+    } else return error.WrongModel;
+    if (!std.mem.eql(u8, p.name, "Adobe Standard") or p.illuminant1 != 17 or p.illuminant2 != 21 or
+        p.matrix2 == null) return error.UnsupportedProfile;
+
+    // These linear DNGs have a unity AsShotNeutral. Undo AnalogBalance to
+    // find the scene white in the embedded ColorMatrix calibration.
+    var white: Vector = undefined;
+    for (&white, analog) |*v, gain| {
+        if (!std.math.isFinite(gain) or gain <= 0) return error.InvalidNeutral;
+        v.* = 1 / gain;
+    }
+    const first = try calibration(a);
+    const second = try calibration(d65);
+    const kelvin = try dualTemperature(p, white, first, second);
+    const share = try weight(p, kelvin);
+    const xyz = try solveLinear(interpolate(first, second, share), white);
+    for (xyz) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
+
+    // Project that same white through the DCP before restoring AnalogBalance.
+    const target = interpolate(try calibration(p.matrix1), try calibration(p.matrix2), share);
+    var neutral = multiply(target, xyz);
+    for (&neutral, analog) |*v, gain| {
+        v.* *= gain;
+        if (!std.math.isFinite(v.*) or v.* <= 0) return error.InvalidNeutral;
+    }
+    const green = neutral[1];
+    for (&neutral) |*v| {
+        v.* /= green;
+        if (!std.math.isFinite(v.*) or v.* <= 0) return error.InvalidNeutral;
+    }
+    return .{ kelvin, neutral[0], 1, neutral[2] };
+}
+
+/// DNG tags 50721 and 50722 are row-major 3x3 matrices, 50727 is AnalogBalance.
+/// Returns kelvin and the DCP camera neutral relative to green on success.
+export fn sg_iphone_neutral(
+    profile_bytes: [*]const u8,
+    length: usize,
+    model: [*:0]const u8,
+    a: [*]const f64,
+    d65: [*]const f64,
+    analog: *const [3]f64,
+    result: *[4]f64,
+) c_int {
+    const p = dcp.parse(profile_bytes[0..length]) catch return 1;
+    result.* = iphoneNeutral(p, std.mem.span(model), a[0..9].*, d65[0..9].*, analog.*) catch |err|
+        return if (err == error.WrongModel) 2 else 3;
+    return 0;
+}
+
 /// Dual ColorMatrix path for identity CameraCalibration and unity AnalogBalance.
 /// Multiply unbalanced linear camera RGB by this row-major matrix exactly once.
 /// The result is signed linear ProPhoto RGB, with no exposure or tone adjustment.
@@ -217,6 +277,59 @@ const dual_fixture = dcp.Profile{
     .illuminant1 = 17,
     .illuminant2 = 21,
 };
+
+test "iPhone linear neutral projects the embedded 4000 K white through the matching DCP" {
+    const a = dual_fixture.matrix1.?;
+    const d65 = dual_fixture.matrix2.?;
+    // Reciprocal of the synthetic 250 mired camera white below. DCP A is
+    // identity and D65 scales red by 1/2 and blue by 3/4 before balance.
+    const analog = Vector{ 1.0 / 0.8961515711721773, 1, 1.0 / 0.5087875681266146 };
+    for (iphone_models) |model| {
+        var p = dual_fixture;
+        p.model = model;
+        p.name = "Adobe Standard";
+        const same = try iphoneNeutral(p, model, a, d65, analog);
+        for (same[1..]) |v| try std.testing.expectApproxEqAbs(@as(f64, 1), v, 1e-12);
+        p.matrix1 = .{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+        p.matrix2 = .{ 0.5, 0, 0, 0, 1, 0, 0, 0, 0.75 };
+        const out = try iphoneNeutral(p, model, a, d65, analog);
+        try std.testing.expectApproxEqAbs(@as(f64, 4000), out[0], 0.02);
+        try std.testing.expectApproxEqAbs(@as(f64, 0.83952650), out[1], 1e-7);
+        try std.testing.expectEqual(@as(f64, 1), out[2]);
+        try std.testing.expectApproxEqAbs(@as(f64, 1.10515788), out[3], 1e-7);
+    }
+}
+
+test "iPhone neutral rejects other modules, incompatible lights and invalid numbers" {
+    const a = dual_fixture.matrix1.?;
+    const d65 = dual_fixture.matrix2.?;
+    const analog = Vector{ 1.0 / 0.8961515711721773, 1, 1.0 / 0.5087875681266146 };
+    var p = dual_fixture;
+    p.model = "iPhone19,2 front camera";
+    try std.testing.expectError(error.WrongModel, iphoneNeutral(p, p.model, a, d65, analog));
+    p.model = iphone_models[0];
+    try std.testing.expectError(error.WrongModel, iphoneNeutral(p, iphone_models[1], a, d65, analog));
+    p.name = "Adobe Standard v2";
+    try std.testing.expectError(error.UnsupportedProfile, iphoneNeutral(p, p.model, a, d65, analog));
+    p.name = "Adobe Standard";
+    p.illuminant2 = 23;
+    try std.testing.expectError(error.UnsupportedProfile, iphoneNeutral(p, p.model, a, d65, analog));
+    p.illuminant2 = 21;
+    for ([_]f64{ 0, -1, std.math.inf(f64), std.math.nan(f64) }) |bad| {
+        try std.testing.expectError(error.InvalidNeutral, iphoneNeutral(p, p.model, a, d65, .{ 1, bad, 1 }));
+    }
+    try std.testing.expectError(error.InvalidMatrix, iphoneNeutral(p, p.model, @splat(0), d65, analog));
+    var broken = d65;
+    broken[8] = std.math.nan(f64);
+    try std.testing.expectError(error.InvalidMatrix, iphoneNeutral(p, p.model, a, broken, analog));
+    p.matrix1 = .{ -1, 1, 0, 0, 1, 0, 0, 0, 1 };
+    p.matrix2 = p.matrix1;
+    try std.testing.expectError(error.InvalidNeutral, iphoneNeutral(p, p.model, a, d65, analog));
+
+    var out: [4]f64 = @splat(0);
+    try std.testing.expectEqual(1, sg_iphone_neutral("", 0, iphone_models[0].ptr, &a, &d65, &analog, &out));
+    try std.testing.expectEqual([4]f64{ 0, 0, 0, 0 }, out);
+}
 
 test "dual calibration recovers a 4000 K neutral, independent of scale and order" {
     // Forward projection of the 250 mired white (XYZ 1.00979395, 1, 0.64444212)
