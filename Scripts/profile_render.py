@@ -239,7 +239,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
            fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False,
-           zr_detail=False, monochrome_profile=None, r6_lens=False):
+           zr_detail=False, monochrome_profile=None, r6_lens=False, canon_color_detail=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if monochrome_profile is not None and (enhanced_profile is not None or import_iso is not None or import_detail):
         raise ValueError("Monochrome requires a controlled render without a colour Look or import filters")
@@ -254,6 +254,15 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     meta = json.loads((folder / "meta.json").read_text())
     if meta.get("demosaic") == "5d4-mono-noise" and monochrome_profile is None:
         raise ValueError("The 5D Mark IV noise experiment requires --monochrome-profile")
+    if canon_color_detail:
+        if (meta["model"] != "Canon EOS 5D Mark IV" or meta.get("decoder") != "silvergrain-cr2"
+                or meta.get("demosaic") != "5d4-directional" or not 2500 <= meta.get("iso", 0) <= 8000
+                or len(meta.get("black", [])) != 4 or any(b not in (2047, 2048) for b in meta["black"])
+                or meta["crop"] != [12, 12, 6720, 4480] or meta["orientation"] not in (1, 8)
+                or enhanced_profile is None or prophoto_reference is None or stage != "tone" or not fitted_tone
+                or reference_dng is not None or import_detail or import_iso is not None or cross_chroma
+                or smooth_chroma or auto_black or preserve_highlights or patch_shoulder or linear_gain):
+            raise ValueError("5D Mark IV colour detail requires the high-ISO directional ProPhoto Color control")
     canon_detail = meta.get("demosaic") == "5d4-mono-detail"
     if canon_detail:
         if (monochrome_profile is None or prophoto_reference is None or meta["model"] != "Canon EOS 5D Mark IV"
@@ -353,6 +362,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     look, base, args = None, None, (None, 0, None, 0)
     if enhanced_profile or monochrome_profile:
         look, args = _look(monochrome_profile or enhanced_profile, monochrome=monochrome_profile is not None)
+        if canon_color_detail and look["name"] != "Adobe Color":
+            raise ValueError("5D Mark IV colour detail requires Adobe Color")
         base = look["camera_profile"].encode()
     kernel, smooth, _ = _kernel()
     linear = output.suffix.lower() == ".npy"
@@ -481,6 +492,22 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             else:
                 yield _srgb(dst)
 
+    def encoded_strips():
+        if not canon_color_detail:
+            yield from strips()
+            return
+        if __package__:
+            from . import canon_phase
+        else:
+            import canon_phase
+        frame = np.empty(rgb.shape, dtype=np.uint16)
+        for y, strip in enumerate(strips()):
+            frame[128*y:128*(y+1)] = strip
+        corrected = canon_phase.color(frame, meta["orientation"])
+        lens["canonColorDetail"] = True
+        for y in range(0, len(frame), 128):
+            yield corrected[y:y+128]
+
     def write(path, icc):
         with path.open("xb") as f:
             try:
@@ -491,7 +518,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 else:
                     if icc is None:
                         icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
-                    tifffile.imwrite(f, (strip.tobytes() for strip in strips()), shape=rgb.shape, dtype=np.uint16,
+                    tifffile.imwrite(f, (strip.tobytes() for strip in encoded_strips()), shape=rgb.shape, dtype=np.uint16,
                                      rowsperstrip=128, photometric="rgb", iccprofile=icc, metadata=None)
             except BaseException:
                 path.unlink(missing_ok=True)
@@ -560,6 +587,8 @@ if __name__ == "__main__":
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
     parser.add_argument("--import-iso", type=int,
                         help="Filter scene chroma before the SDR Look using capture ISO (strength limited to 100 to 500)")
+    parser.add_argument("--canon-color-detail", action="store_true",
+                        help="Test Bayer phase correction on controlled high-ISO 5D Mark IV Adobe Color")
     parser.add_argument("--import-detail", action="store_true",
                         help="Sharpen with DNG BaselineSharpness and filter colour after the Look unless --import-iso is set")
     parser.add_argument("--sony-distortion", action="store_true",

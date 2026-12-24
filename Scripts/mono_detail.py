@@ -7,8 +7,9 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import profile_render, prophoto
+    from . import canon_phase, profile_render, prophoto
 else:
+    import canon_phase
     import profile_render
     import prophoto
 
@@ -27,20 +28,6 @@ _CANON_PHASE = (
 )
 
 
-def _phase_groups(row, col):
-    weights = iter(_CANON_PHASE[row + col])
-    for y in range(5):
-        for x in range(1 if y == 0 else 0, 5):
-            if row == col and y > x:
-                continue
-            offsets = {(sy * y, sx * x) for sy in (-1, 1) for sx in (-1, 1)}
-            if row == col:
-                offsets |= {(b, a) for a, b in offsets}
-            elif row:
-                offsets = {(b, a) for a, b in offsets}
-            yield next(weights), sorted(offsets)
-
-
 def _canon_phase(gray, orientation):
     # The crop starts at even sensor coordinates. Work in RGGB order
     # with a four-pixel halo, including across output strip boundaries.
@@ -49,23 +36,14 @@ def _canon_phase(gray, orientation):
     src = gray if orientation == 1 else np.rot90(gray, -1)
     padded = np.pad(src, 4, mode="reflect")
     output = np.empty_like(src)
-    height, width = src.shape
+    height = len(src)
     for start in range(0, height, 128):
         end = min(start + 128, height)
         block = padded[start:end+8].astype(np.float64)
-        for row, col in ((0, 0), (0, 1), (1, 0), (1, 1)):
-            def sample(y, x):
-                a, b = row + 4 + y, col + 4 + x
-                return block[a:4 + y + end - start:2, b:4 + x + width:2]
-
-            z = sample(0, 0)
-            error = np.zeros_like(z)
-            for weight, offsets in _phase_groups(row, col):
-                mean = sum(sample(y, x) for y, x in offsets) / len(offsets)
-                error += weight * (mean - z)
-            corrected = np.rint(z + error / (1 + (error / 1024)**2))
-            keep = (z == 0) | (z == 65535) | (corrected <= 0) | (corrected >= 65535)
-            output[start+row:end:2, col::2] = np.where(keep, z, corrected)
+        z = block[4:-4, 4:-4]
+        corrected = np.rint(canon_phase.correct(block, _CANON_PHASE, 1024))
+        keep = (z == 0) | (z == 65535) | (corrected <= 0) | (corrected >= 65535)
+        output[start:end] = np.where(keep, z, corrected)
     return output if orientation == 1 else np.rot90(output)
 
 

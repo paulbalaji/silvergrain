@@ -1697,6 +1697,81 @@ separate from untouched import, controlled neutral, Adobe Color and the
 desktop renderer. Check new exposures before drawing conclusions about
 the camera.
 
+### Check high-ISO 5D Mark IV Adobe Color
+
+The offline `--canon-color-detail` experiment reduced mean ΔE00 by
+32.1% on five frames. **None passed.** Keep the ordinary directional
+render as the control. The option leaves desktop rendering, untouched
+import, neutral and Monochrome unchanged.
+
+Reuse the [5D Mark IV setup](#decode-a-5d-mark-iv-cr2-in-zig) with a
+fresh directional decode, the Adobe Standard DCP, +0.35 EV and fitted
+tone. The probe accepts the native crop, high black levels (2047 or
+2048) and ISO 2500 to 8000. Use the two controlled Adobe Color exports
+with sharpening and noise reduction at zero.
+
+```sh
+canon_sdr .build/5d-color-detail.tif --prophoto-reference "$controlled" \
+  --enhanced-profile "$color_xmp" --canon-color-detail
+"$py" Scripts/reference_score.py .build/5d-color-detail.tif "$controlled" "$controlled_repeat" --gradients
+"$py" Scripts/colour_edges.py .build/5d-color-detail.tif "$controlled" "$controlled_repeat"
+```
+
+The comparison uses Lightroom Classic 16.1, process 15.4. Frame 06
+is a standard CR2. The others use the Dual Pixel primary. Frame 54
+remained ambiguous at (672, 3360) in both renders and is excluded.
+All 45 required tiles on the scored frames aligned. Of 385 dense
+tiles, 383 aligned and the same two were ambiguous in both runs.
+
+| Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 06 | 6400 | 2.77921 | 2.00815 | 6.54887 | 4.76631 | 0.985749 | 0.995321 |
+| 28 | 6400 | 2.86761 | 1.76454 | 6.18325 | 4.11035 | 0.968731 | 0.992465 |
+| 96 | 4000 | 2.31639 | 1.69353 | 4.93365 | 3.99897 | 0.984199 | 0.992899 |
+| 97 | 8000 | 3.27117 | 2.17695 | 6.95129 | 5.27163 | 0.962898 | 0.988011 |
+| 99 | 2500 | 1.73196 | 1.16047 | 3.60620 | 2.69769 | 0.983975 | 0.994503 |
+| Frame average | | 2.59327 | 1.76073 | 5.64465 | 4.16899 | 0.977111 | 0.992640 |
+
+Of 150,528,000 pixels, 48,177,234 had ΔE00 ≥ 3 before and 20,867,799
+after. Endpoint counts were identical. All 180 gradient error counts
+and 60 gradient error averages fell across six brightness bands.
+Linear Y RMSE between corresponding 8×8 block means fell 13.2%
+across 2,352,000 blocks. Both pixels stayed identical to the
+directional control on all 3,079 adjacent pairs where Lightroom
+changed by at least 30 L*.
+
+Coherent colour edges still show losses. On 14,798,622 strong changes
+between neighbouring 4×4 blocks, reversals fell from 1,621 to 1,329.
+Two brightness bands on each of 96 and 99 gained one reversal each.
+Frame 99 went from 13 to 15 and two bands had higher mean absolute
+error. On 06, chroma RMS at 16×16 rose from 0.787 to 0.808 Lab units
+and mean signed linear Y error rose from 0.000014 to 0.000258.
+Blending back the original colour did not remove the two added
+reversals on 99. Test shadow colour on independent scenes before
+considering any default change.
+
+#### Fit the colour correction
+
+Use the directional ProPhoto RGB16 output after the Look. Work in D50
+Lab in sensor orientation. Fit frames 06, 96 and 99. All five scored
+scenes informed the experiment. Starting at (24, 24), sample each
+2×2 Bayer cell every 48 pixels along both axes, stopping before the
+last 24 pixels. For each site predict the Lightroom minus control
+difference at the centre less its 9×9 mean. Require centre L* strictly
+between 5 and 89, L* population standard deviation below 5 over the
+10×10 cell and halo, and absolute target components below 20.
+
+Use the [Monochrome neighbour groups](#recover-high-iso-5d-mark-iv-monochrome-detail)
+and subtract the centre from each group mean. Solve separately for
+L* and for the pooled a* and b* samples, combining the two green
+orientations. Add 5 to the diagonal of each normal matrix and round
+coefficients to four decimals. The [filter](../Scripts/canon_phase.py)
+bounds the correction, fades it near high contrast edges and restores
+weak colour differences. A small midtone lift and a shadow adjustment
+estimated from the frame address the remaining brightness bias.
+Converting back to RGB16 preserves any pixel with an existing or
+proposed channel endpoint.
+
 ### Check high-ISO 5D Mark IV import
 
 The untouched import reference for 06 uses sharpening 40 and colour

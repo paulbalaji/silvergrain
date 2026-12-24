@@ -744,6 +744,23 @@ class ProfileRenderTests(unittest.TestCase):
         self.assertTrue(np.all(curve[1:] >= curve[:-1]))
         np.testing.assert_array_equal(curve, 65535 - curve[::-1])
 
+    def test_5d4_color_detail_rejects_other_recipes(self):
+        canon = dict(self.meta, model="Canon EOS 5D Mark IV", decoder="silvergrain-cr2",
+                     demosaic="5d4-directional", black=[2048]*4, orientation=1, crop=[12, 12, 6720, 4480], iso=6400)
+        params = dict(canon_color_detail=True, enhanced_profile=self.root / "color.xmp",
+                      fitted_tone=True, prophoto_reference=self.root / "ref.tif")
+        dest = self.root / "out.tif"
+        for meta, changes in ((dict(model="Other"), {}), (dict(iso=100), {}), (dict(orientation=6), {}),
+                              (dict(black=[512]*4), {}), (dict(crop=[13, 12, 6720, 4480]), {}),
+                              (dict(demosaic="5d4-mono-detail"), {}),
+                              ({}, dict(import_iso=6400)), ({}, dict(cross_chroma=True)), ({}, dict(auto_black=True)),
+                              ({}, dict(prophoto_reference=None)), ({}, dict(enhanced_profile=None))):
+            with self.subTest(meta=meta, changes=changes):
+                (self.root / "meta.json").write_text(json.dumps(dict(canon, **meta)))
+                with self.assertRaisesRegex(ValueError, "5D Mark IV"):
+                    render(self.root, self.profile, dest, **dict(params, **changes))
+                self.assertFalse(dest.exists())
+
     def test_5d4_mono_detail_requires_matching_camera_and_prophoto_monochrome(self):
         xmp = self.root / "mono.xmp"
         xmp.write_text(MONO)
