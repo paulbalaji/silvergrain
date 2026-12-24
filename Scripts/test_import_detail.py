@@ -58,6 +58,31 @@ class ImportDetailTests(unittest.TestCase):
         self.assertLess(np.max(abs(prophoto.lab(prophoto.read_tiff(colour))[..., 0] -
                                    prophoto.lab(pixels)[..., 0])), .003)
 
+    def test_raised_baseline_uses_four_rows_across_strips(self):
+        tile = np.random.default_rng(12).integers(15000, 48000, (32, 35, 3), dtype=np.uint16)
+        pixels = np.tile(tile, (9, 1, 1))
+        pixels[:, 0, 1] = 65535
+        pixels[:, 1, 2] = 0
+        self.write(pixels)
+        path = self.root / "raised.tif"
+        import_detail.render(self.source, path, baseline_sharpness=1.33)
+        result = prophoto.read_tiff(path)
+        for y in (128, 256):
+            np.testing.assert_array_equal(result[48:80], result[y-16:y+16])
+        colour = self.root / "colour.tif"
+        sequential = self.root / "sequential.tif"
+        import_detail.render(self.source, colour, "chroma")
+        import_detail.render(colour, sequential, "sharpen", baseline_sharpness=1.33)
+        np.testing.assert_array_equal(result, prophoto.read_tiff(sequential))
+        for value in (0, 65535):
+            np.testing.assert_array_equal(result == value, pixels == value)
+        delta = prophoto.lab(result) - prophoto.lab(prophoto.read_tiff(colour))
+        self.assertGreater(np.max(abs(delta[..., 0])), 1)
+        self.assertLess(np.max(abs(delta[..., 1:])), .02)
+        for stage, amount in (("chroma", 1.2), ("both", .9), ("sharpen", float("nan"))):
+            with self.assertRaises(ValueError):
+                import_detail.render(self.source, path, stage, baseline_sharpness=amount)
+
     def test_sharpen_and_colour_preserve_channel_endpoints(self):
         pixels = np.random.default_rng(8).integers(0, 65536, (28, 32, 3), dtype=np.uint16)
         pixels[:, ::6, 1] = 65535
