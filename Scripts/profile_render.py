@@ -171,13 +171,15 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
-           auto_black=False, green_detail=False):
+           auto_black=False, green_detail=False, sony_distortion=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if not 0 < profile.stat().st_size <= 64 << 20:
         raise ValueError("Invalid DCP size")
     data = profile.read_bytes()
     meta = json.loads((folder / "meta.json").read_text())
     signature, diagonal, scale = None, np.ones(3), 1
+    if sony_distortion and (lens_source is None or meta["model"] != "Sony ILCE-7M4"):
+        raise ValueError("--sony-distortion requires --lens-source with an α7 IV ARW")
     if lens_source is not None and (camera_warp or bicubic):
         raise ValueError("Choose the original lens metadata or the DNG warp")
     if bicubic and not camera_warp:
@@ -259,8 +261,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 from .sony_ca import reader
             else:
                 from sony_ca import reader
-            warped = reader(folder, lens_source, meta, _library("sony_ca.zig"))
-            lens["lensCorrection"] = "sony-lateral-ca"
+            warped = reader(folder, lens_source, meta, _library("sony_ca.zig"), sony_distortion)
+            lens["lensCorrection"] = "sony-distortion-ca" if sony_distortion else "sony-lateral-ca"
         else:
             raise ValueError("Unsupported original lens metadata")
     else:
@@ -349,6 +351,8 @@ if __name__ == "__main__":
     highlights.add_argument("--patch-shoulder", action="store_true", help="Test the gain-dependent synthetic patch fit")
     parser.add_argument("--auto-black", action="store_true", help="Estimate a shadow offset before measured tone")
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
+    parser.add_argument("--sony-distortion", action="store_true",
+                        help="Add α7 IV radial distortion to the lateral CA correction")
     parser.add_argument("--lens-source", type=Path, metavar="ORIGINAL",
                         help="Test upright ZR lossless NEF geometry or ILCE-7M4 ARW2 lateral CA")
     parser.add_argument("--camera-warp", action="store_true",

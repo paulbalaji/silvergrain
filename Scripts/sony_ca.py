@@ -1,11 +1,11 @@
-"""Read lateral CA tables for the upright, full-size ILCE-7M4 ARW2 probe."""
+"""Read lateral CA and optional distortion tables for the upright, full-size ILCE-7M4 ARW2 probe."""
 import ctypes as ct
 
 import numpy as np
 import tifffile
 
 
-def _tables(source, meta):
+def _tables(source, meta, distortion):
     if (meta["model"] != "Sony ILCE-7M4" or meta["orientation"] != 1
             or meta.get("decoder") != "sony_arw2_load_raw()" or meta.get("requestedQuality") != 11
             or meta["crop"] != [12, 8, 7008, 4672]
@@ -34,11 +34,19 @@ def _tables(source, meta):
         if (tags.valueof(28724) != 1 or tag is None or tag.dtype != 8 or tag.count != 33
                 or tag.value[0] != 32):
             raise ValueError("Expected two signed 16-knot Sony lateral CA tables")
-        return np.array(tag.value[1:], np.int16).reshape(2, 16)
+        ca = np.array(tag.value[1:], np.int16).reshape(2, 16)
+        if not distortion:
+            return ca, None
+        flag = tags.get(0x7036)
+        knots = tags.get(0x7037)
+        if (flag is None or flag.dtype != 3 or flag.count != 1 or flag.value != 17
+                or knots is None or knots.dtype != 8 or knots.count != 17 or knots.value[0] != 16):
+            raise ValueError("Expected signed 16-knot Sony distortion table")
+        return ca, (ct.c_int16 * 16)(*knots.value[1:])
 
 
-def reader(folder, source, meta, library):
-    tables = _tables(source, meta)
+def reader(folder, source, meta, library, distortion=False):
+    tables, radial = _tables(source, meta, distortion)
     frame = np.memmap(folder / "camera.bin", dtype="<u2", mode="r", shape=(meta["height"], meta["width"], 3))
     crop = np.array(meta["crop"], dtype=np.uint32)
     warp = library.sg_sony_ca
@@ -47,13 +55,13 @@ def reader(folder, source, meta, library):
     warp.argtypes = [array(np.uint16, ndim=3, flags="C_CONTIGUOUS"), size, size,
                      array(np.uint32, shape=(4,), flags="C_CONTIGUOUS"),
                      array(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"), size, size,
-                     array(np.int16, shape=(2, 16), flags="C_CONTIGUOUS")]
+                     array(np.int16, shape=(2, 16), flags="C_CONTIGUOUS"), ct.POINTER(ct.c_int16)]
     warp.restype = ct.c_int
 
     def read(start, stop):
         dst = np.empty((stop - start, meta["crop"][2], 3), np.uint16)
-        if warp(frame, frame.shape[1], frame.shape[0], crop, dst, start, stop - start, tables):
-            raise ValueError("Sony lateral CA correction exceeds camera bounds")
+        if warp(frame, frame.shape[1], frame.shape[0], crop, dst, start, stop - start, tables, radial):
+            raise ValueError("Invalid Sony correction or insufficient camera margins")
         return dst
 
     return read

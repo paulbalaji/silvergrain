@@ -241,7 +241,7 @@ R6 Mark III B with Adobe Color now meets the p95 target at 2.982. Its mean of 1.
 
 ### Compare untouched import detail
 
-Use the offline Adobe Color candidate from [the green edge test](#check-green-edge-contrast). For each additional camera, retain the [same neutral settings](#compare-the-additional-cameras) and add `--green-detail --enhanced-profile "$look"`. Use the corresponding import ICC. The GR III's negative baseline requires `--linear-gain`. Do not use a Lightroom export as the candidate. Run each treatment on the same full-size ProPhoto RGB16 TIFF and use a new output path.
+Use the offline Adobe Color candidate from [the green edge test](#check-green-edge-contrast). For each additional camera, retain the [same neutral settings](#compare-the-additional-cameras) and add `--green-detail --enhanced-profile "$look"`. Use the corresponding import ICC. The GR III's negative baseline requires `--linear-gain`. For the α7 IV import, also add `--sony-distortion` because Lightroom enabled the lens profile. Do not use a Lightroom export as the candidate. Run each treatment on the same full-size ProPhoto RGB16 TIFF and use a new output path.
 
 ```sh
 for stage in chroma sharpen both; do
@@ -252,7 +252,7 @@ done
 
 The colour filter holds D50 L* fixed. Average a* and b* at radii 1, 3 and 7, scaling each average by the ratio of local to smoothed L* + 16. Use less smoothing where colour varies strongly. Keep original pixels at or outside the RGB gamut boundary. Sharpening acts on square-root luminance with two binomial blurs. It fades near black and white, suppresses low-variance noise and bounds overshoot to 0.008 beyond the local range. Apply the resulting gain to all three channels with half the headroom reserved. The combined treatment filters colour first. These settings were developed on the four Q3 frames. They do not implement Lightroom slider values.
 
-**Lightroom Classic 16.1, process 15.4.** The untouched exports reported Adobe Color, sharpening 40, luminance noise reduction 0 and colour noise reduction 25. The before column uses the same offline render with both filters off. All seven scored pairs repeated exactly and registered at zero in 9/9 and 77/77 tiles for every treatment. Endpoint disagreement counts stayed unchanged. Give every frame equal weight, including when averaging per-frame p95 values.
+**Lightroom Classic 16.1, process 15.4.** The untouched exports reported Adobe Color, sharpening 40, luminance noise reduction 0 and colour noise reduction 25. The before column uses the same offline render with both filters off. All eight scored pairs repeated exactly and registered at zero in 9/9 and 77/77 tiles for every treatment. Endpoint disagreement counts stayed unchanged. Give every frame equal weight, including when averaging per-frame p95 values.
 
 | Camera | Frames | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after | Passes after |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -260,10 +260,11 @@ The colour filter holds D50 L* fixed. Average a* and b* at radii 1, 3 and 7, sca
 | 5D Mark IV | 1 | 1.208 | 0.718 | 3.091 | 1.774 | 0.98847 | 0.99125 | 1 |
 | ZR lossless | 1 | 2.471 | 1.937 | 6.722 | 5.023 | 0.96504 | 0.97992 | 0 |
 | GR III | 1 | 2.039 | 1.226 | 5.509 | 3.494 | 0.97456 | 0.98782 | 0 |
+| α7 IV | 1 | 2.928 | 2.505 | 6.199 | 5.229 | 0.94894 | 0.97312 | 0 |
 
 On Q3, colour filtering alone reduced mean ΔE00 to 1.629. Sharpening alone reached 2.055 and raised Y SSIM to 0.99485. Together they reduced mean ΔE00 by 37.2%. All four Q3 frames still missed the colour targets. Only the 5D Mark IV cleared all three gates, using +0.35 EV fitted on this frame. Repeat on independent scenes before using these settings in the app.
 
-Keep three exclusions in the ten-frame comparison. The two R6 Mark III imports failed repeatability. The α7 IV import enabled the lens profile and only 19/77 dense tiles aligned at zero after lateral aberration correction. Its controlled neutral comparison remains valid. There is no matched iPhone import. These results apply to the offline experiment alone.
+Keep the two R6 Mark III imports in the ten-frame denominator as exclusions because their repeats differed. The α7 IV used +0.35 EV fitted on the same capture. Only 19/77 dense tiles aligned on its import with lateral aberration correction alone. Adding radial correction brought all 77 into alignment. Leave radial correction off for the controlled neutral comparison. There is no matched iPhone import. These results apply to the offline experiment alone.
 
 ### Measure warp phase
 
@@ -438,6 +439,7 @@ The example uses the ZR. `--lens-source` reads the upright original for the same
 
 - ZR uses the mandatory radial correction, sensor shift and red and blue lateral aberration terms from [NEFInfo](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/Nikon.pm). Use the +0.25 EV baseline recorded for the matching conversion. The probe keeps its own white level of 16383. With only the lens warp and measured tone the neutral mean was 2.272. Adding cross chroma gave 2.163. Adding the early shoulder and green estimate gave 2.056.
 - Sony uses the two 16-knot lateral aberration tables from ARW tag 0x7035. See [RawTherapee’s knot convention](https://github.com/RawTherapee/RawTherapee/blob/19241791/rtengine/lensmetadata.cc#L235-L264). Green is unchanged. Change the example baseline to 0.35 and add `--auto-black`. At this fitted exposure, adding the lens correction reduced mean ΔE00 from 1.336 to 1.305.
+- `--sony-distortion` requires `--lens-source` and a matching upright α7 IV probe. Test only the observed monotone inward correction with ARW flag 0x7036 equal to 17. Read the 16 signed distortion knots from tag 0x7037. For radius `r` in half-diagonal units, interpolate at `max(0, 15r − 0.5)`. Divide 16384 plus this value by 16384 plus the last knot. Evaluate the lateral corrections at the resulting source radius and resample once in camera space. The test used the FE 50mm F2.5 G. It leaves shading unchanged.
 - 5D IV uses `--baseline 0.35 --cross-chroma` and measured tone only. The probe preserved all 30,361,488 active sites with black levels 512, 511, 511, 512 in RGBG order. This test uses native white 16383. The probe rejects nonstandard modes. The common-black DNG reference path does not accept this frame.
 - GR III uses `--reference-dng "$raw" --linear-gain --cross-chroma --auto-black` and measured tone. The DNG records −0.50624 EV. With cross chroma, changing to linear gain reduced mean ΔE00 from 1.909 to 1.706. Adding auto black gave 1.534.
 

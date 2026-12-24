@@ -1,4 +1,4 @@
-//! Offline lateral CA correction from the Sony ARW red and blue tables.
+//! Offline Sony ARW lateral CA with optional embedded radial distortion.
 const std = @import("std");
 const sample4x4 = @import("warp_probe.zig").sample4x4;
 const Pixel = [3]u16;
@@ -13,17 +13,23 @@ fn weights(t: f64) [4]f64 {
 
 // ARW 0x7035. Test the 16-knot convention from RawTherapee 19241791,
 // rtengine/lensmetadata.cc, SonyMetadataLensCorrection.
-fn factor(table: [16]i16, radius: f64) f64 {
+fn knot(table: [16]i16, radius: f64) f64 {
     const t = @max(0, radius * 15 - 0.5);
     const i: usize = @intFromFloat(t);
     const f = t - @floor(t);
     const a: f64 = @floatFromInt(table[i]);
     const b: f64 = @floatFromInt(table[i + 1]);
-    return 1 + ((1 - f) * a + f * b) / (1 << 21);
+    return (1 - f) * a + f * b;
+}
+
+fn factor(table: [16]i16, radius: f64) f64 {
+    return 1 + knot(table, radius) / (1 << 21);
 }
 
 /// Input includes all DHT margins. Output covers rows of the default crop.
-/// The green plane, and any region with zero correction, stay bit-exact.
+/// With only lateral CA, green stays bit-exact. The optional 0x7037
+/// correction uses the same radii, with a 14-bit scale normalized to
+/// the outer knot. Only inward, monotone correction has been tested.
 export fn sg_sony_ca(
     camera: [*]const Pixel,
     width: usize,
@@ -33,6 +39,7 @@ export fn sg_sony_ca(
     start: usize,
     rows: usize,
     tables: *const Tables,
+    distortion: ?*const [16]i16,
 ) c_int {
     const left: usize = crop[0];
     const top: usize = crop[1];
@@ -41,6 +48,10 @@ export fn sg_sony_ca(
     if (width > std.math.maxInt(u32) or height > std.math.maxInt(u32) or
         left >= width or top >= height or width > std.math.maxInt(usize) / @sizeOf(Pixel) / height or
         w == 0 or w > width - left or h > height - top or start >= h or rows == 0 or rows > h - start) return 1;
+    if (distortion) |table| {
+        if (table[0] <= -16384) return 1;
+        for (table[1..], table[0..15]) |next, prev| if (next < prev) return 1;
+    }
     const half_w = @as(f64, @floatFromInt(w)) / 2;
     const half_h = @as(f64, @floatFromInt(h)) / 2;
     const radius = @sqrt(half_w * half_w + half_h * half_h);
@@ -53,13 +64,18 @@ export fn sg_sony_ca(
             const r = @sqrt(dx * dx + dy * dy) / radius;
             const dst = &out[(y - start) * w + x];
             dst.* = camera[(y + top) * width + x + left];
-            for (tables, 0..) |table, k| {
-                const scale = factor(table, r);
+            // Correct distortion first. Look up lateral CA at that source
+            // radius and compose both offsets before resampling once.
+            const radial = if (distortion) |table|
+                (16384 + knot(table.*, r)) / (16384 + @as(f64, @floatFromInt(table[15])))
+            else
+                1;
+            for (0..3) |c| {
+                const scale = if (c == 1) radial else radial * factor(tables[c / 2], r * radial);
                 if (scale == 1) continue;
                 const sx = cx + dx * scale;
                 const sy = cy + dy * scale;
                 if (sx < 0 or sy < 0) return 2;
-                const c = 2 * k;
                 const wx = weights(sx - @floor(sx));
                 const wy = weights(sy - @floor(sy));
                 const value = sample4x4(camera, width, height, c, @intFromFloat(sx), @intFromFloat(sy), wx, wy) orelse return 2;
@@ -85,10 +101,39 @@ test "Sony CA shifts only red and blue and rejects missing margins" {
     for (&input, 0..) |*p, i| p.* = @splat(@intCast(i % 16 * 1000));
     var output: [8]Pixel = undefined;
     const tables = Tables{ @splat(16384), @splat(-16384) };
-    try std.testing.expectEqual(0, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 4, 1, &tables));
+    try std.testing.expectEqual(0, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 4, 1, &tables, null));
     try std.testing.expect(output[0][0] < 4000 and output[0][2] > 4000);
     for (output, 0..) |p, x| try std.testing.expectEqual((4 + x) * 1000, p[1]);
     try std.testing.expectEqual(input[6 * 16 + 8], output[4]);
-    try std.testing.expectEqual(2, sg_sony_ca(&input, 16, 12, &.{ 0, 2, 8, 8 }, &output, 4, 1, &tables));
-    try std.testing.expectEqual(1, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 8, 1, &tables));
+    try std.testing.expectEqual(2, sg_sony_ca(&input, 16, 12, &.{ 0, 2, 8, 8 }, &output, 4, 1, &tables, null));
+    try std.testing.expectEqual(1, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 8, 1, &tables, null));
+}
+
+test "Sony radial distortion moves all planes and samples CA at the warped radius" {
+    var input: [16 * 12]Pixel = undefined;
+    for (&input, 0..) |*p, i| p.* = @splat(@intCast(i % 16 * 1000));
+    var output: [8]Pixel = undefined;
+    var tables: Tables = @splat(@splat(0));
+    // At x=4 and y=6, halve the centre offset from -4 to -2.
+    // The corrected radius lies between knots 4 and 5, not 10 and 11.
+    var distortion: [16]i16 = @splat(-8192);
+    distortion[15] = 0;
+    tables[0][4] = 16384;
+    tables[0][5] = 16384;
+    try std.testing.expectEqual(0, sg_sony_ca(&input, 16, 12, &.{ 4, 2, 8, 8 }, &output, 4, 1, &tables, &distortion));
+    try std.testing.expect(output[0][0] < 6000);
+    try std.testing.expectEqual(6000, output[0][1]);
+    try std.testing.expectEqual(6000, output[0][2]);
+    try std.testing.expectEqual(input[6 * 16 + 8], output[4]);
+}
+
+test "Sony distortion rejects nonpositive or decreasing radial scales" {
+    const input = [_]Pixel{.{ 100, 100, 100 }};
+    var output: [1]Pixel = undefined;
+    const tables: Tables = @splat(@splat(0));
+    var distortion: [16]i16 = @splat(-16384);
+    try std.testing.expectEqual(1, sg_sony_ca(&input, 1, 1, &.{ 0, 0, 1, 1 }, &output, 0, 1, &tables, &distortion));
+    distortion = @splat(0);
+    distortion[15] = -1;
+    try std.testing.expectEqual(1, sg_sony_ca(&input, 1, 1, &.{ 0, 0, 1, 1 }, &output, 0, 1, &tables, &distortion));
 }

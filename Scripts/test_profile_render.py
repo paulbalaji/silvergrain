@@ -157,7 +157,8 @@ class ProfileRenderTests(unittest.TestCase):
     def test_experiment_dependencies(self):
         output = self.root / "bad.npy"
         for change in (dict(bicubic=True), dict(cross_chroma=True, smooth_chroma=True),
-                       dict(early_shoulder=True), dict(recover_green=True), dict(green_detail=True)):
+                       dict(early_shoulder=True), dict(recover_green=True), dict(green_detail=True),
+                       dict(sony_distortion=True), dict(sony_distortion=True, lens_source=self.profile)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 render(self.root, self.profile, output, **change)
             self.assertFalse(output.exists())

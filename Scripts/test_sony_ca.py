@@ -30,13 +30,28 @@ class SonyCATests(unittest.TestCase):
                               bitspersample=14, compression=32767, tags=self.tags)
         self.main = SimpleNamespace(tags=Tags({271: "SONY", 272: "ILCE-7M4", 274: 1}), pages=[raw])
 
-    def tables(self):
+    def tables(self, distortion=False):
         with patch.object(sony_ca.tifffile, "TiffFile") as tif:
             tif.return_value.__enter__.return_value.pages = [self.main]
-            return sony_ca._tables(None, self.meta)
+            return sony_ca._tables(None, self.meta, distortion)
 
     def test_signed_red_and_blue_knots(self):
-        np.testing.assert_array_equal(self.tables(), np.arange(-16, 16).reshape(2, 16))
+        ca, radial = self.tables()
+        np.testing.assert_array_equal(ca, np.arange(-16, 16).reshape(2, 16))
+        self.assertIsNone(radial)
+
+    def test_distortion_is_explicit_and_requires_matching_table(self):
+        with self.assertRaisesRegex(ValueError, "distortion"):
+            self.tables(True)
+        flag = SimpleNamespace(dtype=3, count=1, value=17)
+        knots = SimpleNamespace(dtype=8, count=17, value=(16, *range(-8, 8)))
+        self.tags.update({0x7036: flag, 0x7037: knots})
+        self.assertIsNone(self.tables()[1])
+        np.testing.assert_array_equal(self.tables(True)[1], np.arange(-8, 8))
+        for tag, field, value in [(flag, "value", 0), (knots, "dtype", 3), (knots, "count", 16),
+                                  (knots, "value", (15, *range(16)))]:
+            with self.subTest(field=field), patch.object(tag, field, value), self.assertRaises(ValueError):
+                self.tables(True)
 
     def test_reject_inconsistent_frame_or_tables(self):
         for tag, value in [(28724, 0), (28725, None), (50719, (8, 12)), (29459, (2048, 1024, 1024, 1200)),
