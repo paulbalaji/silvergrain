@@ -654,6 +654,41 @@ class ProfileRenderTests(unittest.TestCase):
         np.testing.assert_array_equal(prophoto.read_tiff(result), prophoto.read_tiff(expected))
         self.assertFalse(np.array_equal(prophoto.read_tiff(result), prophoto.read_tiff(unity)))
 
+    def test_lossless_zr_import_pairs_half_black_with_weak_detail(self):
+        shape = (36, 36, 3)
+        self.meta.update(model="Nikon ZR", orientation=1, width=36, height=36, crop=[0, 0, 36, 36])
+        self.tags = [(50708, "s", 0, "Nikon ZR", False)] + [t for t in self.tags if t[0] != 50708]
+        args = dict(self.import_fixture(shape), reference_dng=self.root, lens_source=self.root,
+                    import_iso=100, auto_black=True, nikon_vignette=True)
+        samples = np.random.default_rng(9).integers(5000, 18000, shape, dtype="<u2")
+        samples[8, 8] = 32
+        samples.tofile(self.root / "camera.bin")
+        ref = dict(crop=self.meta["crop"], scale=1, baseline=0, signature="", diagonal=[1]*3,
+                   baselineSharpness=1)
+        with patch.object(dng_reference, "read_reference", return_value=ref), \
+                patch.object(nikon_warp, "reader", return_value=lambda a, b: samples[a:b]):
+            def run(method, name, **options):
+                (self.root / "meta.json").write_text(json.dumps(dict(self.meta, demosaic=method)))
+                return render(self.root, self.profile, self.root / name, **(args | options))
+
+            normal = run("zr-directional", "control.tif")
+            paired = run("zr-relative", "scene.tif")
+            self.assertGreater(normal["shadowBlack"], 0)
+            self.assertEqual(paired["shadowBlack"], normal["shadowBlack"] / 2)
+            self.assertEqual(run("zr-relative", "off.tif", auto_black=False)["shadowBlack"], 0)
+            neutral = run("zr-relative", "neutral.tif", import_iso=None)
+            self.assertEqual(neutral["shadowBlack"], normal["shadowBlack"])
+            for method, source, strength, stage in (
+                    ("zr-relative", "scene.tif", 1, "sharpen-zr"),
+                    ("zr-relative", "scene.tif", 1.33, "sharpen"),
+                    ("zr-directional", "control.tif", 1, "sharpen")):
+                ref["baselineSharpness"] = strength
+                result = f"{method}-{strength}.tif"
+                expected = self.root / f"expected-{result}"
+                run(method, result, import_detail=True)
+                import_detail.render(self.root / source, expected, stage, baseline_sharpness=strength)
+                np.testing.assert_array_equal(prophoto.read_tiff(self.root / result), prophoto.read_tiff(expected))
+
     def test_scene_filter_and_dng_sharpening_apply_colour_reduction_once(self):
         args = self.import_sharpness_fixture()
         args["import_iso"] = 250

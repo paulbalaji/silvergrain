@@ -544,6 +544,8 @@ Keep this as an experiment. Import Y SSIM fell on all eight frames. The α7 IV a
 
 #### Filter colour before Adobe Color
 
+For lossless Nikon ZR imports with the paired decoder, follow the [ZR detail comparison](#recover-weak-detail-on-lossless-zr-imports).
+
 For an untouched import comparison, add `--import-iso "$iso"` to the existing `Scripts/profile_render.py` command that renders the Adobe Color candidate. Use the sensitivity from that original exposure. Keep the same profile, tone response, lens settings and ProPhoto RGB16 export. Then apply only the sharpening stage. With a matched DNG, you can instead include `--import-detail` in the same command to sharpen using its BaselineSharpness. This skips the second colour filter. Omit the separate sharpening command in that case.
 
 ```sh
@@ -1519,7 +1521,7 @@ to 1,116,688 and missed colour transitions fell from 451,501 to
 missed more luminance edges on all six frames, rising from 3,449,994
 to 3,559,899 in total. Each treatment covers 292,565,952 neighbouring
 pixel pairs, measured with `reference_score.py --gradients`.
-Keep the directional probe for imports in the public count.
+This checkpoint retained the directional probe for imports.
 
 The [previous public set](#preserve-colour-when-sharpening-a-q3-import)
 now passes 49 of 52 offline comparisons. All 18 neutral and 18
@@ -1528,3 +1530,53 @@ are untouched imports. The Q3 missed at 1.05021 mean and 3.42095
 p95 ΔE00. The two directional ZR imports measured 1.08551 mean and
 3.52424 p95, and 1.06043 mean and 2.72506 p95 respectively. These are
 measured-response results on known scenes from six bodies. They exclude Monochrome and app output.
+
+### Recover weak detail on lossless ZR imports
+
+The [paired decoder](#compare-relative-reconstruction-on-lossless-nikon-zr-files)
+now passes 5/6 untouched imports from the public lossless ZR set. Use
+the same upright NEF, matched DNG, mandatory lens correction, local
+profile and measured response as the controlled run. Use the ISO from
+the original NEF. All six files have DNG BaselineSharpness 1.
+
+```sh
+python3 Scripts/profile_render.py "$frame" "$dcp" "$candidate" \
+  --reference-dng "$dng" --lens-source "$raw" --nikon-vignette \
+  --patch-shoulder --early-shoulder --recover-green --auto-black \
+  --measured-tone "$ramp" --enhanced-profile "$look" \
+  --prophoto-reference "$imported" --import-iso "$iso" --import-detail
+python3 Scripts/reference_score.py "$candidate" "$imported" "$imported_repeat" --gradients
+```
+
+With `--zr-relative`, `--nikon-vignette` and `--import-iso`, the renderer
+uses half the estimated black offset when `--auto-black` is enabled.
+The full estimate increased black clipping disagreements on two frames.
+The paired reconstruction smooths weak transitions. Lowering the
+sharpening noise floor in square-root luminance from 0.004 to 0.00225
+recovers detail. Reducing the lift from 0.8 to 0.72 limits the effect
+on stronger edges. Sharpening retains the scene filter’s rendered D50
+a* and b*. To run this last step separately, omit `--import-detail`
+and run `Scripts/import_detail.py` with `--stage sharpen-zr` on the
+intermediate ProPhoto RGB16 TIFF.
+
+| Six ZR imports | Directional | Paired with import adjustment |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.94503 | 0.81828 |
+| Average frame p95 ΔE00 | 2.76277 | 2.44843 |
+| Mean Y SSIM | 0.994286 | 0.995729 |
+| Black clipping disagreements (pixels) | 69,656 | 68,730 |
+| White clipping disagreements (pixels) | 21,920 | 21,919 |
+| Missed luminance transitions (pairs) | 3,449,994 | 3,321,605 |
+| Missed colour transitions (pairs) | 983,869 | 873,150 |
+
+Each render covers 24,385,536 pixels. All repeats matched, with 9/9 coarse
+and 77/77 dense tiles at zero shift. Mean and p95 ΔE00, Y SSIM and linear
+Y RMSE improved on every frame. Across 292,565,952 adjacent pixel pairs,
+missed, reversed and spurious transitions decreased for both luminance
+and colour on each frame, including the subset below Y 0.01.
+
+The offline total is **50/52** on known scenes from six bodies. Controlled
+neutral and Adobe Color remain at 18/18 each. Untouched imports rose to
+14/16. The remaining ZR miss measures 0.99186 mean and 3.20604 p95 ΔE00.
+The Q3 miss remains at 1.05021 and 3.42095. The two unstable R6 Mark III
+repeat pairs, Monochrome, app output and iPhone 18 Pro are outside this total.

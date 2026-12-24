@@ -28,9 +28,20 @@ fn bandCorrection(plane: []const f64, row: usize, col: usize, width: usize) f64 
     return sum / 4096;
 }
 
+const Settings = struct {
+    baseline: f64 = 1,
+    strength: f64 = 0.8,
+    floor: f64 = 0.004,
+};
+
+// The paired ZR interpolator smooths weak transitions. Recover them
+// with a lower noise floor in sqrt(Y) while limiting strong-edge lift.
+const zr_import: Settings = .{ .strength = 0.72, .floor = 0.00225 };
+
 // B is a separable [1,2,1]/4 blur. B twice is [1,4,6,4,1]/16.
 // Evaluate both on the same clamped 5x5 neighbourhood.
-fn scale(luminance: []const f64, rows: [5]usize, col: usize, width: usize, sharpness: f64) f64 {
+fn scale(luminance: []const f64, rows: [5]usize, col: usize, width: usize, settings: Settings) f64 {
+    const sharpness = settings.baseline;
     const x = @sqrt(luminance[rows[2] + col]);
     const fade = std.math.clamp(8 * @min(x, 1 - x) - 0.5, 0, 1);
     if (fade == 0) return 1;
@@ -59,7 +70,7 @@ fn scale(luminance: []const f64, rows: [5]usize, col: usize, width: usize, sharp
     else
         x - mean + 0.4 * (small / 16 - mean);
     // Both filters use the same local halo and endpoint guards.
-    const lift = (0.8 * sharpness) * fade * detail / @sqrt(1 + 64 * detail * detail);
+    const lift = (settings.strength * sharpness) * fade * detail / @sqrt(1 + 64 * detail * detail);
     const variance = @max(0, square / 256 - mean * mean);
     // Allow more contrast only at a peak or trough along a line.
     // On a monotonic edge at least one neighbour opposes the lift.
@@ -75,7 +86,7 @@ fn scale(luminance: []const f64, rows: [5]usize, col: usize, width: usize, sharp
     const tolerance = 0.008 + @min(0.024, 0.5 * prominence);
     // Roll off more steeply below the noise floor without suppressing
     // weak texture above it.
-    const noise = 0.004 * 0.004;
+    const noise = settings.floor * settings.floor;
     const amount = variance * variance / (variance * variance + noise * noise);
     const target = std.math.clamp(x + lift * amount, low - tolerance, high + tolerance);
     // Square to get the linear RGB gain, then encode at gamma 461/256.
@@ -96,6 +107,31 @@ export fn sg_import_sharpen(
     sharpness: f64,
 ) c_int {
     if (!(sharpness >= 1 and sharpness <= 4.0 / 3.0)) return 1;
+    return sharpen(input, luminance, input_count, output, output_count, width, top, .{ .baseline = sharpness });
+}
+
+export fn sg_import_sharpen_zr(
+    input: [*]const Pixel,
+    luminance: [*]const f64,
+    input_count: usize,
+    output: [*]Pixel,
+    output_count: usize,
+    width: usize,
+    top: usize,
+) c_int {
+    return sharpen(input, luminance, input_count, output, output_count, width, top, zr_import);
+}
+
+fn sharpen(
+    input: [*]const Pixel,
+    luminance: [*]const f64,
+    input_count: usize,
+    output: [*]Pixel,
+    output_count: usize,
+    width: usize,
+    top: usize,
+    settings: Settings,
+) c_int {
     if (width == 0 or input_count == 0 or output_count == 0 or
         input_count > std.math.maxInt(usize) / @sizeOf(f64) or
         input_count % width != 0 or output_count % width != 0) return 1;
@@ -119,7 +155,7 @@ export fn sg_import_sharpen(
             // Leave half the available headroom. Keep every channel
             // strictly inside the endpoints when rounding back to RGB16.
             const ceiling = 1 + @as(f64, @floatFromInt((65535 - peak) / 2)) / @as(f64, @floatFromInt(peak));
-            const gain = std.math.clamp(scale(plane, rows, col, width, sharpness), 0.5, ceiling);
+            const gain = std.math.clamp(scale(plane, rows, col, width, settings), 0.5, ceiling);
             for (&output[j * width + col], pixel) |*dst, value| {
                 const code = gain * @as(f64, @floatFromInt(value));
                 dst.* = @intFromFloat(@round(code));
@@ -220,11 +256,11 @@ test "softened step keeps the halo limit while a two-sided peak gains contrast" 
     for (&light, levels) |*y, root| y.* = root * root;
     const rows: [5]usize = @splat(0);
     for (levels, 0..) |x, i| {
-        const result = x * std.math.pow(f64, scale(&light, rows, i, levels.len, 1), 461.0 / 512.0);
+        const result = x * std.math.pow(f64, scale(&light, rows, i, levels.len, .{}), 461.0 / 512.0);
         try testing.expect(result >= 0.192 - 1e-12 and result <= 0.608 + 1e-12);
     }
     const peak = [_]f64{ 0.04, 0.04, 0.36, 0.04, 0.04 };
-    const raised = 0.6 * std.math.pow(f64, scale(&peak, rows, 2, peak.len, 1), 461.0 / 512.0);
+    const raised = 0.6 * std.math.pow(f64, scale(&peak, rows, 2, peak.len, .{}), 461.0 / 512.0);
     try testing.expect(raised > 0.608 and raised <= 0.632 + 1e-12);
 }
 
@@ -232,10 +268,10 @@ test "a diagonal trough needs both neighbours to exceed the edge limit" {
     const rows = [_]usize{ 0, 5, 10, 15, 20 };
     var light: [25]f64 = @splat(0.04);
     light[6] = 0.36;
-    const edge = 0.2 * std.math.pow(f64, scale(&light, rows, 2, 5, 1), 461.0 / 512.0);
+    const edge = 0.2 * std.math.pow(f64, scale(&light, rows, 2, 5, .{}), 461.0 / 512.0);
     try testing.expectApproxEqAbs(0.192, edge, 1e-12);
     light[18] = 0.36;
-    const trough = 0.2 * std.math.pow(f64, scale(&light, rows, 2, 5, 1), 461.0 / 512.0);
+    const trough = 0.2 * std.math.pow(f64, scale(&light, rows, 2, 5, .{}), 461.0 / 512.0);
     try testing.expect(trough >= 0.168 - 1e-12 and trough < 0.192);
 }
 
@@ -251,7 +287,7 @@ test "DNG baseline sharpness lifts detail but keeps the monotone edge bound" {
         try testing.expectEqual(1, sg_import_sharpen(&input, &light, 5, &raised, 5, 5, 0, invalid));
     }
     const step = [_]f64{ 0.04, 0.04, 0.04, 0.64, 0.64 };
-    const low = 0.2 * std.math.pow(f64, scale(&step, @splat(0), 2, 5, 1.33), 461.0 / 512.0);
+    const low = 0.2 * std.math.pow(f64, scale(&step, @splat(0), 2, 5, .{ .baseline = 1.33 }), 461.0 / 512.0);
     try testing.expectApproxEqAbs(0.192, low, 1e-12);
 }
 
@@ -268,5 +304,17 @@ test "raised baseline leaves alternating rows and columns at Nyquist unchanged" 
                 try testing.expectEqual(input[j * width + i], output[j * width + i]);
             }
         }
+    }
+}
+
+test "ZR import recovers weak detail with less lift on stronger texture" {
+    const rows = @as([5]usize, @splat(0));
+    for ([_]f64{ 0.006, 0.06 }) |contrast| {
+        const peak = 0.4 + contrast;
+        const plane = [_]f64{ 0.16, 0.16, peak * peak, 0.16, 0.16 };
+        const regular = scale(&plane, rows, 2, 5, .{});
+        const zr = scale(&plane, rows, 2, 5, zr_import);
+        try testing.expect(zr > 1);
+        try testing.expect(if (contrast < 0.01) zr > regular else zr < regular);
     }
 }

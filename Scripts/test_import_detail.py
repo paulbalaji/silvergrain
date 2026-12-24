@@ -79,7 +79,7 @@ class ImportDetailTests(unittest.TestCase):
         delta = prophoto.lab(result) - prophoto.lab(prophoto.read_tiff(colour))
         self.assertGreater(np.max(abs(delta[..., 0])), 1)
         self.assertLess(np.max(abs(delta[..., 1:])), .02)
-        for stage, amount in (("chroma", 1.2), ("both", .9), ("sharpen", float("nan"))):
+        for stage, amount in (("chroma", 1.2), ("sharpen-zr", 1.2), ("both", .9), ("sharpen", float("nan"))):
             with self.assertRaises(ValueError):
                 import_detail.render(self.source, path, stage, baseline_sharpness=amount)
 
@@ -98,6 +98,21 @@ class ImportDetailTests(unittest.TestCase):
         for y in (128, 256):
             np.testing.assert_array_equal(result[48:80], result[y-16:y+16])
         delta = prophoto.lab(result) - original
+        self.assertGreater(np.max(abs(delta[..., 0])), 1)
+        self.assertLess(np.max(abs(delta[..., 1:])), .02)
+
+    def test_zr_sharpening_keeps_chroma_and_strip_boundaries(self):
+        tile = np.random.default_rng(9).integers(15000, 48000, (32, 35, 3), dtype=np.uint16)
+        pixels = np.tile(tile, (9, 1, 1))
+        self.write(pixels)
+        zr, plain = self.root / "zr.tif", self.root / "plain.tif"
+        import_detail.render(self.source, zr, "sharpen-zr")
+        import_detail.render(self.source, plain, "sharpen-lightness")
+        result = prophoto.read_tiff(zr)
+        for y in (128, 256):
+            np.testing.assert_array_equal(result[48:80], result[y-16:y+16])
+        self.assertFalse(np.array_equal(result, prophoto.read_tiff(plain)))
+        delta = prophoto.lab(result) - prophoto.lab(pixels)
         self.assertGreater(np.max(abs(delta[..., 0])), 1)
         self.assertLess(np.max(abs(delta[..., 1:])), .02)
 

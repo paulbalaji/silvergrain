@@ -337,10 +337,15 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             if sony_vignette is not None:
                 lens["vignetteCorrection"] = "sony-lcp-exif"
 
+    zr_import = import_iso is not None and nikon_vignette and meta.get("demosaic") == "zr-relative"
     chroma_mode = 2 if green_detail else int(cross_chroma)
 
     def strips():
         camera_black = _camera_black(rgb, warped, neutral, scale) if auto_black else 0.0
+        if zr_import:
+            # The full floor estimate clips deep shadows on the paired
+            # ZR reconstruction. Keep half the offset before the Look.
+            camera_black *= 0.5
         for y in range(0, len(rgb), 128):
             end = min(y + 128, len(rgb))
             halo = 2 if smooth_chroma else int(cross_chroma)
@@ -406,6 +411,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             write(source, icc)
             # With import_iso the scene colour was filtered before the Look.
             detail_stage = "sharpen" if import_iso is not None else "both"
+            if zr_import and ref["baselineSharpness"] == 1:
+                detail_stage = "sharpen-zr"
             apply_detail(source, output, detail_stage, baseline_sharpness=ref["baselineSharpness"])
         lens["baselineSharpness"] = ref["baselineSharpness"]
     else:

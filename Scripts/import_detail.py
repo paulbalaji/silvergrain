@@ -13,7 +13,7 @@ else:
     import prophoto
 
 
-STAGES = ("chroma", "sharpen", "both", "sharpen-lightness")
+STAGES = ("chroma", "sharpen", "both", "sharpen-lightness", "sharpen-zr")
 
 
 def _chroma(library):
@@ -25,12 +25,14 @@ def _chroma(library):
     return kernel
 
 
-def _sharpen(library):
-    kernel = library.sg_import_sharpen
+def _sharpen(library, *, zr=False):
+    kernel = library.sg_import_sharpen_zr if zr else library.sg_import_sharpen
     kernel.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"),
                        np.ctypeslib.ndpointer(np.float64, ndim=2, flags="C_CONTIGUOUS"), ct.c_size_t,
                        np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
-                       ct.c_size_t, ct.c_size_t, ct.c_size_t, ct.c_double]
+                       ct.c_size_t, ct.c_size_t, ct.c_size_t]
+    if not zr:
+        kernel.argtypes = [*kernel.argtypes, ct.c_double]
     kernel.restype = ct.c_int
     return kernel
 
@@ -38,7 +40,7 @@ def _sharpen(library):
 def render(source, output, stage="both", *, baseline_sharpness=1.0):
     if stage not in STAGES:
         raise ValueError("Unknown import treatment")
-    if not 1 <= baseline_sharpness <= 4 / 3 or (stage == "chroma" and baseline_sharpness != 1):
+    if not 1 <= baseline_sharpness <= 4 / 3 or (stage in ("chroma", "sharpen-zr") and baseline_sharpness != 1):
         raise ValueError("Invalid import sharpening baseline")
     halo = 4 if baseline_sharpness > 1 else 2
     rgb = prophoto.read_tiff(source, mmap=True)
@@ -46,7 +48,9 @@ def render(source, output, stage="both", *, baseline_sharpness=1.0):
         icc = tiff.pages[0].tags.valueof(34675)
     library = profile_render._library("import_detail.zig")
     chroma = _chroma(library) if stage in ("chroma", "both") else None
-    sharpen = _sharpen(library) if stage != "chroma" else None
+    zr = stage == "sharpen-zr"
+    sharpen = _sharpen(library, zr=zr) if stage != "chroma" else None
+    settings = () if zr else (baseline_sharpness,)
     height, width, _ = rgb.shape
 
     def strips():
@@ -66,9 +70,9 @@ def render(source, output, stage="both", *, baseline_sharpness=1.0):
                 pixels = np.ascontiguousarray(pixels, dtype=np.uint16)
                 light = np.ascontiguousarray(prophoto.y(pixels))
                 out = np.empty((end - y, width, 3), dtype=np.uint16)
-                if sharpen(pixels, light, light.size, out, out.size // 3, width, y - first, baseline_sharpness):
+                if sharpen(pixels, light, light.size, out, out.size // 3, width, y - first, *settings):
                     raise ValueError("Invalid import sharpening strip")
-                if baseline_sharpness > 1 or stage == "sharpen-lightness":
+                if baseline_sharpness > 1 or zr or stage == "sharpen-lightness":
                     # Keep the pre-sharpening D50 chroma. from_lab retains
                     # original pixels at endpoints and outside the RGB gamut.
                     original = pixels[y - first:end - first]
