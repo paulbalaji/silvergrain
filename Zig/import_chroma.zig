@@ -279,3 +279,13 @@ test "a single neutral light or dark line between opposing colours remains neutr
             try testing.expectApproxEqAbs(expected, actual, 1e-12);
     }
 }
+
+test "wide colour outside the variance window has limited influence" {
+    var input: [15]Pixel = @splat(.{ 48, 0, 0 });
+    @memset(input[12..], .{ 48, 48, 0 });
+    var output: [input.len]Pixel = undefined;
+    try filter(testing.allocator, &input, &output, input.len, 0);
+    // The centre has zero local variance. The outer three taps contribute
+    // 48 * (3 + 2 + 1) / 64 = 4.5 before the wide-scale limiter.
+    try testing.expectApproxEqAbs(0.45, output[7][1], 1e-12);
+}
