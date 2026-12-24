@@ -1370,6 +1370,50 @@ have the most errors on even rows and even columns in this subset.
 | D | 356,309 | 321,602 | 328,261 | 302,056 |
 | E | 249,575 | 228,318 | 226,712 | 212,993 |
 
+#### Keep the Q3 sampling grid aligned through rotation
+
+D and E are landscape frames. For an even-width image with
+orientation 8, rotate the grid with the image.
+Source column `x` becomes output row `width - 1 - x`. Even columns
+therefore map to odd rows. On portrait frame C, using an even row
+origin changed the result of this offline colour noise reduction trial.
+
+To repeat the trial, start with [the measured import](#preserve-colour-when-sharpening-a-q3-import).
+Work in scene Lab after colour filtering and before the Look. Use
+a grid spaced two pixels apart along each axis. For each grid point,
+sum the four axial neighbours two pixels away. Scale their summed
+(a\*, b\*) by the centre’s L\* + 16 divided by the sum of their
+individual L\* + 16 values. Add a quarter of the difference between
+the centre vector and this estimate to the centre vector.
+
+Interpolate these adjusted vectors and the original L\* + 16
+bilinearly. Multiply the interpolated colour by the ratio of the
+pixel’s L\* + 16 to the interpolated value. Blend one quarter of
+this result with three quarters of the original filtered colour.
+Leave L\* and the three-pixel border unchanged. Provide 12 rows of
+context on each side of each 128-row strip where available.
+Leave the subsequent Look, lightness restoration and sharpening
+unchanged.
+
+Each row covers 60,318,720 pixels and 120,621,584 neighbouring
+pairs. Grid origins refer to the upright output, row first. The
+baseline uses the existing scene filter without the grid.
+
+| Frame | Grid origin | Mean ΔE00 | p95 ΔE00 | Reversed colour changes |
+|---|---|---:|---:|---:|
+| C | Baseline | 0.93122 | 2.11762 | 147,679 |
+| C | Even/even | 0.93224 | 2.12213 | 157,123 |
+| C | Odd/even | 0.92583 | 2.10286 | 127,772 |
+| D | Baseline | 1.05021 | 3.42095 | 760,345 |
+| D | Even/even | 1.04224 | 3.39578 | 652,533 |
+
+With the grid aligned to the sensor, both frames had fewer missed,
+reversed and spurious colour changes and the same black and white
+mismatch counts. We rejected the trial. C added 435 missed and 100
+spurious luminance changes. D added 83 reversed and 58 spurious
+luminance changes and still missed both ΔE00 limits. Linear Y SSIM
+fell by less than 0.0000001 on each frame.
+
 #### Check for regressions on individual Q3 imports
 
 We rejected a two-stage correction despite better mean and p95 ΔE00
