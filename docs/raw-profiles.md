@@ -1760,3 +1760,42 @@ and Adobe Color each pass 18/18. Untouched imports pass 15/16, with
 one Leica Q3 miss at 1.05021 mean and 3.42095 p95. The two unstable
 R6 Mark III repeats, Monochrome, app output and iPhone 18 Pro remain
 outside this total.
+
+### Sample every row and column alignment
+
+An even sampling stride can reverse the result of a colour detail test.
+On the closest ZR pass above, moving each pixel's a\* and b\* one quarter
+towards the mean of its four axial neighbours looked helpful on an
+odd-row, odd-column grid. Sampling every 14 pixels from (9, 9), with
+the blend fading in from L\* 28 to 36, lowered p95 ΔE00 from 2.920 to
+2.892. Starting at (8, 8) raised it from 3.085 to 3.193. Full-frame
+p95 rose on **all six** ZR imports. The renderer omits this blend.
+
+To check for this effect in Lightroom, use upright ProPhoto RGB16
+exports and convert to D50 Lab with `Scripts/prophoto.py`. Ignore two
+pixels at each border. Subtract the mean a\* and b\* of the four axial
+neighbours from the centre a\* and b\*. Average the length of this
+two-component difference separately for each combination of row and
+column parity. Count from zero at the top left, before trimming.
+
+The [Q3 detail controls](#separate-the-two-detail-controls-on-the-q3)
+show the effect with colour noise reduction alone. Each cell below
+averages 15,063,828 pixels in Lab units. Even and odd refer to row
+first, then column.
+
+| Q3 frame | Sharpening | Colour noise reduction | Even/even | Even/odd | Odd/even | Odd/odd |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| D | 0 | 0 | 1.891 | 1.888 | 1.887 | 1.885 |
+| D | 40 | 0 | 1.879 | 1.876 | 1.875 | 1.872 |
+| D | 0 | 25 | 0.929 | 0.831 | 0.845 | 0.755 |
+| D | 40 | 25 | 0.924 | 0.824 | 0.838 | 0.747 |
+| E | 0 | 0 | 1.571 | 1.569 | 1.569 | 1.567 |
+| E | 40 | 0 | 1.555 | 1.553 | 1.554 | 1.551 |
+| E | 0 | 25 | 0.790 | 0.711 | 0.710 | 0.637 |
+| E | 40 | 25 | 0.779 | 0.700 | 0.699 | 0.626 |
+
+Across the six ZR and seven Q3 Lightroom imports, the highest group
+mean exceeded the lowest by 13% to 42%. In the corresponding controlled
+neutral exports the spread stayed below 0.4%. All pairs repeated
+exactly. The highest group varied with the frame. For quick trials,
+sample every alignment equally. Use full frames for acceptance.
