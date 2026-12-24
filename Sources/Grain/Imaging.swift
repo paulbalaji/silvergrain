@@ -34,15 +34,25 @@ package struct ExportOptions: Sendable {
 }
 
 extension Photo {
-    static func usesOpticsProxy(_ camera: String, _ url: URL) -> Bool {
-        (camera == "LEICA Q3" && url.pathExtension.lowercased() == "dng") ||
-            (camera == "NIKON ZR" && url.pathExtension.lowercased() == "nef")
+    static func proxyRevision(_ camera: String, _ url: URL, size: CGSize, lens: Bool) -> String? {
+        let format = url.pathExtension.lowercased()
+        if lens && ((camera == "LEICA Q3" && format == "dng") || (camera == "NIKON ZR" && format == "nef")) {
+            return "optics"
+        }
+        if Imaging.raw.contains(format),
+           sg_raw_preview_padding(max(size.width, size.height), min(size.width, size.height)) {
+            return lens ? "edge-1" : "edge-0"
+        }
+        return nil
     }
 
-    // A disconnected drive can leave either a RAW adjustment pending
-    // or an older lens-corrected proxy waiting for regeneration.
+    fileprivate func proxyRevision(lens: Bool) -> String? {
+        Self.proxyRevision(camera, url, size: CGSize(width: width, height: height), lens: lens)
+    }
+
+    // Revisit a disconnected RAW or a proxy waiting for regeneration.
     package func retryPreviewOnReconnect(edge: Int, original: Bool = false) -> Bool {
-        (Self.usesOpticsProxy(camera, url) && (original || edits.lens)) || needsRawPreview(edge: edge)
+        needsRawPreview(edge: edge) || proxyRevision(lens: original || edits.lens) != nil
     }
 
     package func needsRawPreview(edge: Int) -> Bool {
@@ -99,9 +109,9 @@ package actor Imaging {
         }
     }
 
-    func cache(_ digest: String, lens: Bool, optics: Bool = false) -> URL {
-        if lens && optics { return previews.appending(path: "\(digest)-optics.jpg") }
-        return previews.appending(path: "\(digest)-\(lens ? 1 : 0).jpg")
+    func cache(_ digest: String, lens: Bool, revision: String? = nil) -> URL {
+        let key = revision ?? (lens ? "1" : "0")
+        return previews.appending(path: "\(digest)-\(key).jpg")
     }
 
     static func thumbnail(_ source: CGImageSource, edge: Int) -> CGImage? {
@@ -130,7 +140,8 @@ package actor Imaging {
     }
 
     private func rawFrame(_ filter: CIRAWFilter, url: URL, edge: Int, lens: Bool, detail: RawDetail) -> CIImage? {
-        let longest = max(filter.nativeSize.width, filter.nativeSize.height)
+        let size = filter.nativeSize
+        let longest = max(size.width, size.height)
         guard longest > 0 else { return nil }
         if detail.disableSharpening, filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
         if detail.disableColorNoiseReduction, filter.isColorNoiseReductionSupported { filter.colorNoiseReductionAmount = 0 }
@@ -140,6 +151,14 @@ package actor Imaging {
             filter.isLensCorrectionEnabled = lens
         }
         guard let frame = filter.outputImage, !frame.extent.isEmpty else { return nil }
+        // Extend only the incomplete edge. Rescaling the entire preview
+        // changes fine detail, and some decoders already report opaque alpha.
+        var inside = Self.extent(frame)
+        if edge == 2048, sg_raw_preview_padding(size.width, size.height),
+           sg_raw_preview_interior(&inside, filter.orientation.rawValue) {
+            let rect = CGRect(x: inside.x, y: inside.y, width: inside.width, height: inside.height)
+            return frame.clamped(to: rect).cropped(to: frame.extent)
+        }
         return frame
     }
 
@@ -340,13 +359,13 @@ package actor Imaging {
                 // the original on the next request after reconnection.
                 cacheable = false
             }
-            let optics = Photo.usesOpticsProxy(photo.camera, photo.url)
-            let file = cache(photo.digest, lens: edits.lens, optics: optics)
+            let revision = photo.proxyRevision(lens: edits.lens)
+            let file = cache(photo.digest, lens: edits.lens, revision: revision)
             // Keep disconnected catalogues usable until the new proxy can
             // be built. Never retain a legacy frame after reconnection.
-            if edits.lens, optics, !FileManager.default.fileExists(atPath: file.path),
+            if revision != nil, !FileManager.default.fileExists(atPath: file.path),
                (try? FileStamp(photo.url))?.placeholder != false,
-               let old = CGImageSourceCreateWithURL(cache(photo.digest, lens: true) as CFURL, nil),
+               let old = CGImageSourceCreateWithURL(cache(photo.digest, lens: edits.lens) as CFURL, nil),
                let proxy = Self.thumbnail(old, edge: edge) {
                 cacheable = false
                 return try render(CIImage(cgImage: proxy), edits: edits, edge: edge, geometryOnly: geometryOnly)

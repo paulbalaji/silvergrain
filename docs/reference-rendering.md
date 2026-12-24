@@ -94,6 +94,20 @@ The table counts pixels that darkened by more than 2 encoded luminance levels ou
 
 Compare sRGB previews with D65 Lab. Both nonzero previews were unchanged on each frame. These measurements use a different colour space and scale from the full-size ProPhoto comparisons.
 
+### Check the preview border
+
+A 3:2 RAW decoded with a 2048 px long edge covers 1365⅓ rows. In a 1366-row image the final sample centre lies beyond the source. Some Apple RAW decoders darken that partial row even when they report opaque alpha. Silvergrain extends the last complete row across the padding after orientation. This applies to the scaled RAW preview before caching. The embedded lens kernel samples inward at the boundary and returns its own result. Full-size decoding and exports are unchanged.
+
+Compare the first sensor row against a full decode resized to 2048 px using the export path. Each value averages absolute differences across 2048 pixels and three RGB8 channels. The three public originals were also checked with all eight decoder orientation overrides. Only the affected edge changed in each of the 24 cases.
+
+| Camera | Mean error before (levels) | Mean error after (levels) |
+|---|---:|---:|
+| EOS 5D Mark IV | 72.84 | 1.35 |
+| GR III | 72.64 | 0.76 |
+| α7 IV | 60.36 | 16.95 |
+
+This fills the rounded edge with adjacent pixels. The α7 IV shows the remaining difference from full-resolution resampling. A separate 2049 px decode and resize reduced its edge error further but raised error across the rest of the image. To include reduced 5D Mark IV coverage, point `SILVERGRAIN_TEST_REDUCED_CR2` at a directory containing the 982 mRAW sample as `medium.CR2` and the 981 sRAW sample as `small.CR2` when running `Scripts/zig.sh test`. The check compares both previews with a full decode at the same output size.
+
 ### Additional capture modes
 
 For the 5D IV, the JPEG check also passed on [public archive](https://raw.pixls.us/) samples 980 (Dual Pixel RAW), 981 (sRAW) and 982 (mRAW). Sample 986 (multiple exposure) and the ZR High Efficiency★ sample failed. On both files `CIRAWFilter` reported zero native dimensions and returned no output. The standard 5D IV and lossless ZR controls returned full-size images. Recheck those two variants on each decoder change.

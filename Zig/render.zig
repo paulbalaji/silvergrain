@@ -150,6 +150,29 @@ pub export fn sg_crop_position(start: f64, delta: f64, travel: f64) f64 {
     return std.math.clamp(start + delta / travel, 0, 1);
 }
 
+// A 3:2 sensor scaled to 2048 pixels spans 1365 1/3 rows. The last
+// sample centre lies outside the image, even if the decoder returns alpha 1.
+pub export fn sg_raw_preview_padding(width: f64, height: f64) bool {
+    return width > 2048 and std.math.isFinite(width) and width * 2 == height * 3;
+}
+
+pub export fn sg_raw_preview_interior(rect: *Rect, orientation: u32) bool {
+    switch (orientation) {
+        1...4 => {
+            if (rect.width != 2048 or rect.height != 1366) return false;
+            rect.height -= 1;
+            if (orientation == 3 or orientation == 4) rect.y += 1;
+        },
+        5...8 => {
+            if (rect.height != 2048 or rect.width != 1366) return false;
+            rect.width -= 1;
+            if (orientation == 5 or orientation == 8) rect.x += 1;
+        },
+        else => return false,
+    }
+    return true;
+}
+
 pub export fn sg_render_fit_edge(extent: ?*const Rect, edge: i64, result: ?*Fit) i32 {
     const rect = extent orelse return 1;
     const out = result orelse return 1;
@@ -379,4 +402,25 @@ test "invalid sensor framing leaves output untouched" {
         try testing.expectEqual(@as(i32, 1), sg_render_framing(&invalid, 0, 900, 600, 1, &frame));
     }
     try testing.expectEqual(full, frame);
+}
+
+test "only extend the incomplete 3:2 RAW preview edge after orientation" {
+    try std.testing.expect(sg_raw_preview_padding(6720, 4480));
+    try std.testing.expect(!sg_raw_preview_padding(9520, 6336));
+    try std.testing.expect(!sg_raw_preview_padding(1920, 1280));
+    const wide = Rect{ .x = 2, .y = 3, .width = 2048, .height = 1366 };
+    const tall = Rect{ .x = 2, .y = 3, .width = 1366, .height = 2048 };
+    for (1..9) |i| {
+        var r = if (i < 5) wide else tall;
+        try std.testing.expect(sg_raw_preview_interior(&r, @intCast(i)));
+        try std.testing.expectEqual(if (i < 5) @as(f64, 1365) else 2048, r.height);
+        try std.testing.expectEqual(if (i < 5) @as(f64, 2048) else 1365, r.width);
+        try std.testing.expectEqual(if (i == 5 or i == 8) @as(f64, 3) else 2, r.x);
+        try std.testing.expectEqual(if (i == 3 or i == 4) @as(f64, 4) else 3, r.y);
+        try std.testing.expect(!sg_raw_preview_interior(&r, @intCast(i)));
+    }
+    var untouched = wide;
+    try std.testing.expect(!sg_raw_preview_interior(&untouched, 0));
+    try std.testing.expect(!sg_raw_preview_interior(&untouched, 8));
+    try std.testing.expectEqual(wide, untouched);
 }

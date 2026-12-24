@@ -64,6 +64,23 @@ extension Checks {
         let regenerated = try await engine.preview(photo, edge: 300)
         try expect(regenerated.width == 300, "matching original can regenerate a missing preview")
 
+        if let path = ProcessInfo.processInfo.environment["SILVERGRAIN_TEST_REDUCED_CR2"] {
+            let samples = URL(fileURLWithPath: path)
+            for name in ["medium.CR2", "small.CR2"] {
+                let original = try await engine.ingest(samples.appending(path: name))
+                let proxy = cache.appending(path: "\(original.digest)-edge-1.jpg")
+                try expect(manager.fileExists(atPath: proxy.path), "reduced CR2 uses a fresh proxy for \(name)")
+                let preview = try await engine.preview(original, edge: 2048)
+                let full = try await rawReference(engine: engine, photo: original, edge: 2048)
+                let a = try pixels(preview), b = try pixels(full)
+                try expect(preview.width == full.width && preview.height == full.height &&
+                           preview.bitsPerPixel == 32 && full.bitsPerPixel == 32, "reduced CR2 preview dimensions")
+                var sum = 0
+                for i in 0..<(preview.width * 4) { sum += abs(Int(a[i]) - Int(b[i])) }
+                try expect(sum < 3 * preview.width * 3, "reduced CR2 preview top row follows full-size decode for \(name)")
+            }
+        }
+
         if let path = ProcessInfo.processInfo.environment["SILVERGRAIN_TEST_DNG"] {
             guard path.hasPrefix("/") else { throw Failure("Use an absolute synthetic DNG path.") }
             try await rawPreviewChecks(input: URL(fileURLWithPath: path), folder: folder)
@@ -78,6 +95,28 @@ extension Checks {
         var migrated = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
         migrated.edits.lens = true
         return migrated
+    }
+
+    private static func pixels(_ image: CGImage) throws -> Data {
+        guard let data = image.dataProvider?.data else { throw Failure("Missing preview pixels.") }
+        return data as Data
+    }
+
+    private static func matches(_ actual: CGImage, _ expected: CGImage) throws -> Bool {
+        guard actual.width == expected.width, actual.height == expected.height,
+              actual.bitsPerPixel == 32, expected.bitsPerPixel == 32 else { return false }
+        let a = try pixels(actual), b = try pixels(expected)
+        var maximum = 0, sum = 0
+        for y in 0..<actual.height {
+            for x in 0..<(actual.width * 4) {
+                let delta = abs(Int(a[y * actual.bytesPerRow + x]) - Int(b[y * expected.bytesPerRow + x]))
+                maximum = max(maximum, delta)
+                sum += delta
+            }
+        }
+        // The cached half-float intermediate adds a rounding step before
+        // conversion to display RGB. No channel may move by more than one code.
+        return maximum <= 1 && Double(sum) <= 0.1 * Double(actual.width * actual.height * 3)
     }
 
     private static func rawPreviewChecks(input: URL, folder: URL) async throws {
@@ -97,28 +136,6 @@ extension Checks {
             let files = try manager.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)
             return try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
         }
-        func pixels(_ image: CGImage) throws -> Data {
-            guard let data = image.dataProvider?.data else { throw Failure("Missing preview pixels.") }
-            return data as Data
-        }
-
-        func matches(_ actual: CGImage, _ expected: CGImage) throws -> Bool {
-            guard actual.width == expected.width, actual.height == expected.height,
-                  actual.bitsPerPixel == 32, expected.bitsPerPixel == 32 else { return false }
-            let a = try pixels(actual), b = try pixels(expected)
-            var maximum = 0, sum = 0
-            for y in 0..<actual.height {
-                for x in 0..<(actual.width * 4) {
-                    let delta = abs(Int(a[y * actual.bytesPerRow + x]) - Int(b[y * expected.bytesPerRow + x]))
-                    maximum = max(maximum, delta)
-                    sum += delta
-                }
-            }
-            // The cached half-float intermediate adds a rounding step before
-            // conversion to display RGB. No channel may move by more than one code.
-            return maximum <= 1 && Double(sum) <= 0.1 * Double(actual.width * actual.height * 3)
-        }
-
         let initial = try proxies()
         try expect(initial.count == 1, "RAW import creates one neutral proxy")
         let baseline = Imaging(previews: cache)
@@ -250,7 +267,7 @@ extension Checks {
         if disableSharpening, filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
         if disableColorNoiseReduction, filter.isColorNoiseReductionSupported { filter.colorNoiseReductionAmount = 0 }
         guard let output = filter.outputImage else { throw Failure("Cannot develop test DNG.") }
-        // The synthetic chart fits inside the 2048-pixel Develop frame.
+        // Scale only after decoding, as in a full-size export.
         var remaining = photo.edits
         remaining.exposure = 0
         return try engine.render(output, edits: remaining, edge: edge)

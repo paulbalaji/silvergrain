@@ -180,7 +180,10 @@ extension Imaging {
         let tags = Self.classify(sample)
         let sharpness = try Self.focus(sample)
         let camera = tiff[kCGImagePropertyTIFFModel] as? String ?? ""
-        let file = cache(digest, lens: true, optics: Photo.usesOpticsProxy(camera, input))
+        let width = properties[kCGImagePropertyPixelWidth] as? Int ?? image.width
+        let height = properties[kCGImagePropertyPixelHeight] as? Int ?? image.height
+        let revision = Photo.proxyRevision(camera, input, size: CGSize(width: width, height: height), lens: true)
+        let file = cache(digest, lens: true, revision: revision)
         try jpeg(image, quality: 0.94).write(to: file, options: .atomic)
 
         let url: URL
@@ -189,8 +192,7 @@ extension Imaging {
             try Self.copyVerified(input, to: url, expected: digest)
         } else { url = input }
         var photo = Photo(url: url, digest: digest,
-                     width: properties[kCGImagePropertyPixelWidth] as? Int ?? image.width,
-                     height: properties[kCGImagePropertyPixelHeight] as? Int ?? image.height,
+                     width: width, height: height,
                      camera: camera,
                      lens: exif[kCGImagePropertyExifLensModel] as? String ?? aux[kCGImagePropertyExifAuxLensModel] as? String ?? "",
                      capture: exif[kCGImagePropertyExifDateTimeOriginal] as? String ?? "",
