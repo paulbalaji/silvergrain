@@ -607,6 +607,15 @@ both exports. Replay requires the same XMP digest.
 
 Run the generated script once as above. By default it retains Adobe Color for the first controlled pair, applies the local Monochrome parameters to the same copy, then clears the Look and treatment before the neutral exposure sequence. A name and UUID alone produced unchanged colour pixels on the GR III. The script checks the nested table identifier, all curve coordinates, both grayscale flags, Clarity +8 inside the Look and zero outside, and eight zero mixer values. Lightroom omits Vibrance and Saturation in monochrome. The validator expects those two controls to read back as `nil`. Keep the XMP, generated script, references and reports local.
 
+For [the iPhone +1 EV comparison](raw-profiles.md#compare-both-iphone-profiles-at-1-ev),
+create a separate run with `--look-plus-one`, `--look-pair 'Adobe Color'`,
+`--color` and `--monochrome`. This changes only the two profile pairs.
+The script resets Exposure before capturing the neutral sequence.
+Validate this run with `reference_run.py --look-plus-one`. It checks
+the four readbacks against the +1 EV neutral and verifies their repeat
+pixels. Scoring still covers import and zero-exposure neutral. Keep
+the following replay commands for zero-exposure captures.
+
 After `complete`, measure the two profiles separately. The normal `reference_run.py` report still scores import and neutral only.
 
 ```sh

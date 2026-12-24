@@ -192,16 +192,18 @@ local function run()
             Vibrance = 0, Saturation = 0, Sharpness = 0, LuminanceSmoothing = 0,
             ColorNoiseReduction = 0, LensProfileEnable = 0, AutoLateralCA = 0}
         if lookPair then
+            settings.Exposure2012 = lookExposure
             settings.Look = copyLook(colorLook)
             local withLook = capture(photo, name, 'look', settings)
             assert(capture(photo, name, 'look_repeat') == withLook, 'Look readback changed')
             if monochrome then
                 local gray = capture(photo, name, 'mono', {
-                    CameraProfile = profile, ConvertToGrayscale = true, Look = copyLook(monochrome)})
+                    CameraProfile = profile, Exposure2012 = lookExposure, ConvertToGrayscale = true, Look = copyLook(monochrome)})
                 assert(capture(photo, name, 'mono_repeat') == gray, 'Monochrome readback changed')
                 settings.ConvertToGrayscale = false
             end
             settings.Look = {}
+            settings.Exposure2012 = 0
         end
         local first, neutralBase = capture(photo, name, 'neutral', settings)
         settings.Exposure2012 = 1

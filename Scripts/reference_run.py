@@ -50,7 +50,7 @@ def _pair_rows(path, label, header, count):
     return rows
 
 
-def validate(root):
+def validate(root, *, look_plus_one=False):
     manifest = json.loads((root / "manifest.json").read_text())
     frames = manifest["frames"]
     if not frames or (root / "complete").read_text().strip() != str(len(frames)):
@@ -65,6 +65,14 @@ def validate(root):
         raise ValueError("Incomplete readback")
     look = manifest.get("look_pair")
     mono = "monochrome" in manifest
+    if look_plus_one:
+        exposure = manifest.get("look_exposure_ev")
+        if (type(exposure) is not int or exposure != 1 or look != "Adobe Color"
+                or "color" not in manifest or not mono):
+            raise ValueError("--look-plus-one requires explicit Adobe Color and Monochrome pairs at +1 EV")
+    elif "look_exposure_ev" in manifest:
+        raise ValueError("Unexpected Look exposure without --look-plus-one")
+    look_reference = "perturbed" if look_plus_one else "neutral"
     for key in ("color", "monochrome"):
         if key not in manifest:
             continue
@@ -119,14 +127,14 @@ def validate(root):
                 if row != dict(imported_row, stage=stage):
                     raise ValueError("Import readback changed")
                 continue
-            if stage == "neutral":
-                neutral_row = row
+            if stage == look_reference:
+                look_controls = row
             if stage in ("look", "look_repeat"):
-                if row != dict(neutral_row, stage=stage, look=look):
+                if row != dict(look_controls, stage=stage, look=look):
                     raise ValueError("Look controls differ from neutral")
                 continue
             if stage in ("mono", "mono_repeat"):
-                if row != dict(neutral_row, stage=stage, look="Adobe Monochrome", Vibrance="nil", Saturation="nil"):
+                if row != dict(look_controls, stage=stage, look="Adobe Monochrome", Vibrance="nil", Saturation="nil"):
                     raise ValueError("Monochrome controls differ from neutral")
                 continue
             expected = dict.fromkeys(ZERO, "0")
@@ -146,7 +154,7 @@ def validate(root):
                 raise ValueError("Look geometry changed")
             if not identical(base, images["repeat"]) or not identical(images["look"], images["look_repeat"]):
                 raise ValueError("Look or neutral repeat pixels differ")
-            if identical(base, images["look"]):
+            if identical(base, images["look"]) or (look_plus_one and identical(plus, images["look"])):
                 raise ValueError("Look did not change neutral pixels")
         if mono:
             gray = images["mono"]
@@ -154,7 +162,7 @@ def validate(root):
                 raise ValueError("Monochrome geometry changed")
             if not identical(gray, images["mono_repeat"]):
                 raise ValueError("Monochrome repeat pixels differ")
-            if identical(base, gray):
+            if identical(base, gray) or (look_plus_one and identical(plus, gray)):
                 raise ValueError("Monochrome did not change neutral pixels")
             # Compare R to G and G to B in the same strips used for repeats.
             if not identical(gray[..., :2], gray[..., 1:]):
@@ -166,16 +174,16 @@ def validate(root):
     return manifest, build
 
 
-def run(root):
+def run(root, *, look_plus_one=False):
     root = root.resolve()
     ET.register_namespace("rdf", RDF[1:-1])
     ET.register_namespace("crs", CRS[1:-1])
-    manifest, build = validate(root)
+    manifest, build = validate(root, look_plus_one=look_plus_one)
     report = dict(lightroom=manifest["lightroom"], build=build, process=manifest["process"], frames=[],
                   lens_sweep=manifest.get("lens_sweep", False), reuse_catalogue=manifest.get("reuse_catalogue", False))
     if "look_pair" in manifest:
         report["look_pair"] = manifest["look_pair"]
-    for key in ("color", "monochrome"):
+    for key in ("color", "monochrome", "look_exposure_ev"):
         if key in manifest:
             report[key] = manifest[key]
     with tempfile.TemporaryDirectory() as folder:
@@ -215,9 +223,11 @@ def run(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
+    parser.add_argument("--look-plus-one", action="store_true",
+                        help="Validate Adobe Color and Monochrome at +1 EV. Score import and neutral as usual.")
     args = parser.parse_args()
     try:
-        report = run(args.root)
+        report = run(args.root, look_plus_one=args.look_plus_one)
     except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.error(f"Invalid capture or failed renderer: {exc}")
     print(json.dumps(report, allow_nan=False, indent=2))

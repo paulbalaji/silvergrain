@@ -64,12 +64,8 @@ class IPhoneTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "iphone-dng"):
                 profile_render.render_iphone_dng(Path("a.dng"), Path("a.dcp"), Path("a.tif"), **dict(base, **invalid))
 
-    def test_perturbed_neutral_adds_one_stop_and_keeps_the_camera_baseline(self):
+    def test_perturbed_profiles_add_one_stop_and_keep_the_camera_baseline(self):
         options = dict(auto_black=True, fitted_tone=True, prophoto_reference=Path("ref.tif"))
-        for look in ("enhanced_profile", "monochrome_profile"):
-            with self.subTest(look=look), self.assertRaisesRegex(ValueError, "neutral"):
-                profile_render.render_iphone_dng(Path("a.dng"), Path("a.dcp"), Path("a.tif"),
-                                                 perturbed=True, **options, **{look: Path("look.xmp")})
 
         def solve(data, size, model, first, second, analog, result):
             result[:] = [5300, 1.1, 1, 0.9]
@@ -78,14 +74,19 @@ class IPhoneTests(unittest.TestCase):
         header = {"model": "camera"}, None, None, np.ones(3), 4.125
         with tempfile.TemporaryDirectory() as tmp, patch.object(iphone_dng, "read", return_value=header), \
                 patch.object(profile_render, "_library", return_value=SimpleNamespace(sg_iphone_neutral=solve)), \
+                patch.object(profile_render, "_look", return_value=({"name": "Adobe Color"},)), \
                 patch.object(profile_render, "render") as render:
             root = Path(tmp)
             source, profile = root / "a.dng", root / "a.dcp"
             source.write_bytes(b"raw")
             profile.write_bytes(b"profile")
-            for extra, ev in (({}, 0), (dict(perturbed=True), 1)):
+            for extra, ev in (({}, 0), (dict(perturbed=True), 1),
+                              (dict(perturbed=True, enhanced_profile=Path("color.xmp")), 1),
+                              (dict(perturbed=True, monochrome_profile=Path("mono.xmp")), 1)):
                 render.return_value = {}
                 report = profile_render.render_iphone_dng(source, profile, root / "a.tif", **options, **extra)
                 self.assertEqual(render.call_args.kwargs["baseline"], 4.125 + ev)
+                for key in ("enhanced_profile", "monochrome_profile"):
+                    self.assertEqual(render.call_args.kwargs[key], extra.get(key))
                 self.assertEqual(report["baselineEV"], 4.125)
                 self.assertEqual(report["exposureEV"], ev)

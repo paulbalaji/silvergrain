@@ -2967,7 +2967,7 @@ zero-exposure controls. Compare against the two +1 EV exports.
 
 The renderer adds one stop to the DNG baseline before the profile
 tone response. The report keeps the recorded `baselineEV` and the
-requested `exposureEV` separate. This control rejects both Adobe Looks.
+requested `exposureEV` separate. For this neutral control, omit both Adobe Looks.
 
 | Rear camera | App mean ΔE00 | Offline mean ΔE00 | Offline p95 ΔE00 | Offline linear Y SSIM |
 | --- | ---: | ---: | ---: | ---: |
@@ -2983,6 +2983,46 @@ In the app, both exposure routes produced identical pixels and missed
 the thresholds on every frame. The app cannot apply the requested
 Adobe Standard profile. This test covers one exposure change on three
 development frames. Other exposure values and Develop edits remain open.
+
+#### Compare both iPhone profiles at +1 EV
+
+Use a new [paired capture](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
+with `--look-plus-one` and both explicit local profiles. Set `plus` to
+that run and keep the frame and DCP matched to the rear camera. The
+Python renderer applies one stop before the profile tone response.
+
+```sh
+"$py" Scripts/profile_render.py --iphone-dng "$plus/inputs/$frame.DNG" "$dcp" \
+  .build/phone-color-plus.tif --auto-black --fitted-tone --perturbed \
+  --enhanced-profile "$color_xmp" --prophoto-reference "$plus/look/$frame.tif"
+"$py" Scripts/reference_score.py .build/phone-color-plus.tif \
+  "$plus/look/$frame.tif" "$plus/look_repeat/$frame.tif" --gradients
+"$py" Scripts/profile_render.py --iphone-dng "$plus/inputs/$frame.DNG" "$dcp" \
+  .build/phone-mono-plus.tif --auto-black --fitted-tone --perturbed \
+  --monochrome-profile "$mono_xmp" --prophoto-reference "$plus/mono/$frame.tif"
+"$py" Scripts/reference_score.py .build/phone-mono-plus.tif \
+  "$plus/mono/$frame.tif" "$plus/mono_repeat/$frame.tif" --gradients
+```
+
+All 15 control exports matched the earlier capture in RGB16. All six
+profile pairs repeated exactly, with 54 required and 462 additional
+tiles aligned at zero displacement. Each row covers 48,771,072 pixels.
+
+| Rear camera | Profile | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
+| --- | --- | ---: | ---: | ---: |
+| Main | Adobe Color | 0.789007 | 1.478439 | 0.997937 |
+| Main | Adobe Monochrome | 0.787105 | 1.884777 | 0.996481 |
+| Ultra wide | Adobe Color | 0.614067 | 1.619760 | 0.998699 |
+| Ultra wide | Adobe Monochrome | 0.742565 | 1.761371 | 0.997706 |
+| Telephoto | Adobe Color | 0.514419 | 1.236508 | 0.997937 |
+| Telephoto | Adobe Monochrome | 0.971907 | 2.248690 | 0.994731 |
+
+All six passed. Measuring the change from the matching +1 EV neutral
+with `Scripts/look_effect.py` also showed lower RMS error than leaving
+neutral unchanged on every pair. Main-camera Monochrome still reversed
+the direction of 882,085 of 24,076,962 Lightroom lightness changes
+larger than one L* unit. These are offline results from one public
+scene per lens. Untouched Apple ProRaw and desktop editing remain open.
 
 ### Render a GR III SDR comparison
 

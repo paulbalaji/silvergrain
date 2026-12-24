@@ -624,8 +624,6 @@ def render_iphone_dng(folder, profile, output, *, prophoto_reference=None, enhan
             or not options.pop("fitted_tone", False) or not options.pop("auto_black", False)
             or any(options.values()) or options.get("import_iso") is not None):
         raise ValueError("Use --iphone-dng with --prophoto-reference, --fitted-tone and --auto-black only")
-    if perturbed and (enhanced_profile is not None or monochrome_profile is not None):
-        raise ValueError("The +1 EV reference uses the neutral profile")
     if enhanced_profile is not None and _look(enhanced_profile)[0]["name"] != "Adobe Color":
         raise ValueError("Expected Adobe Color for the controlled iPhone comparison")
     if not 0 < profile.stat().st_size <= 64 << 20:
@@ -708,7 +706,7 @@ if __name__ == "__main__":
     source.add_argument("--iphone-dng", action="store_const", const=render_iphone_dng, dest="run",
                         help="Read a linear iPhone 18 Pro DNG for a controlled SDR comparison")
     parser.add_argument("--perturbed", action="store_true", default=argparse.SUPPRESS,
-                        help="Compare +1 EV neutral with --iphone-dng or --r6-dng --r6-detail")
+                        help="Compare +1 EV with --iphone-dng or neutral --r6-dng --r6-detail")
     parser.set_defaults(run=render)
     parser.add_argument("profile", type=Path)
     parser.add_argument("output", type=Path)

@@ -157,12 +157,14 @@ class ReferenceCaptureTests(unittest.TestCase):
         (base / "SilvergrainReference.lua").write_text("unrelated")
         reject(base)
 
-    def look_capture(self, monochrome=None, *, color=None, imported=None):
+    def look_capture(self, monochrome=None, *, color=None, imported=None, look_plus_one=False):
         self.root = self.root.parent / "paired"
         self.manifest = prepare(self.root, self.frames, "16.1", "15.4", look_pair="Adobe Color",
-                                color=color, monochrome=monochrome)
+                                color=color, monochrome=monochrome, look_plus_one=look_plus_one)
         self.capture(imported)
-        _, header, _, _, neutral, *_ = (self.root / "readback.tsv").read_text().splitlines()
+        _, header, _, _, neutral, perturbed, _ = (self.root / "readback.tsv").read_text().splitlines()
+        if look_plus_one:
+            neutral = perturbed.replace("perturbed", "neutral")
         with (self.root / "look.tsv").open("w") as stream:
             print(header, file=stream)
             for stage in ("look", "look_repeat"):
@@ -170,11 +172,11 @@ class ReferenceCaptureTests(unittest.TestCase):
                 self.write(stage, 28000)
         return header, neutral
 
-    def mono_capture(self, base):
+    def mono_capture(self, base, *, color=None, look_plus_one=False):
         path = self.root.parent / "fixture.xmp"
         path.write_text(MONO)
         self.frames = [(self.source, base)]
-        header, neutral = self.look_capture(monochrome=path)
+        header, neutral = self.look_capture(monochrome=path, color=color, look_plus_one=look_plus_one)
         self.assertEqual(self.manifest["monochrome"], sha256(path.read_bytes()).hexdigest())
         row = dict(zip(header.split("\t"), neutral.split("\t")))
         with (self.root / "mono.tsv").open("w", newline="") as stream:
@@ -183,7 +185,43 @@ class ReferenceCaptureTests(unittest.TestCase):
             for stage in ("mono", "mono_repeat"):
                 writer.writerow(dict(row, stage=stage, look="Adobe Monochrome", Vibrance="nil", Saturation="nil"))
                 self.write(stage, 30000)
-        self.assertEqual(validate(self.root), (self.manifest, "123"))
+        self.assertEqual(validate(self.root, look_plus_one=look_plus_one), (self.manifest, "123"))
+
+    def test_look_plus_one_requires_explicit_profiles_and_matching_exposures(self):
+        self.capture()
+        color = self.root.parent / "color.xmp"
+        color.write_text(COLOR)
+        for options in ({}, dict(color=color), dict(monochrome=color)):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "both"):
+                prepare(self.root.parent / "invalid", self.frames, "16.1", "15.4",
+                        look_pair="Adobe Color", look_plus_one=True, **options)
+        with self.assertRaises(ValueError):
+            validate(self.root, look_plus_one=True)
+        self.mono_capture("Adobe Standard", color=color, look_plus_one=True)
+        self.assertEqual(self.manifest["look_exposure_ev"], 1)
+        script = (self.root / "SilvergrainReference.lua").read_text()
+        self.assertIn("local lookExposure = 1", script)
+        self.assertLess(script.index("settings.Exposure2012 = lookExposure"), script.index("capture(photo, name, 'look',"))
+        self.assertLess(script.index("settings.Exposure2012 = 0"), script.index("capture(photo, name, 'neutral',"))
+        with self.assertRaises(ValueError):
+            validate(self.root)
+        for name in ("look.tsv", "mono.tsv"):
+            path = self.root / name
+            data = path.read_text()
+            rows = data.splitlines(keepends=True)
+            for index in (1, 2):
+                changed = rows.copy()
+                fields = rows[index].split("\t")
+                fields[rows[0].split("\t").index("Exposure2012")] = "0"
+                changed[index] = "\t".join(fields)
+                path.write_text("".join(changed))
+                with self.subTest(name=name, row=index), self.assertRaises(ValueError):
+                    validate(self.root, look_plus_one=True)
+            path.write_text(data)
+        for invalid in (True, 1.0, "1", 0, 2, None):
+            (self.root / "manifest.json").write_text(json.dumps(dict(self.manifest, look_exposure_ev=invalid)))
+            with self.subTest(exposure=invalid), self.assertRaises(ValueError):
+                validate(self.root, look_plus_one=True)
 
     def test_monochrome_requires_matching_profiles(self):
         path = self.root.parent / "fixture.xmp"

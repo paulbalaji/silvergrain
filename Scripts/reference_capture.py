@@ -91,7 +91,9 @@ def adobe_look(path, *, mono):
 
 
 def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalogue=None,
-            look_pair=None, color=None, monochrome=None, reverse_lens_sweep=False):
+            look_pair=None, color=None, monochrome=None, reverse_lens_sweep=False, look_plus_one=False):
+    if look_plus_one and (color is None or monochrome is None):
+        raise ValueError("--look-plus-one requires both --color and --monochrome")
     if lens_sweep and reverse_lens_sweep:
         raise ValueError("Choose one lens sweep order")
     switches = LENS_SWITCHES[::-1] if reverse_lens_sweep else LENS_SWITCHES if lens_sweep else ()
@@ -132,6 +134,8 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
         manifest["look_pair"] = look_pair
         for stage in ("look", "look_repeat"):
             (root / stage).mkdir()
+    if look_plus_one:
+        manifest["look_exposure_ev"] = 1
     if color is not None:
         manifest["color"] = color_sha
     if monochrome is not None:
@@ -156,6 +160,7 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     header = script_header(root, manifest)
     header += f"local reuseCatalogue = {quote(str(catalogue)) if catalogue else 'nil'}\n"
     header += f"local lookPair = {quote(look_pair) if look_pair else 'nil'}\n"
+    header += f"local lookExposure = {int(look_plus_one)}\n"
     header += f"local colorLook = {color_look}\n"
     header += f"local monochrome = {mono_look}\n"
     header += lens_line(switches) + "\n"
@@ -171,6 +176,8 @@ if __name__ == "__main__":
     parser.add_argument("--lightroom", required=True)
     parser.add_argument("--process", required=True)
     parser.add_argument("--look-pair", help="Also export neutral controls retaining this exact imported Look")
+    parser.add_argument("--look-plus-one", action="store_true",
+                        help="Set +1 EV for the explicit Adobe Color and Monochrome pairs only")
     parser.add_argument("--color", type=Path, metavar="XMP",
                         help="Set Adobe Color explicitly for --look-pair 'Adobe Color' when import uses another Look")
     parser.add_argument("--monochrome", type=Path, metavar="XMP",
@@ -184,5 +191,5 @@ if __name__ == "__main__":
                         help="Use the SilvergrainReference catalogue from a completed original run")
     args = parser.parse_args()
     prepare(args.root, args.frame, args.lightroom, args.process, lens_sweep=args.lens_sweep,
-            reverse_lens_sweep=args.reverse_lens_sweep,
+            reverse_lens_sweep=args.reverse_lens_sweep, look_plus_one=args.look_plus_one,
             reuse_catalogue=args.reuse_catalogue, look_pair=args.look_pair, color=args.color, monochrome=args.monochrome)
