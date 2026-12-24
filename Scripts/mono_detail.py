@@ -13,7 +13,21 @@ else:
     import prophoto
 
 
-def render(source, output, *, replay=False):
+def _canon_strip(gray, first, last):
+    """Bound four-neighbour detail and taper it in the top quarter."""
+    # Supply one neighbouring row on each side, reflecting only at frame edges.
+    p = np.pad(gray.astype(np.float64), ((int(first), int(last)), (1, 1)), mode="reflect")
+    z = p[1:-1, 1:-1]
+    high = z - (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:]) / 4
+    boost = np.rint(z + high / 8 / (1 + (high / 2048)**2))
+    keep = (boost <= 0) | (boost >= 65535) | (z == 0) | (z == 65535)
+    change = np.where(keep, 0, boost - z)
+    return np.rint(z + change * np.minimum(1, (65535 - z) / 16384)).astype(np.uint16)
+
+
+def render(source, output, *, replay=False, canon=False):
+    if replay and canon:
+        raise ValueError("Choose either Canon detail or replay")
     rgb = prophoto.read_tiff(source, mmap=True)
     icc = prophoto.reference_icc(source, rgb.shape)
     height, width = rgb.shape[:2]
@@ -32,9 +46,15 @@ def render(source, output, *, replay=False):
 
     def strips():
         for y in range(0, height, 128):
-            lab = np.zeros(rgb[y:y+128].shape, dtype=np.float64)
-            lab[..., 0] = light[y:y+128]
-            yield prophoto.from_lab(lab, rgb[y:y+128]).tobytes()
+            end = min(height, y + 128)
+            rows = slice(max(0, y - int(canon)), end + int(canon))
+            lab = np.zeros(rgb[rows].shape, dtype=np.float64)
+            lab[..., 0] = light[rows]
+            pixels = prophoto.from_lab(lab, rgb[rows])
+            if canon:
+                gray = _canon_strip(pixels[..., 0], y == 0, end == height)
+                pixels = np.repeat(gray[..., None], 3, axis=-1)
+            yield pixels.tobytes()
 
     with output.open("xb") as f:
         try:

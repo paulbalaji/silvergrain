@@ -29,7 +29,7 @@ fn validate(raw: []const u16, stride: usize, left: usize) !void {
         return error.InvalidDimensions;
 }
 
-pub fn developMono(allocator: std.mem.Allocator, raw: []u16, stride: usize, left: usize, rgb: []Camera, neutral: [3]f64) ![4]u16 {
+pub fn developMono(detail: bool, allocator: std.mem.Allocator, raw: []u16, stride: usize, left: usize, rgb: []Camera, neutral: [3]f64) ![4]u16 {
     try validate(raw, stride, left);
     const width = stride - left;
     const height = raw.len / stride;
@@ -39,8 +39,34 @@ pub fn developMono(allocator: std.mem.Allocator, raw: []u16, stride: usize, left
     for (0..height) |y| {
         @memmove(raw[y * width ..][0..width], raw[y * stride + left ..][0..width]);
     }
-    try noise.reconstruct(allocator, raw[0 .. width * height], width, height, black, neutral, rgb);
+    const active = raw[0 .. width * height];
+    try noise.reconstruct(allocator, active, width, height, black, neutral, rgb);
+    if (detail) {
+        // Halve the blue gain in stops only during reconstruction. The
+        // stronger signal near clipping keeps the original full balance.
+        const reduced = try allocator.alloc(Camera, rgb.len);
+        defer allocator.free(reduced);
+        const balance = [3]f64{ neutral[0], 1, @sqrt(neutral[2]) };
+        try noise.reconstruct(allocator, active, width, height, black, balance, reduced);
+        for (rgb, reduced) |*pixel, dim| pixel.* = blendBlue(pixel.*, dim);
+    }
     return black;
+}
+
+// Blend both estimates in camera space, using one weight for all
+// channels. Either estimate can signal a highlight.
+fn blendBlue(full: Camera, reduced: Camera) Camera {
+    const peak = @max(std.mem.max(u16, &full), std.mem.max(u16, &reduced));
+    if (peak < 16384) return reduced;
+    if (peak >= 32768) return full;
+    const weight = 4 * (@as(f64, @floatFromInt(peak)) / 65535.0) - 1;
+    var result: Camera = undefined;
+    for (full, reduced, &result) |a, b, *out| {
+        const base: f64 = @floatFromInt(b);
+        const delta: f64 = @floatFromInt(@as(i32, a) - b);
+        out.* = @intFromFloat(@round(base + delta * weight));
+    }
+    return result;
 }
 
 pub fn develop(raw: []u16, stride: usize, left: usize, rgb: []Camera, neutral: [3]f64, relative: bool) ![4]u16 {
@@ -185,10 +211,10 @@ test "Monochrome uses the original high-pedestal mosaic including both green pha
     var actual: [24]Camera = undefined;
     const black = [4]u16{ 2047, 2047, 2047, 2048 };
     try noise.reconstruct(alloc, &active, 6, 4, black, neutral, &expected);
-    try std.testing.expectEqual(black, try developMono(alloc, &rows, 14, 8, &actual, neutral));
+    try std.testing.expectEqual(black, try developMono(false, alloc, &rows, 14, 8, &actual, neutral));
     try std.testing.expectEqual(expected, actual);
     @memset(&rows, 511);
-    try std.testing.expectError(error.ExpectedHighPedestal, developMono(alloc, &rows, 14, 8, &actual, neutral));
+    try std.testing.expectError(error.ExpectedHighPedestal, developMono(false, alloc, &rows, 14, 8, &actual, neutral));
 }
 
 test "uniform 2048 pedestal uses the measured range on each plane" {
@@ -213,7 +239,31 @@ test "uniform 2048 mask permits the signed Monochrome path" {
     var raw: [48]u16 = @splat(2048);
     for (0..4) |y| @memset(raw[y * 12 + 8 ..][0..4], 2049);
     var rgb: [16]Camera = undefined;
-    const black = try developMono(std.testing.allocator, &raw, 12, 8, &rgb, .{ 1, 1, 1 });
+    const black = try developMono(false, std.testing.allocator, &raw, 12, 8, &rgb, .{ 1, 1, 1 });
     try std.testing.expectEqual([4]u16{ 2048, 2048, 2048, 2048 }, black);
     for (rgb) |pixel| try std.testing.expectEqual([3]u16{ 5, 5, 5 }, pixel);
+}
+
+test "Monochrome detail uses one highlight weight from either estimate" {
+    try std.testing.expectEqual(Camera{ 150, 20, 30 }, blendBlue(.{ 16383, 8, 35 }, .{ 150, 20, 30 }));
+    try std.testing.expectEqual(Camera{ 5, 8, 35 }, blendBlue(.{ 5, 8, 35 }, .{ 65535, 0, 0 }));
+    try std.testing.expectEqual(Camera{ 32768, 8, 35 }, blendBlue(.{ 32768, 8, 35 }, .{ 1, 2, 3 }));
+    try std.testing.expectEqual(Camera{ 12287, 60, 60 }, blendBlue(.{ 0, 100, 20 }, .{ 24576, 20, 100 }));
+}
+
+test "Monochrome detail halves only blue stops below the blend" {
+    const alloc = std.testing.allocator;
+    var rows: [48]u16 = @splat(2048);
+    var active: [16]u16 = undefined;
+    for (&active, 0..) |*p, i| {
+        p.* = @intCast(2047 + i * i);
+        rows[12 * (i / 4) + 8 + i % 4] = p.*;
+    }
+    var expected: [16]Camera = undefined;
+    var actual: [16]Camera = undefined;
+    try noise.reconstruct(alloc, &active, 4, 4, @splat(2048), .{ 0.5, 1, 0.5 }, &expected);
+    _ = try developMono(true, alloc, &rows, 12, 8, &actual, .{ 0.5, 1, 0.25 });
+    try std.testing.expectEqual(expected, actual);
+    @memset(&rows, 511);
+    try std.testing.expectError(error.ExpectedHighPedestal, developMono(true, alloc, &rows, 12, 8, &actual, .{ 1, 1, 1 }));
 }

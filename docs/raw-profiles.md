@@ -1582,6 +1582,62 @@ both endpoints. On 96 mean ΔE00 reached 0.54668 and Y SSIM reached
 0.992299. On 06 Y SSIM fell to 0.989827, losing a pass. Keep these
 experiments out of the recipe.
 
+#### Recover high-ISO 5D Mark IV Monochrome detail
+
+`--mono-detail` is an offline experiment on the same high-pedestal
+files. Keep `--mono-noise` as the signed control. Use a fresh frame
+directory and the [5D Mark IV setup](#decode-a-5d-mark-iv-cr2-in-zig).
+
+```sh
+.build/toolchain/bin/python-zig run Zig/cr2_render.zig -OReleaseSafe -- "$raw" "$frame" --mono-detail
+canon_sdr .build/5d-detail.tif --prophoto-reference "$monochrome" --monochrome-profile "$mono_xmp"
+"$py" Scripts/reference_score.py .build/5d-detail.tif "$monochrome" "$monochrome_repeat" --gradients
+```
+
+Reconstruct the signed mosaic twice. In the second estimate halve the
+blue gain in stops, keeping the original red and green gains. Take the
+largest camera code in either estimate. Use the second estimate below
+quarter scale and blend linearly to the original at half scale. This
+keeps the full balance near clipping. The extra RGB16 frame costs
+about 174 MiB. Neither reconstruction changes the As Shot metadata.
+
+On the upright crop, sample the minimum balanced channel every 17 pixels
+from (8, 8). Use the median of the darkest 1% to estimate scene black.
+Limit subtraction to the smaller of half that median and its distance
+to the first percentile. Without the half limit, false blacks on 28
+rose from 2,896 to 4,122. With it they fell to 2,213 and missed blacks
+fell from 21,529 to 18,103.
+
+After the Look, apply the [Monochrome detail experiment](reference-rendering.md#measure-the-isolated-monochrome-detail-response)
+to the full grayscale ProPhoto frame. For each encoded RGB16 gray code,
+subtract the average of the four axial neighbours to get h. Add
+`h / (8 × (1 + (h / 2048)²))`, round to the nearest code and fade the
+change to zero over the top quarter of the range. Keep original and
+proposed endpoints unchanged. This last step recovered missed edges
+without the extra spurious edges measured near white on 06.
+
+Compare the same Lightroom pairs as above. These frames informed the
+experiment. On 54, (672, 3360) remained ambiguous. On the five scored
+frames, all 45 required tiles aligned at zero, as did 381 of 385 dense
+tiles. The same four dense tiles stayed ambiguous.
+
+| Frame | Signed mean ΔE00 | Detail mean ΔE00 | Signed p95 ΔE00 | Detail p95 ΔE00 | Signed Y SSIM | Detail Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|
+| 06 standard | 0.61928 | 0.54709 | 1.82217 | 1.59133 | 0.991269 | 0.992915 |
+| 28 Dual Pixel | 0.88113 | 0.75160 | 2.07331 | 1.85519 | 0.981883 | 0.986029 |
+| 96 Dual Pixel | 0.86755 | 0.65454 | 2.02603 | 1.57912 | 0.986570 | 0.991051 |
+| 97 Dual Pixel | 1.09668 | 0.87256 | 2.41370 | 1.90841 | 0.978151 | 0.986337 |
+| 99 Dual Pixel | 0.81324 | 0.61531 | 1.82550 | 1.33764 | 0.986765 | 0.993229 |
+
+The standard RAW kept its pass. Dual Pixel passes rose from zero to
+two of four. Only Y SSIM missed on 28 and 97. Across the five frames,
+all 90 missed, reversed and spurious luminance counts fell. Mean
+absolute gradient error fell in all 30 brightness bands. Both false
+and missed black counts fell on every frame. White counts were
+unchanged in both directions. All six renders repeated exactly,
+including the excluded one. The directional and signed control camera
+buffers also stayed identical.
+
 ### Check high-ISO 5D Mark IV import
 
 The untouched import reference for 06 uses sharpening 40 and colour

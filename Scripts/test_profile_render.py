@@ -14,7 +14,8 @@ if __package__:
     from . import baseline_metrics, dng_reference, import_detail, nikon_warp, prophoto
     from . import test_enhanced_profile as fixture
     from .test_prophoto import profile
-    from .profile_render import render, _sony_mono_contrast, _zr_shadows
+    from .test_reference_capture import MONO
+    from .profile_render import render, _camera_black, _sony_mono_contrast, _zr_shadows
     from .tone_metrics import read_tiff
 else:
     import baseline_metrics
@@ -24,7 +25,8 @@ else:
     import prophoto
     import test_enhanced_profile as fixture
     from test_prophoto import profile
-    from profile_render import render, _sony_mono_contrast, _zr_shadows
+    from test_reference_capture import MONO
+    from profile_render import render, _camera_black, _sony_mono_contrast, _zr_shadows
     from tone_metrics import read_tiff
 
 
@@ -742,11 +744,33 @@ class ProfileRenderTests(unittest.TestCase):
         self.assertTrue(np.all(curve[1:] >= curve[:-1]))
         np.testing.assert_array_equal(curve, 65535 - curve[::-1])
 
+    def test_5d4_mono_detail_requires_matching_camera_and_prophoto_monochrome(self):
+        xmp = self.root / "mono.xmp"
+        xmp.write_text(MONO)
+        ref = self.root / "ref.tif"
+        tifffile.imwrite(ref, np.zeros((3, 2, 3), np.uint16), photometric="rgb", iccprofile=profile())
+        canon = "Canon EOS 5D Mark IV"
+        dest = self.root / "wrong.tif"
+        for model, look, reference in ((canon, None, ref), (canon, xmp, None), (self.meta["model"], xmp, ref)):
+            with self.subTest(model=model, look=look, reference=reference):
+                meta = dict(self.meta, demosaic="5d4-mono-detail", model=model)
+                (self.root / "meta.json").write_text(json.dumps(meta))
+                with self.assertRaisesRegex(ValueError, "5D Mark IV"):
+                    render(self.root, self.profile, dest, monochrome_profile=look,
+                           prophoto_reference=reference, fitted_tone=True)
+                self.assertFalse(dest.exists())
+
+    def test_5d4_mono_black_uses_median_of_darkest_percent_and_limits_spread(self):
+        # With 201 samples, the 0.5th and 1st percentiles are the second and third values.
+        rgb = np.full((9, 9 + 17 * 200, 3), 300, dtype=np.uint16)
+        rgb[8, 8] = 0
+        for second, expected in ((80, 40), (240, 60)):
+            with self.subTest(second=second):
+                rgb[8, 25] = second
+                self.assertAlmostEqual(_camera_black(rgb, None, np.ones(3), 1, canon=True), expected / 65535)
+                self.assertAlmostEqual(_camera_black(rgb, None, np.ones(3), 1), second / 10 / 65535)
+
     def test_monochrome_projects_after_the_look_before_encoding(self):
-        if __package__:
-            from .test_reference_capture import MONO
-        else:
-            from test_reference_capture import MONO
         xmp = self.root / "mono.xmp"
         table = bytearray(fixture.RAW)
         for offset in range(20, len(table) - 4, 12):

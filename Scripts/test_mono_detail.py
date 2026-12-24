@@ -147,6 +147,41 @@ class MonoDetailTests(unittest.TestCase):
                     np.testing.assert_array_equal(result == code, rgb == code)
                 self.source.unlink()
 
+    def test_canon_matches_full_frame_across_strips_and_at_endpoints(self):
+        grey = np.random.default_rng(51).integers(0, 65536, (257, 67), dtype=np.uint16)
+        grey[125:132, :7] = 2048
+        grey[125:132, 7:14] = 63487
+        grey[128, [3, 10]] = [64, 65455]
+        grey[[0, 127, 128, 255, 256], -2:] = [0, 65535]
+        rgb = np.repeat(grey[..., None], 3, axis=-1)
+        self.write(rgb)
+
+        # Start at the actual RGB16 rounding boundary of the ordinary detail pass.
+        mono_detail.render(self.source, self.output)
+        z = prophoto.read_tiff(self.output)[..., 0].astype(np.float64)
+        self.output.unlink()
+        padded = np.pad(z, 1, mode="reflect")
+        h = z - np.mean([padded[:-2, 1:-1], padded[2:, 1:-1],
+                         padded[1:-1, :-2], padded[1:-1, 2:]], axis=0)
+        boost = np.rint(z + .125 * h / (1 + (h / 2048)**2))
+        guard = (boost <= 0) | (boost >= 65535) | (z == 0) | (z == 65535)
+        boost[guard] = z[guard]
+        expected = np.rint(z + (boost - z) * np.minimum(1, (65535 - z) / 16384))
+        for row in (127, 128, 255, 256):
+            self.assertTrue(np.any(expected[row] != z[row]))
+
+        mono_detail.render(self.source, self.output, canon=True)
+        result = prophoto.read_tiff(self.output)
+        np.testing.assert_array_equal(result, np.repeat(expected[..., None], 3, axis=-1))
+        for code in (0, 65535):
+            np.testing.assert_array_equal(result == code, rgb == code)
+
+    def test_reject_canon_with_replay(self):
+        self.write(np.full((32, 33, 3), 32000, dtype=np.uint16))
+        with self.assertRaises(ValueError):
+            mono_detail.render(self.source, self.output, canon=True, replay=True)
+        self.assertFalse(self.output.exists())
+
     def test_short_side_limit_and_first_coarse_band(self):
         for side in (31, 32, 33, 64, 65):
             with self.subTest(side=side):

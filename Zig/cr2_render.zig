@@ -30,7 +30,8 @@ pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
     const relative = args.len == 4 and std.mem.eql(u8, args[3], "--relative");
-    const mono = args.len == 4 and std.mem.eql(u8, args[3], "--mono-noise");
+    const detail = args.len == 4 and std.mem.eql(u8, args[3], "--mono-detail");
+    const mono = detail or args.len == 4 and std.mem.eql(u8, args[3], "--mono-noise");
     if (args.len != 3 and !relative and !mono) return error.ExpectedCr2AndNewOutputDirectory;
     const io = init.io;
     const dir = std.Io.Dir.cwd();
@@ -44,7 +45,7 @@ pub fn main(init: std.process.Init) !void {
     defer allocator.free(pixels);
     const rows = sensor[cr2.top * cr2.sensor_width ..];
     const black = if (mono)
-        try frame.developMono(allocator, rows, cr2.sensor_width, cr2.left, pixels, input.neutral)
+        try frame.developMono(detail, allocator, rows, cr2.sensor_width, cr2.left, pixels, input.neutral)
     else
         try frame.develop(rows, cr2.sensor_width, cr2.left, pixels, input.neutral, relative);
     const meta = try std.json.Stringify.valueAlloc(arena, .{
@@ -64,7 +65,7 @@ pub fn main(init: std.process.Init) !void {
         .rawCount = @as(u8, if (input.dual) 2 else 1),
         .shotSelect = 0,
         .decoder = "silvergrain-cr2",
-        .demosaic = @as([]const u8, if (mono) "5d4-mono-noise" else if (relative) "5d4-relative" else "5d4-directional"),
+        .demosaic = @as([]const u8, if (detail) "5d4-mono-detail" else if (mono) "5d4-mono-noise" else if (relative) "5d4-relative" else "5d4-directional"),
     }, .{});
     try output.write(io, dir, args[2], pixels, meta);
 }

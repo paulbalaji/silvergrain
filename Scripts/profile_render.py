@@ -191,7 +191,7 @@ def _warp_reader(folder, dng, meta, bicubic, sony_distortion=False, sony_vignett
     return read
 
 
-def _camera_black(rgb, warped, neutral, scale):
+def _camera_black(rgb, warped, neutral, scale, *, canon=False):
     """Sample the upright, corrected crop once, before chroma filtering."""
     # Odd stride visits every Bayer phase. Read only sampled rows of a warp.
     if min(rgb.shape[:2]) <= 8:
@@ -204,6 +204,11 @@ def _camera_black(rgb, warped, neutral, scale):
     floor = np.min(samples / (65535 * white), axis=2)
     # Limit the subtraction to the spread of the darkest 1%. A uniform
     # field or a scene already reaching black needs no further adjustment.
+    if canon:
+        # A noisy minimum often lands at zero. Use the median of the
+        # bottom 1% and keep at least half of it to protect near blacks.
+        median, upper = np.percentile(floor, [.5, 1])
+        return min(median / 2, upper - median)
     low, upper = np.percentile(floor, [.05, 1])
     return min(low, upper - low)
 
@@ -249,6 +254,13 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     meta = json.loads((folder / "meta.json").read_text())
     if meta.get("demosaic") == "5d4-mono-noise" and monochrome_profile is None:
         raise ValueError("The 5D Mark IV noise experiment requires --monochrome-profile")
+    canon_detail = meta.get("demosaic") == "5d4-mono-detail"
+    if canon_detail:
+        if (monochrome_profile is None or prophoto_reference is None or meta["model"] != "Canon EOS 5D Mark IV"
+                or output.suffix.lower() not in (".tif", ".tiff") or not fitted_tone or stage != "tone"
+                or reference_dng is not None or smooth_chroma or cross_chroma or patch_shoulder or preserve_highlights):
+            raise ValueError("5D Mark IV detail requires controlled ProPhoto Monochrome with fitted tone")
+        auto_black = True
     sony_mono = meta.get("demosaic") == "a7iv-mono-noise"
     if sony_mono:
         if (monochrome_profile is None or prophoto_reference is None or reference_dng is None
@@ -400,7 +412,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         chroma_mode = 3
 
     def strips():
-        camera_black = _camera_black(rgb, warped, neutral, scale) if auto_black else 0.0
+        camera_black = _camera_black(rgb, warped, neutral, scale, canon=canon_detail) if auto_black else 0.0
         if zr_import:
             # The full floor estimate clips deep shadows on the paired
             # ZR reconstruction. Keep half the offset before the Look.
@@ -485,7 +497,17 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 path.unlink(missing_ok=True)
                 raise
 
-    if import_detail:
+    if canon_detail:
+        if __package__:
+            from . import mono_detail
+        else:
+            import mono_detail
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "profile.tif"
+            write(source, icc)
+            mono_detail.render(source, output, canon=True)
+        lens["canonMonoDetail"] = True
+    elif import_detail:
         if __package__:
             from .import_detail import render as apply_detail
         else:
