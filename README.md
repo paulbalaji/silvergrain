@@ -166,7 +166,7 @@ The importer maps supported Basic controls, parametric and RGB point curves, HSL
 
 These seven models are required for [RAW support](https://github.com/paulbalaji/silvergrain/issues/3). Work on additional bodies is paused. Existing file types remain available.
 
-On macOS 27.3, the following checks used original stills, applied Exposure at 0 and +1 EV and exported full-size JPEGs. A pass applies only to the samples tested. No model has cleared the full Lightroom comparison yet.
+On macOS 27.3, at least one original from each model passed full-size JPEG export at both 0 and +1 EV. Results apply only to the samples tested. No model has cleared the full Lightroom comparison yet.
 
 | Camera | Required original | Sample results |
 |---|---|---|
@@ -176,7 +176,7 @@ On macOS 27.3, the following checks used original stills, applied Exposure at 0 
 | Canon EOS 5D Mark IV | CR2 | Standard RAW, Dual Pixel RAW, mRAW and sRAW passed. A multiple-exposure CR2 failed. |
 | Sony α7 IV (ILCE-7M4) | ARW | Passed |
 | Ricoh GR III | DNG | Passed |
-| iPhone 18 Pro | Apple ProRAW DNG | Original needed for verification |
+| iPhone 18 Pro | DNG | Mosaic RAW passed. Apple ProRAW needs separate verification. |
 
 The [camera test procedure](docs/reference-rendering.md#verify-the-required-raw-cameras) tracks decoding and delivery separately from colour, lens correction and detail.
 
