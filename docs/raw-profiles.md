@@ -1213,6 +1213,59 @@ are needed to judge the camera as a whole. For the optional native
 tests in `Scripts.test_reference_render`, set `RENDER_PAIRS`, `GR3_DNG`,
 `GR3_DCP`, `GR3_COLOR_XMP` and `GR3_MONO_XMP` to local absolute paths.
 
+### Check Q3 detail transfer on the GR III
+
+We applied the [Q3 import replay](#calibrate-an-offline-q3-import-replay)
+without retraining to the public GR III scene above. The first input
+was the native untouched import and the second was controlled Adobe Color
+with no detail filtering. Both came directly from RenderPairs. With the
+local weights, comparison environment and paths from the Q3 experiment,
+run this from the repository root.
+
+```sh
+"$py" -m Scripts.q3_replay apply "$weights" .build/gr3-import.tif .build/gr3-color.tif \
+  .build/gr3-replay.tif --orientation 1
+"$py" Scripts/reference_score.py .build/gr3-replay.tif "$imported" "$imported_repeat" --gradients
+```
+
+Replay reduced the number of pixels with ΔE00 ≥ 3 from 626,218 to
+482,391 out of 24,000,000. It introduced 8,678 more spurious luminance
+changes across the 47,990,000 adjacent pixel pairs. These pairs changed
+by less than 0.00025 in Lightroom and by more than 0.001 in the render.
+
+We then kept replay’s Lab colour coordinates and interpolated L* from
+the native import toward replay. The last three trials also attenuated
+the entire Lab correction near shadows. For each pixel, take the minimum
+linear Y of the native 3 × 3 neighbourhood, subtract the listed floor,
+multiply by the listed slope and clamp the weight to [0, 1]. Convert
+with `Scripts.prophoto.from_lab` using the native RGB16 samples to
+protect channel endpoints.
+
+| Trial | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM | Spurious Y changes | Worse checks out of 48 |
+|---|---:|---:|---:|---:|---:|
+| Native import | 0.90185 | 2.44142 | 0.993239 | 406,056 | 0 |
+| Q3 replay | 0.80629 | 2.23454 | 0.996323 | 414,734 | 4 |
+| Half L* change | 0.82589 | 2.28275 | 0.995468 | 397,736 | 3 |
+| Quarter L* change | 0.84596 | 2.32900 | 0.994528 | 398,644 | 2 |
+| Quarter L*, floor 1/64, slope 64 | 0.85069 | 2.34579 | 0.994505 | 399,616 | 1 |
+| Quarter L*, floor 1/32, slope 32 | 0.86481 | 2.38249 | 0.994354 | 401,226 | 1 |
+| Quarter L*, floor 0.025, slope 64 | 0.85747 | 2.36667 | 0.994450 | 400,672 | 0 |
+
+Each of six brightness ranges contributes eight checks against the
+native import. We count missed, reversed and spurious changes and
+measure mean absolute gradient error for both linear Y and Lab colour.
+Even an increase below 2 × 10⁻⁹ counts. The two intermediate shadow
+floors each missed one Y error check by less than this amount.
+
+The last trial used the Q3 replay’s existing bright-edge shadow floor
+across the frame. It reduced the count of pixels at ΔE00 ≥ 3 to
+571,535, preserved all channel clipping masks and repeated exactly
+with 111-row and 128-row strips. All 9 registration tiles and 77
+additional tiles aligned. The Q3 weights were fixed before this test,
+but the Ricoh scene informed the blending choices. Test independent
+GR III scenes before adopting a correction. Neither the native import
+nor the desktop app uses this replay.
+
 ### Six-camera offline comparison
 
 This comparison starts with the same 48 eligible pairs and the [earlier sensor paths](https://github.com/paulbalaji/silvergrain/tree/cca831c). It includes the new directional ZR and GR III paths, the edge changes on Q3 and ZR and the highlight guard. Both arms use the measured response. The averages weight each full-resolution frame equally.
