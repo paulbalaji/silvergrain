@@ -3036,6 +3036,42 @@ and some gradient counts worsened on every frame. The ISO 12800 import
 still missed all three thresholds and lost Y SSIM. Keep this command
 separate from the existing comparisons.
 
+#### Compare a noisy Sony import
+
+Use the same local profiles and a fresh destination with a lossless
+ISO 12800 α7 IV ARW from the FE 24–105mm F4 G OSS.
+
+```sh
+Scripts/zig.sh render -- --a7iv-import-noise "$raw" "$dcp" "$noise_out" "$color" "$lcp"
+```
+
+This experiment reuses the signed Sony reconstruction from the
+Monochrome comparison. It estimates black after lens correction, then
+[fits camera colour](../Zig/camera_guide.zig) to local brightness over
+a 33 × 33 window before the DCP transform. The scene filter still caps
+its noise estimate at ISO 500 and sharpening stays at 1.33.
+
+On the single public ISO 12800 exposure above, all 9 required and 77
+additional tiles aligned. Both commands used the same repeated
+Lightroom export. The filtered result still missed all three thresholds.
+
+| Untouched import | Standard | Filtered |
+|---|---:|---:|
+| Mean ΔE00 | 7.55459 | 2.72463 |
+| p95 ΔE00 | 18.22585 | 6.36711 |
+| Y SSIM | 0.950443 | 0.978284 |
+| Pixels with ΔE00 ≥ 3 out of 32,741,376 | 26,603,363 | 10,478,663 |
+| False colour changes among 2,616,024 flat 4 × 4 block pairs | 2,060,945 | 274,375 |
+| Reversed colour changes among 337,562 block edges | 55,087 | 2,214 |
+| Missed colour changes among 337,562 block edges | 1,259 | 1,304 |
+| Missed colour changes among 5,322,470 supported pixel edges | 9,850 | 84,240 |
+
+The [signed colour check](../Scripts/colour_edges.py) shows why this
+remains optional. Tripling the guide’s directional support lowered
+mean ΔE00 to 2.22390 but missed 146,304 supported pixel edges. Check
+fine detail on an independent high-ISO exposure before changing the
+standard import. The six ISO 100 to 250 controls use the standard path.
+
 #### Check the converted α7 IV warp
 
 For a second neutral measurement, replace `--lens-source "$raw"` above with `--camera-warp --bicubic`. Use the same directional probe and conversion. The DNG declares all 7040 columns active. Its optical centre is (3520, 2344) and its radius is half the stored diagonal. The decoder supplies only 7028 columns. Silvergrain keeps the DNG coordinates and rejects a sample if its filter needs any missing column.

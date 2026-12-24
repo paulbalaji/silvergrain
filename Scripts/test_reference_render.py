@@ -143,12 +143,18 @@ class SDRTests(unittest.TestCase):
         self.check_import_inputs(b"Expected a supported full-size 5D Mark IV CR2", "bad.CR2")
 
     def test_a7iv_import_requires_color_lens_and_a_new_tiff(self):
-        self.command[-1] = "--a7iv-import"
+        self.check_a7iv_import_inputs("--a7iv-import")
+
+    def test_a7iv_import_noise_requires_color_lens_and_a_new_tiff(self):
+        self.check_a7iv_import_inputs("--a7iv-import-noise")
+
+    def check_a7iv_import_inputs(self, mode):
+        self.command[-1] = mode
         raw, dcp, look, lens = (self.root / n for n in ("bad.ARW", "bad.dcp", "look.xmp", "lens.lcp"))
         raw.write_bytes(b"invalid")
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, self.output, look]
-        usage = b"--a7iv-import ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp"
+        usage = f"{mode} ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp".encode()
         self.assertIn(usage, self.reject(*args))
         self.assertIn(usage, self.reject(*args, lens, lens))
         look.write_text(MONO)
@@ -406,6 +412,35 @@ class SDRTests(unittest.TestCase):
                 self.assertEqual(rgb.shape, (4672, 7008, 3))
                 self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
                 self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
+
+    @unittest.skipUnless(all(os.getenv(key) for key in (
+        "A7IV_MONO_NOISE_ARW", "A7IV_DCP", "A7IV_COLOR_XMP", "A7IV_ZOOM_LCP",
+        "A7IV_ARW", "A7IV_LCP", "A7IV_ZOOM_ARW")),
+        "requires a lossless ISO 12800 α7 IV ARW, lower ISO controls and local profiles")
+    def test_a7iv_import_noise_is_opt_in(self):
+        raw = os.environ["A7IV_MONO_NOISE_ARW"]
+        dcp, color = os.environ["A7IV_DCP"], os.environ["A7IV_COLOR_XMP"]
+        prime, zoom = os.environ["A7IV_LCP"], os.environ["A7IV_ZOOM_LCP"]
+        self.command[-1] = "--a7iv-import-noise"
+        self.assertIn(b"lens profile", self.reject(raw, dcp, self.output, color, prime))
+        for key, lens in (("A7IV_ARW", prime), ("A7IV_ZOOM_ARW", zoom)):
+            self.assertFalse(Path(os.environ[key]).samefile(raw), f"{key} must be a lower ISO control")
+            self.assertIn(b"ISO 12800", self.reject(os.environ[key], dcp, self.output, color, lens))
+        self.assertFalse(self.output.exists())
+        images = []
+        for mode in ("--a7iv-import", "--a7iv-import-noise"):
+            output = self.root / f"{mode}.tif"
+            result = subprocess.run([self.command[0], mode, raw, dcp, output, color, zoom],
+                                    check=True, capture_output=True, timeout=300)
+            self.assertIn(b"untouched import", result.stdout)
+            self.assertIn(b"Adobe Color", result.stdout)
+            self.assertEqual(b"signed reconstruction" in result.stdout, mode == "--a7iv-import-noise")
+            rgb = prophoto.read_tiff(output, mmap=True)
+            self.assertEqual(rgb.shape, (4672, 7008, 3))
+            self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
+            self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
+            images.append(rgb)
+        self.assertFalse(identical(*images))
 
     @unittest.skipUnless(all(os.getenv(key) for key in ("A7IV_MONO_NOISE_ARW", "A7IV_DCP", "A7IV_MONO_XMP")),
                          "requires a lossless ISO 12800 α7 IV ARW, matching profile and Adobe Monochrome")

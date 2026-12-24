@@ -16,14 +16,17 @@ enum NativeExport {
         case zrSDR = "--zr-sdr"
         case zrImport = "--zr-import"
         case a7ivImport = "--a7iv-import"
+        case a7ivImportNoise = "--a7iv-import-noise"
         case a7ivSDR = "--a7iv-sdr"
         case a7ivMonoNoise = "--a7iv-mono-noise"
 
         var isZR: Bool { self == .zrSDR || self == .zrImport }
         var isGR3: Bool { self == .gr3SDR || self == .gr3Import }
         var is5D4: Bool { self == .eos5d4SDR || self == .eos5d4Import }
-        var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise || self == .a7ivImport }
-        var isImport: Bool { self == .q3Import || self == .gr3Import || self == .eos5d4Import || self == .a7ivImport || self == .zrImport }
+        var isA7IVImport: Bool { self == .a7ivImport || self == .a7ivImportNoise }
+        var signedSony: Bool { self == .a7ivMonoNoise || self == .a7ivImportNoise }
+        var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise || isA7IVImport }
+        var isImport: Bool { self == .q3Import || self == .gr3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport }
         var camera: String {
             if isZR { return "Nikon ZR" }
             if is5D4 { return "5D Mark IV" }
@@ -39,9 +42,9 @@ enum NativeExport {
 
     static func run(_ arguments: [String], mode: Mode) async throws {
         let sdr = mode != .q3Profile
-        if mode == .a7ivImport {
+        if mode.isA7IVImport {
             guard arguments.count == 5 else {
-                throw Failure("Expected --a7iv-import ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp")
+                throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp")
             }
         } else if mode == .a7ivMonoNoise {
             guard arguments.count == 4 else {
@@ -79,7 +82,7 @@ enum NativeExport {
         if mode == .a7ivMonoNoise && look?.monochrome != true {
             throw Failure("\(mode.rawValue) requires Adobe Monochrome.")
         }
-        let lens = mode == .a7ivImport ? try read(arguments[4], limit: 1 << 20) : nil
+        let lens = mode.isA7IVImport ? try read(arguments[4], limit: 1 << 20) : nil
         let image = try render(original: arguments[0], profile: arguments[1], mode: mode, look: look, lens: lens)
         let engine = Imaging(previews: destination.deletingLastPathComponent())
         if jpeg {
@@ -90,7 +93,7 @@ enum NativeExport {
         let interpolation = switch mode {
         case .q3SDR, .q3Import: "relative"
         case .zrSDR, .zrImport: "directional + relative"
-        case .a7ivMonoNoise: "signed reconstruction"
+        case .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
         case .q3Profile, .gr3SDR, .gr3Import, .eos5d4SDR, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
         }
         let treatment = sdr ? "ProPhoto RGB · " + (look?.name ?? "neutral") : "sRGB"
@@ -164,7 +167,7 @@ enum NativeExport {
                             if mode.isA7IV {
                                 return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                    table.baseAddress, table.count, points, curve.count, mono,
-                                                   mode == .a7ivMonoNoise, shading?.samples,
+                                                   mode.signedSony, shading?.samples,
                                                    (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false)
                             }
                             let renderSDR = if mode.is5D4 {
@@ -184,7 +187,7 @@ enum NativeExport {
             }
             guard status == 0 else {
                 if status == 10 { throw Failure("Invalid or mismatched Sony RAW lens profile.") }
-                if status == 9 && mode == .a7ivMonoNoise {
+                if status == 9 && mode.signedSony {
                     throw Failure("\(mode.rawValue) requires a lossless α7 IV ARW at ISO 12800.")
                 }
                 if status == 9 { throw Failure("\(mode.camera) import requires a valid EXIF ISO.") }

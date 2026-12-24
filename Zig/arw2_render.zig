@@ -42,9 +42,9 @@ fn reconstruct(raw: []u16, pitch: usize, w: usize, pixels: []Camera, neutral: [3
     }
 }
 
-pub fn cameraFrame(allocator: std.mem.Allocator, input: *const arw.Input, relative: bool, mono: bool) ![]Camera {
+pub fn cameraFrame(allocator: std.mem.Allocator, input: *const arw.Input, relative: bool, signed_noise: bool) ![]Camera {
     const tiled = input.layout == .lossless;
-    if (mono and (!tiled or input.iso != 12800)) return error.ExpectedLosslessIso12800;
+    if (signed_noise and (!tiled or input.iso != 12800)) return error.ExpectedLosslessIso12800;
     const stride, const rows = input.rawSize();
     const pixels = try allocator.alloc(Camera, width * height);
     errdefer allocator.free(pixels);
@@ -55,7 +55,7 @@ pub fn cameraFrame(allocator: std.mem.Allocator, input: *const arw.Input, relati
         .lossless => |*tiles| try lossless.decode(input.payload, tiles, raw),
     }
     const visible = raw[0 .. stride * height];
-    if (mono) {
+    if (signed_noise) {
         const active = try compact(visible, stride, width);
         try @import("cr2_noise.zig").reconstructSony(allocator, active, width, height, input.neutral, pixels);
     } else {
@@ -150,7 +150,7 @@ test "Sony lossless retains zero-valued high ISO samples only in the tiled layou
     }
 }
 
-test "Sony Monochrome halves the white balance in stops and subtracts black before interpolation" {
+test "Sony signed reconstruction halves the white balance in stops and subtracts black before interpolation" {
     const mono = @import("cr2_noise.zig").reconstructSony;
     const raw = [_]u16{ 768, 1024, 768, 1024, 1024, 896, 1024, 896, 768, 1024, 768, 1024, 1024, 896, 1024, 896 };
     var out: [16]Camera = undefined;
@@ -159,7 +159,7 @@ test "Sony Monochrome halves the white balance in stops and subtracts black befo
     try std.testing.expectError(error.InvalidNeutral, mono(std.testing.allocator, &raw, 4, 4, .{ 0.0001, 1, 1 }, &out));
 }
 
-test "Sony Monochrome noise reconstruction requires lossless ISO 12800 before allocation" {
+test "Sony signed reconstruction requires lossless ISO 12800 before allocation" {
     var input = arw.Input{
         .root = .{ .data = &.{}, .order = .little, .rows = &.{} },
         .raw = .{ .data = &.{}, .order = .little, .rows = &.{} },

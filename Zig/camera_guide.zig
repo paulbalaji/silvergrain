@@ -1,4 +1,4 @@
-//! High-ISO Leica Q3 import. Fit each camera channel to white-balanced
+//! High-ISO imports. Fit each camera channel to white-balanced
 //! brightness after the lens warp and before the profile transform.
 const std = @import("std");
 const Pixel = [3]u16;
@@ -66,7 +66,7 @@ fn colourPower(d: Vec, neutral: Vec) f64 {
 
 const radius = 16;
 
-/// The Q3 transform normalises green to one. The 2:5:1 weights preserve
+/// The camera transform normalises green to one. The 2:5:1 weights preserve
 /// brightness through the fit up to rounding and clipping.
 pub fn filter(allocator: std.mem.Allocator, pixels: []Pixel, w: usize, neutral: [3]f64, strength: f64) !void {
     std.debug.assert(w != 0 and pixels.len % w == 0 and neutral[1] == 1);
@@ -107,7 +107,7 @@ pub fn filter(allocator: std.mem.Allocator, pixels: []Pixel, w: usize, neutral: 
     }
 }
 
-test "Q3 rolling guide matches immutable windows including padded directions" {
+test "rolling guide matches immutable windows including padded directions" {
     const t = std.testing;
     const neutral = [3]f64{ 0.5, 1, 0.5 };
     const weights = Vec{ 0.5, 0.625, 0.25 };
@@ -154,7 +154,7 @@ test "Q3 rolling guide matches immutable windows including padded directions" {
     }
 }
 
-test "Q3 camera colour preserves narrow equal-brightness stripes and a neutral step" {
+test "camera colour preserves narrow equal-brightness stripes and a neutral step" {
     const t = std.testing;
     const w = 41;
     const h = 43;
@@ -183,7 +183,7 @@ test "Q3 camera colour preserves narrow equal-brightness stripes and a neutral s
     }
 }
 
-test "Q3 camera colour reduces speckles at fixed brightness" {
+test "camera colour reduces speckles at fixed brightness" {
     const t = std.testing;
     const w = 47;
     var image: [w * 39]Pixel = undefined;

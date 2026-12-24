@@ -89,6 +89,7 @@ const Render = struct {
     decode: ?*const [65536]f64 = null,
 
     import_iso: u16 = 0,
+    camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
 
     fn linearPixel(self: *const Render, i: usize) !RGB {
@@ -290,17 +291,17 @@ const sony_shading = @import("sony_shading.zig");
 
 // The optional lens calibration selects the untouched import
 // comparison. Both the Look and the calibration come from local files.
-pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mono_noise: bool, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool) c_int {
+pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, signed_noise: bool, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool) c_int {
     const sony = @import("sony_frame.zig");
     if (w != sony.width or h != sony.height) return 2;
     const imported = rows != null;
     if (imported != (row_count != 0) or row_count > 512 or (!imported and zoom)) return 10;
     if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
-    if (mono_noise and !mono) return 8;
+    if (signed_noise and !mono and !imported) return 8;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const input = @import("arw2_input.zig").parse(bytes[0..len]) catch |err| {
-        return if ((imported or mono_noise) and err == error.InvalidIso) 9 else 1;
+        return if ((imported or signed_noise) and err == error.InvalidIso) 9 else 1;
     };
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     if (!std.ascii.eqlIgnoreCase(p.model, "Sony ILCE-7M4")) return 4;
@@ -316,7 +317,7 @@ pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_
         const focal, const aperture = input.lensSettings() catch return 1;
         break :blk sony_shading.interpolate(focal, aperture, zoom, samples[0..row_count]) catch return 10;
     } else null;
-    const camera = sony.corrected(allocator, &input, mono_noise, if (shading) |*values| values else null) catch |err| {
+    const camera = sony.corrected(allocator, &input, signed_noise, if (shading) |*values| values else null) catch |err| {
         return switch (err) {
             error.ExpectedLosslessIso12800 => 9,
             error.OutOfMemory => 5,
@@ -331,9 +332,10 @@ pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_
     profile.sg_fitted_response(&response);
     return runProfile(.{
         .sensor = .{ .a7iv = patch },
+        .camera_chroma = if (imported and signed_noise) 1 else 0,
         .look = look,
         .import_iso = if (imported) input.iso else 0,
-        .treatment = if (imported) .imported else if (mono_noise) .sony_mono_noise else if (mono) .monochrome else .prophoto,
+        .treatment = if (imported) .imported else if (signed_noise) .sony_mono_noise else if (mono) .monochrome else .prophoto,
         .camera = camera,
         .rgba = rgba[0 .. w * h],
         .width = w,
@@ -368,6 +370,7 @@ test "Sony rejects mismatched dimensions, treatments and malformed originals bef
     try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, null, 0, false));
     const lens = [_]sony_shading.Row{.{ 50, 4, -1, 0, 0 }};
     try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, &lens, 1, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true, &lens, 1, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, true, &lens, 1, false));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
@@ -579,6 +582,7 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h
     return runProfile(.{
         .sensor = .{ .q3 = patch },
         .mono_noise = bayer.isoStrength(noise.iso),
+        .camera_chroma = bayer.isoStrength(iso),
         .import_iso = iso,
         .look = look,
         .treatment = treatment,
@@ -601,9 +605,8 @@ fn runProfile(settings: Render) c_int {
         const floor = if (job.sensor == .zr) black * 0.5 else black;
         job.black = @min(1.0 / 256.0, job.ramp * floor);
     }
-    if (job.sensor == .q3 and job.treatment == .imported) {
-        const strength = bayer.isoStrength(job.import_iso);
-        if (strength > 0) @import("q3_chroma.zig").filter(allocator, job.camera, job.width, job.transform.neutral, strength) catch return 6;
+    if (job.camera_chroma > 0) {
+        @import("camera_guide.zig").filter(allocator, job.camera, job.width, job.transform.neutral, job.camera_chroma) catch return 6;
     }
     if (job.treatment == .imported or ((job.sensor == .q3 or job.sensor == .zr) and job.treatment == .prophoto)) {
         const table = allocator.create([65536]f64) catch return 7;
