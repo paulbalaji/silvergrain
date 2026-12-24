@@ -55,6 +55,40 @@ class LensReportTests(unittest.TestCase):
         self.assertEqual(pairs["imported/I11a"]["differing_pixels"], 0)
         self.assertEqual(sum(p["differing_pixels"] for p in pairs.values()), 2)
 
+    def test_reversed_sweep_requires_matching_script_and_both_traces(self):
+        script = self.root / "SilvergrainReference.lua"
+        forward = '{"10", "00", "01", "11"}'
+        reverse = '{"11", "01", "00", "10"}'
+        original = script.read_text()
+        expected = report(self.root)
+        script.write_text(original.replace(forward, reverse))
+        with self.assertRaisesRegex(ValueError, "lens readback"):
+            report(self.root)
+
+        rows = self.trace.read_text().splitlines()
+        for first in (1, 13):
+            # Reverse the four groups, keeping a, b, c together.
+            rows[first:first + 12] = [row for j in (9, 6, 3, 0)
+                                      for row in rows[first + j:first + j + 3]]
+            self.trace.write_text("\n".join(rows))
+            if first == 1:
+                with self.assertRaisesRegex(ValueError, "lens readback"):
+                    report(self.root)
+        self.assertEqual(report(self.root), expected)
+        for invalid in (original.replace(forward, '{"11", "00", "01", "10"}'),
+                        original + "\nlocal lensSwitches = " + reverse):
+            script.write_text(invalid)
+            with self.assertRaisesRegex(ValueError, "sweep order"):
+                report(self.root)
+
+    def test_sweep_options_conflict_before_copying(self):
+        destination = self.root / "unused"
+        for options in (dict(lens_sweep=True), dict(look_pair="Adobe Color")):
+            with self.assertRaisesRegex(ValueError, "lens sweep"):
+                prepare(destination, [("missing.dng", "Standard")], "16.1", "15.4",
+                        reverse_lens_sweep=True, **options)
+            self.assertFalse(destination.exists())
+
     def test_readback(self):
         rows = self.trace.read_text().splitlines()
         for bad in (rows[:-1], rows + rows[-1:], [*rows[:1], rows[2], *rows[2:]]):

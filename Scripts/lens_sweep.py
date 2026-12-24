@@ -9,11 +9,11 @@ import numpy as np
 
 if __package__:
     from .prophoto import read_tiff
-    from .reference_capture import LENS_SWITCHES
+    from .reference_capture import LENS_SWITCHES, lens_line
     from .reference_run import STAGES, ZERO, validate
 else:
     from prophoto import read_tiff
-    from reference_capture import LENS_SWITCHES
+    from reference_capture import LENS_SWITCHES, lens_line
     from reference_run import STAGES, ZERO, validate
 
 
@@ -42,6 +42,16 @@ def report(root):
     manifest, build = validate(root)
     if manifest.get("lens_sweep") is not True:
         raise ValueError("Expected a lens sweep capture")
+    # Older runs recorded the switch order only in the generated script.
+    # Check both sequences against it, never infer the order from the TSV.
+    script = (root / "SilvergrainReference.lua").read_text().splitlines()
+    declarations = [line for line in script if line.startswith("local lensSwitches =")]
+    if declarations == [lens_line(LENS_SWITCHES)]:
+        switches = LENS_SWITCHES
+    elif declarations == [lens_line(LENS_SWITCHES[::-1])]:
+        switches = LENS_SWITCHES[::-1]
+    else:
+        raise ValueError("Expected one supported lens sweep order")
     baseline = {(r[0], r[1]): r for r in _rows(root / "readback.tsv", 1)}
     rows = iter(_rows(root / "lens.tsv"))
     seen = set()
@@ -71,7 +81,7 @@ def report(root):
             if original not in LENS_SWITCHES:
                 raise ValueError("Invalid baseline lens flags")
             pairs.append((stage, prefix + original + "a"))
-            for flags in LENS_SWITCHES:
+            for flags in switches:
                 group = [prefix + flags + suffix for suffix in "abc"]
                 for label in group:
                     if next(rows, None) != [name, label, *base[2:-2], *flags]:

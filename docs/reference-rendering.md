@@ -720,6 +720,73 @@ Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 
 
 A successful report means the capture is readable. Check all three pairs per combination for differing pixel counts and maximum absolute RGB16 code differences. Confirm that other recorded controls stayed constant. Keep these runs separate from stock captures because the extra edits change history. Never substitute a stable combination for a failed untouched import.
 
+Run a second capture with `--reverse-lens-sweep` in place of
+`--lens-sweep` to check for an order effect. The reverse sequence
+is 11, 01, 00, 10. Keep the generated `SilvergrainReference.lua`
+in each run. The same scoring command checks both readback sequences
+against the switch order in that script. Leave each triplicate in
+a, b, c order.
+
+### Check both R6 Mark III reference states
+
+On two public CR3s, [raw.pixls.us](https://raw.pixls.us/) 8961 (A)
+and Photography Blog sample 01 (B), none of 13 retained untouched
+pairs matched exactly. The input hashes and recorded controls matched
+within each scene. Every pair differed in 112 to 398 of 32,294,400
+pixels. The largest channel difference was 101 RGB16 codes.
+Keep both scenes excluded from untouched scores.
+
+In the forward and reverse sweeps on these two scenes, all 48
+pairwise comparisons with automatic lateral CA off were exact.
+All 48 with it on differed. Each count covers two orders, two
+scenes, two profile switch settings, two recipes and three
+comparisons per triplicate. Comparisons sharing an export are
+correlated. Even with CA off, the exports changed between sweeps.
+Score each candidate against both runs separately.
+
+Use the [Canon levels and matched DNG](raw-profiles.md#test-sensor-levels-and-highlight-compression)
+with `--dht-dcb --canon-levels`. Render the measured SDR Adobe Color
+Look with camera warp, bicubic sampling, automatic black, both
+shoulder options, green recovery, cross chroma and green detail.
+For each run compare to `I00a` and `I00b` after verifying the
+triplicate. Both lens switches are off. Sharpening 40 and colour noise
+reduction 25 are active. These are edited controls.
+
+* After Look uses `Scripts/import_detail.py --stage both`.
+* Before Look uses `Scripts/profile_render.py --import-iso 100`.
+  Follow with `Scripts/import_detail.py --stage sharpen` for the
+  unit baseline. For the recorded DNG baseline of 1.25, include
+  `--import-detail` in the profile render and skip the separate pass.
+
+| Frame | Order | Colour filter | Baseline | Mean ΔE00 | p95 ΔE00 | Y SSIM |
+|---|---|---|---:|---:|---:|---:|
+| A | Forward | After Look | 1 | 0.65229 | 1.49644 | 0.997245 |
+| A | Forward | Before Look | 1 | 0.62518 | 1.46641 | 0.997245 |
+| A | Forward | Before Look | 1.25 | 0.60610 | 1.39639 | 0.997608 |
+| A | Reverse | After Look | 1 | 0.65618 | 1.50365 | 0.997246 |
+| A | Reverse | Before Look | 1 | 0.62830 | 1.47291 | 0.997246 |
+| A | Reverse | Before Look | 1.25 | 0.60917 | 1.40270 | 0.997609 |
+| B | Forward | After Look | 1 | 0.87614 | 2.45488 | 0.992388 |
+| B | Forward | Before Look | 1 | 0.85713 | 2.45284 | 0.992389 |
+| B | Forward | Before Look | 1.25 | 0.81297 | 2.32494 | 0.993944 |
+| B | Reverse | After Look | 1 | 0.87655 | 2.45551 | 0.992384 |
+| B | Reverse | Before Look | 1 | 0.85756 | 2.45368 | 0.992384 |
+| B | Reverse | Before Look | 1.25 | 0.81337 | 2.32557 | 0.993939 |
+
+All 12 comparisons passed. Each had nine primary and 77 dense tiles
+aligned at zero. The three renders per frame used identical candidate
+pixels across the two orders. Channel endpoint counts stayed fixed
+across treatments within each order. The last treatment reduced all
+six full-frame missed, reversed and spurious luminance and colour
+counts on both forward controls. It still left more A pixels at
+ΔE00 ≥ 3 than the after-Look treatment, rising from 112,436 to
+120,079 in the forward run and 112,539 to 120,123 in reverse.
+The higher baseline also changes the kernel and restores chroma.
+On B the forward run had 38,249 reversed luminance transitions
+in the 1/64 to 1/32 band, up from 27,958 with the unit baseline
+and the same colour filter. These measurements add no exposures
+to the baseline.
+
 ## Test DNG geometry
 
 Run on macOS with Metal, Swift and the repository Zig toolchain. Set `f` to the frame under test. The output TIFF must be new.

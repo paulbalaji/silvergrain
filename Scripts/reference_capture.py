@@ -22,6 +22,11 @@ def quote(value):
     return json.dumps(value, ensure_ascii=False)
 
 
+def lens_line(switches):
+    table = "{" + ", ".join(map(quote, switches)) + "}" if switches else "nil"
+    return f"local lensSwitches = {table}"
+
+
 def script_header(root, manifest):
     rows = ",\n".join("    {" + quote(f["file"]) + ", " + quote(f["profile"]) + "}"
                       for f in manifest["frames"])
@@ -76,10 +81,13 @@ def monochrome_look(path):
 
 
 def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalogue=None,
-            look_pair=None, monochrome=None):
+            look_pair=None, monochrome=None, reverse_lens_sweep=False):
+    if lens_sweep and reverse_lens_sweep:
+        raise ValueError("Choose one lens sweep order")
+    switches = LENS_SWITCHES[::-1] if reverse_lens_sweep else LENS_SWITCHES if lens_sweep else ()
     if not frames or not all(re.fullmatch(r"\d+\.\d+", v) for v in (lightroom, process)):
         raise ValueError("Specify frames and major.minor versions")
-    if look_pair is not None and (lens_sweep or not look_pair.strip() or not look_pair.isprintable() or look_pair == "-"):
+    if look_pair is not None and (switches or not look_pair.strip() or not look_pair.isprintable() or look_pair == "-"):
         raise ValueError("Expected a named Look and no lens sweep")
     root = root.resolve()
     if not str(root).isprintable():
@@ -115,10 +123,10 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
         manifest["monochrome"] = mono_sha
         for stage in ("mono", "mono_repeat"):
             (root / stage).mkdir()
-    if lens_sweep:
+    if switches:
         manifest["lens_sweep"] = True
         for prefix in ("I", "N"):
-            for flags in LENS_SWITCHES:
+            for flags in switches:
                 for repeat in "abc":
                     (root / (prefix + flags + repeat)).mkdir()
     for source, name, profile in sources:
@@ -134,8 +142,7 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     header += f"local reuseCatalogue = {quote(str(catalogue)) if catalogue else 'nil'}\n"
     header += f"local lookPair = {quote(look_pair) if look_pair else 'nil'}\n"
     header += f"local monochrome = {mono_look}\n"
-    switches = "{" + ", ".join(map(quote, LENS_SWITCHES)) + "}" if lens_sweep else "nil"
-    header += f"local lensSwitches = {switches}\n"
+    header += lens_line(switches) + "\n"
     script = Path(__file__).with_name("reference_capture.lua").read_text()
     (root / "SilvergrainReference.lua").write_text(header + script)
     return manifest
@@ -150,10 +157,14 @@ if __name__ == "__main__":
     parser.add_argument("--look-pair", help="Also export neutral controls retaining this exact imported Look")
     parser.add_argument("--monochrome", type=Path, metavar="XMP",
                         help="Add a controlled Adobe Monochrome pair using a local profile with --look-pair 'Adobe Color'")
-    parser.add_argument("--lens-sweep", action="store_true",
-                        help="Diagnostic run with 24 additional lens and lateral CA exports per frame")
+    sweep = parser.add_mutually_exclusive_group()
+    sweep.add_argument("--lens-sweep", action="store_true",
+                       help="Diagnostic run with 24 additional lens and lateral CA exports per frame")
+    sweep.add_argument("--reverse-lens-sweep", action="store_true",
+                       help="Repeat the lens diagnostic in reverse switch order")
     parser.add_argument("--reuse-catalogue", type=Path, metavar="BASE_RUN",
                         help="Use the SilvergrainReference catalogue from a completed original run")
     args = parser.parse_args()
     prepare(args.root, args.frame, args.lightroom, args.process, lens_sweep=args.lens_sweep,
+            reverse_lens_sweep=args.reverse_lens_sweep,
             reuse_catalogue=args.reuse_catalogue, look_pair=args.look_pair, monochrome=args.monochrome)

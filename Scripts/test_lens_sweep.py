@@ -38,3 +38,8 @@ class LensSweepTests(unittest.TestCase):
                     "'complete'"]
         positions = [script.index(step) for step in sequence]
         self.assertEqual(positions, sorted(positions))
+
+        reversed_manifest, reversed_stages, reversed_script = generate("reverse", "--reverse-lens-sweep")
+        self.assertEqual(reversed_manifest, manifest)
+        self.assertEqual(reversed_stages, stages)
+        self.assertIn('local lensSwitches = {"11", "01", "00", "10"}', reversed_script)
