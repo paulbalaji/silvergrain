@@ -1868,6 +1868,39 @@ with `--look-plus-one`. Compare the neutral result against `perturbed`
 from two independent runs. Each run exports that stage once. Use the
 corresponding `look` and `mono` repeats for the two profiles.
 
+We captured ten public CR2s twice in opposite orders with Lightroom
+Classic 16.1, process 15.4. These were standard 983, Dual Pixel 980,
+dkamera 01–06 and Photography Blog 96 and 99. Each batch produced 90
+exports. The settings readbacks matched across batches. Within each
+batch all ten Adobe Color pairs and all ten Adobe Monochrome pairs
+repeated exactly in RGB16.
+
+The table uses only frames that also repeated exactly between batches
+and aligned at all nine required tiles. The control renders each frame
+at zero user exposure against the same +1 EV reference. The two error
+columns average the per-frame mean ΔE00, with equal weight per frame.
+
+| Treatment | Eligible frames | Passes at 0 EV | Passes at +1 EV | Mean ΔE00 at 0 EV | Mean ΔE00 at +1 EV |
+|---|---:|---:|---:|---:|---:|
+| Neutral | 5 | 0 | 2 | 12.325 | 1.899 |
+| Adobe Color | 8 | 0 | 4 | 12.202 | 1.558 |
+| Adobe Monochrome | 7 | 0 | 5 | 11.521 | 0.841 |
+
+Dkamera 03 and Photography Blog 99 differed between batches on all
+three treatments. Rescoring the two Adobe profiles with each batch’s
+own repeats gave the same verdicts in both orders, 4/10 Adobe Color
+and 7/9 Adobe Monochrome. The single +1 EV neutral export per run
+gave no matching pair for those two frames. Registration also excluded
+dkamera 02, 04 and 05 on neutral and Photography Blog 96 on Monochrome.
+All ten Adobe Color comparisons aligned.
+
+An alternative that moved the highlight curve to its highest calibrated
+gain reduced excess white clipping on four bright ISO 100 frames.
+It worsened seven Adobe Color gradient checks and added no passes.
+We kept the baseline curve. These results cover one exposure edit
+in the offline comparison. Untouched import, the desktop renderer and
+other slider settings need separate checks.
+
 #### Protect 5D Mark IV Monochrome highlights at ISO 100
 
 The native `--5d4-sdr` Adobe Monochrome comparison checks for broad
