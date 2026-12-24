@@ -1176,9 +1176,10 @@ canon_sdr .build/5d-filtered.tif --prophoto-reference "$imported" --enhanced-pro
 The decoder predicts four interleaved components in JPEG scan order,
 then joins the two 3440-column slices. It averages masked columns 2
 through 133 over rows 42 through 4543 separately for each Bayer plane.
-Both exposures gave RGBG black levels of 512, 511, 511 and 512. The
-probe accepts a minimum of 511 with at most one code of spread. It keeps
-native white at 16383 for interpolation, then restores the measured sites
+Both ISO 100 controls gave RGBG black levels of 512, 511, 511 and 512.
+The probe accepts a measured minimum of 511 or 2047 with at most one
+code of spread. It keeps native white at 16383 for interpolation, then
+restores the measured sites
 using each plane’s own black level and the common scale. Against LibRaw,
 all 31,262,720 sensor values and 30,361,488 scaled active sites matched
 on each file. The final 6720 × 4480 crop starts at sensor (148, 54).
@@ -1233,6 +1234,21 @@ at ΔE00 ≥ 3. We kept directional interpolation for the comparison above.
 We also tried `--auto-black` with the new Adobe Color settings. It
 increased p95 from 1.386 to 1.501 and from 1.548 to 1.596, so it
 remains off.
+
+### Check the higher 5D Mark IV black level
+
+We repeated the sensor comparison on six [dkamera CR2s](https://www.dkamera.de/testbericht/canon-eos-5d-mark-iv/beispielaufnahmen.html)
+in download order. The first five have the same black levels as the
+original controls. The sixth, at ISO 6400, measured 2047, 2047, 2048
+and 2047. The original probe rejected it. Use the lowest masked average
+as the common pedestal for both interpolation and the scale of
+65535 / (16383 − pedestal). Preserve the blue plane’s extra code when
+restoring clipped measurements. ISO alone does not select the pedestal.
+
+All 187,576,320 sensor values matched LibRaw. All 182,168,928 active
+measurements matched the independent plane subtraction and scaling
+check. The earlier seven ISO 100 decodes, including Dual Pixel,
+retained identical camera RGB and metadata.
 
 ### Test Q3 detail correction on the 5D Mark IV
 
