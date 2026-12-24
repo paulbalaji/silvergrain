@@ -46,6 +46,8 @@ enum NativeExport {
     }
 
     static func run(_ arguments: [String], mode: Mode) async throws {
+        let perturbed = mode == .iphoneSDR && arguments.last == "--perturbed"
+        let arguments = arguments.dropLast(perturbed ? 1 : 0)
         let sdr = mode != .q3Profile
         if mode.isA7IVImport {
             guard arguments.count == 5 else {
@@ -61,8 +63,9 @@ enum NativeExport {
                 throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp \(output) COLOR.xmp")
             }
         } else if sdr {
-            guard (3...4).contains(arguments.count) else {
-                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp NEW.tif [LOOK.xmp]")
+            guard (3...4).contains(arguments.count) && !(mode == .iphoneSDR && arguments.contains("--perturbed")) else {
+                let extra = mode == .iphoneSDR ? " [--perturbed]" : ""
+                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp NEW.tif [LOOK.xmp]\(extra)")
             }
         } else if arguments.count != 3 {
             throw Failure("Expected --q3-profile ORIGINAL.dng PROFILE.dcp NEW.tif|NEW.jpg")
@@ -92,7 +95,8 @@ enum NativeExport {
             throw Failure("\(mode.rawValue) requires Adobe Monochrome.")
         }
         let lens = mode.isA7IVImport ? try read(arguments[4], limit: 1 << 20) : nil
-        let (image, unfiltered) = try render(original: arguments[0], profile: arguments[1], mode: mode, look: look, lens: lens)
+        let (image, unfiltered) = try render(original: arguments[0], profile: arguments[1], mode: mode, look: look,
+                                             lens: lens, perturbed: perturbed)
         if pair {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
         }
@@ -106,7 +110,7 @@ enum NativeExport {
             }
         }
         let interpolation = switch mode {
-        case .iphoneSDR: "linear DNG"
+        case .iphoneSDR: perturbed ? "linear DNG · +1 EV" : "linear DNG"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .q3SDR, .q3Import, .q3ImportPair: "relative"
         case .zrSDR, .zrImport: "directional + relative"
@@ -141,7 +145,8 @@ enum NativeExport {
                               0.031341576, 0.000085633, 0.8249])
     }
 
-    private static func render(original: String, profile: String, mode: Mode, look: SDRLook?, lens: Data?) throws -> (CGImage, CGImage?) {
+    private static func render(original: String, profile: String, mode: Mode, look: SDRLook?,
+                               lens: Data?, perturbed: Bool) throws -> (CGImage, CGImage?) {
         let sdr = mode != .q3Profile
         let raw = try read(original, limit: 256 << 20)
         let dcp = try read(profile, limit: 64 << 20)
@@ -199,7 +204,7 @@ enum NativeExport {
                             }
                             if mode == .iphoneSDR {
                                 return sg_iphone_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                                     table.baseAddress, table.count, points, curve.count, mono)
+                                                     table.baseAddress, table.count, points, curve.count, mono, perturbed)
                             }
                             if mode.isGR3 {
                                 return sg_gr3_sdr(source, bytes.count, profile, input.count, rgba, width, height,

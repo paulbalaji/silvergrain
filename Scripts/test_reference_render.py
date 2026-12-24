@@ -301,6 +301,10 @@ class SDRTests(unittest.TestCase):
     def test_iphone_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--iphone-sdr"
         self.check_sdr_inputs(b"Expected a supported linear iPhone 18 Pro DNG")
+        args = ["original.dng", "local.dcp", self.output, "--perturbed"]
+        for extra in ("--perturbed", "look.xmp"):
+            with self.subTest(extra=extra):
+                self.assertIn(b"[LOOK.xmp] [--perturbed]", self.reject(*args, extra))
 
     @unittest.skipUnless(os.getenv("IPHONE_DNG") and os.getenv("IPHONE_DCP"),
                          "requires a rear iPhone 18 Pro linear DNG and matching local profile")
@@ -560,6 +564,7 @@ class SDRTests(unittest.TestCase):
                 self.assertEqual(rgb.shape, {1: (4480, 6720, 3), 8: (6720, 4480, 3)}[orientation])
             elif camera == "IPHONE":
                 self.assertIn(b"iPhone 18 Pro linear DNG", result.stdout)
+                self.assertEqual(b"+1 EV" in result.stdout, "--perturbed" in look)
                 self.assertEqual(rgb.shape, (8064, 6048, 3))
             elif camera == "ZR":
                 self.assertIn(b"Nikon ZR directional + relative", result.stdout)
@@ -571,8 +576,16 @@ class SDRTests(unittest.TestCase):
             self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
             return rgb
 
+        def check_exposure(base, *look):
+            path = self.root / "plus.tif"
+            brighter = render(path, *look, "--perturbed")
+            self.assertGreater(np.mean(prophoto.y(brighter[::32, ::32])), np.mean(prophoto.y(base[::32, ::32])))
+            path.unlink()
+
         neutral = render(self.output)
         self.assertFalse(identical(neutral[..., 0], neutral[..., 1]))
+        if camera == "IPHONE":
+            check_exposure(neutral)
         for variable in (f"{camera}_COLOR_XMP", f"{camera}_MONO_XMP"):
             with self.subTest(look=variable):
                 if not os.getenv(variable):
@@ -586,6 +599,8 @@ class SDRTests(unittest.TestCase):
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
+                if camera == "IPHONE":
+                    check_exposure(rgb, os.environ[variable])
                 if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "IPHONE"):
                     full = render(self.root / "import.tif", os.environ[variable], imported=True)
                     self.assertEqual(full.shape, rgb.shape)

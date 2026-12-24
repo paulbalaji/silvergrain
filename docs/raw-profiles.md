@@ -2880,8 +2880,9 @@ Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" mono.tif "$mono_xmp"
 
 The Zig decoder handles the measured big-endian DNG 1.6 layout with
 48 interleaved lossless JPEG tiles, predictor 7 and orientation 6.
-It skips the preview and mask. All nine native renders matched the
-Python comparison below exactly in upright 16-bit ProPhoto RGB.
+It skips the preview and mask. All 18 native renders at 0 and +1 EV
+matched the Python comparisons below exactly in upright 16-bit
+ProPhoto RGB.
 Both paths omit the Monochrome Look’s +8 Clarity.
 
 To cross-check using the comparison environment, install a lossless
@@ -2988,8 +2989,20 @@ development frames. Other exposure values and Develop edits remain open.
 
 Use a new [paired capture](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
 with `--look-plus-one` and both explicit local profiles. Set `plus` to
-that run and keep the frame and DCP matched to the rear camera. The
-Python renderer applies one stop before the profile tone response.
+that run and keep the frame and DCP matched to the rear camera. For the
+native comparison, append `--perturbed` after the optional Look. Both
+renderers apply one stop before the profile tone response.
+
+```sh
+raw="$plus/inputs/$frame.DNG"
+Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" neutral-plus.tif --perturbed
+Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" color-plus.tif "$color_xmp" --perturbed
+Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" mono-plus.tif "$mono_xmp" --perturbed
+```
+
+To cross-check with Python and score the matched reference pairs, run
+the following commands. Substitute the native output paths in the
+scoring commands to check RenderPairs directly.
 
 ```sh
 "$py" Scripts/profile_render.py --iphone-dng "$plus/inputs/$frame.DNG" "$dcp" \

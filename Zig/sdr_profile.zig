@@ -621,13 +621,16 @@ test "5D IV invalid source or import treatment leaves dimensions and pixels alon
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
-pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool) c_int {
+pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool) c_int {
     if (w != phone.width or h != phone.height) return 2;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const input = @import("iphone_dng.zig").parse(bytes[0..len]) catch return 1;
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
-    const ev = input.baseline + p.exposure_offset;
+    // Keep the as-shot white and fitted response fixed. Match the Lightroom
+    // exposure control by increasing the scene gain before the profile tone.
+    const exposure: f64 = if (perturbed) 1 else 0;
+    const ev = input.baseline + exposure + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const white = @import("dcp_neutral.zig").iphoneNeutral(p, input.model, input.first, input.second, input.analog) catch return 4;
     const transform = Transform.init(p, input.model, white[0], white[1..4].*) catch return 4;
@@ -651,9 +654,9 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
 
 test "iPhone SDR rejects unsupported dimensions, missing Look and invalid DNG before writing" {
     var pixel: [1][4]u16 = @splat(@splat(11));
-    try std.testing.expectEqual(@as(c_int, 2), sg_iphone_sdr("", 0, "", 0, &pixel, 8064, 6048, null, 0, null, 0, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, true));
-    try std.testing.expectEqual(@as(c_int, 1), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 2), sg_iphone_sdr("", 0, "", 0, &pixel, 8064, 6048, null, 0, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, true, true));
+    try std.testing.expectEqual(@as(c_int, 1), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, false, false));
     try std.testing.expectEqual([4]u16{ 11, 11, 11, 11 }, pixel[0]);
 }
 
