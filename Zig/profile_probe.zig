@@ -69,6 +69,22 @@ fn changed(a: RGB, b: RGB) bool {
     return false;
 }
 
+// Both RGBX inputs have already passed the same measured-site check. Blending
+// in camera space preserves their common samples and leaves the fourth slot alone.
+export fn sg_blend_aahd(dht: [*][4]u16, aahd: [*]const [4]u16, pixels: usize) void {
+    for (dht[0..pixels], aahd[0..pixels]) |*dst, src| {
+        for (0..3) |c| dst[c] = @intCast((7 * @as(u32, dst[c]) + src[c] + 4) / 8);
+    }
+}
+
+test "one eighth AAHD rounds RGB without overflow or touching the fourth slot" {
+    var dht = [_][4]u16{ .{ 0, 65535, 42, 123 }, .{ 65535, 0, 0, 456 } };
+    const aahd = [_][4]u16{ .{ 65535, 65535, 42, 0 }, .{ 0, 3, 4, 0 } };
+    sg_blend_aahd(&dht, &aahd, dht.len);
+    try std.testing.expectEqual([4]u16{ 8192, 65535, 42, 123 }, dht[0]);
+    try std.testing.expectEqual([4]u16{ 57343, 0, 1, 456 }, dht[1]);
+}
+
 export fn sg_dcp_probe(bytes: [*]const u8, len: usize, model: [*:0]const u8, kelvin: f64, neutral: *const RGB, rgb: [*]const u16, pixels: usize, stats: *[4]f64) c_int {
     if (pixels == 0 or pixels > std.math.maxInt(usize) / 8) return 4;
     const profile = dcp.parse(bytes[0..len]) catch return 1;

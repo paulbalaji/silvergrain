@@ -1,5 +1,5 @@
 // Optional local lab probe. Link the Zig probe object with LibRaw's libraw_r.a and -lz.
-// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--dht [--canon-levels]]]
+// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--dht|--dht-aahd [--canon-levels]]]
 #include <libraw/libraw.h>
 #include <algorithm>
 #include <cmath>
@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <iomanip>
+#include <memory>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -16,6 +17,8 @@
 
 extern "C" int sg_dcp_probe(const uint8_t *bytes, size_t len, const char *model, double kelvin,
                             const double *neutral, const uint16_t *rgbx, size_t pixels, double *stats);
+
+extern "C" void sg_blend_aahd(uint16_t *dht, const uint16_t *aahd, size_t pixels);
 
 // The matrix probe assumes identity CameraCalibration and unity AnalogBalance.
 // LibRaw may copy matrices from a different IFD without copying its presence flags.
@@ -60,7 +63,7 @@ static bool useCanonLevels(LibRaw &raw, const std::string &model) {
 // post-black scale. Read the unpacked metadata, which dcraw_process
 // copies and then changes (notably the flip, black and maximum fields).
 static int exportFrame(const char *folder, LibRaw &raw, const std::string &model,
-                       const double *neutral, bool canonLevels) {
+                       const double *neutral, bool canonLevels, bool blend) {
     const auto &data = raw.imgdata;
     const auto &sensor = data.rawdata;
     const auto &s = sensor.sizes;
@@ -125,6 +128,8 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
         }
     }
 
+    if (!folder) return 0; // validate an intermediate demosaic without writing it
+
     const std::string pixels = std::string(folder) + "/camera.bin";
     const std::string metadata = std::string(folder) + "/meta.json";
     std::vector<uint8_t> row(size_t(s.width) * 6);
@@ -162,6 +167,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
             << ',' << crop.cwidth << ',' << crop.cheight << ']'
             << ",\"black\":[" << black[0] << ',' << black[1] << ',' << black[2] << ',' << black[3] << ']'
             << ",\"white\":" << white;
+        if (blend) out << ",\"aahdWeight\":0.125";
         if (canonLevels)
             out << ",\"canonLevels\":true,\"nativeBlack\":" << nativeBlack
                 << ",\"nativeWhite\":" << color.maximum;
@@ -181,8 +187,10 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
     return 0;
 }
 
+enum class Demosaic { Default, Dht, Blend };
+
 static int probe(const char *source, const char *profile, const char *temperature,
-                 const char *folder, bool dht, bool canonLevels, double *stats) {
+                 const char *folder, Demosaic method, bool canonLevels, double *stats) {
     double kelvin = 0;
     if (std::strcmp(temperature, "auto")) {
         char *end = nullptr;
@@ -199,7 +207,7 @@ static int probe(const char *source, const char *profile, const char *temperatur
     LibRaw raw(LIBRAW_OPTIONS_NO_DATAERR_CALLBACK);
     auto &data = raw.imgdata;
     auto &p = data.params;
-    if (dht) p.user_qual = 11; // LibRaw DHT on Bayer frames
+    if (method != Demosaic::Default) p.user_qual = 11; // LibRaw DHT on Bayer frames
     p.output_color = 0; // camera RGB
     p.output_bps = 16;
     p.gamm[0] = p.gamm[1] = 1;
@@ -248,21 +256,50 @@ static int probe(const char *source, const char *profile, const char *temperatur
         model = std::string(id.make) + " " + id.model;
     }
     if (canonLevels && (!canon || !useCanonLevels(raw, model))) return 3;
-    if (raw.dcraw_process() || raw.error_count() || !data.image || !color.maximum) return 4;
-    if (id.colors != 3 || data.sizes.flip != 0 || data.sizes.iwidth != data.sizes.width ||
-        data.sizes.iheight != data.sizes.height) return 3;
-    for (int i = 0; i < 3; ++i)
-        if (color.pre_mul[i] != 1) return 3;
+    const bool blend = method == Demosaic::Blend;
+    auto process = [&]() -> int {
+        if (raw.dcraw_process() || raw.error_count() || !data.image || !color.maximum) return 4;
+        if (id.colors != 3 || data.sizes.flip != 0 || data.sizes.iwidth != data.sizes.width ||
+            data.sizes.iheight != data.sizes.height) return 3;
+        for (int i = 0; i < 3; ++i)
+            if (color.pre_mul[i] != 1) return 3;
+        if (!blend) return 0;
 
-    // Read the native linear buffer directly, before any output gamma or rotation.
+        // LibRaw silently substitutes AHD outside these four merged Bayer layouts.
+        const unsigned f = id.filters;
+        if ((data.process_warnings & LIBRAW_WARN_FALLBACK_TO_AHD) ||
+            (f != 0x16161616 && f != 0x61616161 && f != 0x49494949 && f != 0x94949494)) return 3;
+        return exportFrame(nullptr, raw, model, neutral, canonLevels, false);
+    };
+
+    // Reuse the same unpacked mosaic. Processing changes parameters, including
+    // the scale overrides, so restore the original DHT settings for pass two.
+    std::unique_ptr<uint16_t[]> aahd;
+    size_t count = 0;
+    if (blend) {
+        const auto params = p;
+        p.user_qual = 12;
+        if (int error = process()) return error;
+        count = size_t(data.sizes.width) * data.sizes.height;
+        aahd.reset(new uint16_t[count * 4]);
+        std::memcpy(aahd.get(), data.image, count * sizeof(*data.image));
+        raw.free_image();
+        p = params;
+    }
+    if (int error = process()) return error;
     const size_t pixels = size_t(data.sizes.width) * data.sizes.height;
     if (!pixels) return 4;
+    if (blend) {
+        if (pixels != count) return 3;
+        sg_blend_aahd(data.image[0], aahd.get(), pixels);
+        aahd.reset();
+    }
     // The synchronous probe reads RGB at a four-uint16 stride. LibRaw owns
     // the buffer through the call and releases it on destruction.
     const int status = sg_dcp_probe(bytes.data(), bytes.size(), model.c_str(), kelvin, neutral,
                                     data.image[0], pixels, stats);
     if (status || !folder) return status;
-    return exportFrame(folder, raw, model, neutral, canonLevels);
+    return exportFrame(folder, raw, model, neutral, canonLevels, blend);
 }
 
 int main(int argc, char **argv) {
@@ -270,9 +307,14 @@ int main(int argc, char **argv) {
     double stats[4] = {};
     try {
         const bool canonLevels = argc == 8 && std::strcmp(argv[7], "--canon-levels") == 0;
-        const bool dht = (argc == 7 || canonLevels) && std::strcmp(argv[6], "--dht") == 0;
-        if (argc == 4 || ((argc == 6 || dht) && std::strcmp(argv[4], "--output") == 0 && *argv[5]))
-            status = probe(argv[1], argv[2], argv[3], argc >= 6 ? argv[5] : nullptr, dht, canonLevels, stats);
+        Demosaic method = Demosaic::Default;
+        if (argc == 7 || canonLevels) {
+            if (!std::strcmp(argv[6], "--dht")) method = Demosaic::Dht;
+            if (!std::strcmp(argv[6], "--dht-aahd")) method = Demosaic::Blend;
+        }
+        if (argc == 4 || ((argc == 6 || method != Demosaic::Default) &&
+                          !std::strcmp(argv[4], "--output") && *argv[5]))
+            status = probe(argv[1], argv[2], argv[3], argc >= 6 ? argv[5] : nullptr, method, canonLevels, stats);
     } catch (...) {
         status = 4;
     }

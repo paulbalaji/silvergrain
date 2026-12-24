@@ -61,9 +61,24 @@ class ProfileProbeTests(unittest.TestCase):
             self.assertFalse(np.array_equal(rgb, other))
             for y, x, c in [(0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)]:
                 np.testing.assert_array_equal(other[y::2, x::2, c], expected[y::2, x::2])
+            mixed = root / "mixed"
+            subprocess.run([*cmd[:-1], mixed, "--dht-aahd"], check=True, capture_output=True)
+            blended = json.loads((mixed / "meta.json").read_text())
+            self.assertEqual(blended["aahdWeight"], 0.125)
+            self.assertEqual(blended["requestedQuality"], 11)
+            self.assertNotIn("aahdWeight", meta)
+            self.assertEqual(blended["orientation"], meta["orientation"])
+            result = np.fromfile(mixed / "camera.bin", dtype="<u2").reshape(rgb.shape)
+            self.assertFalse(np.array_equal(other, result))
+            for y, x, c in [(0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)]:
+                np.testing.assert_array_equal(result[y::2, x::2, c], expected[y::2, x::2])
+            for key, value in [("lowRGB", 0), ("highRGB", 65535)]:
+                self.assertEqual(blended[key], (result == value).sum(axis=(0, 1)).tolist())
+
             self.assertNotIn("canonLevels", meta)
             rejected = root / "rejected"
-            for flags, status in [(["--canon-levels"], 4), (["--dht", "--canon-levels"], 3)]:
+            for flags, status in [(["--canon-levels"], 4), (["--dht", "--canon-levels"], 3),
+                                  (["--dht", "--dht-aahd"], 4), (["--dht-aahd", "--canon-levels"], 3)]:
                 with self.subTest(flags=flags):
                     result = subprocess.run([*cmd[:-1], rejected, *flags], capture_output=True)
                     self.assertEqual(result.returncode, status)
@@ -128,6 +143,13 @@ class ProfileProbeTests(unittest.TestCase):
             self.assertEqual(notes["requestedQuality"], 11)
             self.assertLess(0, notes["black"][0])
             self.assertLess(notes["black"][0], notes["white"])
+
+            subprocess.run([*cmd, root / "mixed", "--dht-aahd", "--canon-levels"], check=True, capture_output=True)
+            mixed = json.loads((root / "mixed" / "meta.json").read_text())
+            self.assertEqual(mixed.pop("aahdWeight"), 0.125)
+            for key in ("lowRGB", "highRGB"):
+                del mixed[key], notes[key]
+            self.assertEqual(mixed, notes)
 
 
 if __name__ == "__main__":

@@ -239,6 +239,24 @@ R6 Mark III B with Adobe Color now meets the p95 target at 2.982. Its mean of 1.
 
 **Untouched import.** Compare each offline Adobe Color render separately with the corresponding untouched export. On four Q3 frames, mean ΔE00 fell from 2.265 to 2.252 while luminance SSIM fell from 0.98621 to 0.98450. All four missed. Exclude the two Canon imports because their repeats differed. Keep the filter off by default and check independently captured fine textures before changing the app.
 
+### Compare two demosaicing methods
+
+The Q3 retained fine colour errors after [green detail correction](#check-green-edge-contrast). To test the missing colour estimates, repeat the same render with a second demosaic of the original Bayer samples. Use a new output directory and substitute `--dht-aahd` for `--dht`. Keep `--canon-levels` on the R6 Mark III. Leave all subsequent settings unchanged. For [untouched imports](#compare-untouched-import-detail), use both detail filters on both candidates. Keep those filters off for the controlled exports.
+
+The probe unpacks once. It checks the measured channel of every site against the scaled mosaic after AAHD, after DHT and after blending. The blend rounds (7 × DHT + AAHD) / 8 to the nearest integer in linear camera RGB before warp or colour transforms. In `meta.json`, `requestedQuality` remains 11 and `aahdWeight` is 0.125. Budget a second demosaic and eight additional bytes per active pixel during the DHT pass. On the ten originals, all 419,182,736 active RGB pixels matched an independent blend of two separate decodes.
+
+Lightroom Classic 16.1, process 15.4. The control is DHT at `055a7ec`. Each row averages per-frame metrics with equal weight. All 24 comparisons improved on all three metrics. All repeats matched, with zero displacement in all 9 registration tiles and all 77 dense tiles per frame. Pass counts stayed unchanged.
+
+| Target | Frames scored | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after | Passes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Neutral | 10 | 1.341 | 1.241 | 3.705 | 3.358 | 0.99659 | 0.99695 | 3 |
+| Controlled Adobe Color | 6 | 1.372 | 1.246 | 3.981 | 3.536 | 0.99827 | 0.99852 | 1 |
+| Untouched import | 8 | 1.505 | 1.436 | 3.973 | 3.723 | 0.98892 | 0.98959 | 1 |
+
+Across the four Q3 imports, mean ΔE00 fell from 1.414 to 1.324. R6 Mark III B with Adobe Color reached 1.020 mean and 2.815 p95. Both Canon R6 Mark III import repeats drifted and remain excluded. The 5D Mark IV and α7 IV exposures were fitted on the same frames. The iPhone has no Lightroom pair here.
+
+**Tradeoffs.** Black endpoint disagreements increased by 79 of 417,096,192 neutral pixels, 172 of 305,863,680 Adobe Color pixels and 124 of 352,507,392 import pixels. White disagreements fell by 15, stayed unchanged and rose by two respectively. The four [clipping and surround charts](#check-green-recovery-and-dark-surrounds) retained identical patch scores. A quarter AAHD improved the Q3 but raised Sony neutral mean ΔE00 from 1.298 to 1.344. AAHD alone raised Q3 B from 1.545 to 2.059 and R6 Mark III B from 0.979 to 1.557. These frames informed the blend. Keep the experiment offline and check new shoots before changing any default.
+
 ### Compare untouched import detail
 
 Use the offline Adobe Color candidate from [the green edge test](#check-green-edge-contrast). For each additional camera, retain the [same neutral settings](#compare-the-additional-cameras) and add `--green-detail --enhanced-profile "$look"`. Use the corresponding import ICC. The GR III's negative baseline requires `--linear-gain`. For the α7 IV import, also add `--sony-distortion` because Lightroom enabled the lens profile. Do not use a Lightroom export as the candidate. Run each treatment on the same full-size ProPhoto RGB16 TIFF and use a new output path.
