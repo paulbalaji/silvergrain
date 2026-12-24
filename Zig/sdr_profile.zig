@@ -73,7 +73,7 @@ fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, 
 }
 
 const Render = struct {
-    camera: []const Camera,
+    camera: []Camera,
     rgba: [][4]u16,
     width: usize,
     transform: Transform,
@@ -396,10 +396,10 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h
     const ramp = @exp2(p.exposure_offset);
     const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
     const allocator = std.heap.page_allocator;
-    const colour = treatment == .prophoto and look != null;
+    const controlled_colour = treatment == .prophoto and look != null;
     const noise = bayer.Q3Noise{
-        .iso = if (treatment == .monochrome or colour) dng.q3ImportIso(data) catch 0 else 0,
-        .colour = colour,
+        .iso = if (treatment == .monochrome or controlled_colour) dng.q3ImportIso(data) catch 0 else iso,
+        .colour = treatment == .imported or controlled_colour,
     };
     const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb, noise) catch return 5;
     defer allocator.free(camera);
@@ -425,6 +425,10 @@ fn runProfile(settings: Render) c_int {
     var job = settings;
     const black = estimateBlack(allocator, job.camera, job.width, job.transform.neutral) catch return 6;
     job.black = @min(1.0 / 256.0, job.ramp * black);
+    if (job.sensor == .q3 and job.treatment == .imported) {
+        const strength = bayer.isoStrength(job.import_iso);
+        if (strength > 0) @import("q3_chroma.zig").filter(allocator, job.camera, job.width, job.transform.neutral, strength) catch return 6;
+    }
     if (job.treatment == .imported or (job.sensor == .q3 and job.treatment == .prophoto)) {
         const table = allocator.create([65536]f64) catch return 7;
         decodeTable(table);

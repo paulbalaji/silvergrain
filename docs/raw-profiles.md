@@ -225,10 +225,12 @@ untouched import, with sharpening 40 and colour noise reduction 25.
 Keep the zero-detail Adobe Color control separate. This command does
 not apply Develop edits or change how the desktop app opens a DNG.
 
-The renderer reads EXIF ISO from the original and uses it to filter
-scene colour before the Look. The filter caps its response at ISO 500
-and uses the ISO 100 response below 100. Missing ISO, zero, the 65535
-sentinel and non-unit DNG BaselineSharpness are unsupported. As in the
+The renderer reads EXIF ISO from the original. Above ISO 800 it
+[filters camera colour](#filter-high-iso-q3-imports-in-camera-space)
+after correcting the lens and estimating black. This step is separate
+from the scene colour filter before the Look. The scene filter
+caps its response at ISO 500 and uses the ISO 100 response below 100.
+Missing ISO, zero, the 65535 sentinel and non-unit DNG BaselineSharpness are unsupported. As in the
 [offline Q3 experiment](#preserve-colour-when-sharpening-a-q3-import),
 the colour pass preserves rendered lightness. Sharpening then changes
 lightness while retaining D50 a* and b* from the filtered image. The
@@ -3448,3 +3450,68 @@ The six native neutral controls also missed without the import filter.
 On H4, 27.35% of Lightroom pixels had at least one zero channel,
 compared with 0.15% in the native neutral render. Check black subtraction
 and the timing of clipping before changing the noise estimate.
+
+### Filter high ISO Q3 imports in camera space
+
+Run [the untouched import command](#compare-a-q3-untouched-import)
+on the same six public exposures as above. The control is `3e14d1c`.
+Use Lightroom Classic 16.1, process 15.4, Adobe Standard v2 and
+Adobe Color. All six exposures informed the work. H2 and H3 are
+related frames. These are offline calibration results from one shoot.
+
+The import now uses the [controlled colour interpolation](reference-rendering.md#reconstruct-high-iso-q3-adobe-color).
+On H3 that change alone reduced mean ΔE00 from 5.48015 to 5.11095.
+After the lens warp and black estimate, fit each camera channel to
+brightness in a 33×33 window. Use the [regularised slope](#test-the-q3-brightness-estimate)
+with 2:5:1 weights on white-balanced RGB. Use the fit at the centre
+only. Keep the original samples in a rolling buffer for later rows.
+
+To protect thin coloured lines, compare the centre with pixels two
+steps away along each axis and both diagonals. For a difference
+`d` in camera codes, measure the squared length of `d − neutral × dG`.
+Sum this measure for the two neighbours in each direction. Limit
+the blend fraction to the smallest sum divided by one plus the
+same measure of the proposed change. A flat direction keeps the
+original colour, including on some repeating noise patterns. Fade
+the correction to zero over the last 4096 codes before clipping.
+Both interpolation and filtering ramp linearly from ISO 800 to 3200.
+
+| Frame | ISO | Before mean ΔE00 | After mean ΔE00 | Before p95 ΔE00 | After p95 ΔE00 | Before Y SSIM | After Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Q6 | 8000 | 7.14253 | 2.56363 | 16.70167 | 6.03836 | 0.975029 | 0.991242 |
+| H1 | 8000 | 8.40367 | 2.57254 | 17.19664 | 5.64066 | 0.963232 | 0.987231 |
+| H2 | 3200 | 3.39313 | 1.21745 | 8.31984 | 2.89775 | 0.981024 | 0.993411 |
+| H3 | 6400 | 5.48015 | 1.76542 | 13.22467 | 4.06822 | 0.978168 | 0.992816 |
+| H4 | 12500 | 8.75372 | 3.27841 | 20.04600 | 7.88854 | 0.968740 | 0.988756 |
+| H5 | 5000 | 6.01742 | 1.93450 | 13.17105 | 4.23026 | 0.954353 | 0.987282 |
+
+All three scores improved on every frame. None passed all three
+limits. Across 361,912,320 pixels, the [colour edge check](#check-coherent-colour-edges)
+found 1,922,333 coherent changes and 35,866,412 flat pairs of
+adjacent 4×4 blocks in the reference. At pixel scale the
+corresponding counts were 27,236,366 and 354,967,050. For endpoints,
+compare whether any channel reaches the limit in each pixel.
+
+| Count | Before | After |
+|---|---:|---:|
+| Pixels at ΔE00 ≥ 3 | 266,231,561 | 79,475,409 |
+| Pixels disagreeing at zero | 18,791,555 | 18,931,800 |
+| Pixels disagreeing at 65,535 | 99,696 | 99,696 |
+| Missed pixel changes | 83,408 | 1,047,559 |
+| Reversed pixel changes | 4,901,081 | 1,264,348 |
+| Spurious pixel changes | 278,096,018 | 32,475,916 |
+| Missed 4×4 changes | 8,893 | 23,086 |
+| Reversed 4×4 changes | 193,960 | 14,939 |
+| Spurious 4×4 changes | 24,171,796 | 1,366,119 |
+
+The filter removed many false colour changes but missed more real
+ones on every frame. The number of pixels with at least one zero
+channel fell from 141,886 to 1,305 against 18,933,105 in Lightroom.
+Check clipping before the camera filter and thin coloured detail on
+an independent shoot.
+
+For each frame, both the candidate and Lightroom repeated exactly.
+All 54 required tiles and 461 of 462 additional tiles aligned before
+and after. The same H5 tile remained ambiguous.
+Seven imports at ISO 100 to 250 stayed pixel-identical, including a
+rotated DNG. The desktop renderer is unchanged.
