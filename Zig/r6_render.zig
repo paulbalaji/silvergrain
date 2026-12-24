@@ -13,9 +13,11 @@ const count = camera.width * camera.height;
 // The patch fit ends at a peak gain of four. At +1 EV hold only
 // the curve lookup at the last measured knot. Leave the full exposure
 // in the camera gain, black estimate and subsequent tone processing.
-fn shoulder(neutral: RGB, ramp: f64, perturbed: bool) !headroom.PatchShoulder {
+fn shoulder(neutral: RGB, ramp: f64, perturbed: bool, mono: bool) !headroom.PatchShoulder {
     const limit = 4 * @min(neutral[0], neutral[1], neutral[2]);
-    return headroom.PatchShoulder.init(neutral, if (perturbed) @min(ramp, limit) else ramp);
+    var patch = try headroom.PatchShoulder.init(neutral, if (perturbed) @min(ramp, limit) else ramp);
+    patch.extended = mono and perturbed and ramp > limit;
+    return patch;
 }
 
 // Release the mapped camera input after warping and before allocating
@@ -73,7 +75,7 @@ export fn sg_r6_render(
     const temperature = @import("dcp_neutral.zig").infer(p, reference) catch return 2;
     const transform = @import("profile_probe.zig").Transform.init(p, "Canon EOS R6 Mark III", temperature, neutral.*) catch return 2;
     const ramp = @exp2(ev + @as(f64, if (perturbed) 1 else 0));
-    const patch = shoulder(transform.neutral, ramp, perturbed) catch return 2;
+    var patch = shoulder(transform.neutral, ramp, perturbed, mono) catch return 2;
     const look = sdr.readLook(table, table_len, points, points_len, mono) catch return 3;
     defer if (look) |l| l.deinit();
     if (look != null) {
@@ -84,6 +86,9 @@ export fn sg_r6_render(
 
     const allocator = std.heap.page_allocator;
     const pixels = output[0..count];
+    // Use the same one-percent scene check as the 5D IV. Isolated
+    // white sites can be real highlights and must not trigger a second pass.
+    if (patch.extended) patch.extended = @import("canon_mono.zig").needsShoulder(pixels, camera.width, transform.neutral);
     const black = @min(1.0 / 256.0, floor * ramp);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
@@ -187,20 +192,36 @@ test "R6 cross and recovery retain two rows of context through a one-row final s
         .response = &response,
         .treatment = .prophoto,
     };
-    for (0..2) |mode| {
+    for (0..3) |mode| {
         if (mode == 1) job.treatment = .monochrome;
+        if (mode == 2) {
+            job.ramp = 2.4;
+            job.sensor.r6 = try shoulder(transform.neutral, job.ramp, true, true);
+        }
         try job.render();
         var actual = original;
         try develop(std.testing.allocator, &actual, job);
         for (reference, actual) |expected, value| try std.testing.expectEqual(expected[0..3].*, value);
     }
+    @memset(&filtered, .{ 49151, 65535, 49151 });
+    job.sensor.r6.extended = false;
+    try job.render();
+    try std.testing.expectEqual(@as([4]u16, @splat(65535)), reference[seam]);
+    job.sensor.r6.extended = true;
+    try job.render();
+    const gray = reference[seam][0];
+    try std.testing.expect(gray < 65535);
+    try std.testing.expectEqual([4]u16{ gray, gray, gray, 65535 }, reference[seam]);
 }
 
 test "R6 +1 EV holds only the shoulder at the highest measured gain" {
     const wb = RGB{ 0.5, 1, 0.625 };
     const last = try headroom.PatchShoulder.init(wb, 2);
-    try std.testing.expectEqual(last, try shoulder(wb, 2.4, true));
-    try std.testing.expectEqual(last, try shoulder(wb, 2, true));
-    try std.testing.expectEqual(try headroom.PatchShoulder.init(wb, 1.75), try shoulder(wb, 1.75, true));
-    try std.testing.expectError(error.UnsupportedGain, shoulder(wb, 2.4, false));
+    var extended = last;
+    extended.extended = true;
+    try std.testing.expectEqual(extended, try shoulder(wb, 2.4, true, true));
+    try std.testing.expectEqual(last, try shoulder(wb, 2.4, true, false));
+    try std.testing.expectEqual(last, try shoulder(wb, 2, true, true));
+    try std.testing.expectEqual(try headroom.PatchShoulder.init(wb, 1.75), try shoulder(wb, 1.75, true, true));
+    try std.testing.expectError(error.UnsupportedGain, shoulder(wb, 2.4, false, true));
 }

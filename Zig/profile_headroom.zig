@@ -42,6 +42,7 @@ fn shoulder(knee: f64, x: f64) f64 {
 pub const PatchShoulder = struct {
     knee: f64,
     width: f64,
+    extended: bool = false,
 
     pub fn init(neutral: RGB, ramp: f64) !PatchShoulder {
         const peak = ramp / @min(neutral[0], neutral[1], neutral[2]);
@@ -61,6 +62,15 @@ pub const PatchShoulder = struct {
 
     fn eval(self: PatchShoulder, x: f64) f64 {
         if (x <= self.knee) return x;
+        // Extend the last gain knot with a rational tail tangent to the
+        // patch fit. Keep the original slope and value at the join.
+        const join = 1.25;
+        if (self.extended and x > join) {
+            const slope = @exp((self.knee - join) / self.width);
+            const base = self.knee + self.width * (1 - slope);
+            const rise = slope * (x - join);
+            return @min(1, base + 0.256 * (1 - 1 / (1 + rise / 0.256)));
+        }
         return @min(1, self.knee + self.width * (1 - @exp((self.knee - x) / self.width)));
     }
 };
@@ -340,4 +350,25 @@ test "white correction fades with the weakest camera channel and never raises th
         }
         try std.testing.expectEqual(@as(RGB, @splat(1)), previous);
     }
+}
+
+test "extended shoulder is tangent to the final patch and still reaches white" {
+    const plain = try PatchShoulder.init(.{ 0.5, 1, 0.625 }, 2);
+    var tail = plain;
+    tail.extended = true;
+    const join = 1.25;
+    const h = 1e-6;
+    try std.testing.expectEqual(plain.eval(join), tail.eval(join));
+    const left = (plain.eval(join) - plain.eval(join - h)) / h;
+    const right = (tail.eval(join + h) - tail.eval(join)) / h;
+    try std.testing.expectApproxEqAbs(left, right, 1e-6);
+    try std.testing.expectEqual(1.0, plain.eval(3.5));
+    try std.testing.expect(tail.eval(3.5) < 1);
+    var last: f64 = 0;
+    for (0..513) |i| {
+        const y = tail.eval(@as(f64, @floatFromInt(i)) / 100);
+        try std.testing.expect(last <= y and y <= 1);
+        last = y;
+    }
+    try std.testing.expectEqual(1.0, last);
 }

@@ -919,6 +919,71 @@ The 36 existing zero-EV renders and six neutral +1 EV renders retained
 their RGB16 hashes. These are offline checks on the existing ISO 100
 conversions. They add no independent shoot or desktop result.
 
+#### Limit R6 Monochrome clipping at +1 EV
+
+Repeat the paired capture on Photography Blog samples 05, 16, 24,
+06, 32 and 33. Both Looks repeated exactly on all six. The zero and
++1 EV neutral controls also matched the earlier exports. All 12 new
+comparisons passed with 108 required and 924 supplementary tiles at
+zero displacement. Each row covers 32,294,400 pixels per profile.
+
+| Frame | Color mean ΔE00 | Color p95 ΔE00 | Color Y SSIM | Monochrome mean ΔE00 | Monochrome p95 ΔE00 | Monochrome Y SSIM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 05 | 0.69697 | 1.61658 | 0.998170 | 0.39691 | 1.02221 | 0.994530 |
+| 16 | 0.66154 | 1.37316 | 0.997856 | 0.50282 | 1.49087 | 0.993254 |
+| 24 | 0.55125 | 1.02648 | 0.997967 | 0.30304 | 0.57083 | 0.996008 |
+| 06 | 0.71612 | 1.58976 | 0.998164 | 0.32305 | 0.88447 | 0.995179 |
+| 32 | 0.71196 | 2.01058 | 0.998900 | 0.65188 | 2.30562 | 0.995295 |
+| 33 | 0.59323 | 1.77978 | 0.998826 | 0.70201 | 2.48011 | 0.994910 |
+
+An unconditional second shoulder darkened true whites on 32 and 33.
+Use the existing 5D IV scene check on the warped camera samples
+before the cross filter. Enable the second pass for the whole frame
+only when at least 1% of all sampled sites exceed camera white on some
+channel. Sites with all three codes at or above 65530 do not count
+towards that threshold. Require the +1 EV Monochrome recipe and peak
+gain above four. These six extra frames informed this decision.
+All six kept their original RGB16 hashes.
+
+The alternate shoulder follows the original through 1.25, between
+the synthetic levels 1.2 and 1.4 where the residual changes sign.
+Let `a` and `s` be the value and slope at the join. Above it use
+`min(1, a + r / (1 + r / 0.256))` with `r = s * (x - 1.25)`.
+The width fit used the +1 EV Adobe Standard v2 grey charts. Average
+the inverse peaks at gains 5.078125, 6 and 8 for each exposed level
+1.4, 1.6, 1.8 and 2.0. Least squares on those four means gave 0.25641.
+
+Only repeat the profile lookup above Monochrome code 61439. Fade in
+up to a quarter of the first 64 codes of darkening. Taper back to
+the original over the alternate's final 64 codes. This bounds the
+change at 16 codes. A wider correction added false edges at the
+boundary of the original clipped areas on 40.
+
+Use `7aa6be7` as the control for both sets of six frames. Only two
+scored frames changed. Compare all 11 registered frames per Look
+against that renderer, including the additional six. Each Look covers
+355,238,400 pixels. Frame 37 remains excluded.
+
+| Monochrome measure | Before | After |
+| --- | ---: | ---: |
+| B false whites (pixels) | 3,286 | 793 |
+| 40 false whites (pixels) | 392,444 | 103,644 |
+| All false whites (pixels) | 405,522 | 114,229 |
+| All missed whites (pixels) | 15 | 15 |
+| Average frame mean ΔE00 | 0.509194 | 0.509115 |
+| Average frame p95 ΔE00 | 1.448907 | 1.448907 |
+| Average frame linear Y SSIM | 0.99495917 | 0.99495971 |
+
+On B and 40, 129,154,400 adjacent pairs had 13,010 fewer missed
+luminance transitions, 22 fewer reversals and 355 fewer spurious
+edges. No luminance band worsened on those counts or mean absolute
+error. The equal-channel colour gradient errors differed by less than
+1e-14. The new transitions inside old white regions were weak. Across
+the two frames 1,297 fewer transitions reached the strong threshold
+in the correct direction. The clipping reduction does not establish
+visible texture recovery. Adobe Color, neutral and all zero-EV hashes
+were unchanged.
+
 ### Verify R6 sensor samples before demosaicing
 
 Use the same twelve upright ISO 100 conversions as the controlled

@@ -108,6 +108,34 @@ fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, 
     return camera;
 }
 
+// Fade in over the top 1/16 of encoded Monochrome. Mix at most a
+// quarter of the alternate before rounding. Fade out again over its
+// final 64 codes to keep sensor white. Limit the gap to the same 64 codes
+// so the correction is at most 16 codes even at a clipped edge.
+const r6_mono_start = 65535 - 4096;
+fn r6MonoHighlight(plain: u16, alternate: u16) u16 {
+    const amount: u32 = @min(plain -| r6_mono_start, 64 * (65535 - @as(u32, alternate)));
+    const delta = amount * @min(64, plain -| alternate);
+    return plain - @as(u16, @intCast((delta + 8192) / 16384));
+}
+
+test "R6 Monochrome preserves midtones and tapers the correction at white" {
+    try std.testing.expectEqual(61439, r6MonoHighlight(61439, 60000));
+    try std.testing.expectEqual(65535, r6MonoHighlight(65535, 65527));
+    try std.testing.expectEqual(65519, r6MonoHighlight(65535, 65471));
+    try std.testing.expectEqual(64000, r6MonoHighlight(64000, 65000));
+    try std.testing.expectEqual(63479, r6MonoHighlight(63487, 63231));
+    for ([_]u16{ 0, 61000, 65000, 65510, 65535 }) |alternate| {
+        var last: u16 = r6_mono_start;
+        for (r6_mono_start + 1..65536) |i| {
+            const plain: u16 = @intCast(i);
+            const result = r6MonoHighlight(plain, alternate);
+            try std.testing.expect(result >= last and result <= plain);
+            last = result;
+        }
+    }
+}
+
 pub const Render = struct {
     camera: []Camera,
     rgba: [][4]u16,
@@ -295,7 +323,9 @@ pub const Render = struct {
         // Only bright sites in a qualifying Canon Color frame need
         // a second profile lookup. Keep the directional codes elsewhere.
         const canon_color = self.sensor == .canon5d4 and self.sensor.canon5d4 != null and self.treatment == .prophoto;
+        const r6_mono = self.treatment == .monochrome and self.sensor == .r6 and self.sensor.r6.extended;
         var plain = self.*;
+        if (r6_mono) plain.sensor.r6.extended = false;
         if (canon_color) plain.sensor = .{ .canon5d4 = null };
         var start = index * strip;
         while (start < self.camera.len) : (start += workers * strip) {
@@ -329,7 +359,12 @@ pub const Render = struct {
                     const linear = plain.develop(i) catch return;
                     const rgb: Camera = switch (self.treatment) {
                         .srgb => encode(linear),
-                        .monochrome => @splat(proPhoto(monoLuminance(scene.luminance(linear), self.mono_noise))),
+                        .monochrome => blk: {
+                            const code = proPhoto(monoLuminance(scene.luminance(linear), self.mono_noise));
+                            if (!r6_mono or code <= r6_mono_start) break :blk @splat(code);
+                            const alternate = proPhoto(scene.luminance(self.develop(i) catch return));
+                            break :blk @splat(r6MonoHighlight(code, alternate));
+                        },
                         .sony_mono_noise => @splat(sonyContrast(proPhoto(scene.luminance(linear)))),
                         .prophoto => blk: {
                             const codes = proPhotoCodes(linear);
