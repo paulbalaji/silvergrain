@@ -177,6 +177,12 @@ extension Checks {
 
         try manager.removeItem(at: source)
         let cold = Imaging(previews: cache)
+        for frame in [unsharpened, noColorNoise] {
+            try expect(frame.needsRawPreview(edge: 512) && frame.needsRawPreview(edge: 2048) &&
+                       !frame.needsRawPreview(edge: 640) && !frame.needsRawPreview(edge: 2048, original: true) &&
+                       !frame.needsRawPreview(edge: 512, geometryOnly: true),
+                       "RAW detail alone tracks reconnect in the edited preview and histogram")
+        }
         _ = try await cold.preview(unsharpened, edge: 2048)
         try expect(cold.cachedPreview(unsharpened, edge: 2048) == nil, "offline sharpening fallback stays uncached")
         _ = try await cold.preview(noColorNoise, edge: 512)
@@ -188,6 +194,11 @@ extension Checks {
                        "offline RAW exposure remains visible without caching a substitute at edge \(edge)")
         }
         try bytes.write(to: source, options: .withoutOverwriting)
+        for (frame, edge) in [(unsharpened, 2048), (noColorNoise, 512)] {
+            let restored = try await cold.preview(frame, edge: edge)
+            let expected = try await engine.preview(frame, edge: edge)
+            try expect(try matches(restored, expected), "reconnected RAW restores zero-EV detail at edge \(edge)")
+        }
         for edge in [2048, 512] {
             let restored = try await cold.preview(edited, edge: edge)
             let expected = try await rawReference(engine: cold, photo: edited, edge: edge)

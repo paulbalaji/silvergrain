@@ -250,6 +250,30 @@ import UniformTypeIdentifiers
         try await expectError("a replaced JPEG is never sent to a post-processor") { _ = try rendered.verifiedURL() }
         options.prefix = "changed"
         try Data([9]).write(to: dng.url)
+        // The changed RAW gives a deterministic failure if pairing correctly
+        // chooses the only edited sibling, regardless of selection order.
+        let xmp = folder.appending(path: "Pair.xmp")
+        let xml = """
+        <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/" c:ColorNoiseReduction="0"/>
+        </r:RDF>
+        """
+        try Data(xml.utf8).write(to: xmp)
+        guard let preset = Preset.discover(in: [xmp]).presets.first else { throw Failure("Missing paired preset.") }
+        var negative = dng, renderedSibling = jpeg
+        negative.edits = Edits()
+        renderedSibling.edits = Edits()
+        preset.apply(to: &negative)
+        preset.apply(to: &renderedSibling)
+        try expect(renderedSibling.edits == Edits() && negative.edits != Edits(), "only the RAW has a detail edit")
+        var paired = ExportOptions()
+        paired.prefix = "detail"
+        for pair in [[negative, renderedSibling], [renderedSibling, negative]] {
+            let planned = try paired.plan(pair)
+            let report = try await engine.deliver(planned[0], folder: folder, options: paired)
+            try expect(planned.count == 1 && report.failed.count == 1 && report.written.isEmpty,
+                       "zero detail preset keeps edited RAW as the paired render source")
+        }
         let changed = try options.plan([jpeg, dng])
         let partial = try await engine.deliver(changed[0], folder: folder, options: options)
         try expect(try partial.renderedJPEG?.verifiedURL() == partial.written.first && partial.written.count == 1 && partial.failed.count == 1 &&

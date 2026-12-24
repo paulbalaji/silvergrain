@@ -143,7 +143,7 @@ extension Checks {
         let zero = try read(#"c:Sharpness="0""#)
         var jpegFrame = photo
         zero.apply(to: &jpegFrame)
-        try expect(jpegFrame.edits.finishing == FinishingEdits(), "zero sharpening preserves JPEG finishing defaults")
+        try expect(jpegFrame.edits.finishing == nil, "zero sharpening preserves JPEG finishing defaults")
         var raw = offline
         zero.apply(to: &raw)
         let disabled = raw.edits

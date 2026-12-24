@@ -33,6 +33,15 @@ package struct ExportOptions: Sendable {
     }
 }
 
+extension Photo {
+    // The view request and the renderer must agree on which previews need
+    // a retry when a disconnected original becomes available again.
+    package func needsRawPreview(edge: Int, original: Bool = false, geometryOnly: Bool = false) -> Bool {
+        guard !original, edge == 2048 || edge == 512, isRaw else { return false }
+        return edits.exposure != 0 || (!geometryOnly && Imaging.RawDetail(edits.finishing) != Imaging.RawDetail())
+    }
+}
+
 package actor Imaging {
     let context: CIContext
     let previews: URL
@@ -310,9 +319,8 @@ package actor Imaging {
         let image = try autoreleasepool {
             // Filmstrip and grid keep using small cached proxies. Develop,
             // Navigator and the histogram share the original's RAW settings.
-            let detail = RawDetail(geometryOnly ? nil : photo.edits.finishing)
-            if !original, photo.isRaw, edge == 2048 || edge == 512,
-               photo.edits.exposure != 0 || detail != RawDetail() {
+            if photo.needsRawPreview(edge: edge, original: original, geometryOnly: geometryOnly) {
+                let detail = RawDetail(geometryOnly ? nil : photo.edits.finishing)
                 if let source = try rawPreview(photo, detail: detail) {
                     try Task.checkCancellation()
                     var remaining = photo.edits

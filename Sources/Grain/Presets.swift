@@ -359,9 +359,14 @@ package struct Preset: Identifiable, Sendable {
         if controls["LensProfileEnable"] == 0 { photo.resolveLensWarp() }
         let prior = photo.edits.lens
         apply(to: &photo.edits)
-        if photo.isRaw, id.pathExtension.lowercased() == "xmp" {
-            if controls["Sharpness"] == 0 { photo.edits.finishing?.disableRawSharpening = true }
-            if controls["ColorNoiseReduction"] == 0 { photo.edits.finishing?.disableRawColorNoiseReduction = true }
+        if id.pathExtension.lowercased() == "xmp" {
+            if photo.isRaw {
+                if controls["Sharpness"] == 0 { photo.edits.finishing?.disableRawSharpening = true }
+                if controls["ColorNoiseReduction"] == 0 { photo.edits.finishing?.disableRawColorNoiseReduction = true }
+            } else if photo.edits.finishing == FinishingEdits() {
+                // A no-op on the JPEG must not outrank an edited RAW sibling.
+                photo.edits.finishing = nil
+            }
         }
         if conflictsWithWarp(on: photo) {
             photo.edits.lens = (photo.requiresLensWarp == true && photo.correctable) || prior

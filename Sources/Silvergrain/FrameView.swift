@@ -45,7 +45,7 @@ struct FrameView: View {
 
     var body: some View {
         let request = Request(path: photo.id, digest: photo.digest, edge: edge,
-                              originalRevision: photo.isRaw && !before && photo.edits.exposure != 0 ? originalRevision : 0,
+                              originalRevision: photo.needsRawPreview(edge: edge, original: before) ? originalRevision : 0,
                               before: before, edits: before ? Edits() : photo.edits)
         let ready = rendered?.request == request ? rendered?.image
             : engine.cachedPreview(photo, edge: edge, original: before)
