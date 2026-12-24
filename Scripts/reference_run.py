@@ -3,6 +3,7 @@ import argparse
 import csv
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -38,6 +39,17 @@ def brightened(base, plus):
     return total > 0
 
 
+def _pair_rows(path, label, header, count):
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+        if reader.fieldnames != header:
+            raise ValueError(f"Invalid {label} readback header")
+        rows = list(reader)
+    if len(rows) != 2 * count or any(None in row or None in row.values() for row in rows):
+        raise ValueError(f"Incomplete {label} readback")
+    return rows
+
+
 def validate(root):
     manifest = json.loads((root / "manifest.json").read_text())
     frames = manifest["frames"]
@@ -52,19 +64,23 @@ def validate(root):
     if len(rows) != len(frames) * len(STAGES):
         raise ValueError("Incomplete readback")
     look = manifest.get("look_pair")
+    mono = "monochrome" in manifest
+    if mono:
+        sha = manifest["monochrome"]
+        if (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha) or look != "Adobe Color"
+                or any(f.get("profile") not in ("Adobe Standard", "Adobe Standard v2") for f in frames)):
+            raise ValueError("Invalid Monochrome pair")
     if "look_pair" in manifest:
         if (not isinstance(look, str) or not look.strip() or not look.isprintable()
                 or look == "-" or manifest.get("lens_sweep")):
             raise ValueError("Invalid Look pair")
-        with (root / "look.tsv").open(newline="") as stream:
-            reader = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
-            header = ["file", "stage", "look", "ProcessVersion", "CameraProfile",
-                      "WhiteBalance", "Temperature", "Tint", *ZERO]
-            if controls.fieldnames != header or reader.fieldnames != header:
-                raise ValueError("Invalid Look readback header")
-            look_rows = list(reader)
-        if len(look_rows) != 2 * len(frames) or any(None in row for row in look_rows):
-            raise ValueError("Incomplete Look readback")
+        header = ["file", "stage", "look", "ProcessVersion", "CameraProfile",
+                  "WhiteBalance", "Temperature", "Tint", *ZERO]
+        if controls.fieldnames != header:
+            raise ValueError("Invalid Look readback header")
+        look_rows = _pair_rows(root / "look.tsv", "Look", header, len(frames))
+        if mono:
+            mono_rows = _pair_rows(root / "mono.tsv", "Monochrome", header, len(frames))
     seen = set()
     for i, frame in enumerate(frames):
         name = frame["file"]
@@ -80,6 +96,9 @@ def validate(root):
                 raise ValueError("Imported Look mismatch")
             stages += ("look", "look_repeat")
             records += look_rows[2*i:2*i+2]
+        if mono:
+            stages += ("mono", "mono_repeat")
+            records += mono_rows[2*i:2*i+2]
         images = {}
         for stage, row in zip(stages, records):
             if (row["file"], row["stage"], row["ProcessVersion"]) != (name, stage, manifest["process"]):
@@ -104,6 +123,10 @@ def validate(root):
                 if row != dict(neutral_row, stage=stage, look=look):
                     raise ValueError("Look controls differ from neutral")
                 continue
+            if stage in ("mono", "mono_repeat"):
+                if row != dict(neutral_row, stage=stage, look="Adobe Monochrome", Vibrance="nil", Saturation="nil"):
+                    raise ValueError("Monochrome controls differ from neutral")
+                continue
             expected = dict.fromkeys(ZERO, "0")
             if stage == "perturbed":
                 expected["Exposure2012"] = "1"
@@ -123,6 +146,17 @@ def validate(root):
                 raise ValueError("Look or neutral repeat pixels differ")
             if identical(base, images["look"]):
                 raise ValueError("Look did not change neutral pixels")
+        if mono:
+            gray = images["mono"]
+            if gray.shape != base.shape or images["mono_repeat"].shape != base.shape:
+                raise ValueError("Monochrome geometry changed")
+            if not identical(gray, images["mono_repeat"]):
+                raise ValueError("Monochrome repeat pixels differ")
+            if identical(base, gray):
+                raise ValueError("Monochrome did not change neutral pixels")
+            # Compare R to G and G to B in the same strips used for repeats.
+            if not identical(gray[..., :2], gray[..., 1:]):
+                raise ValueError("Monochrome RGB channels differ")
         if plus.shape != base.shape:
             raise ValueError("Exposure control geometry changed")
         if not brightened(base, plus):
@@ -139,6 +173,8 @@ def run(root):
                   lens_sweep=manifest.get("lens_sweep", False), reuse_catalogue=manifest.get("reuse_catalogue", False))
     if "look_pair" in manifest:
         report["look_pair"] = manifest["look_pair"]
+    if "monochrome" in manifest:
+        report["monochrome"] = manifest["monochrome"]
     with tempfile.TemporaryDirectory() as folder:
         scratch = Path(folder)
         pairs = []

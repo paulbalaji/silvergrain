@@ -11,6 +11,25 @@ local function checkCatalog()
            'Open the specified SilvergrainReference test catalogue.')
 end
 
+-- Keep the requested Look, including its point curve, separate from the SDK's copy.
+local function copyLook(value)
+    if type(value) ~= 'table' then return value end
+    local result = {}
+    for key, item in pairs(value) do result[key] = copyLook(item) end
+    return result
+end
+
+local function checkLook(actual, requested)
+    assert(type(actual) == 'table' and #actual == #requested, 'Missing or changed Monochrome settings')
+    for key, value in pairs(requested) do
+        if type(value) == 'table' then
+            checkLook(actual[key], value)
+        else
+            assert(actual[key] == value, 'Unexpected Monochrome ' .. key)
+        end
+    end
+end
+
 local keys = {'ProcessVersion', 'CameraProfile', 'WhiteBalance', 'Temperature', 'Tint',
     'Exposure2012', 'Contrast2012', 'Highlights2012', 'Shadows2012', 'Whites2012', 'Blacks2012',
     'Clarity2012', 'Texture', 'Dehaze', 'Vibrance', 'Saturation', 'Sharpness',
@@ -56,6 +75,7 @@ local function capture(photo, name, stage, settings, lensBase)
     end
     assert(actual.Temperature and actual.Tint, 'Missing white balance in ' .. stage)
     local isLook = stage == 'look' or stage == 'look_repeat'
+    local isMono = stage == 'mono' or stage == 'mono_repeat'
     local look = type(actual.Look) == 'table' and actual.Look.Name or '-'
     local fields = {name, stage, look}
     for _, key in ipairs(keys) do table.insert(fields, tostring(actual[key])) end
@@ -64,15 +84,26 @@ local function capture(photo, name, stage, settings, lensBase)
     -- The two switch columns are last. Preserve every other recorded field,
     -- including the actual imported Look, even if it differs between frames.
     local fixed = table.concat(fields, '\t', 3, #fields - 2)
-    local file = isLook and 'look.tsv' or lensBase and 'lens.tsv' or 'readback.tsv'
+    local file = isMono and 'mono.tsv' or isLook and 'look.tsv' or lensBase and 'lens.tsv' or 'readback.tsv'
     local trace = assert(io.open(root .. file, 'a'))
     trace:write(record, '\n')
     trace:close()
     assert(tostring(actual.ProcessVersion) == process, 'Unexpected process version')
     if lensBase then
         assert(fixed == lensBase, 'Other settings changed in ' .. stage)
+    elseif isMono then
+        checkLook(actual, {Look = monochrome, ConvertToGrayscale = true, Clarity2012 = 0,
+                           ToneCurvePV2012 = {0, 0, 255, 255}})
+        assert(actual.Vibrance == nil and actual.Saturation == nil and not actual.AutoGrayscaleMix,
+               'Unexpected colour controls in ' .. stage)
+        for _, hue in ipairs({'Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple', 'Magenta'}) do
+            assert(actual['GrayMixer' .. hue] == 0, 'Unexpected gray mix in ' .. stage)
+        end
     elseif settings then
         assert(look == (isLook and lookPair or '-'), 'Unexpected creative Look')
+        if settings.ConvertToGrayscale == false then
+            assert(actual.ConvertToGrayscale == false, 'Monochrome treatment was not reset')
+        end
     end
     if settings then
         for _, key in ipairs(keys) do
@@ -125,10 +156,12 @@ local function run()
     trace:write(header)
     trace:close()
     if lookPair then
-        assert(not files.exists(root .. 'look.tsv'), 'Look readback exists')
-        local extra = assert(io.open(root .. 'look.tsv', 'w'))
-        extra:write(header)
-        extra:close()
+        for _, file in ipairs({'look.tsv', monochrome and 'mono.tsv'}) do
+            assert(not files.exists(root .. file), 'Look readback exists')
+            local extra = assert(io.open(root .. file, 'w'))
+            extra:write(header)
+            extra:close()
+        end
     end
     if lensSwitches then
         assert(not files.exists(root .. 'lens.tsv'), 'Lens readback exists')
@@ -160,6 +193,12 @@ local function run()
             settings.Look = nil
             local withLook = capture(photo, name, 'look', settings)
             assert(capture(photo, name, 'look_repeat') == withLook, 'Look readback changed')
+            if monochrome then
+                local gray = capture(photo, name, 'mono', {
+                    CameraProfile = profile, ConvertToGrayscale = true, Look = copyLook(monochrome)})
+                assert(capture(photo, name, 'mono_repeat') == gray, 'Monochrome readback changed')
+                settings.ConvertToGrayscale = false
+            end
             settings.Look = {}
         end
         local first, neutralBase = capture(photo, name, 'neutral', settings)
