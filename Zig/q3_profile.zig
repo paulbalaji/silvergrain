@@ -12,11 +12,26 @@ const Transform = @import("profile_probe.zig").Transform;
 const Camera = [3]u16;
 const RGB = [3]f64;
 const workers = 8;
+const enhanced = @import("enhanced_profile.zig");
+const detail = @import("colour_detail.zig");
+const scene = @import("import_scene.zig");
+const Treatment = enum { srgb, prophoto, monochrome };
+
+fn proPhoto(x: f64) u16 {
+    return quantize(std.math.pow(f64, std.math.clamp(x, 0, 1), 256.0 / 461.0) * 65535.0);
+}
+
+fn decodeTable(table: *[65536]f64) void {
+    for (table, 0..) |*v, i| v.* = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 65535.0, 461.0 / 256.0);
+}
 
 // Keep the full active area until bicubic correction has sampled the margins.
 // Only the upright crop and one strip of floating point codes are needed here.
-fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, neutral: RGB, w: usize, h: usize) ![]Camera {
-    const frame = try q3.cameraFrame(allocator, data, h > w, neutral);
+fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, neutral: RGB, w: usize, h: usize, relative: bool) ![]Camera {
+    const frame = if (relative)
+        try q3.relativeFrame(allocator, data, h > w, neutral)
+    else
+        try q3.cameraFrame(allocator, data, h > w, neutral);
     defer allocator.free(frame);
     const camera = try allocator.alloc(Camera, w * h);
     errdefer allocator.free(camera);
@@ -44,19 +59,57 @@ const Render = struct {
     black: f64,
     response: *const profile.Response,
 
-    // Read neighbours from the immutable crop, including across strip boundaries.
+    treatment: Treatment = .srgb,
+    look: ?enhanced.Look = null,
+    decode: ?*const [65536]f64 = null,
+
+    fn develop(self: *const Render, i: usize) !RGB {
+        const src = headroom.unpack(self.camera[i]);
+        const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
+        var linear = try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, self.patch, true);
+        if (self.black > 0) linear = profile.adjustBlack(linear, self.black);
+        if (self.look) |look| return profile.applyLook(look, self.response, linear);
+        return curves.applyTone(linear, self.response, profile.lookup);
+    }
+
+    // Each worker reads its own one-row halo from the immutable camera
+    // crop. Neighbouring workers never read one another's output.
     fn run(self: *const Render, index: usize, ok: *bool) void {
         const strip = self.width * 32;
+        const allocator = std.heap.page_allocator;
+        const workspace = allocator.alloc(RGB, if (self.decode != null) 2 * strip + 2 * self.width else 0) catch return;
+        defer allocator.free(workspace);
         var start = index * strip;
         while (start < self.camera.len) : (start += workers * strip) {
             const end = @min(self.camera.len, start + strip);
-            for (self.rgba[start..end], start..) |*out, i| {
-                const src = headroom.unpack(self.camera[i]);
-                const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
-                var linear = headroom.develop(self.transform, recovered, self.ramp, self.transform.look, self.patch, true) catch return;
-                if (self.black > 0) linear = profile.adjustBlack(linear, self.black);
-                const rgb = encode(curves.applyTone(linear, self.response, profile.lookup));
-                out.* = .{ rgb[0], rgb[1], rgb[2], 65535 };
+            if (self.decode) |decode| {
+                const first = start -| self.width;
+                const last = @min(self.camera.len, end + self.width);
+                const input = workspace[0 .. last - first];
+                const output = workspace[input.len..][0 .. end - start];
+                for (input, first..) |*pixel, i| {
+                    const rgb = self.develop(i) catch return;
+                    var codes: Camera = undefined;
+                    // Match the float32 dump and RGB16 boundary before
+                    // the independent colour detail pass.
+                    for (&codes, rgb, pixel) |*code, value, *v| {
+                        code.* = proPhoto(@as(f32, @floatCast(value)));
+                        v.* = decode[code.*];
+                    }
+                    if (i >= start and i < end) self.rgba[i] = .{ codes[0], codes[1], codes[2], 65535 };
+                }
+                if (detail.sg_colour_detail(input.ptr, input.len, output.ptr, output.len, self.width, (start - first) / self.width) != 0) return;
+                for (self.rgba[start..end], output) |*dst, rgb| {
+                    const code = Camera{ proPhoto(rgb[0]), proPhoto(rgb[1]), proPhoto(rgb[2]) };
+                    if (@reduce(.Min, @as(@Vector(3, u16), code)) != 0 and @reduce(.Max, @as(@Vector(3, u16), code)) != 65535)
+                        dst.* = .{ code[0], code[1], code[2], 65535 };
+                }
+            } else {
+                for (self.rgba[start..end], start..) |*out, i| {
+                    const linear = self.develop(i) catch return;
+                    const rgb = if (self.treatment == .monochrome) @as(Camera, @splat(proPhoto(scene.luminance(linear)))) else encode(linear);
+                    out.* = .{ rgb[0], rgb[1], rgb[2], 65535 };
+                }
             }
         }
         ok.* = true;
@@ -80,25 +133,46 @@ const Render = struct {
 
 // Caller owns disjoint, tightly packed upright RGBA16 sRGB. Discard on failure.
 pub export fn sg_q3_profile(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize) c_int {
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, w, h, .srgb, null);
+}
+
+pub export fn sg_q3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool) c_int {
+    const look = if (table_len == 0 and points_len == 0 and !mono) null else blk: {
+        if (table == null or points == null) return 8;
+        break :blk enhanced.init(table.?[0..table_len], points.?[0..points_len]) catch return 8;
+    };
+    defer if (look) |l| l.deinit();
+    const treatment: Treatment = if (mono) .monochrome else .prophoto;
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, w, h, treatment, look);
+}
+
+fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look) c_int {
     var geometry: [17]f64 = undefined;
-    if (!dng.sg_q3_geometry(bytes, len, &geometry)) return 1;
+    if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return 1;
     if (w != @as(usize, @intFromFloat(geometry[0])) or h != @as(usize, @intFromFloat(geometry[1]))) return 2;
-    const data = bytes[0..len];
     const calibration = dng.q3Calibration(data) catch return 3;
     // The fitted SDR response requires default black treatment, no
     // profile tone curve and a non-negative exposure offset for the early shoulder.
-    const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
+    const p = profiles.parse(dcp) catch return 4;
+    if (look != null and !std.mem.eql(u8, p.name, "Adobe Standard") and !std.mem.eql(u8, p.name, "Adobe Standard v2")) return 8;
     if (p.curve != null or p.disable_black or !(p.exposure_offset >= 0 and p.exposure_offset <= 32)) return 4;
     const transform = Transform.init(p, "LEICA Q3", 0, calibration.neutral) catch return 4;
     const ramp = @exp2(p.exposure_offset);
     const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
     const allocator = std.heap.page_allocator;
-    const camera = corrected(allocator, data, geometry, calibration.neutral, w, h) catch return 5;
+    const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb) catch return 5;
     defer allocator.free(camera);
     const black = estimateBlack(allocator, camera, w, calibration.neutral) catch return 6;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
+    const filter = treatment == .prophoto;
+    const decode = if (filter) allocator.create([65536]f64) catch return 7 else null;
+    defer if (decode) |table| allocator.destroy(table);
+    if (decode) |table| decodeTable(table);
     const job = Render{
+        .look = look,
+        .treatment = treatment,
+        .decode = decode,
         .camera = camera,
         .rgba = rgba[0 .. w * h],
         .width = w,
@@ -270,4 +344,52 @@ test "green recovery sees adjacent rows across strips and writes the last partia
         try std.testing.expectEqual(rgba[w * reference], pixel);
         try std.testing.expectEqual(65535, pixel[3]);
     }
+
+    // Compare worker strips with one continuous ProPhoto pass. Include
+    // an edge at each worker boundary and a partial final strip.
+    const table = try std.testing.allocator.create([65536]f64);
+    defer std.testing.allocator.destroy(table);
+    decodeTable(table);
+    const a = Camera{ 14000, 21000, 6000 };
+    const b = Camera{ 13000, 13000, 7000 };
+    const c = Camera{ 18000, 24000, 5000 };
+    const patch = [_]Camera{ a, a, b, a, c, b, a, b, b };
+    for (&camera, 0..) |*pixel, i| pixel.* = patch[i % patch.len];
+    var input: [camera.len]RGB = undefined;
+    var output: [camera.len]RGB = undefined;
+    for (&input, 0..) |*pixel, i| {
+        const rgb = try job.develop(i);
+        for (pixel, rgb) |*v, x| v.* = table[proPhoto(@as(f32, @floatCast(x)))];
+    }
+    try std.testing.expectEqual(0, detail.sg_colour_detail(&input, input.len, &output, output.len, w, 0));
+    var filtered = job;
+    filtered.treatment = .prophoto;
+    filtered.decode = table;
+    try filtered.render();
+    for (rgba, output) |actual, expected| {
+        const code = Camera{ proPhoto(expected[0]), proPhoto(expected[1]), proPhoto(expected[2]) };
+        try std.testing.expectEqual([4]u16{ code[0], code[1], code[2], 65535 }, actual);
+    }
+    try std.testing.expectEqual([4]u16{ 58218, 48290, 34946, 65535 }, rgba[31 * w + 1]);
+    try std.testing.expectEqual([4]u16{ 53202, 40612, 41500, 65535 }, rgba[32 * w + 1]);
+}
+
+test "ProPhoto codes round trip across the entire transfer and clamp at both ends" {
+    const table = try std.testing.allocator.create([65536]f64);
+    defer std.testing.allocator.destroy(table);
+    decodeTable(table);
+    for (table, 0..) |value, i| try std.testing.expectEqual(@as(u16, @intCast(i)), proPhoto(value));
+    // Verify the float32 intermediate independently of the filtered pass.
+    const near = 0.03386486017143596;
+    try std.testing.expectEqual(@as(u16, 10001), proPhoto(near));
+    try std.testing.expectEqual(@as(u16, 10000), proPhoto(@as(f32, near)));
+    try std.testing.expectEqual(@as(u16, 0), proPhoto(-0.001));
+    try std.testing.expectEqual(@as(u16, 65535), proPhoto(4));
+}
+
+test "SDR rejects missing Look data for monochrome and partial Look data for colour" {
+    var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
+    try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, "x", 1, null, 0, false));
+    try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }

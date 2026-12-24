@@ -42,6 +42,10 @@ pub fn cameraFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool
     return decodeFrame(allocator, data, rotated, neutral, bayer.demosaic);
 }
 
+pub fn relativeFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64) ![]Camera {
+    return decodeFrame(allocator, data, rotated, neutral, bayer.q3);
+}
+
 fn decodeFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64, comptime reconstruct: anytype) ![]Camera {
     const frame = try allocator.alloc(Camera, width * height);
     errdefer allocator.free(frame);
@@ -116,7 +120,7 @@ pub fn main(init: std.process.Init) !void {
     if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return error.UnsupportedDng;
     const calibration = try dng.q3Calibration(data);
     const pixels = if (relative)
-        try decodeFrame(std.heap.page_allocator, data, false, calibration.neutral, bayer.q3)
+        try relativeFrame(std.heap.page_allocator, data, false, calibration.neutral)
     else
         try cameraFrame(std.heap.page_allocator, data, false, calibration.neutral);
     defer std.heap.page_allocator.free(pixels);

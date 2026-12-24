@@ -14,10 +14,14 @@ fn inverse(x: f64) f64 {
 
 // ROMM primaries normalised to the ICC D50 white, as in Scripts/prophoto.py.
 // These differ slightly from the DNG camera matrix convention.
+pub fn luminance(rgb: RGB) f64 {
+    return 0.28803704804175090 * rgb[0] + 0.71187731923739372 * rgb[1] + 0.00008563272085539291 * rgb[2];
+}
+
 pub fn toLab(rgb: RGB) RGB {
     const r, const g, const b = rgb;
     const x = transfer(0.82728283634505184 * r + 0.14021189936011946 * g + 0.032505264294828674 * b);
-    const y = transfer(0.28803704804175090 * r + 0.71187731923739372 * g + 0.00008563272085539291 * b);
+    const y = transfer(luminance(rgb));
     return .{ 116 * y - 16, 500 * (x - y), 200 * (y - transfer(b)) };
 }
 

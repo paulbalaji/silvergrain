@@ -35,6 +35,14 @@ bool sg_zr_rectilinear(const uint8_t *bytes, size_t len, double values[17]);
 int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
                       size_t profile_len, uint16_t *rgba, size_t width, size_t height);
 
+// RenderPairs only. Same output layout in single-gamma ProPhoto RGB.
+// Pass a decoded Look table and native Float32 curve pairs together, or
+// zero byte counts for neutral. Monochrome requires a Look.
+int32_t sg_q3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
+                  size_t profile_len, uint16_t *rgba, size_t width, size_t height,
+                  const uint8_t *table, size_t table_len, const uint8_t *points,
+                  size_t points_len, bool monochrome);
+
 // True only for a recognized Nikon ZR NEF declaring required distortion correction.
 bool sg_nef_requires_warp(const uint8_t *bytes, size_t len);
 

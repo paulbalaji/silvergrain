@@ -109,6 +109,70 @@ All seven tested TIFFs matched the decoded RGB16 values from the [offline fitted
 
 Set `RENDER_PAIRS` to the built executable and run `python -m unittest Scripts.test_reference_render`. Set `Q3_DNG` and `Q3_DCP` for the full-size test.
 
+### Render a Q3 SDR comparison
+
+For the supported 60 MP Leica Q3 DNG layout, use a matching local
+standalone DCP with the same restrictions as `--q3-profile`. The
+`--q3-sdr` command uses [relative interpolation](#test-relative-interpolation-on-the-q3)
+and writes a new full-size ProPhoto RGB16 TIFF. Supply the local Adobe
+Standard or Adobe Standard v2 DCP for the two optional Looks. Each
+Look argument is the path to the corresponding fixed SDR XMP file.
+The tool reads those files locally. No profiles are bundled.
+
+```sh
+Scripts/zig.sh render -- --q3-sdr "$raw" "$dcp" .build/q3-neutral.tif
+Scripts/zig.sh render -- --q3-sdr "$raw" "$dcp" .build/q3-color.tif "$color_xmp"
+Scripts/zig.sh render -- --q3-sdr "$raw" "$dcp" .build/q3-mono.tif "$mono_xmp"
+```
+
+All three commands use as-shot white balance, zero user exposure,
+bicubic lens correction, automatic black estimation, green recovery
+and the fitted SDR response. No Lightroom export is needed to render.
+An unsupported profile or occupied destination fails the command.
+The desktop app and regular comparison batches still use Apple RAW.
+
+The native path applies the Look table before the base tone response
+and the Look curve after it. Neutral and Adobe Color then use the
+[bounded colour detail pass](#check-colour-detail-on-controlled-q3-renders)
+with a row of context on each side of a strip. Monochrome projects the
+Look result to D50 luminance before encoding. It omits the profile’s
++8 Clarity. This direct projection avoids inverting a previously
+quantised neutral image. Output uses a single gamma of 461/256,
+including in the shadows.
+
+Each row covers the same seven public exposures, 422,231,040 pixels,
+including one portrait frame. All seven used the Adobe Standard v2
+camera profile. The Lightroom Classic 16.1 references used process
+15.4. Each reference repeated exactly. The table averages
+the per-frame scores.
+
+| Treatment | Mean ΔE00 | Mean frame p95 ΔE00 | Mean linear Y SSIM | Passes |
+|---|---:|---:|---:|---:|
+| Neutral | 0.66445 | 1.80707 | 0.999351 | 7/7 |
+| Adobe Color | 0.74121 | 2.13147 | 0.999336 | 7/7 |
+| Adobe Monochrome | 0.53478 | 1.80528 | 0.996309 | 7/7 |
+
+All 189 required tiles aligned. Of 1,617 dense tiles, 1,615 aligned
+and two on frame E were ambiguous. The closest p95 to the limit
+was 2.95784 on frame D with Adobe Color. White clipping still differs.
+On frame E, Lightroom produced 1,782,609 fully white Monochrome pixels
+and RenderPairs produced none. These controlled comparisons reuse known
+scenes. They add no exposures or passes to the separate offline ledger
+and do not cover untouched imports or Develop edits.
+
+A final grayscale curve cannot reproduce the white mask. In frame E,
+code 65,468 alone corresponds to 1,626,063 Lightroom whites and
+111,566 other pixels. Even a threshold chosen on all seven test frames
+leaves 294,768 disagreements. Check clipping before projection.
+
+For a cross-check, we ran the separate fitted Python workflow on the
+portrait frame C and landscape frame E. Both neutral and Adobe Color
+matched the native output on all 723,824,640 RGB16 channel values.
+For the native integration tests, supply `RENDER_PAIRS`, `Q3_DNG`,
+`Q3_DCP`, `Q3_COLOR_XMP` and `Q3_MONO_XMP` as local absolute paths
+and run `python -m unittest -v Scripts.test_reference_render`.
+The synthetic Look tests only require the executable.
+
 ### Render without a Lightroom capture
 
 The offline renderer can use a fitted SDR curve for a profile without an explicit tone curve. For a supported 60 MP Q3, point `raw` at the original DNG and `dcp` at a matching local camera profile. Use fresh destinations. This produces a tagged 16-bit sRGB TIFF without a reference TIFF, catalogue, chart capture or LibRaw. The app still uses Apple RAW. Silvergrain does not bundle third-party camera profiles.
@@ -1262,8 +1326,8 @@ Pass `--relative` after the new output directory in the
 ```
 
 The optional export records `silvergrain-q3-relative` in the frame
-metadata. The default export, RenderPairs and the app keep their
-existing decoders. This experiment applies only to the Q3 sensor path.
+metadata. The default export, `--q3-profile`, ordinary RenderPairs batches
+and the app keep their existing decoders. This experiment applies only to the Q3 sensor path.
 
 At red and blue sites, the [Bayer filter](../Zig/bayer.zig) estimates
 green along each axis using a geometric mean corrected for curvature

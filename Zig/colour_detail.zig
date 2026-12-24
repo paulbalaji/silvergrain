@@ -82,7 +82,7 @@ fn adjust(lab: []const Pixel, linear: []const Pixel, width: usize, i: usize) Pix
 }
 
 // Supply one extra row on either side except at the image boundaries.
-export fn sg_colour_detail(input: [*]const Pixel, n: usize, output: [*]Pixel, len: usize, width: usize, top: usize) c_int {
+pub export fn sg_colour_detail(input: [*]const Pixel, n: usize, output: [*]Pixel, len: usize, width: usize, top: usize) c_int {
     if (width == 0 or n == 0 or n > std.math.maxInt(usize) / @sizeOf(Pixel) or n % width != 0 or len % width != 0 or top > 1 or len > n - top * width) return 1;
     const allocator = std.heap.page_allocator;
     const lab = allocator.alloc(Pixel, n) catch return 2;

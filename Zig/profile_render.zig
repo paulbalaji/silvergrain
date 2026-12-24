@@ -89,7 +89,7 @@ fn inverse(samples: *const Response, x: f64) f64 {
     return (@as(f64, @floatFromInt(lo)) + t) / 4096;
 }
 
-fn applyLook(look: enhanced.Look, samples: *const Response, linear: RGB) RGB {
+pub fn applyLook(look: enhanced.Look, samples: *const Response, linear: RGB) RGB {
     const mapped = maps.apply(look.table, linear);
     return look.finish(curves.applyTone(mapped, samples, lookup));
 }
