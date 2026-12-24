@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+import tifffile
 from PIL import Image
 
 if __package__:
@@ -24,7 +26,22 @@ class CameraTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cameras.identify(Path("renamed.dng"))
 
-    def test_required_set_needs_a_pass_per_body_and_every_supplied_variant(self):
+    def test_dng_layout_ignores_preview_and_masks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "frame.dng"
+            rgb = np.zeros((16, 20, 3), np.uint16)
+            for kind, pixels, layout in ((32803, rgb[..., 0], "mosaic"), (34892, rgb, "linear RGB")):
+                with tifffile.TiffWriter(path) as out:
+                    out.write(rgb, photometric="rgb", subfiletype=1, subifds=2)
+                    out.write(pixels, photometric=kind, planarconfig="contig" if pixels.ndim == 3 else None)
+                    out.write(rgb[..., 0], photometric=52527)
+                self.assertEqual(cameras.dng_layout(path), layout)
+            tifffile.imwrite(path, rgb, photometric="rgb")
+            with self.assertRaisesRegex(ValueError, "Expected one"):
+                cameras.dng_layout(path)
+
+    @patch.object(cameras, "dng_layout", return_value="mosaic")
+    def test_required_set_needs_a_pass_per_body_and_every_supplied_variant(self, layout):
         with tempfile.TemporaryDirectory() as tmp, patch.object(cameras, "identify") as identify, \
                 patch.object(cameras, "check", return_value=[80, 120]) as check:
             paths = []
@@ -35,6 +52,7 @@ class CameraTests(unittest.TestCase):
             identify.side_effect = lambda path: (path.stem, (12, 8))
             self.assertEqual(len(paths), 7)
             self.assertTrue(cameras.run(paths)["passed"])
+            self.assertEqual(layout.call_count, 3)
             partial = cameras.run([path for path in paths if path.stem != "iPhone 18 Pro"] + paths[:1])
             self.assertFalse(partial["passed"])
             self.assertEqual(partial["missing_pass"], ["iPhone 18 Pro"])

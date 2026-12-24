@@ -15,13 +15,13 @@ Run this from the repository root with the comparison environment. Supply origin
   "$q3" "$r6iii" "$zr" "$eos5div" "$a7iv" "$gr3" "$iphone18pro"
 ```
 
-The command identifies the body and file format with macOS `sips`, imports each original through RenderPairs, applies Exposure at 0 and +1 EV and checks normal JPEG delivery. It requires unchanged source bytes, full dimensions allowing for rotation, non-flat pixels and a brighter +1 EV image. The report uses one-based input indices. A partial set is useful for diagnosis. The command exits nonzero if any supplied frame fails or any required camera lacks a pass. Use an original from the exact iPhone model. The delivery check identifies DNG by format and camera. Record mosaic RAW and Apple ProRAW separately after checking the image planes and capture mode.
+The command identifies the body and file format with macOS `sips`, imports each original through RenderPairs, applies Exposure at 0 and +1 EV and checks normal JPEG delivery. It requires unchanged source bytes, full dimensions allowing for rotation, non-flat pixels and a brighter +1 EV image. The report uses one-based input indices. A partial set is useful for diagnosis. The command exits nonzero if any supplied frame fails or any required camera lacks a pass. Use an original from the exact iPhone model. The report records the layout of the main RAW image in each DNG, skipping JPEG previews and masks. Include mosaic and linear RGB DNGs separately. Linear RGB identifies the image layout alone. Check the capture mode before attributing a look to [Apple ProRAW](https://developer.apple.com/videos/play/wwdc2021/10160/).
 
 For full verification, record firmware, macOS, capture mode, lens and orientation. Inspect the preview and exported detail at native size. Capture untouched and controlled Lightroom pairs separately, then check Develop edits and delivery. Require repeatable, registered exports before scoring. Test independent shoots before claiming model-wide support.
 
 ### Camera checks on macOS 27.3
 
-All seven bodies passed the delivery check on at least one sample. The iPhone 18 Pro passed with mosaic DNG. Its Lightroom comparison and Apple ProRAW check are still open.
+All seven bodies passed the delivery check on at least one sample. The iPhone 18 Pro passed with both mosaic and linear RGB DNGs. Its full-size RGB16 diagnostic TIFFs also responded to exposure. Lightroom colour and tone remain unverified.
 
 Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row uses one original and the app renderer at full size. Neutral uses Adobe Standard with As Shot white balance. [Public samples](https://raw.pixls.us/) 983, 3115 and 6932 are the standard 5D IV CR2, GR III DNG and α7 IV ARW respectively. The ZR lossless NEF came from [dkamera](https://www.dkamera.de/testbericht/nikon-zr/beispielaufnahmen.html).
 

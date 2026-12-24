@@ -176,7 +176,7 @@ On macOS 27.3, at least one original from each model passed full-size JPEG expor
 | Canon EOS 5D Mark IV | CR2 | Standard RAW, Dual Pixel RAW, mRAW and sRAW passed. A multiple-exposure CR2 failed. |
 | Sony α7 IV (ILCE-7M4) | ARW | Passed |
 | Ricoh GR III | DNG | Passed |
-| iPhone 18 Pro | DNG | Mosaic RAW passed. Apple ProRAW needs separate verification. |
+| iPhone 18 Pro | DNG | Mosaic and linear RGB DNG passed. ProRAW rendering still needs a Lightroom comparison. |
 
 The [camera test procedure](docs/reference-rendering.md#verify-the-required-raw-cameras) tracks decoding and delivery separately from colour, lens correction and detail.
 

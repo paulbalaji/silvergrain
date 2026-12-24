@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
+import tifffile
 from PIL import Image, ImageStat
 
 if __package__:
@@ -38,6 +39,22 @@ def identify(path):
         raise ValueError("Expected an original RAW from a required model")
     size = tuple(int(s) for s in (fields.get("pixelWidth", ""), fields.get("pixelHeight", "")) if s.isdecimal())
     return model, size
+
+
+def dng_layout(path):
+    # The primary page may be a full-size JPEG preview. Select the raw
+    # image, ignoring reduced pages and auxiliary masks.
+    with tifffile.TiffFile(path) as image:
+        layouts = {(32803, 1): "mosaic", (34892, 3): "linear RGB"}
+        found = []
+        for top in image.pages:
+            for page in (top, *(top.pages or ())):
+                layout = layouts.get((page.photometric, page.samplesperpixel))
+                if layout and not page.is_reduced:
+                    found.append(layout)
+    if len(found) != 1:
+        raise ValueError("Expected one mosaic or linear RGB DNG image")
+    return found[0]
 
 
 def brightness(path, size):
@@ -87,6 +104,8 @@ def run(paths):
             source = path.resolve(strict=True)
             model, size = identify(source)
             row.update(model=model, dimensions=size)
+            if REQUIRED[model] == "dng":
+                row["dng_layout"] = dng_layout(source)
             row["mean_luma_8bit"] = check(source, size)
             row["passed"] = True
         except ValueError as exc:
