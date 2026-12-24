@@ -1,5 +1,5 @@
 """Opt-in test. Set RENDER_PAIRS to an absolute executable path and
-NEF_LENS_SAMPLES to the folder containing ZR.NEF and R4.ARW.
+NEF_LENS_SAMPLES to the folder containing ZR.NEF and A4.ARW.
 """
 import json
 import os
@@ -20,14 +20,14 @@ else:
 
 
 @unittest.skipUnless(os.environ.get("RENDER_PAIRS") and os.environ.get("NEF_LENS_SAMPLES"),
-                     "requires RenderPairs and the Nikon ZR and Sony R4 samples")
+                     "requires RenderPairs and the Nikon ZR and Sony α7 IV samples")
 class LensPresetTests(unittest.TestCase):
     def test_required_and_optional_lens_correction(self):
         binary = Path(os.environ["RENDER_PAIRS"])
         self.assertTrue(binary.is_absolute() and binary.is_file() and os.access(binary, os.X_OK))
         samples = Path(os.environ["NEF_LENS_SAMPLES"]).resolve()
         toggle = "LensProfileEnable"
-        for filename, required in (("ZR.NEF", True), ("R4.ARW", False)):
+        for filename, required in (("ZR.NEF", True), ("A4.ARW", False)):
             with self.subTest(camera=filename), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 source = samples / filename

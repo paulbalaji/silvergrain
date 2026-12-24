@@ -80,6 +80,23 @@ class ReferenceCaptureTests(unittest.TestCase):
         self.assertLess(script.index("not catalog:findPhotoByPath(path)"), script.index("catalog:addPhoto(path)"))
         self.assertLess(script.index("photo:getRawMetadata('path') == root"), script.index("photo:applyDevelopSettings"))
 
+    def test_cr2_is_valid_in_new_and_reused_catalogues(self):
+        source = self.root.parent / "Private.CR2"
+        source.write_bytes(b"original")
+        base = self.root.parent.resolve() / "cr2"
+        frames = [(source, "Adobe Standard")]
+        first = prepare(base, frames, "16.1", "15.4")
+        self.assertEqual(first["frames"][0]["file"], "Frame001.CR2")
+        self.assertEqual((base / "inputs/Frame001.CR2").read_bytes(), b"original")
+        catalogue = base / "SilvergrainReference/SilvergrainReference.lrcat"
+        catalogue.parent.mkdir()
+        catalogue.write_bytes(b"SQLite format 3\0")
+        (base / "complete").write_text("1\n")
+        lower = source.rename(source.with_suffix(".cr2"))
+        second = prepare(base.parent / "second", [(lower, "Adobe Standard")], "16.1", "15.4", reuse_catalogue=base)
+        self.assertEqual(second["frames"][0]["file"], "Frame001.cr2")
+        self.assertTrue(second["reuse_catalogue"])
+
     def test_rejects_other_catalogues_and_incomplete_runs(self):
         base = self.root.resolve()
         root = base.parent / "second"

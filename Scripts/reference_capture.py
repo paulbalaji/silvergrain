@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 
+RAW_SUFFIXES = {".dng", ".cr2", ".cr3", ".arw", ".nef"}
 LENS_SWITCHES = ("10", "00", "01", "11")
 
 
@@ -45,7 +46,7 @@ def verified_catalogue(base, lightroom, process):
         raise ValueError("Expected a completed original run with matching versions")
     for index, frame in enumerate(frames, 1):
         name = frame["file"]
-        if (not re.fullmatch(rf"Frame{index:03}\.(?i:dng|cr3|arw|nef)", name)
+        if (Path(name).suffix.lower() not in RAW_SUFFIXES or name != f"Frame{index:03}{Path(name).suffix}"
                 or digest(checked(base / "inputs" / name)) != frame["sha256"]):
             raise ValueError("Invalid original input")
     script = checked(base / "SilvergrainReference.lua").read_text()
@@ -70,8 +71,8 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     sources = []
     for index, (file, profile) in enumerate(frames, 1):
         source = Path(file).resolve(strict=True)
-        if not source.is_file() or source.suffix.lower() not in {".dng", ".cr3", ".arw", ".nef"}:
-            raise ValueError("Expected a DNG, CR3, ARW or NEF file")
+        if not source.is_file() or source.suffix.lower() not in RAW_SUFFIXES:
+            raise ValueError("Expected a DNG, CR2, CR3, ARW or NEF file")
         if not profile.strip() or not profile.isprintable():
             raise ValueError("Specify a profile without control characters")
         sources.append((source, f"Frame{index:03}{source.suffix}", profile))

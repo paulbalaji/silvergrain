@@ -160,7 +160,25 @@ The importer maps supported Basic controls, parametric and RGB point curves, HSL
 - Set `SILVERGRAIN_HOME` to use a separate catalogue directory. Paths are absolute. Moving a source can leave a cached image visible while export fails. Export checks the source hash before rendering.
 - Zig owns the executable entry point, workspace decisions, layout, SQLite transactions, image kernels and render planning. SwiftUI and AppKit host the workspace. Metal draws Develop sliders and accelerates Core Image when available. Browsing uses cached JPEG previews up to 2048 px. A small in-memory cache keeps recent frames available and the previous edit stays visible while the next one renders. Export renders the original again, so RAW highlights and colour can differ from the preview.
 - Vision supplies local subject labels when available. Sharpness uses edge variance on a reduced image. Compare similar compositions. Texture and noise can score highly. The app never rejects a photo automatically.
-- RAW decoding depends on the installed macOS version. On macOS 27.3, full-size exports passed for individual samples from the Leica Q3 (DNG), Canon EOS R6 Mark III (CR3), Sony α7 III–V and α7R III–VI (ARW), and Nikon ZR (lossless NEF). A ZR High Efficiency★ NEF failed in the app. A separate [LibRaw diagnostic](docs/raw-profiles.md#nikon-zr-decode-check) can inspect the full sensor data. [Camera verification](https://github.com/paulbalaji/silvergrain/issues/3) continues for other compression modes, colour and lens correction. No video workflow is included.
+- RAW decoding depends on the installed macOS version. See the [camera checks](#required-raw-cameras) for model and compression limits. No video workflow is included.
+
+## Required RAW cameras
+
+These seven models are required for [RAW support](https://github.com/paulbalaji/silvergrain/issues/3). Work on additional bodies is paused. Existing file types remain available.
+
+On macOS 27.3, the following checks used original stills, applied Exposure at 0 and +1 EV and exported full-size JPEGs. A pass applies only to the samples tested. No model has cleared the full Lightroom comparison yet.
+
+| Camera | Required original | Sample results |
+|---|---|---|
+| Leica Q3 | DNG | Passed |
+| Canon EOS R6 Mark III | CR3 | Passed |
+| Nikon ZR | NEF | Lossless passed. High Efficiency★ failed in the app. The [LibRaw diagnostic](docs/raw-profiles.md#nikon-zr-decode-check) is separate. |
+| Canon EOS 5D Mark IV | CR2 | Standard RAW, Dual Pixel RAW, mRAW and sRAW passed. A multiple-exposure CR2 failed. |
+| Sony α7 IV (ILCE-7M4) | ARW | Passed |
+| Ricoh GR III | DNG | Passed |
+| iPhone 18 Pro | Apple ProRAW DNG | Original needed for verification |
+
+The [camera test procedure](docs/reference-rendering.md#verify-the-required-raw-cameras) tracks decoding and delivery separately from colour, lens correction and detail.
 
 ## Check
 

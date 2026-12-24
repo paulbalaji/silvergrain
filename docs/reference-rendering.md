@@ -4,6 +4,36 @@
 
 **First match the RAW import.** Use two independent comparisons. Import shows what the photographer sees with the actual defaults. Neutral isolates the requested camera profile and a recorded subset of controls. A neutral match can still miss the creative Look, sharpening, noise reduction and optional lens corrections present on import. Keep Develop feature expansion and slider fitting behind the baseline work.
 
+## Verify the required RAW cameras
+
+Use the [seven-camera list](../README.md#required-raw-cameras) for new fixtures and sign-off. Pause other model-specific investigations. Historical captures remain useful controls. Keep all originals, generated scripts, catalogues and reports private.
+
+Run this from the repository root with the comparison environment. Supply original files in the order you want reported. Include each available compression and capture mode separately. Use a naturally exposed scene with midtones for the exposure check.
+
+```sh
+.build/metrics-env/bin/python Scripts/camera_check.py \
+  "$q3" "$r6iii" "$zr" "$eos5div" "$a7iv" "$gr3" "$iphone18pro"
+```
+
+The command identifies the body and file format with macOS `sips`, imports each original through RenderPairs, applies Exposure at 0 and +1 EV and checks normal JPEG delivery. It requires unchanged source bytes, full dimensions allowing for rotation, non-flat pixels and a brighter +1 EV image. The report uses one-based input indices. A partial set is useful for diagnosis. The command exits nonzero if any supplied frame fails or any required camera lacks a pass. Verify ProRAW provenance separately. A different iPhone, a JPEG or a converted camera DNG cannot establish iPhone 18 Pro support.
+
+For full verification, record firmware, macOS, capture mode, lens and orientation. Inspect the preview and exported detail at native size. Capture untouched and controlled Lightroom pairs separately, then check Develop edits and delivery. Require repeatable, registered exports before scoring. Test independent shoots before claiming model-wide support.
+
+### Camera checks on macOS 27.3
+
+Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row uses one original and the app renderer at full size. Neutral uses Adobe Standard with As Shot white balance. [Public samples](https://raw.pixls.us/) 983, 3115 and 6932 are the standard 5D IV CR2, GR III DNG and α7 IV ARW respectively. The ZR lossless NEF came from [dkamera](https://www.dkamera.de/testbericht/nikon-zr/beispielaufnahmen.html).
+
+| Camera | Pixels | Import mean ΔE00 | Neutral mean ΔE00 | Result |
+|---|---:|---:|---:|---|
+| EOS 5D Mark IV | 6720 × 4480 | 2.873 | 3.013 | Miss |
+| GR III | 6000 × 4000 | 3.610 | 3.993 | Miss |
+| α7 IV | 7008 × 4672 | 3.934 | 3.920 | Miss |
+| ZR | 6048 × 4032 | Excluded | Excluded | Registration failed |
+
+For the 5D IV, the JPEG check also passed on [public archive](https://raw.pixls.us/) samples 980 (Dual Pixel RAW), 981 (sRAW) and 982 (mRAW). Sample 986 (multiple exposure) and the ZR High Efficiency★ sample failed. On both files `CIRAWFilter` reported zero native dimensions and returned no output. The standard 5D IV and lossless ZR controls returned full-size images. Recheck those two variants on each decoder change.
+
+These are separate from the [offline Q3 and R6 Mark III experiment](raw-profiles.md#check-green-recovery-and-dark-surrounds). Resolve ZR geometry before comparing colour. Keep the lossless and High Efficiency★ paths separate.
+
 ## Capture two baselines
 
 Use the [comparison environment](../README.md#compare-with-lightroom-locally) and local Lightroom Classic on macOS. Choose a new directory. Set aside independent shoots before tuning. Include daylight, artificial and mixed light, skin tones, deep shadows, saturated highlights, straight edges and fine texture. Record the camera firmware, lens, profile file hash, OS build, GPU setting and shoot split locally. Keep the same source and rendering settings throughout each comparison. Exclude previously edited originals and inspect embedded settings, including DNG crops, masks, curves and HSL. The script verifies the listed controls only.
