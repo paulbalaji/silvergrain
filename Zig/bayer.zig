@@ -147,7 +147,35 @@ fn diagonal(rgb: []const [3]u16, neutral: [3]f64, centre: [3]u16, c: usize, indi
             return quantize((wa * first + wb * second) / (wa + wb));
         }
     }
-    return quantize(average(rgb, neutral, centre[1], c, indices));
+    const base = average(rgb, neutral, centre[1], c, indices);
+    if (centre[2 - c] == 65535) return quantize(base);
+    const first = slopeCorrection(rgb[nw], rgb[se], centre[1], c, neutral[c]);
+    const second = slopeCorrection(rgb[ne], rgb[sw], centre[1], c, neutral[c]);
+    return quantize(base + (first + second) / 2);
+}
+
+// The usual colour-difference estimate fixes the colour versus green slope
+// at the camera neutral. On a resolved edge, blend toward the observed
+// slope only when the channels move together and green is bracketed.
+// The target lies between the two measured colours.
+inline fn slopeCorrection(a: [3]u16, b: [3]u16, green: i32, c: usize, n: f64) f64 {
+    // Test for a resolved green jump before checking the colour pair.
+    const scale16 = 65535.0 / @as(f64, white - black);
+    const dg: f64 = @floatFromInt(@as(i32, b[1]) - a[1]);
+    const sum: f64 = @floatFromInt(@as(i32, a[1]) + b[1]);
+    const variance = 16 + sum * scale16;
+    if (dg * dg <= 9 * variance) return 0;
+
+    const dc: f64 = @floatFromInt(@as(i32, b[c]) - a[c]);
+    if (dc * dg <= 0 or @min(a[c], b[c], a[1], b[1]) == 0 or @max(a[c], b[c], a[1], b[1]) == 65535 or
+        green < @min(a[1], b[1]) or green > @max(a[1], b[1])) return 0;
+    const colour_sum: f64 = @floatFromInt(@as(i32, a[c]) + b[c]);
+    const colour_variance = 16 + colour_sum * scale16;
+    if (dc * dc <= 9 * colour_variance) return 0;
+    // Use the weaker channel for the blend.
+    const strength = @min(@abs(dg) / @sqrt(variance), @abs(dc) / @sqrt(colour_variance));
+    const offset = @as(f64, @floatFromInt(green)) - sum / 2;
+    return (1 - 3 / strength) * (dc / dg - n) * offset;
 }
 
 fn quantize(value: f64) u16 {
@@ -160,6 +188,7 @@ fn average(rgb: []const [3]u16, neutral: [3]f64, green: i32, channel: usize, ind
         const delta: f64 = @floatFromInt(green - rgb[i][1]);
         sum += @as(f64, @floatFromInt(rgb[i][channel])) + neutral[channel] * delta;
     }
+    if (indices.len == 2) return sum / 2 + slopeCorrection(rgb[indices[0]], rgb[indices[1]], green, channel, neutral[channel]);
     return sum / indices.len;
 }
 
@@ -253,4 +282,29 @@ test "directional green scales curvature by the neutral and bounds large correct
     try testing.expectEqual(0, greenEstimate(3000, 0.001, dip, edge, true));
     const half = greenEstimate(3000, 0.5, peak, edge, true);
     try testing.expect(half > greenEstimate(3000, 1, peak, edge, true));
+}
+
+test "a resolved edge steers missing colour along either axis or diagonal" {
+    const a = [3]u16{ 1000, 1000, 41000 };
+    const b = [3]u16{ 41000, 41000, 1000 };
+    const pair = [_][3]u16{ a, b };
+    const v = average(&pair, test_neutral, 11000, 0, .{ 0, 1 });
+    // A fixed slope gives 16000, direct interpolation gives 11000.
+    try testing.expect(v > 11000 and v < 12000);
+    try testing.expectEqual(v, average(&pair, test_neutral, 11000, 0, .{ 1, 0 }));
+    const corners = [_][3]u16{ a, b, a, b };
+    try testing.expectEqual(quantize(v), diagonal(&corners, test_neutral, .{ 0, 11000, 20000 }, 0, .{ 0, 1, 2, 3 }));
+    try testing.expectEqual(16000, diagonal(&corners, test_neutral, .{ 0, 11000, 65535 }, 0, .{ 0, 1, 2, 3 }));
+}
+
+test "colour reversals, small jumps, clipping and extrapolation keep the neutral slope" {
+    const a = [3]u16{ 1000, 1000, 41000 };
+    const b = [3]u16{ 41000, 41000, 1000 };
+    try testing.expectEqual(0, slopeCorrection(a, b, 11000, 2, test_neutral[2]));
+    try testing.expectEqual(0, slopeCorrection(a, .{ 41000, 1100, 0 }, 1050, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(a, .{ 1100, 41000, 0 }, 11000, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(a, .{ 65535, 41000, 0 }, 11000, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(a, b, 42000, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(a, b, 500, 0, 0.5));
+    try testing.expectEqual(0, slopeCorrection(a, b, 21000, 0, 0.5));
 }

@@ -41,12 +41,12 @@ Lightroom Classic 16.1, process 15.4, Adobe Standard v2, as shot. Compare the ap
 
 | Q3 | App mean ΔE00 | Zig mean ΔE00 | App p95 ΔE00 | Zig p95 ΔE00 | App Y SSIM | Zig Y SSIM |
 |---|---:|---:|---:|---:|---:|---:|
-| A | 5.769 | 2.939 | 11.931 | 5.888 | 0.97000 | 0.99112 |
-| B | 4.983 | 2.688 | 11.405 | 5.887 | 0.97886 | 0.98720 |
-| C | 6.173 | 3.198 | 12.070 | 6.033 | 0.96245 | 0.98733 |
-| D | 5.476 | 3.000 | 14.131 | 7.698 | 0.97547 | 0.98909 |
+| A | 5.769 | 2.922 | 11.931 | 5.809 | 0.97000 | 0.99118 |
+| B | 4.983 | 2.671 | 11.405 | 5.815 | 0.97886 | 0.98726 |
+| C | 6.173 | 3.169 | 12.070 | 5.915 | 0.96245 | 0.98745 |
+| D | 5.476 | 2.965 | 14.131 | 7.541 | 0.97547 | 0.98917 |
 
-The DNG-only mean fell from 3.793 at `b81c564` to 3.013 at `1c25877` and 2.956 with the directional reconstruction below. All four still miss the colour targets. The app uses a separate decoder.
+The DNG-only mean fell from 3.793 at `b81c564` to 3.013 at `1c25877` and 2.956 at `c34a11a`. Using the local colour slope along resolved edges reduced it to 2.932. All four still miss the colour targets. The app uses a separate decoder.
 
 ### Compare the Q3 sensor path with a local profile
 
@@ -71,14 +71,16 @@ On the same four full-resolution Q3 frames, A, B and C met all three thresholds 
 
 | Q3 | Neutral mean ΔE00 | Adobe Color mean ΔE00 | Neutral p95 ΔE00 | Adobe Color p95 ΔE00 | Neutral Y SSIM | Adobe Color Y SSIM |
 |---|---:|---:|---:|---:|---:|---:|
-| A | 0.848 | 0.912 | 2.676 | 2.947 | 0.99934 | 0.99932 |
-| B | 0.877 | 0.971 | 2.522 | 2.830 | 0.99939 | 0.99942 |
-| C | 0.880 | 0.944 | 2.419 | 2.634 | 0.99926 | 0.99921 |
-| D | 1.197 | 1.269 | 3.991 | 4.266 | 0.99887 | 0.99889 |
+| A | 0.816 | 0.880 | 2.531 | 2.800 | 0.99933 | 0.99931 |
+| B | 0.841 | 0.934 | 2.384 | 2.695 | 0.99941 | 0.99943 |
+| C | 0.827 | 0.890 | 2.205 | 2.417 | 0.99929 | 0.99923 |
+| D | 1.113 | 1.185 | 3.701 | 3.964 | 0.99905 | 0.99906 |
 
-The [DHT/DCB experiment](#compare-dcb-against-aahd) averaged 1.202 mean ΔE00 on these neutral frames. Substituting the initial Zig reconstruction while retaining both filters gave 1.237. Removing the filters gave 1.037. Weighting diagonal colour differences gave 1.017. Estimating green along resolved edges gave 0.950. The automatic black estimate can change with reconstruction. Black endpoint disagreements rose from 200,238 with DHT/DCB to 209,541 with the final combination across 241,274,880 pixels. White disagreements stayed at nine.
+The [DHT/DCB experiment](#compare-dcb-against-aahd) averaged 1.202 mean ΔE00 on these neutral frames. Substituting the initial Zig reconstruction while retaining both filters gave 1.237. Removing the filters gave 1.037. Weighting diagonal colour differences gave 1.017. Estimating green along resolved edges gave 0.950. Interpolating missing colour from the local green slope brought this to 0.900. The automatic black estimate can change with reconstruction. Black endpoint disagreements fell from 209,541 to 200,286 across 241,274,880 pixels in the last step. White disagreements stayed at nine.
 
 **Edge tradeoff.** At a red or blue site the smoother diagonal gets more weight only when the colour difference exceeds an estimated noise threshold. For green, favour the horizontal or vertical estimate only when the two gradient scores differ by more than three estimated standard deviations. The noise model is a proxy for shot noise. Keep the symmetric estimate at clipped centres and for green within two pixels of a boundary. All 241,985,536 measured sensor channels retained their scaled values.
+
+For missing red and blue, use the neighbouring colour slope only when the colour and green gradients agree in sign, both clear the noise threshold, neither endpoint clips and the two greens bracket the target. On sampled strips covering 7,866,624 pixels, strong-edge a*b* jump error fell from 2.919 to 2.636. Flat-region a*b* error rose from 0.3842 to 0.3845. On A, neutral Y SSIM fell from 0.999336 to 0.999332. Untouched import mean ΔE00 fell from 1.226 to 1.213 across the four frames but only A passed. This offline reconstruction costs more CPU. In four warmed runs per version on each frame, median CPU time to decode and write camera RGB rose from 1.034 to 1.708 seconds on A and from 0.962 to 1.720 seconds on D.
 
 The diagonal change reduced alternating false colour on all 192 synthetic 45° green and magenta edges, but increased brightness variation there. The green change preserved that result and increased colour variation on all 96 full-contrast oblique edges with slopes 2 and 1/2. Recheck these cases, detailed foliage and new illuminants before app integration.
 
