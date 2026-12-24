@@ -132,7 +132,7 @@ class SDRTests(unittest.TestCase):
 
     def test_gr3_import_requires_color_and_a_new_tiff(self):
         self.command[-1] = "--gr3-import"
-        self.check_import_inputs(b"Expected a supported upright full-size GR III DNG")
+        self.check_import_inputs(b"Expected a supported full-size GR III DNG")
 
     def test_zr_import_requires_color_and_a_new_tiff(self):
         self.command[-1] = "--zr-import"
@@ -238,7 +238,7 @@ class SDRTests(unittest.TestCase):
 
     def test_gr3_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--gr3-sdr"
-        self.check_sdr_inputs(b"Expected a supported upright full-size GR III DNG")
+        self.check_sdr_inputs(b"Expected a supported full-size GR III DNG")
 
     def test_5d4_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--5d4-sdr"
@@ -298,7 +298,7 @@ class SDRTests(unittest.TestCase):
         self.check_invalid_profiles(os.environ["Q3_DNG"], os.environ["Q3_DCP"])
 
     @unittest.skipUnless(os.getenv("GR3_DNG") and os.getenv("GR3_DCP"),
-                         "requires an upright GR III DNG and matching local profile")
+                         "requires a supported GR III DNG and matching local profile")
     def test_gr3_sdr_rejects_invalid_profiles_without_fallback(self):
         self.command[-1] = "--gr3-sdr"
         self.check_invalid_profiles(os.environ["GR3_DNG"], os.environ["GR3_DCP"])
@@ -365,7 +365,7 @@ class SDRTests(unittest.TestCase):
         self.check_sdr_looks("Q3")
 
     @unittest.skipUnless(os.getenv("GR3_DNG") and os.getenv("GR3_DCP"),
-                         "requires an upright GR III DNG and matching local profile")
+                         "requires a supported GR III DNG and matching local profile")
     def test_gr3_sdr_prophoto_and_optional_looks(self):
         self.command[-1] = "--gr3-sdr"
         self.check_sdr_looks("GR3")
@@ -443,7 +443,9 @@ class SDRTests(unittest.TestCase):
             self.assertEqual(b"untouched import" in result.stdout, imported)
             rgb = prophoto.read_tiff(output, mmap=True)
             if camera == "GR3":
-                self.assertEqual(rgb.shape, (4000, 6000, 3))
+                with tifffile.TiffFile(raw) as original:
+                    orientation = original.pages[0].tags.valueof(274)
+                self.assertEqual(rgb.shape, {1: (4000, 6000, 3), 8: (6000, 4000, 3)}[orientation])
             elif camera == "CANON_CR2":
                 self.assertIn(b"5D Mark IV directional", result.stdout)
                 with tifffile.TiffFile(raw) as original:

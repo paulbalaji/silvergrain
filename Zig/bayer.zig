@@ -6,7 +6,6 @@ const std = @import("std");
 const Levels = struct { black: comptime_int, white: comptime_int = 16383, relative: bool = false, allow_zero: bool = false };
 const q3_levels = Levels{ .black = 512 };
 const zr_levels = Levels{ .black = 1008 };
-const gr3_levels = Levels{ .black = 64, .white = 16314 };
 
 // Reflect about the outermost sample to preserve Bayer phase.
 fn neighbors(i: usize, size: usize) [5]usize {
@@ -74,8 +73,10 @@ pub fn zrRelative(raw: []const u16, width: usize, height: usize, output: [][3]u1
     return interpolate(.{ .black = zr_levels.black, .relative = true }, raw, width, height, output, neutral, .{});
 }
 
-pub fn gr3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
-    return interpolate(gr3_levels, raw, width, height, output, neutral, .{});
+pub fn gr3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, comptime black: u16, comptime white: u16) !void {
+    // These Ricoh strips have no bad-pixel opcode. Preserve zero as
+    // a below-black code in the same way as other shadow samples.
+    return interpolate(.{ .black = black, .white = white, .allow_zero = true }, raw, width, height, output, neutral, .{});
 }
 
 /// The 5D IV probe subtracts plane differences before interpolation.
@@ -508,7 +509,7 @@ test "colour reversals, small jumps, clipping and extrapolation keep the neutral
 test "integer noise gate matches the original threshold for every RGB16 pair sum" {
     // At a fixed sum both tests are monotone in the absolute difference.
     // Check the nearest attainable differences on either side of the boundary.
-    inline for (.{ q3_levels, zr_levels, gr3_levels }) |levels| {
+    inline for (.{ q3_levels, zr_levels, Levels{ .black = 64, .white = 16314 } }) |levels| {
         for (0..2 * 65535 + 1) |sum| {
             const variance = 16 + @as(f64, @floatFromInt(sum)) * (65535.0 / @as(f64, levels.white - levels.black));
             const threshold = 9 * variance;
@@ -549,12 +550,20 @@ test "green follows a smooth quadratic until a high-contrast step crosses it" {
 test "GR III uses the Ricoh black pedestal and DNG white" {
     const raw = [_]u16{ 64, 65, 8189, 16314 };
     var rgb: [4][3]u16 = undefined;
-    try gr3(&raw, 2, 2, &rgb, test_neutral);
+    try gr3(&raw, 2, 2, &rgb, test_neutral, 64, 16314);
     try testing.expectEqual(0, rgb[0][0]);
     try testing.expectEqual(4, rgb[1][1]);
     try testing.expectEqual(32768, rgb[2][1]);
     try testing.expectEqual(65535, rgb[3][2]);
-    try testing.expectError(error.InvalidSample, gr3(&.{ 64, 65, 8189, 16315 }, 2, 2, &rgb, test_neutral));
+    try testing.expectError(error.InvalidSample, gr3(&.{ 64, 65, 8189, 16315 }, 2, 2, &rgb, test_neutral, 64, 16314));
+}
+
+test "GR III scales missing colours against the same DNG levels as measured sites" {
+    const raw = [_]u16{ 511, 1512, 1512, 15355 };
+    var rgb: [4][3]u16 = undefined;
+    try gr3(&raw, 2, 2, &rgb, test_neutral, 512, 15355);
+    for (rgb) |pixel| try testing.expectEqual([3]u16{ 0, 4415, 65535 }, pixel);
+    try testing.expectError(error.InvalidSample, gr3(&.{ 511, 1512, 1512, 15356 }, 2, 2, &rgb, test_neutral, 512, 15355));
 }
 
 test "a narrow stripe with constant colour differences has no alternating tint along its length" {

@@ -1,4 +1,4 @@
-// Original upright GR III DNG, with a single lossless RGGB strip. The
+// Original GR III DNG, with a single lossless RGGB strip. The
 // default crop is relative to the active area, not the padded sensor.
 const std = @import("std");
 const dng = @import("dng_warp.zig");
@@ -15,11 +15,28 @@ pub const crop_y = 12;
 pub const width = 6000;
 pub const height = 4000;
 
+// Measured BlackLevel and WhiteLevel pairs. ISO alone cannot select them.
+pub const levels = [_][2]u16{
+    .{ 64, 16314 },
+    .{ 64, 16312 },
+    .{ 128, 16249 },
+    .{ 128, 16122 },
+    .{ 256, 15867 },
+    .{ 512, 15355 },
+};
+
 pub const Input = struct {
     payload: []const u8,
     neutral: [3]f64,
     baseline: f64,
+    black: u16,
+    white: u16,
+    orientation: u16,
 };
+
+pub fn dimensions(orientation: u16) [2]usize {
+    return if (orientation == 8) .{ height, width } else .{ width, height };
+}
 
 fn long(ifd: Ifd, tag: u16) !u32 {
     return dng.word(try ifd.read(tag, 4, 1), .little);
@@ -29,6 +46,15 @@ fn longs(ifd: Ifd, tag: u16, comptime expected: []const u32) !bool {
     const bytes = try ifd.read(tag, 4, expected.len);
     for (expected, 0..) |v, i| if (dng.word(bytes[i * 4 ..], .little) != v) return false;
     return true;
+}
+
+fn sensorLevels(raw: Ifd) ![2]u16 {
+    const bytes = try raw.read(50714, 4, 4);
+    const black = dng.word(bytes, .little);
+    for (1..4) |i| if (dng.word(bytes[i * 4 ..], .little) != black) return error.UnsupportedDng;
+    const white = try long(raw, 50717);
+    for (levels) |pair| if (black == pair[0] and white == pair[1]) return pair;
+    return error.UnsupportedDng;
 }
 
 fn asShot(root: Ifd) ![3]f64 {
@@ -60,7 +86,8 @@ pub fn importIso(data: []const u8) !u16 {
 
 pub fn parse(data: []const u8) !Input {
     const root = try rootIfd(data);
-    if (try long(root, 254) != 1 or !try root.matches(274, &.{1}) or
+    const orientation = dng.short(try root.read(274, 3, 1), .little);
+    if (try long(root, 254) != 1 or (orientation != 1 and orientation != 8) or
         !std.mem.eql(u8, try root.read(271, 2, 30), "RICOH IMAGING COMPANY, LTD.  \x00") or
         !std.mem.eql(u8, try root.read(272, 2, 20), "RICOH GR III       \x00") or
         !std.mem.eql(u8, try root.read(50708, 2, 13), "RICOH GR III\x00") or
@@ -104,19 +131,26 @@ pub fn parse(data: []const u8) !Input {
         try long(raw, 278) != sensor_height or !try raw.matches(284, &.{1}) or
         !try raw.matches(33421, &.{ 2, 2 }) or !std.mem.eql(u8, try raw.read(33422, 1, 4), "\x00\x01\x01\x02") or
         !try raw.matches(50711, &.{1}) or !try raw.matches(50713, &.{ 2, 2 }) or
-        !try longs(raw, 50714, &.{ 64, 64, 64, 64 }) or try long(raw, 50717) != 16314 or
         !try raw.unit(50718, &.{ 1, 1 }) or !try longs(raw, 50719, &.{ crop_x, crop_y }) or
         !try longs(raw, 50720, &.{ width, height }) or try long(raw, 50733) != 0 or
         !try longs(raw, 50829, &.{ top, left, top + active_height, left + active_width }))
         return error.UnsupportedDng;
 
+    const black, const white = try sensorLevels(raw);
     const payload = try dng.region(data, try long(raw, 273), try long(raw, 279));
     if (!std.mem.startsWith(u8, payload, "\xff\xd8") or !std.mem.endsWith(u8, payload, "\xff\xd9"))
         return error.UnsupportedJpeg;
-    return .{ .payload = payload, .neutral = try asShot(root), .baseline = baseline };
+    return .{
+        .payload = payload,
+        .neutral = try asShot(root),
+        .baseline = baseline,
+        .black = black,
+        .white = white,
+        .orientation = orientation,
+    };
 }
 
-fn fixture() [660]u8 {
+pub fn fixture() [660]u8 {
     var data: [660]u8 = @splat(0);
     @memcpy(data[0..8], "II*\x00\x08\x00\x00\x00");
     data[8] = 12;
@@ -175,8 +209,40 @@ test "GR III reads the first SubIFD strip, signed baseline and probe camera neut
     try std.testing.expectEqualSlices(u8, data[656..], input.payload);
     try std.testing.expectEqual([3]f64{ 0.3775811209439528, 1, 0.5791855603514493 }, input.neutral);
     try std.testing.expectEqual(-0.5062408447265625, input.baseline);
+    try std.testing.expectEqual(1, input.orientation);
+    try std.testing.expectEqual([2]usize{ 6000, 4000 }, dimensions(input.orientation));
+    try std.testing.expectEqual(64, input.black);
+    try std.testing.expectEqual(16314, input.white);
     for (0..data.len) |end| {
         if (parse(data[0..end])) |_| return error.ExpectedRejection else |_| {}
+    }
+}
+
+test "GR III accepts a quarter turn left and rejects other rotations" {
+    var data = fixture();
+    data[54] = 8;
+    const input = try parse(&data);
+    try std.testing.expectEqual(8, input.orientation);
+    try std.testing.expectEqual([2]usize{ 4000, 6000 }, dimensions(input.orientation));
+    for ([_]u8{ 2, 3, 4, 5, 6, 7, 9 }) |unsupported| {
+        data[54] = unsupported;
+        try std.testing.expectError(error.UnsupportedDng, parse(&data));
+    }
+}
+
+test "GR III requires uniform black and a measured white for that black" {
+    var data = fixture();
+    for (levels) |pair| {
+        for (0..4) |i| std.mem.writeInt(u32, data[608 + i * 4 ..][0..4], pair[0], .little);
+        dng.field(&data, 370, .little, 50717, 4, 1, pair[1]);
+        const input = try parse(&data);
+        try std.testing.expectEqual(pair[0], input.black);
+        try std.testing.expectEqual(pair[1], input.white);
+    }
+    data = fixture();
+    for ([_]u32{ 16313, 16249, 0x10000 + 16314 }) |white| {
+        dng.field(&data, 370, .little, 50717, 4, 1, white);
+        try std.testing.expectError(error.UnsupportedDng, parse(&data));
     }
 }
 
@@ -218,6 +284,7 @@ test "GR III declines embedded XMP and unsupported minimum reader versions" {
     var data = fixture();
     data[8] += 1;
     @memmove(data[82..166], data[70..154]);
+    dng.field(&data, 370, .little, 50717, 4, 1, 16312);
     dng.field(&data, 70, .little, 700, 1, 4, 1);
     try std.testing.expectError(error.UnsupportedDng, parse(&data));
     @memcpy(data[70..82], data[82..94]);

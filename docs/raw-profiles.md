@@ -2340,12 +2340,14 @@ With the filters retained, directional interpolation also passed neutral using t
 
 ### Render a GR III SDR comparison
 
-RenderPairs can decode the [upright GR III layout](#directional-interpolation-on-the-ricoh-gr-iii)
+RenderPairs can decode the [GR III sensor layout](#directional-interpolation-on-the-ricoh-gr-iii)
 directly in Zig. Supply an original 14-bit, single-strip lossless DNG,
 the matching local Adobe Standard DCP and, for the Looks, the local
 Adobe Color and Adobe Monochrome XMP files. Use a new destination for
-each 6000 × 4000 ProPhoto RGB16 TIFF. Embedded XMP, rotations and
-other sensor layouts are outside this test.
+each ProPhoto RGB16 TIFF. The reader crops in sensor coordinates,
+then writes 6000 × 4000 for orientation 1 or turns the crop 90°
+counterclockwise for orientation 8 (4000 × 6000). It rejects embedded
+XMP, other orientations and unmeasured sensor layouts.
 
 ```sh
 Scripts/zig.sh render -- --gr3-sdr "$raw" "$dcp" .build/gr3-neutral.tif
@@ -2390,10 +2392,42 @@ RGB16 hashes after sharing the SDR renderer. Changing only the GR III
 EXIF ISO to 3200 on a test copy gave the same import as the offline
 pipeline. This checks the ISO input and noise filter on the same data.
 
-These checks reuse one scene. More originals at other ISO settings
-are needed to judge the camera as a whole. For the optional native
-tests in `Scripts.test_reference_render`, set `RENDER_PAIRS`, `GR3_DNG`,
-`GR3_DCP`, `GR3_COLOR_XMP` and `GR3_MONO_XMP` to local absolute paths.
+#### Nine GR III scenes at ISO 100 to 500
+
+We added eight public DNGs from the [Photography Blog GR III review](https://www.photographyblog.com/reviews/ricoh_gr_iii_review)
+(samples 39, 12, 08, 03, 27, 33, 02 and 44) to raw.pixls.us #3115.
+Three needed a quarter turn. We used the DNG black and white levels
+for interpolation and scaling. The measured pairs were 64/16314,
+64/16312, 128/16249, 128/16122, 256/15867 and 512/15355. The two
+ISO 500 files used different pairs. The ISO 320 file contained six
+zero-valued blue samples with no repair opcode. We preserve them as
+below-black values.
+
+On each file, all 24,839,168 decoded samples matched LibRaw and all
+24,000,000 measured sites in the oriented crop matched the scaled
+sensor codes. The four #3115 outputs stayed identical in RGB16.
+We scored full frames against separate, pixel-repeatable Lightroom
+Classic 16.1 exports at process 15.4. All nine required and 77 extra
+registration tiles aligned on each pair. The worst values in each
+column can come from different scenes.
+
+| Treatment | Passed | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest linear Y SSIM |
+|---|---:|---:|---:|---:|
+| Controlled neutral | 9/9 | 0.76220 | 2.48938 | 0.998386 |
+| Controlled Adobe Color | 9/9 | 0.88805 | 2.73668 | 0.998202 |
+| Controlled Adobe Monochrome | 9/9 | 0.55822 | 1.76819 | 0.995444 |
+| Untouched Adobe Color import | 7/9 | 1.07094 | 2.44142 | 0.990705 |
+
+Both ISO 500 imports missed the mean ΔE00 limit of 1. Samples 02
+and 44 measured 1.07094 and 1.07006 respectively. Both passed p95
+and structural similarity. Import used sharpening 40 and colour noise
+reduction 25.
+
+For the optional native tests in `Scripts.test_reference_render`, set
+`RENDER_PAIRS`, `GR3_DNG`, `GR3_DCP`, `GR3_COLOR_XMP` and `GR3_MONO_XMP`
+to local absolute paths. Run the separate LibRaw comparator in
+`Scripts.test_profile_probe` with `GR3_DNG` set to #3115. That probe
+still expects the upright 64/16314 layout.
 
 ### Check Q3 detail transfer on the GR III
 

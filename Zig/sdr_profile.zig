@@ -470,12 +470,19 @@ test "5D IV invalid source or import treatment leaves dimensions and pixels alon
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
+pub export fn sg_gr3_dimensions(bytes: [*]const u8, len: usize, width: *usize, height: *usize) bool {
+    const input = gr3.parse(bytes[0..len]) catch return false;
+    width.*, height.* = gr3.dimensions(input.orientation);
+    return true;
+}
+
 pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
     if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
-    if (w != gr3.width or h != gr3.height) return 2;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const input = gr3.parse(bytes[0..len]) catch return 1;
+    const width, const height = gr3.dimensions(input.orientation);
+    if (w != width or h != height) return 2;
     const iso = if (imported) gr3.importIso(bytes[0..len]) catch return 9 else 0;
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
@@ -503,7 +510,15 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
 
 test "GR III SDR rejects wrong dimensions, invalid inputs and missing Looks before writing" {
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
-    try std.testing.expectEqual(@as(c_int, 2), sg_gr3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false, false));
+    var w: usize = 1;
+    var h: usize = 2;
+    var data = gr3.fixture();
+    data[54] = 8; // Orientation 8.
+    try std.testing.expect(!sg_gr3_dimensions("", 0, &w, &h));
+    try std.testing.expectEqual([2]usize{ 1, 2 }, [2]usize{ w, h });
+    try std.testing.expect(sg_gr3_dimensions(&data, data.len, &w, &h));
+    try std.testing.expectEqual([2]usize{ 4000, 6000 }, [2]usize{ w, h });
+    try std.testing.expectEqual(@as(c_int, 2), sg_gr3_sdr(&data, data.len, "", 0, &pixel, h, w, null, 0, null, 0, false, false));
     try std.testing.expectEqual(@as(c_int, 1), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, true));

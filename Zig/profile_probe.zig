@@ -186,6 +186,11 @@ export fn sg_zr_relative(raw: [*]const u16, dst: [*][4]u16, neutral: *const [3]f
     return fillDirectional(.{ bayer.zr, bayer.zrRelative }, raw[0 .. 6064 * 4040], 6064, dst, neutral.*);
 }
 
+// The standalone LibRaw comparator admits only the original 64/16314 layout.
+fn gr3Probe(raw: []const u16, width: usize, height: usize, out: [][3]u16, neutral: RGB) !void {
+    return bayer.gr3(raw, width, height, out, neutral, 64, 16314);
+}
+
 // The Ricoh active area starts inside a padded row. Bound over-white codes
 // for interpolation only, leaving the original mosaic and measured RGB intact.
 export fn sg_gr3_directional(raw: [*]const u16, dst: [*][4]u16, neutral: *const [3]f64) bool {
@@ -198,11 +203,11 @@ export fn sg_gr3_directional(raw: [*]const u16, dst: [*][4]u16, neutral: *const 
     for (0..height) |y| {
         const row = raw[(y + 28) * stride + 58 ..][0..width];
         for (active[y * width ..][0..width], row) |*out, sample| {
-            if (sample > 16383) return false;
+            if (sample == 0 or sample > 16383) return false;
             out.* = @min(sample, 16314);
         }
     }
-    return fillDirectional(.{bayer.gr3}, active, width, dst, neutral.*);
+    return fillDirectional(.{gr3Probe}, active, width, dst, neutral.*);
 }
 
 export fn sg_a7iv_directional(raw: [*]const u16, dst: [*][4]u16, neutral: *const [3]f64) bool {

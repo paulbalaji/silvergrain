@@ -138,8 +138,9 @@ enum NativeExport {
             } else if mode.isZR {
                 (width, height) = (6048, 4032)
             } else if mode.isGR3 {
-                // Zig accepts only the upright, full-size GR III crop.
-                (width, height) = (6000, 4000)
+                guard sg_gr3_dimensions(source, bytes.count, &width, &height) else {
+                    throw Failure("Expected a supported full-size GR III DNG.")
+                }
             } else {
                 var geometry = [Double](repeating: 0, count: 17)
                 guard sg_q3_geometry(source, bytes.count, &geometry) else {
@@ -190,7 +191,6 @@ enum NativeExport {
                 if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
                 if status == 4 { throw Failure("Unsupported or mismatched \(mode.camera) camera profile.") }
                 if status == 1 && mode.isZR { throw Failure("Expected a supported upright lossless Nikon ZR NEF.") }
-                if status == 1 && mode.isGR3 { throw Failure("Expected a supported upright full-size GR III DNG.") }
                 if status == 1 && mode.isA7IV { throw Failure("Expected a supported upright full-size α7 IV ARW.") }
                 throw Failure("Unsupported \(mode.camera) input or rendering failure (\(status)).")
             }
