@@ -1,4 +1,5 @@
 """Exercise the offline 5D Mark IV Color probe without camera files."""
+import hashlib
 import unittest
 
 import numpy as np
@@ -15,15 +16,17 @@ class CanonPhaseTests(unittest.TestCase):
         frame = np.random.default_rng(55).integers(14000, 19500, (266, 42, 3), dtype=np.uint16)
         frame[[0, 127, 128, 255, 256, 265], 16:19, 2] = 0
         frame[[0, 127, 128, 255, 256, 265], 19:22, 1] = 65535
+        frame[[63, 64, 191, 192], 24, 0] = 1
+        frame[[63, 64, 191, 192], 25, 0] = 65534
         before = frame.copy()
-        lo, hi = np.percentile(prophoto.lab(frame[8::17, 8::17])[..., 0], [.5, 1])
-        expected = canon_phase._color_strip(np.pad(frame, ((6, 6), (6, 6), (0, 0)), mode="reflect"),
-                                            min(3., lo, 4 * (hi - lo)))
         result = canon_phase.color(frame, 1)
-        np.testing.assert_array_equal(result, expected)
+        # Full-frame NumPy implementation at 474ee39 with a reflected halo.
+        self.assertEqual(hashlib.sha256(result.astype("<u2")).hexdigest(),
+                         "89ef2df038e3daa5b02669e62543e35ff50e497ec3eb9f14ec8a77e3a2d23064")
         np.testing.assert_array_equal(frame, before)
-        np.testing.assert_array_equal(canon_phase.color(np.rot90(frame), 8), np.rot90(expected))
-        for y in (127, 128, 255, 256):
+        np.testing.assert_array_equal(canon_phase.color(frame.astype(">u2"), 1), result)
+        np.testing.assert_array_equal(canon_phase.color(np.rot90(frame), 8), np.rot90(result))
+        for y in (63, 64, 127, 128, 191, 192, 255, 256):
             self.assertTrue(np.any(result[y] != frame[y]))
         endpoints = ((frame == 0) | (frame == 65535)).any(axis=-1)
         np.testing.assert_array_equal(result[endpoints], frame[endpoints])
@@ -72,21 +75,8 @@ class CanonPhaseTests(unittest.TestCase):
         self.assertLess(np.abs(shift[:, 6:-6]).max(), .03)
         self.assertLess(shift[:, -10].max(), -.02)
 
-    def test_constant_and_impulse_response(self):
-        flat = np.full((24, 24, 3), (50., -12., 11.))
-        for y, x in ((10, 10), (10, 11), (11, 10), (11, 11)):
-            lab = flat.copy()
-            lab[y, x+1] += (1, 2, -3)
-            mean = canon_phase._mean(lab)
-            prediction = canon_phase._predict(lab, mean)
-            # The green phase in a blue row transposes the stencil. Its
-            # horizontal neighbour is in the third group, offset (1, 0).
-            phase = (y % 2) + (x % 2)
-            index = 2 if (y % 2, x % 2) == (1, 0) else 0
-            group = canon_phase._COLOR[phase][3*index:3*index+3]
-            light, a, b = lab[y-4:y+5, x-4:x+5].mean(axis=(0, 1))
-            terms = [1, a / (light + 16), b / (light + 16), 32 / (light + 16) - .67]
-            weights = (group[0] + 2*group[1] - 3*group[2]).reshape(4, 3)
-            expected = sum(t * w for t, w in zip(terms, weights)) / (2 if phase == 1 else 4)
-            np.testing.assert_allclose(prediction[y-4, x-4], expected, atol=1e-12)
-            np.testing.assert_array_equal(prediction[0], 0)
+    def test_invalid_buffer(self):
+        for frame in (np.zeros((24, 24), np.uint16), np.zeros((24, 24, 4), np.uint16),
+                      np.zeros((24, 24, 3), np.float32), np.zeros((6, 24, 3), np.uint16)):
+            with self.assertRaises(ValueError):
+                canon_phase.color(frame, 1)

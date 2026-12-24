@@ -33,5 +33,6 @@ test {
     _ = @import("local_tone.zig");
     _ = @import("import_detail.zig");
     _ = @import("colour_detail.zig");
+    _ = @import("canon_color_detail.zig");
     _ = @import("mono_detail.zig");
 }

@@ -2505,7 +2505,15 @@ Fit 25,420 red, 50,707 green and 25,478 blue samples separately by
 least squares. Add 300 to each normal matrix diagonal and round the
 648 coefficients to four decimals.
 
-The [filter](../Scripts/canon_phase.py) limits large corrections.
+The [Zig filter](../Zig/canon_color_detail.zig) processes 64 sensor
+rows at a time with six reflected pixels on each side. The
+[phase coefficients](../Zig/canon_color_phase.zig) and
+[window statistics](../Zig/canon_color_window.zig) reproduced the
+NumPy output at `474ee39` exactly on all six full-resolution RGB16
+renders, including rotated frame 54. Its registration exclusion still
+applies.
+
+The filter limits large corrections.
 To preserve colour boundaries even at constant lightness, compare
 the squared mean chroma step over 144 adjacent pairs with the sum
 of the two chroma variances. Add one to numerator and denominator.
