@@ -432,7 +432,25 @@ for stage in chroma sharpen both; do
 done
 ```
 
-The colour filter holds D50 L* fixed. Average a* and b* at radii 1, 3 and 7, scaling each average by the ratio of local to smoothed L* + 16. Use less smoothing where colour varies strongly. Keep original pixels at or outside the RGB gamut boundary.
+#### Protecting colour at edges
+
+The offline import filter keeps D50 lightness fixed. It estimates colour at radii 1, 3 and 7 using triangular weights. The first estimate scales the blurred a\* and b\* by the ratio of local to smoothed L\* + 16. The second also uses the local relationship between lightness and colour at radii 3 and 7. A large difference between those two scales can indicate a colour boundary outside the smaller window. Reduce the contribution from the widest blur there.
+
+Fitting colour to lightness alone can tint a thin neutral highlight crossing a colour edge. The filter blends the two estimates using their distance from each other and the difference between the first estimate and the input. If the first estimate matches the input, the filter keeps it. The RGB16 conversion retains the original pixels at or outside the gamut boundary. Sharpening follows colour filtering.
+
+Compared with [e3d8371](https://github.com/paulbalaji/silvergrain/commit/e3d8371faa95f3df907a54ceaf2217d06d5fd5ce), the new filter lowered mean ΔE00 on all 16 eligible untouched imports from Lightroom Classic 16.1, process 15.4. One more lossless ZR scene passed. Its mean fell from 1.01885 to 0.99739, close to the strict 1.0 cutoff. All previous passes held. The camera settings, [sharpening](#sharpening-fine-detail) and gates stayed fixed.
+
+| Measured tone, equal frame weights | Before | After |
+|---|---:|---:|
+| Mean ΔE00 | 1.03356 | 1.01519 |
+| Mean frame p95 ΔE00 | 2.79539 | 2.78021 |
+| Y SSIM | 0.994753 | 0.994756 |
+| Linear Y RMSE | 0.007907 | 0.007898 |
+| Passed imports | 8/16 | 9/16 |
+
+Frame p95 improved on 15 imports. One Q3 scene rose from 3.06527 to 3.06771. The 5D IV and α7 IV each lost less than 0.000001 in Y SSIM and linear Y RMSE rose by less than 0.000001. Black and white endpoint disagreements were unchanged. All nine registration tiles per frame and 1,231 of 1,232 dense tiles aligned at zero displacement. One Q3 tile remained unreliable.
+
+The fitted tone curve reproduced the same nine passes. These are development scenes. Repeat on new subjects, especially thin highlights and coloured edges, before using this in the app. The R6 Mark III still lacks a repeatable untouched pair and there is no matched iPhone 18 Pro import.
 
 #### Sharpening fine detail
 

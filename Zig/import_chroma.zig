@@ -4,24 +4,32 @@ const Pixel = [3]f64;
 const Vec = @Vector(3, f64);
 const Pair = @Vector(2, f64);
 
+const Statistic = enum { chroma_moments, lab, lightness_products };
+
 fn average(left: Vec, centre: Vec, right: Vec) Vec {
     return (left + right + centre * @as(Vec, @splat(2))) * @as(Vec, @splat(0.25));
 }
 
 // Separable triangular filter. Apply [1,2,1]/4 at strides 1, 2, 4 in
 // that order on each axis. Pad the original samples once, not each pass.
-fn blurRow(comptime radius: usize, rows: [2 * radius + 1][]const Pixel, work: []Pixel, comptime lab: bool) []Pixel {
+// Radius 7 also writes the radius-3 blur to medium with three columns
+// of padding per side. Smaller radii leave medium unused.
+fn blurRow(comptime radius: usize, rows: [2 * radius + 1][]const Pixel, work: []Pixel, comptime stat: Statistic, medium: ?[]Pixel) []Pixel {
     const width = rows[0].len;
     const pad = (work.len - width) / 2;
     for (work[pad..][0..width], 0..) |*dst, x| {
         var col: [rows.len]Vec = undefined;
         inline for (rows, 0..) |row, j| {
             col[j] = row[x];
-            if (lab) col[j][0] += 16;
+            if (stat != .chroma_moments) col[j][0] += 16;
+            if (stat == .lightness_products) col[j] *= @as(Vec, @splat(col[j][0]));
         }
         comptime var remaining = rows.len;
         inline for (.{ 1, 2, 4 }) |step| {
             if (step <= radius) {
+                // Just before the stride-4 pass, the centre of nine
+                // partial sums is the radius-3 vertical blur.
+                if (step == 4) medium.?[x + 3] = col[4];
                 remaining -= 2 * step;
                 inline for (0..remaining) |j|
                     col[j] = average(col[j], col[j + step], col[j + 2 * step]);
@@ -29,6 +37,12 @@ fn blurRow(comptime radius: usize, rows: [2 * radius + 1][]const Pixel, work: []
         }
         dst.* = col[0];
     }
+    if (radius == 7) _ = horizontal(3, medium.?, 3);
+    return horizontal(radius, work, pad);
+}
+
+fn horizontal(comptime radius: usize, work: []Pixel, pad: usize) []Pixel {
+    const width = work.len - 2 * pad;
     @memset(work[0..pad], work[pad]);
     @memset(work[pad + width ..], work[pad + width - 1]);
     var line = work;
@@ -60,6 +74,33 @@ fn chroma(sample: Pixel, lightness: f64) Pair {
     return .{ sample[1] * scale, sample[2] * scale };
 }
 
+// Local linear chroma regression, regularised toward chromaticity
+// preservation across lightness changes. Moments use L + 16.
+fn guide(mean: Pixel, second: Pixel, l: f64, prior: Pair, penalty: f64) Pair {
+    const variance = @max(0, second[0] - mean[0] * mean[0]);
+    // Subtract the covariance already explained by proportional colour.
+    const correction = (l + 16 - mean[0]) / (variance + penalty);
+    const ratio = second[0] / mean[0];
+    const cross = Pair{ second[1] - ratio * mean[1], second[2] - ratio * mean[2] };
+    return prior + cross * @as(Pair, @splat(correction));
+}
+
+// Interpolate between the two estimates in the a*, b* plane. For
+// residual r = original - base and direction d = guided - base, minimise
+// |r - t*d|² + |r|²*(1 - t)² on [0,1]. When the base already matches
+// the input (e.g. a thin neutral line), reject the correction. Otherwise
+// avoid steering the result too strongly towards a noisy single sample.
+fn boundedChroma(original: Pair, base: Pair, guided: Pair) Pair {
+    const delta = guided - base;
+    const residual = original - base;
+    const length_sq = @reduce(.Add, delta * delta);
+    if (length_sq == 0) return base;
+    const energy = @reduce(.Add, residual * residual);
+    const dot = @reduce(.Add, delta * residual);
+    const t = std.math.clamp((dot + energy) / (length_sq + energy), 0, 1);
+    return base + delta * @as(Pair, @splat(t));
+}
+
 /// Input is the output strip plus seven rows above and below, shortened
 /// only at frame edges. top counts the supplied rows above the first output.
 /// Output is separate. At a frame edge repeat the nearest original pixel.
@@ -70,16 +111,16 @@ pub fn filter(allocator: std.mem.Allocator, input: []const Pixel, output: []Pixe
     const count = output.len / width;
     if (top > height or count > height - top) return error.InvalidDimensions;
     if (count == 0) return;
-    // Seven rolling rows of fine-scale moments and three work rows.
+    // Seven rolling rows of fine-scale moments and five work rows.
     const stride = width + 14;
-    const scratch = try allocator.alloc(Pixel, 10 * stride);
+    const scratch = try allocator.alloc(Pixel, 12 * stride);
     defer allocator.free(scratch);
     var moments: [7][]const Pixel = undefined;
     for (0..count + 6) |r| {
         const rows = sourceRows(1, input, width, top + r + 4);
         // The variance window extends three pixels beyond the output,
         // so compute fine-scale chroma there too, even outside the frame.
-        const line = blurRow(1, rows, scratch[(r % 7) * stride ..][0 .. width + 8], true);
+        const line = blurRow(1, rows, scratch[(r % 7) * stride ..][0 .. width + 8], .lab, null);
         for (line, 0..) |*v, x| {
             const l = rows[1][@min(x -| 3, width - 1)][0];
             const c = chroma(v.*, l);
@@ -89,9 +130,12 @@ pub fn filter(allocator: std.mem.Allocator, input: []const Pixel, output: []Pixe
         const y = r - 6;
         for (&moments, 0..) |*row, j|
             row.* = scratch[((y + j) % 7) * stride ..][0 .. width + 6];
-        const mean = blurRow(3, moments, scratch[7 * stride ..][0 .. width + 6], false);
-        const medium = blurRow(3, sourceRows(3, input, width, top + y + 7), scratch[8 * stride ..][0 .. width + 6], true);
-        const coarse = blurRow(7, sourceRows(7, input, width, top + y + 7), scratch[9 * stride ..], true);
+        const mean = blurRow(3, moments, scratch[7 * stride ..][0 .. width + 6], .chroma_moments, null);
+        const far_rows = sourceRows(7, input, width, top + y + 7);
+        const medium = scratch[8 * stride ..][0 .. width + 6];
+        const medium_products = scratch[10 * stride ..][0 .. width + 6];
+        const coarse = blurRow(7, far_rows, scratch[9 * stride ..][0..stride], .lab, medium);
+        const coarse_products = blurRow(7, far_rows, scratch[11 * stride ..], .lightness_products, medium_products);
         for (output[y * width ..][0..width], 0..) |*dst, x| {
             const l = input[(top + y) * width + x][0];
             const m = mean[x];
@@ -99,9 +143,21 @@ pub fn filter(allocator: std.mem.Allocator, input: []const Pixel, output: []Pixe
             const fine: Pair = moments[3][x + 3][0..2].*;
             const mid = chroma(medium[x], l);
             const wide = chroma(coarse[x], l);
-            // In high-variance areas retain more fine-scale colour.
-            const c = fine + (mid - fine) / @as(Pair, @splat(1 + variance / 9)) +
+            const fine_divisor: Pair = @splat(1 + variance / 9);
+            const base = fine + (mid - fine) / fine_divisor +
                 (wide - mid) / @as(Pair, @splat(1 + variance / 2.25));
+
+            // Regularise the smaller neighbourhood more strongly. The
+            // 12 and 6 L* scales are for this offline import treatment.
+            const guided_mid = guide(medium[x], medium_products[x], l, mid, 12 * 12);
+            const guided_wide = guide(coarse[x], coarse_products[x], l, wide, 6 * 6);
+            // The 15x15 blur can reach colour edges outside the 7x7
+            // variance window. Limit the wider contribution there.
+            const gap = guided_wide - guided_mid;
+            const distance_sq = @reduce(.Add, gap * gap);
+            const guided = fine + (guided_mid - fine) / fine_divisor +
+                gap / @as(Pair, @splat(1 + @max(variance, distance_sq) / 2.25));
+            const c = boundedChroma(input[(top + y) * width + x][1..3].*, base, guided);
             dst.* = .{ l, c[0], c[1] };
         }
     }
@@ -123,12 +179,12 @@ test "triangular scales and chroma variance agree with the Lab reference at the 
         .{ 42, -1, -6 }, .{ 56, 2, -4 },
     };
     const expected = [_]Pixel{
-        .{ 20, 2.071198490720318, 1.021979739411178 },
-        .{ 80, 0.015903040177999, 5.529623184647449 },
-        .{ 72, 4.412040018380714, -0.349468061868777 },
-        .{ 0, 0.299307857544650, 0.148258748505467 },
-        .{ 42, 1.206343635057866, -2.948161115664734 },
-        .{ 56, 1.555434562196129, -3.259207566443598 },
+        .{ 20, 2.651944892663141, 0.5159063172424806 },
+        .{ 80, -0.498396774111956, 6.054191334723871 },
+        .{ 72, 4.05546998794848, 0.218029996524909 },
+        .{ 0, 0.3345749638053503, 0.0903515799901369 },
+        .{ 42, 1.239398852229197, -3.071998489434058 },
+        .{ 56, 1.509375284384831, -3.116162504153585 },
     };
     var out: [input.len]Pixel = undefined;
     try filter(testing.allocator, &input, &out, 2, 0);
@@ -179,4 +235,47 @@ test "reject malformed strips before writing output" {
     try testing.expectError(error.InvalidDimensions, filter(testing.allocator, &input, &out, 1, 1));
     try testing.expect(sg_import_chroma(&input, 1, &out, 1, 1, 2) != 0);
     try testing.expectEqual(input, out);
+}
+
+test "guided chroma retains opposite colours at a lightness step" {
+    // With the proportional prior alone the edge becomes -0.718, +1.094.
+    // Retain more than half the original colour on each side.
+    var input: [20]Pixel = undefined;
+    for (&input, 0..) |*p, x| p.* = if (x < 10) .{ 24, -3, 0 } else .{ 64, 3, 0 };
+    var output: [input.len]Pixel = undefined;
+    try filter(testing.allocator, &input, &output, input.len, 0);
+    try testing.expect(output[9][1] < -1.5 and output[9][1] >= -3);
+    try testing.expect(output[10][1] > 1.5 and output[10][1] <= 3);
+    for (input, output) |src, dst| {
+        try testing.expectEqual(src[0], dst[0]);
+        try testing.expectEqual(@as(f64, 0), dst[2]);
+    }
+}
+
+test "neutral edges remain neutral and constant chromaticity survives detail" {
+    var input: [7 * 5]Pixel = undefined;
+    var output: [input.len]Pixel = undefined;
+    for ([_]f64{ 0, 0.125 }) |ratio| {
+        for (&input, 0..) |*p, i| {
+            const l: f64 = @floatFromInt((i * 53) % 101);
+            p.* = .{ l, (l + 16) * ratio, -(l + 16) * ratio * 0.5 };
+        }
+        try filter(testing.allocator, &input, &output, 7, 0);
+        for (input, output) |src, dst| {
+            for (src, dst) |value, result| try testing.expectApproxEqAbs(value, result, 1e-12);
+        }
+    }
+}
+
+test "a single neutral light or dark line between opposing colours remains neutral" {
+    var input: [25]Pixel = undefined;
+    @memset(input[0..12], .{ 25, -3, 1.5 });
+    @memset(input[13..], .{ 45, 3, -1.5 });
+    var output: [input.len]Pixel = undefined;
+    for ([_]f64{ 8, 90 }) |l| {
+        input[12] = .{ l, 0, 0 };
+        try filter(testing.allocator, &input, &output, input.len, 0);
+        for (input[12], output[12]) |expected, actual|
+            try testing.expectApproxEqAbs(expected, actual, 1e-12);
+    }
 }
