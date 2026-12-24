@@ -322,6 +322,16 @@ All 12 controlled references repeated exactly. All 77 dense tiles per pair regis
 
 **Untouched import.** The same offline Adobe Color candidate scored 2.409 mean ΔE00 against the four Q3 imports. None passed. Lightroom kept its default sharpening and colour noise reduction on import. Reject both Canon import comparisons because 308 and 196 pixels changed between repeats. Develop and JPEG delivery remain separate.
 
+### Check shadow detail
+
+Add `--gradients` to the [reference score](../Scripts/reference_score.py) command for both the unchanged render and the experiment. The option adds a diagnostic after repeat and registration checks. It leaves the pass criteria unchanged.
+
+Each horizontal and vertical neighbour pair counts once. The brighter reference pixel sets the band in linear ProPhoto Y. Each `min_y` is inclusive and the next band's lower limit is exclusive. Check the bands above the shadows too. A curve can preserve the darkest edges while reducing contrast where the correction starts.
+
+- Divide `missed` and `reversed` by `strong`. A strong change exceeds 0.001 in magnitude. A miss is flat in the render. A reversal is strong in both images with opposite signs.
+- Divide `spurious` by `flat`. A flat change is below 0.00025 in magnitude. A spurious edge is flat in the reference and strong in the render.
+- Compare `mae`, the mean absolute error between signed changes across all `pairs` in the band. Empty bands report `null`. Skip rates with a zero denominator.
+
 ### Check clipped edges and automatic black
 
 Repeat the combined neutral and Adobe Color commands above with `--auto-black` and new outputs. Compare each treatment with its own Lightroom pair. This option requires `--measured-tone` and reports the applied linear offset in `shadowBlack`. It samples every 17th pixel in each direction from (8, 8) after warp and before chroma filtering. Use the lowest white-balanced channel at each site. Limit the offset to the smaller of the 0.05th percentile and the gap to the first percentile. Apply exposure, cap at 1/256 and fade the correction to zero by a linear peak of 0.25 before the enhanced Look and measured curve. This is a scene estimate separate from sensor black subtraction.
