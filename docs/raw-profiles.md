@@ -108,7 +108,7 @@ Choose either `--fitted-tone` or `--measured-tone` at the tone stage. Both requi
 
 The fit uses paired synthetic identity and default neutral ramps at process 15.4. Fit cubic Hermite values and shared slopes by least squares at even sample indices, with the endpoints pinned to black and white. The 12 knots concentrate on the toe. No camera scenes enter the fit. Across all 4,097 linear samples the maximum absolute luminance difference from the measured response was 0.000088. The curve is strictly increasing.
 
-Replacing the measured response preserved all 48 individual pass or fail decisions. Each row counts full-resolution comparisons. The last three columns give the largest absolute change on any one frame. Mean error rose slightly in aggregate. Keep using the measured curve for controlled experiments.
+At [b2b9310](https://github.com/paulbalaji/silvergrain/commit/b2b9310182ae31c6156a8a6a1aa40f04aeaa9795), replacing the measured response preserved all 48 individual pass or fail decisions. Each row counts full-resolution comparisons. The last three columns give the largest absolute change on any one frame. Mean error rose slightly in aggregate. Keep using the measured curve for controlled experiments.
 
 | Treatment | Passed with measured curve | Passed with fit | Largest change in mean ΔE00 | Largest change in p95 ΔE00 | Largest change in Y SSIM |
 |---|---:|---:|---:|---:|---:|
@@ -676,7 +676,7 @@ LibRaw unpacks the original NEF without interpolating it. The probe accepts only
 
 On the five additional neutral frames, disabling both camera filters alone dropped DHT/DCB from 1/5 to 0/5 passes. With directional interpolation, 2/5 passed with the filters and 4/5 without. Omit `--cross-chroma` and `--green-detail` for the directional comparison. Keep the same local profile, tone, lens, black and highlight settings in both arms.
 
-Including the original frame, these are equal-weight averages of 24,385,536-pixel comparisons on a single zoom lens. The previous column in each pair uses DHT/DCB with the filters. Every mean and p95 colour error decreased and every luminance SSIM increased. All 17 directional outputs repeated exactly in RGB16. All 153 required and 1,309 additional registration tiles aligned at zero displacement.
+The [first directional test](https://github.com/paulbalaji/silvergrain/commit/9a2236f1e1d4c8b3d5682cdebe9e3517c2009110) included the original frame. These are equal-weight averages of 24,385,536-pixel comparisons on a single zoom lens. The previous column in each pair uses DHT/DCB with the filters. Every mean and p95 colour error decreased and every luminance SSIM increased. All 17 directional outputs repeated exactly in RGB16. All 153 required and 1,309 additional registration tiles aligned at zero displacement.
 
 | Treatment | Passed before | Passed after | Mean ΔE00 before | Mean ΔE00 after | Mean p95 ΔE00 before | Mean p95 ΔE00 after | Y SSIM before | Y SSIM after |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -685,3 +685,22 @@ Including the original frame, these are equal-weight averages of 24,385,536-pixe
 | Untouched import | 1/6 | 3/6 | 1.137 | 1.031 | 3.281 | 2.945 | 0.99193 | 0.99255 |
 
 The remaining neutral miss measured 1.053 mean and 3.471 p95 ΔE00. Another frame passed narrowly at 0.997 mean. Neutral white endpoint disagreements fell from 17,449 to 16,530 across 146,313,216 pixels, including one frame with two more disagreements. Check another lens and lighting conditions before generalising.
+
+### Green detail at edges
+
+The [directional Bayer method](../Zig/bayer.zig) treats the estimated colour curvature differently on a ramp and at a step. On a smooth quadratic, the measured colour samples at distance two have four times the curvature contribution of the green pair at distance one. After compensating for camera neutral, subtract one quarter of the difference between the outer colour mean and the centre. Increase this to one half as contrast across the perpendicular green pair rises. Use the absolute difference divided by the black-subtracted sum, with a one-code floor and a maximum of one. The existing noise, border and saturation guards still apply.
+
+On 1,746 generated charts, the 1,164 axial and 45° cases retained the same metrics. On sharp oblique grey edges, alternating colour error fell from 2.720 to 2.664 percentage points of balanced linear white. Always using one quarter increased it to 2.775. The contrast adjustment still increased that error on oblique clipped edges from 3.327 to 3.376 and on oblique green and magenta edges from 7.324 to 7.390. These are synthetic edge measurements.
+
+Separately, the [highlight recovery filter](../Zig/profile_headroom.zig) now includes green when deciding whether adjacent pixels can contribute to the estimate. A saturated green pixel with tiny, equal red and blue samples used to borrow highlight detail from white neighbours. On synthetic tests with four clipped neighbours and 192 green levels, changing red and blue from zero to one camera code caused a jump of up to 3.933 ΔE00 across six local profiles. The largest jump after the change was 0.0021. This checks continuity, independent of any Lightroom reference.
+
+The next test kept the measured response and changed only the green interpolation and highlight handling from the first directional test. Each frame has equal weight. All 13 neutral and 12 Adobe Color comparisons improved in both mean and p95 ΔE00. The extra Nikon Adobe Color pass is marginal at 0.99977 mean. On untouched imports, mean colour error improved on 11 of 13 frames but luminance SSIM fell slightly on all 13. Check the interaction with sharpening before changing any import defaults.
+
+| Camera and treatment | Passed before | Passed after | Mean ΔE00 before | Mean ΔE00 after | Mean p95 ΔE00 before | Mean p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Q3 neutral | 5/7 | 5/7 | 0.821 | 0.811 | 2.427 | 2.377 | 0.99912 | 0.99914 |
+| Q3 Adobe Color | 5/7 | 5/7 | 0.908 | 0.897 | 2.735 | 2.686 | 0.99909 | 0.99911 |
+| Q3 untouched | 3/7 | 3/7 | 1.087 | 1.084 | 2.934 | 2.917 | 0.99567 | 0.99563 |
+| ZR neutral | 5/6 | 5/6 | 0.903 | 0.890 | 2.659 | 2.606 | 0.99761 | 0.99763 |
+| ZR Adobe Color | 2/5 | 3/5 | 1.005 | 0.992 | 2.938 | 2.885 | 0.99715 | 0.99718 |
+| ZR untouched | 3/6 | 3/6 | 1.031 | 1.027 | 2.945 | 2.928 | 0.99255 | 0.99252 |

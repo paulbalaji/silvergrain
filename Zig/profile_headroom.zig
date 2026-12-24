@@ -92,8 +92,11 @@ pub fn recoverAt(pixels: []const [3]u16, width: usize, i: usize, camera: RGB, ne
     if (camera[1] <= 0.25 or neutral[1] != 1) return camera;
     const red = camera[0] / neutral[0];
     const blue = camera[2] / neutral[2];
-    if (@min(red, blue) <= 0.25 * @max(red, blue)) return camera;
-    const gate = std.math.clamp(@min(camera[1], @min(red, blue) / @max(red, blue)) * 4 - 1, 0, 1);
+    // A saturated green surrounded by clipped whites must not inherit
+    // their lift just because its two near-zero channels agree.
+    const strongest = @max(camera[1], red, blue);
+    if (@min(red, blue) <= 0.25 * strongest) return camera;
+    const gate = std.math.clamp(@min(camera[1], @min(red, blue) / strongest) * 4 - 1, 0, 1);
     const lift = recoverGreen(camera, neutral)[1] - camera[1];
     const x = i % width;
     const neighbours = [_]usize{
@@ -271,7 +274,7 @@ test "green lift has bounded support and leaves dark and saturated neighbours al
     try std.testing.expectEqual(centre[2], adjacent[2]);
     // The first pixel of the next row must not pick up the preceding hot pixel.
     try std.testing.expectEqual(base, recoverAt(&pixels, 3, 3, centre, n));
-    for ([_][3]u16{ .{ 20000, 9000, 20000 }, .{ 0, 65535, 0 }, .{ 1000, 65535, 49151 } }) |guard| {
+    for ([_][3]u16{ .{ 20000, 9000, 20000 }, .{ 0, 65535, 0 }, .{ 1, 65535, 1 }, .{ 8191, 65535, 8191 }, .{ 1000, 65535, 49151 } }) |guard| {
         pixels[1] = guard;
         try std.testing.expectEqual(unpack(guard), recoverAt(&pixels, 3, 1, unpack(guard), n));
     }

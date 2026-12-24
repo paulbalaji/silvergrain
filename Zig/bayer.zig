@@ -126,7 +126,14 @@ fn greenEstimate(comptime black: comptime_int, c: i32, n: f64, h: Axis, v: Axis,
     const weight = excess / (dh + dv);
     const pair: f64 = @floatFromInt(if (dh < dv) h.greens else v.greens);
     const correction = if (dh < dv) h2 else v2;
-    const directional = 8 * pair + 4 * correction / n;
+    // The colour samples sit twice as far away as the green pair.
+    // A smooth quadratic therefore needs one quarter of their curvature.
+    // At a sharp step, blend back to the half-curvature edge estimate
+    // using the Michelson contrast on the perpendicular axis.
+    const across = if (dh < dv) v else h;
+    const signal = @as(f64, @floatFromInt(@max(1, across.greens - 2 * black)));
+    const contrast = @min(1, @as(f64, @floatFromInt(across.gradient)) / signal);
+    const directional = 8 * pair + 2 * (1 + contrast) * correction / n;
     const blended = (1 - weight) * @as(f64, @floatFromInt(base)) + weight * directional;
     return scale(black, @intFromFloat(@round(std.math.clamp(blended, 0, 16 * white))));
 }
@@ -292,7 +299,8 @@ test "directional green scales curvature by the neutral and bounds large correct
     const edge = Axis.init(3000, 3000, 30000);
     const peak = Axis.init(3000, 3000, 5900);
     const dip = Axis.init(3000, 3000, 6100);
-    try testing.expectEqual(65535, greenEstimate(q3_black, 3000, 0.001, peak, edge, true));
+    try testing.expect(greenEstimate(q3_black, 3000, 0.001, peak, edge, true) < 65535);
+    try testing.expectEqual(65535, greenEstimate(q3_black, 3000, 0.001, Axis.init(3000, 3000, 5800), edge, true));
     try testing.expectEqual(0, greenEstimate(q3_black, 3000, 0.001, dip, edge, true));
     const half = greenEstimate(q3_black, 3000, 0.5, peak, edge, true);
     try testing.expect(half > greenEstimate(q3_black, 3000, 1, peak, edge, true));
@@ -349,4 +357,17 @@ test "ZR 14-bit sites subtract 1008 and clamp under-black" {
     try testing.expectEqual(0, rgb[1][1]);
     try testing.expectEqual(4, rgb[2][1]);
     try testing.expectEqual(65535, rgb[3][2]);
+}
+
+test "green follows a smooth quadratic until a high-contrast step crosses it" {
+    // G(t) = 3000 + 100*t², with measured colour half of green.
+    // Keep the perpendicular pair sum constant while changing its contrast.
+    const smooth = Axis.init(3100, 3100, 3400);
+    const flat = Axis.init(8000, 8000, 23000);
+    const across = Axis.init(1000, 15000, 23000);
+    const quadratic = greenEstimate(q3_black, 1500, 0.5, smooth, flat, true);
+    try testing.expectEqual(scale(q3_black, 3000 * 16), quadratic);
+    const green = greenEstimate(q3_black, 1500, 0.5, smooth, across, true);
+    try testing.expectEqual(green, greenEstimate(q3_black, 1500, 0.5, across, smooth, true));
+    try testing.expect(green > scale(q3_black, 2900 * 16) and green < quadratic);
 }
