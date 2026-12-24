@@ -387,3 +387,37 @@ test "GR III uses the Ricoh black pedestal and DNG white" {
     try testing.expectEqual(65535, rgb[3][2]);
     try testing.expectError(error.InvalidSample, gr3(&.{ 64, 65, 8189, 16315 }, 2, 2, &rgb, test_neutral));
 }
+
+test "a narrow stripe with constant colour differences has no alternating tint along its length" {
+    // A 1.5-pixel stripe covers one column fully and the next by half.
+    // Moving it by one pixel exchanges red and blue sampling phases.
+    const size = 16;
+    var raw: [size * size]u16 = undefined;
+    var rgb: [raw.len][3]u16 = undefined;
+    for ([_]usize{ 1, size }) |along| {
+        for (7..9) |start| {
+            for (&raw, 0..) |*sample, i| {
+                const x = i % size;
+                const y = i / size;
+                const across = if (along == 1) y else x;
+                const green: u16 = if (across == start) 9600 else if (across == start + 1) 5600 else 1600;
+                const channels = [3]u16{ green / 2 + 1200, green, green / 2 - 600 };
+                sample.* = q3_levels.black + channels[(x & 1) + (y & 1)];
+            }
+            try demosaic(&raw, size, size, &rgb, .{ 0.5, 1, 0.5 });
+            for (4..size - 4) |y| {
+                for (4..size - 4) |x| {
+                    const i = y * size + x;
+                    const a = rgb[i];
+                    const b = rgb[i - along];
+                    for ([_]usize{ 0, 2 }) |c| {
+                        const colour = @as(i32, a[c]) - b[c];
+                        const green = @as(i32, a[1]) - b[1];
+                        // Allow one sensor code of rounding at 2x gain.
+                        try testing.expect(@abs(2 * colour - green) <= 8);
+                    }
+                }
+            }
+        }
+    }
+}
