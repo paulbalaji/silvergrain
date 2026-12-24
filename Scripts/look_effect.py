@@ -80,7 +80,7 @@ def measure(neutral, look, *, monochrome=False):
                 unchanged_rms=math.sqrt(total / pixels), residual_rms=math.sqrt(error / pixels),
                 gain=float(dot / total) if total else None,
                 cosine=float(dot / math.sqrt(total * applied)) if total and applied else None,
-                strong=strong, reversed=reversed_count, missed=missed)
+                strong=int(strong), reversed=int(reversed_count), missed=int(missed))
 
 
 def main(argv=None):
