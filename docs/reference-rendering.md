@@ -107,6 +107,33 @@ exact L* in each app neutral while retaining its a* and b* left every
 frame above both colour thresholds. Keep these results separate from
 the calibrated camera-space comparisons.
 
+### Compare the app’s Monochrome treatment
+
+Use the same six originals and neutral XMP settings as above, adding
+`ConvertToGrayscale="True"`. Check that RenderPairs reports the native
+Monochrome treatment and leaves the Adobe camera profile unapplied.
+Compare each full-size ProPhoto RGB16 TIFF directly with the two
+Lightroom Adobe Monochrome exports. The app uses Core Image desaturation.
+
+| Camera | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
+|---|---:|---:|---:|
+| GR III | 2.71811 | 4.39547 | 0.95696 |
+| Nikon ZR | 1.91646 | 3.62196 | 0.96054 |
+| Q3 | 1.66108 | 5.51722 | 0.96829 |
+| 5D Mark IV | 2.94516 | 5.53944 | 0.95758 |
+| α7 IV | 2.26404 | 4.75176 | 0.96750 |
+| R6 Mark III | 2.18408 | 5.10149 | 0.96710 |
+
+All six app repeats matched exactly. All 54 required and 462 dense tiles
+aligned. No frame passed. Applying the offline Look to app neutral
+instead reduced mean ΔE00 on five cameras, with a regression on Q3.
+On the GR III and R6 Mark III, p95 also increased despite the lower mean.
+
+In 14,921 of 203,845,632 app pixels the green channel differed from red
+and blue by up to 32 codes out of 65,535. Lightroom had equal channels
+throughout. Replacing green with red changed each frame’s mean ΔE00 by
+less than 0.000003 and worsened three frames. Leave the export unchanged.
+
 ### Embedded lens correction in the app
 
 With lens correction enabled, the [Zig reader](../Zig/dng_warp.zig) checks the file layout, crop, orientation and per-channel mappings. A [Core Image kernel](../Sources/Grain/EmbeddedWarp.swift) samples the Apple RAW frame once with Apple lens correction off. Both maps use active-area pixel indices and account for the default crop. This operates on decoded RGB. It does not load an Adobe profile or reproduce camera-space sampling.
