@@ -181,6 +181,8 @@ The adapter writes demosaiced, unbalanced RGB16 little-endian triples to `camera
 
 For a mosaic DNG with a single full-area RGB GainMap in OpcodeList3, add `--dng-gain-map --reference-dng Frame.dng` using the original DNG passed to the probe. The offline renderer interpolates the shading correction at sensor pixel centres before crop, rotation and colour processing. It leaves `camera.bin` unchanged. Use the same command without `--dng-gain-map` as a control. This experiment requires unit pixel strides and matching active bounds, crop and white level. It excludes other opcodes, lens corrections and linear RGB DNGs. It does not change the app renderer.
 
+Check endpoint disagreement as well as colour error. Shading can lift a channel above white after white balance. Compare a second run with `--preserve-highlights` when the profile supports it. The SDR shoulder can keep these steps distinct, but it cannot recover values already clipped in the sensor or the RGB16 gain pass.
+
 The stages are cumulative. The [DNG SDK rendering sequence](https://android.googlesource.com/platform/external/dng_sdk/+/de700ad461e35af50b28b861943a0b0753b10929/source/dng_render.cpp) provides a reference for ordering. Use the same crop and calibration options for all stages in a comparison.
 
 | Stage | Operation |
