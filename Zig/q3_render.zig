@@ -38,13 +38,13 @@ fn develop(src: RGB, matrix: *const Matrix) RGB {
     return out;
 }
 
-fn cameraFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool) ![]Camera {
+fn cameraFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64) ![]Camera {
     const frame = try allocator.alloc(Camera, width * height);
     errdefer allocator.free(frame);
     {
         const raw = try mosaic.decode(allocator, data);
         defer allocator.free(raw);
-        try bayer.demosaic(raw, width, height, frame);
+        try bayer.demosaic(raw, width, height, frame, neutral);
     }
     if (!rotated) return frame;
 
@@ -68,7 +68,7 @@ pub export fn sg_q3_render(bytes: [*]const u8, len: usize, output: [*]RGB, w: us
     const matrix = wb.cameraToProPhoto(calibration.profile, calibration.neutral) catch return 4;
     const rotated = h > w;
     const allocator = std.heap.page_allocator;
-    const frame = cameraFrame(allocator, data, rotated) catch return 5;
+    const frame = cameraFrame(allocator, data, rotated, calibration.neutral) catch return 5;
     defer allocator.free(frame);
 
     // The 4 px left crop becomes a 12 px top margin after rotation.

@@ -31,7 +31,7 @@ The first command is an optional sensor check. It writes 9536 × 6344 unsigned l
 
 The second command reads the DNG independently. It uses the reference only to check dimensions and copy its validated ProPhoto ICC profile. No LibRaw, Core Image, external DCP or measured Lightroom tone curve is needed to generate the pixels. The renderer checks the observed black level of 512, white of 16383, zero baseline exposure and dual illuminants. It declines zero-valued defect markers, unsupported calibrations and other layouts.
 
-1. Interpolate missing channels with the Malvar, He and Cutler filters. Scale once after interpolation. Rotate orientation 8 and sample the embedded radial warp per camera channel at the default crop.
+1. Reconstruct green with the Malvar, He and Cutler filter. Subtract black and scale to 16 bits. Estimate missing red or blue by averaging the measured neighbours of that colour, each corrected by `AsShotNeutral[channel] × (G_here − G_neighbour)`. Use two neighbours along the matching axis at green sites and four diagonals at opposite-colour sites. Green has a neutral value of one. All measured channels retain their scaled values. Rotate orientation 8 and sample the embedded radial warp per camera channel at the default crop.
 2. Interpolate the two embedded ColorMatrix values at the inferred illuminant. Invert and adapt the as-shot white to D50 with Bradford, then convert to linear ProPhoto. Apply white balance once.
 3. Apply a fixed shoulder to the lowest and highest channels and interpolate the middle one. For input `0 < x < 2`, use `a = (√2 x)^1.5`, `b = 0.5 − 0.25 x` and `a / (a + b²)`. Keep 7/8 of the chroma around ProPhoto luminance. Encode RGB16 at the output.
 
@@ -41,10 +41,14 @@ Lightroom Classic 16.1, process 15.4, Adobe Standard v2, as shot. Compare the ap
 
 | Q3 | App mean ΔE00 | Zig mean ΔE00 | App p95 ΔE00 | Zig p95 ΔE00 | App Y SSIM | Zig Y SSIM |
 |---|---:|---:|---:|---:|---:|---:|
-| A | 5.769 | 3.676 | 11.931 | 8.915 | 0.97000 | 0.99025 |
-| B | 4.983 | 3.527 | 11.405 | 8.874 | 0.97886 | 0.98664 |
-| C | 6.173 | 3.954 | 12.070 | 8.888 | 0.96245 | 0.98511 |
-| D | 5.476 | 4.015 | 14.131 | 12.039 | 0.97547 | 0.98787 |
+| A | 5.769 | 2.988 | 11.931 | 6.122 | 0.97000 | 0.99086 |
+| B | 4.983 | 2.728 | 11.405 | 6.053 | 0.97886 | 0.98694 |
+| C | 6.173 | 3.246 | 12.070 | 6.240 | 0.96245 | 0.98719 |
+| D | 5.476 | 3.089 | 14.131 | 8.137 | 0.97547 | 0.98871 |
+
+We tested the interpolation change on all four frames. Against the first Zig version (`b81c564`), the equal-frame mean ΔE00 fell from 3.793 to 3.013 and the average of the four p95 values fell from 9.679 to 6.638. Mean Y SSIM rose from 0.98747 to 0.98843. All 241,985,536 measured channels matched the independently scaled sensor values.
+
+There is a detail tradeoff. On 16-row strips sampled every 512 rows from row 80, the RMS luminance gradient relative to Lightroom fell from 1.008 to 0.985. Absolute L* error in textured 8 × 8 blocks (reference L* standard deviation of at least 5) increased on three frames.
 
 All four still miss the colour targets. The output covers controlled neutral only. Validate new scenes, clipped texture, edge colour and other white balances before considering app integration. Untouched imports and Develop edits require separate comparisons.
 

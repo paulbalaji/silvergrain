@@ -1,5 +1,5 @@
 //! Offline demosaic for the Q3's unrotated 14-bit RGGB active area.
-//! Malvar, He and Cutler, "High-Quality Linear Interpolation for
+//! Green reconstruction follows Malvar, He and Cutler, "High-Quality Linear Interpolation for
 //! Demosaicing of Bayer-Patterned Color Images" (ICASSP 2004).
 const std = @import("std");
 
@@ -28,9 +28,12 @@ fn scale(value: i32) u16 {
 
 /// Raw and camera RGB must be disjoint and hold exactly width × height pixels.
 /// Reject defect markers until the decoder handles FixBadPixels.
-pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16) !void {
+pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
     if (width < 2 or height < 2 or raw.len != output.len or
         raw.len % width != 0 or raw.len / width != height) return error.InvalidDimensions;
+    // Q3 AsShotNeutral is normalized to green.
+    if (neutral[1] != 1) return error.InvalidNeutral;
+    for (neutral) |v| if (!(v > 0 and v <= 1)) return error.InvalidNeutral;
     const src = @intFromPtr(raw.ptr);
     const dst = @intFromPtr(output.ptr);
     const overlaps = if (src <= dst)
@@ -50,45 +53,74 @@ pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16)
             const vertical: i32 = rows[1][x] + rows[3][x];
             const far_h: i32 = rows[2][left2] + rows[2][right2];
             const far_v: i32 = rows[0][x] + rows[4][x];
-            const diagonal: i32 = rows[1][left] + rows[1][right] + rows[3][left] + rows[3][right];
             const measured = scale(16 * c);
             const pixel = &output[y * width + x];
             if ((x ^ y) & 1 == 0) {
                 const green = scale(8 * c + 4 * (horizontal + vertical) - 2 * (far_h + far_v));
-                const opposite = scale(12 * c + 4 * diagonal - 3 * (far_h + far_v));
-                pixel.* = if (y & 1 == 0) .{ measured, green, opposite } else .{ opposite, green, measured };
+                pixel.* = if (y & 1 == 0) .{ measured, green, 0 } else .{ 0, green, measured };
             } else {
-                const base = 10 * c - 2 * diagonal;
-                const h = scale(base + 8 * horizontal - 2 * far_h + far_v);
-                const v = scale(base + 8 * vertical - 2 * far_v + far_h);
-                pixel.* = if (y & 1 == 0) .{ h, measured, v } else .{ v, measured, h };
+                pixel.* = .{ 0, measured, 0 };
+            }
+        }
+    }
+
+    // Interpolate R-G and B-G in white-balanced units. Only the green
+    // difference changes scale, leaving every measured channel untouched.
+    for (0..height) |y| {
+        const ys = neighbors(y, height);
+        const above = ys[1] * width;
+        const below = ys[3] * width;
+        const mid = y * width;
+        const row: usize = if (y & 1 == 0) 0 else 2;
+        for (0..width) |x| {
+            const xs = neighbors(x, width);
+            const l = xs[1];
+            const r = xs[3];
+            const pixel = &output[mid + x];
+            if ((x ^ y) & 1 == 0) {
+                pixel[2 - row] = estimate(output, neutral, pixel[1], 2 - row, .{
+                    above + l, above + r, below + l, below + r,
+                });
+            } else {
+                pixel[row] = estimate(output, neutral, pixel[1], row, .{ mid + l, mid + r });
+                pixel[2 - row] = estimate(output, neutral, pixel[1], 2 - row, .{ above + x, below + x });
             }
         }
     }
 }
 
+fn estimate(rgb: []const [3]u16, neutral: [3]f64, green: i32, channel: usize, indices: anytype) u16 {
+    var sum: f64 = 0;
+    inline for (indices) |i| {
+        const delta: f64 = @floatFromInt(green - rgb[i][1]);
+        sum += @as(f64, @floatFromInt(rgb[i][channel])) + neutral[channel] * delta;
+    }
+    return @intFromFloat(@round(std.math.clamp(sum / indices.len, 0, 65535)));
+}
+
 const testing = std.testing;
+const test_neutral = [3]f64{ 0.5, 1, 0.625 };
 
 test "flat RGGB colour extends through mirrored borders and the smallest tile" {
     const tile = [_]u16{ 1024, 8192, 8192, 15000 };
     var raw: [6 * 5]u16 = undefined;
     for (&raw, 0..) |*sample, i| sample.* = tile[(i / 6 % 2) * 2 + i % 2];
     var rgb: [raw.len][3]u16 = undefined;
-    try demosaic(&raw, 6, 5, &rgb);
+    try demosaic(&raw, 6, 5, &rgb, test_neutral);
     const expected = [3]u16{ 2114, 31712, 59824 };
     for (rgb) |pixel| try testing.expectEqual(expected, pixel);
-    try demosaic(&tile, 2, 2, rgb[0..4]);
+    try demosaic(&tile, 2, 2, rgb[0..4], test_neutral);
     for (rgb[0..4]) |pixel| try testing.expectEqual(expected, pixel);
 }
 
 test "measured sites, directional green-site estimates and clipped corners" {
     const raw = [_]u16{ 1, 513, 1012, 2400, 16383, 700, 540, 8192, 1234 };
     var rgb: [9][3]u16 = undefined;
-    try demosaic(&raw, 3, 3, &rgb);
+    try demosaic(&raw, 3, 3, &rgb, test_neutral);
     const expected = [_][3]u16{
-        .{ 0, 2300, 63135 },    .{ 1800, 4, 55467 },      .{ 2065, 1205, 65535 },
-        .{ 0, 7796, 63259 },    .{ 763, 10072, 65535 },   .{ 0, 776, 56239 },
-        .{ 116, 19594, 65295 }, .{ 11298, 31712, 65535 }, .{ 2981, 17190, 65535 },
+        .{ 0, 2300, 60678 },    .{ 158, 4, 59243 },      .{ 2065, 1205, 59993 },
+        .{ 0, 7796, 64113 },    .{ 1290, 10072, 65535 }, .{ 0, 776, 59725 },
+        .{ 116, 19594, 65535 }, .{ 8209, 31712, 65535 }, .{ 2981, 17190, 65535 },
     };
     try testing.expectEqual(expected, rgb);
 }
@@ -97,14 +129,27 @@ test "invalid dimensions, overlapping storage and invalid samples leave output i
     var raw = [_]u16{ 512, 512, 512, 512 };
     var rgb: [4][3]u16 = @splat(@splat(1000));
     const original = rgb;
-    try testing.expectError(error.InvalidDimensions, demosaic(&raw, 1, 4, &rgb));
-    try testing.expectError(error.InvalidDimensions, demosaic(&raw, 0, 0, &rgb));
-    try testing.expectError(error.InvalidDimensions, demosaic(&raw, std.math.maxInt(usize), 2, &rgb));
-    try testing.expectError(error.InvalidDimensions, demosaic(&raw, 2, 2, rgb[0..3]));
-    try testing.expectError(error.OverlappingBuffers, demosaic(std.mem.bytesAsSlice(u16, std.mem.asBytes(&rgb))[1..5], 2, 2, &rgb));
+    try testing.expectError(error.InvalidDimensions, demosaic(&raw, 1, 4, &rgb, test_neutral));
+    try testing.expectError(error.InvalidDimensions, demosaic(&raw, 0, 0, &rgb, test_neutral));
+    try testing.expectError(error.InvalidDimensions, demosaic(&raw, std.math.maxInt(usize), 2, &rgb, test_neutral));
+    try testing.expectError(error.InvalidDimensions, demosaic(&raw, 2, 2, rgb[0..3], test_neutral));
+    try testing.expectError(error.OverlappingBuffers, demosaic(std.mem.bytesAsSlice(u16, std.mem.asBytes(&rgb))[1..5], 2, 2, &rgb, test_neutral));
+    try testing.expectError(error.InvalidNeutral, demosaic(&raw, 2, 2, &rgb, .{ 0.5, 0.5, 1 }));
+    try testing.expectError(error.InvalidNeutral, demosaic(&raw, 2, 2, &rgb, .{ 0, 1, 1 }));
     for ([_]u16{ 0, 16384 }) |bad| {
         raw[3] = bad;
-        try testing.expectError(error.InvalidSample, demosaic(&raw, 2, 2, &rgb));
+        try testing.expectError(error.InvalidSample, demosaic(&raw, 2, 2, &rgb, test_neutral));
     }
     try testing.expectEqual(original, rgb);
+}
+
+test "as-shot gains affect interpolation only at missing sites" {
+    var raw: [11 * 8]u16 = undefined;
+    for (&raw, 0..) |*v, i| v.* = @intCast(1 + ((i * 1237) % 16383));
+    var rgb: [raw.len][3]u16 = undefined;
+    try demosaic(&raw, 11, 8, &rgb, test_neutral);
+    for (rgb, 0..) |pixel, i| {
+        const c = (i / 11) % 2 + (i % 11) % 2;
+        try testing.expectEqual(scale(@as(i32, raw[i]) * 16), pixel[c]);
+    }
 }
