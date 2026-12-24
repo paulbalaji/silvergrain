@@ -113,7 +113,7 @@ class ReferenceRenderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RENDER_PAIRS"), "requires a local RenderPairs build")
 class SDRTests(unittest.TestCase):
-    perturbed_modes = ("--iphone-sdr", "--5d4-sdr", "--gr3-sdr")
+    perturbed_modes = ("--iphone-sdr", "--5d4-sdr", "--gr3-sdr", "--zr-sdr")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -252,7 +252,7 @@ class SDRTests(unittest.TestCase):
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, self.output]
         usage = f"{self.command[-1]} ORIGINAL{raw.suffix} PROFILE.dcp NEW.tif COLOR.xmp".encode()
-        if self.command[-1] in ("--gr3-import", "--gr3-import-detail", "--5d4-import"):
+        if self.command[-1] in ("--gr3-import", "--gr3-import-detail", "--5d4-import", "--zr-import"):
             self.assertIn(usage, self.reject(*args, "--perturbed"))
             self.assertIn(usage, self.reject(*args, look, "--perturbed"))
         self.assertIn(usage, self.reject(*args))
@@ -514,13 +514,15 @@ class SDRTests(unittest.TestCase):
     def test_zr_sdr_rejects_high_efficiency_star(self):
         self.command[-1] = "--zr-sdr"
         raw = Path(os.environ["ZR_SAMPLES"]) / "ZR-HEstar.NEF"
-        self.assertIn(b"lossless Nikon ZR NEF", self.reject(raw, os.environ["ZR_DCP"], self.output))
+        for suffix in ([], ["--perturbed"]):
+            self.assertIn(b"lossless Nikon ZR NEF", self.reject(raw, os.environ["ZR_DCP"], self.output, *suffix))
 
     @unittest.skipUnless(os.getenv("ZR_NEF") and os.getenv("Q3_DCP"),
                          "requires a lossless ZR NEF and a Q3 profile")
     def test_zr_sdr_rejects_another_cameras_dcp(self):
         self.command[-1] = "--zr-sdr"
-        self.assertIn(b"profile", self.reject(os.environ["ZR_NEF"], os.environ["Q3_DCP"], self.output))
+        for suffix in ([], ["--perturbed"]):
+            self.assertIn(b"profile", self.reject(os.environ["ZR_NEF"], os.environ["Q3_DCP"], self.output, *suffix))
 
     def check_invalid_profiles(self, raw, dcp):
         invalid = self.root / "invalid.dcp"

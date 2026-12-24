@@ -48,7 +48,8 @@ enum NativeExport {
     }
 
     static func run(_ arguments: [String], mode: Mode) async throws {
-        let supportsPerturbed = mode == .iphoneSDR || mode == .eos5d4SDR || mode == .eos5d4ColorDetail || mode == .gr3SDR
+        let supportsPerturbed = mode == .iphoneSDR || mode == .eos5d4SDR || mode == .eos5d4ColorDetail ||
+            mode == .gr3SDR || mode == .zrSDR
         let perturbed = supportsPerturbed && arguments.last == "--perturbed"
         let arguments = arguments.dropLast(perturbed ? 1 : 0)
         let sdr = mode != .q3Profile
@@ -69,7 +70,8 @@ enum NativeExport {
                 throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp")
             }
         } else if mode.isImport {
-            guard arguments.count == 4 && !((mode == .eos5d4Import || mode.isGR3Import) && arguments.contains("--perturbed")) else {
+            let rejectsPerturbed = mode == .eos5d4Import || mode.isGR3Import || mode == .zrImport
+            guard arguments.count == 4 && !(rejectsPerturbed && arguments.contains("--perturbed")) else {
                 let output = mode == .q3ImportPair ? "NEW_FOLDER" : "NEW.tif"
                 throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp \(output) COLOR.xmp")
             }
@@ -239,8 +241,12 @@ enum NativeExport {
                                                   table.baseAddress, table.count, points, curve.count, mono,
                                                   mode.isImport, perturbed, mode == .eos5d4ColorDetail)
                             }
-                            let renderSDR = mode.isZR ? sg_zr_sdr : sg_q3_sdr
-                            return renderSDR(source, bytes.count, profile, input.count, rgba, width, height,
+                            if mode.isZR {
+                                return sg_zr_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                 table.baseAddress, table.count, points, curve.count, mono,
+                                                 mode.isImport, perturbed)
+                            }
+                            return sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                              table.baseAddress, table.count, points, curve.count, mono, mode.isImport)
                         }
                     }

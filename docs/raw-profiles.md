@@ -3111,6 +3111,81 @@ set `RENDER_PAIRS`, `ZR_NEF`, `ZR_DCP`, `ZR_COLOR_XMP` and `ZR_MONO_XMP`.
 `ZR_SAMPLES` selects the directory containing `ZR-HEstar.NEF` for rejection
 testing. `Q3_DCP` enables the mismatched-profile check.
 
+#### Compare Nikon ZR at +1 EV
+
+Append `--perturbed` to the controlled command. Use a new path for
+each TIFF. The flag is unavailable on `--zr-import`.
+
+```sh
+Scripts/zig.sh render -- --zr-sdr "$raw" "$dcp" "$neutral_out" --perturbed
+Scripts/zig.sh render -- --zr-sdr "$raw" "$dcp" "$color_out" "$color_xmp" --perturbed
+Scripts/zig.sh render -- --zr-sdr "$raw" "$dcp" "$mono_out" "$mono_xmp" --perturbed
+```
+
+The comparison doubles scene gain after accounting for the NEF baseline
+and DCP offset. Only highlight curve selection stops at the largest
+measured peak gain of four. Both exposures use the same sensor black,
+shading, lens correction and interpolation. Monochrome still omits
+the profile's +8 Clarity. This is an offline test of six public ISO 100
+frames with one zoom lens. The desktop renderer is unchanged.
+
+We exported the same six files twice in the same order with
+[`--look-plus-one`](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
+in Lightroom Classic 16.1 (build 202612111216, process 15.4).
+Each Adobe profile repeated exactly within each run. Camera settings
+and readbacks were identical between runs. Both Adobe profiles matched
+pixel for pixel on five frames across runs. On the first frame,
+4,332,612 Adobe Color pixels and 1,987,019 Adobe Monochrome pixels
+differed. Both runs passed separately for each profile on that frame.
+Count it once.
+
+Each row averages per-frame scores, including the per-frame p95.
+Each comparison covers 24,385,536 pixels. All 9 required and 77
+additional alignment tiles matched.
+
+| +1 EV comparison | Passed / scored | Mean ΔE00 | Average p95 ΔE00 | Linear Y SSIM |
+|---|---:|---:|---:|---:|
+| Adobe Color, first run | 6/6 | 0.773535 | 2.335539 | 0.998384 |
+| Adobe Color, second run | 6/6 | 0.773507 | 2.335533 | 0.998385 |
+| Adobe Monochrome, first run | 6/6 | 0.638938 | 2.306049 | 0.995578 |
+| Adobe Monochrome, second run | 6/6 | 0.638879 | 2.306027 | 0.995579 |
+| Neutral, same sequence | 5/5 | 0.732346 | 2.077678 | 0.998346 |
+| Neutral, separate run without Looks | 3/3 | 0.713938 | 2.084852 | 0.998526 |
+
+The neutral sequence exports +1 EV once, then resets to zero for its
+repeat. Compare the two `perturbed` exports across runs. We excluded
+one unstable neutral pair from the identical sequences and three when
+comparing the first run with a separate neutral-only sequence. The two
+neutral sets overlap. Neither supplies six stable pairs.
+
+For a control we kept +1 EV and selected the zero-exposure highlight
+curve. Selecting the curve at the lifted exposure lowered mean ΔE00
+on every Adobe comparison in the first run. White clipping disagreements
+fell from 1,880,445 to 150,179 for Adobe Color and from 1,838,905 to
+119,938 for Adobe Monochrome, each over 146,313,216 pixels. The lifted
+curve also recovered the one additional alignment tile missed by the
+control in each profile. Across 292,565,952 neighbouring pairs per
+profile, Adobe Color missed 55,972 fewer brightness changes and 3,081
+more colour changes. Monochrome mean Y SSIM fell from 0.995580 to
+0.995578. All 24 Silvergrain outputs for zero exposure and untouched
+import stayed pixel-identical to the previous version.
+
+We also checked what each profile changed relative to neutral on the
+five frames that matched between full runs. Each row pools 121,927,680
+pixels. The residual measures the RMS difference between Silvergrain's
+profile change and Lightroom's change. The control and lifted curves
+both use +1 EV scene gain.
+
+| Change from neutral | Units | Lightroom RMS change | Control RMS residual | Lifted RMS residual |
+|---|---|---:|---:|---:|
+| Adobe Color | Lab vector length | 2.283369 | 0.389306 | 0.340672 |
+| Adobe Monochrome | L* | 2.219604 | 0.910561 | 0.909703 |
+
+The final Monochrome score hides some local differences. Among
+72,864,411 pixels where Lightroom changed lightness by more than one
+L* unit, Silvergrain moved 1,946,093 in the opposite direction and
+changed 1,254,185 by less than 0.25 L*. These counts can overlap.
+
 ### Compare an untouched ZR import from the original
 
 For the same lossless inputs as the [controlled ZR command](#render-a-nikon-zr-sdr-comparison),

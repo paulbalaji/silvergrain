@@ -579,9 +579,27 @@ test "Sony rejects mismatched dimensions, treatments and malformed originals bef
 const zr = @import("zr_correct.zig");
 const nef = @import("zr_frame.zig");
 
-pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
+fn zrExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
+    const exposure: f64 = if (perturbed) 1 else 0;
+    const ramp = @exp2(ev + exposure);
+    // Preserve the full exposure. Only the shoulder lookup stops at the
+    // largest calibrated peak gain, as on the GR III.
+    const limit = 4 * @min(neutral[0], neutral[1], neutral[2]);
+    const patch = try headroom.PatchShoulder.init(neutral, if (perturbed) @min(ramp, limit) else ramp);
+    return .{ ramp, patch };
+}
+
+test "ZR +1 EV doubles scene gain even beyond the last shoulder knot" {
+    const wb = RGB{ 0.375, 1, 0.625 };
+    const gain, const patch = try zrExposure(wb, 0, true);
+    try std.testing.expectEqual(@as(f64, 2), gain);
+    try std.testing.expectEqual(try headroom.PatchShoulder.init(wb, 1.5), patch);
+    try std.testing.expectError(error.UnsupportedGain, zrExposure(wb, 1, false));
+}
+
+pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, perturbed: bool) c_int {
     if (w != nef.crop[2] or h != nef.crop[3]) return 2;
-    if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
+    if (imported and (perturbed or mono or table_len == 0 or points_len == 0)) return 8;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const input = zr.parse(bytes[0..len]) catch return 1;
@@ -593,8 +611,7 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     const ev = 0.25 + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const transform = Transform.init(p, "Nikon ZR", 0, input.neutral) catch return 4;
-    const ramp = @exp2(ev);
-    const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
+    const ramp, const patch = zrExposure(transform.neutral, ev, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
     const camera = zr.cameraFrame(allocator, input) catch |err| return if (err == error.OutOfMemory) 5 else 1;
     defer allocator.free(camera);
@@ -616,10 +633,11 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
 
 test "controlled Nikon ZR rejects wrong crop, missing Monochrome Look and invalid input before writing" {
     var pixel = [_][4]u16{.{ 1, 2, 3, 4 }};
-    try std.testing.expectEqual(@as(c_int, 2), sg_zr_sdr("", 0, "", 0, &pixel, 6064, 4040, null, 0, null, 0, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, true, false));
-    try std.testing.expectEqual(@as(c_int, 1), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, false, true));
+    try std.testing.expectEqual(@as(c_int, 2), sg_zr_sdr("", 0, "", 0, &pixel, 6064, 4040, null, 0, null, 0, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, true, false, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, false, true, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, false, false, true));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 

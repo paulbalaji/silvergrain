@@ -75,10 +75,11 @@ int32_t sg_5d4_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                    size_t points_len, bool monochrome, bool imported, bool perturbed, bool color_detail);
 
 // Same SDR layout and Look inputs. Upright lossless Nikon ZR, 6048 × 4032 crop.
+// perturbed selects +1 EV for controlled renders only.
 int32_t sg_zr_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                   const uint8_t *table, size_t table_len, const uint8_t *points,
-                  size_t points_len, bool monochrome, bool imported);
+                  size_t points_len, bool monochrome, bool imported, bool perturbed);
 
 // Same SDR layout and Look inputs. α7 IV requires an upright 7008 × 4672 crop.
 // signed_noise requires a lossless ISO 12800 ARW, with either Adobe

@@ -608,7 +608,8 @@ both exports. Replay requires the same XMP digest.
 Run the generated script once as above. By default it retains Adobe Color for the first controlled pair, applies the local Monochrome parameters to the same copy, then clears the Look and treatment before the neutral exposure sequence. A name and UUID alone produced unchanged colour pixels on the GR III. The script checks the nested table identifier, all curve coordinates, both grayscale flags, Clarity +8 inside the Look and zero outside, and eight zero mixer values. Lightroom omits Vibrance and Saturation in monochrome. The validator expects those two controls to read back as `nil`. Keep the XMP, generated script, references and reports local.
 
 For the [iPhone](raw-profiles.md#compare-both-iphone-profiles-at-1-ev),
-[GR III](raw-profiles.md#compare-the-gr-iii-at-1-ev) or
+[GR III](raw-profiles.md#compare-the-gr-iii-at-1-ev),
+[Nikon ZR](raw-profiles.md#compare-nikon-zr-at-1-ev) or
 [R6 Mark III](raw-profiles.md#check-both-r6-adobe-profiles-at-1-ev) +1 EV comparison,
 create a separate run with `--look-plus-one`, `--look-pair 'Adobe Color'`,
 `--color` and `--monochrome`. This changes only the two profile pairs.
