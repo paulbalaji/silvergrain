@@ -2194,3 +2194,17 @@ into six luminance bands revealed 18 regressions in 336 comparisons.
 For example, C added 3,452 spurious colour transitions in the brightest
 band. Check a new shoot with frozen weights before drawing conclusions
 about other Q3 images.
+
+As a sensitivity check, we repeated training with E, F and G to score
+A and B, then with A and B to score E, F and G. Together with the
+original results for C and D, this gives one score per image with that
+image excluded from training. All seven still passed. The three fits
+used the same settings. Six images improved on all eight whole-frame
+gradient measures. On F, mean absolute colour gradient error rose from
+0.155675 to 0.157419 over 120,621,584 adjacent pairs. The five-image
+fit in the table above scored 0.155421 on F, one of its training images.
+
+Frame D is sensitive to which pixels enter the score. Divide its full
+render into 12 rows and 17 columns of equal blocks. Omitting a single
+block raised the fraction at ΔE00 3 or higher from 4.984% to at least
+5% in 104 of the 204 trials. This check reused the same rendered pixels.
