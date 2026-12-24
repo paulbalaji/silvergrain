@@ -52,6 +52,11 @@ pub fn gr3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neut
     return interpolate(gr3_levels, raw, width, height, output, neutral);
 }
 
+/// The 5D IV probe subtracts plane differences before interpolation.
+pub fn canon5d4(comptime relative: bool, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
+    return interpolate(.{ .black = 511, .relative = relative }, raw, width, height, output, neutral);
+}
+
 fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
     if (width < 2 or height < 2 or raw.len != output.len or
         raw.len % width != 0 or raw.len / width != height) return error.InvalidDimensions;

@@ -163,11 +163,6 @@ pub fn main(init: std.process.Init) !void {
     else
         try cameraFrame(std.heap.page_allocator, data, false, calibration.neutral);
     defer std.heap.page_allocator.free(pixels);
-    if (@import("builtin").target.cpu.arch.endian() == .big) {
-        for (pixels) |*pixel| for (pixel) |*c| {
-            c.* = @byteSwap(c.*);
-        };
-    }
     const meta = try std.json.Stringify.valueAlloc(arena, .{
         .model = "LEICA Q3",
         .orientation = @as(u8, if (geometry[1] > geometry[0]) 8 else 1),
@@ -183,35 +178,7 @@ pub fn main(init: std.process.Init) !void {
         .neutral = calibration.neutral,
         .decoder = if (relative) @as([]const u8, "silvergrain-q3-relative") else "silvergrain-q3",
     }, .{});
-    try writeFrame(io, dir, args[2], std.mem.sliceAsBytes(pixels), meta);
-}
-
-fn writeFrame(io: std.Io, dir: std.Io.Dir, path: []const u8, rgb: []const u8, meta: []const u8) !void {
-    try dir.createDir(io, path, .fromMode(0o700));
-    errdefer dir.deleteDir(io, path) catch {};
-    const out = try dir.openDir(io, path, .{});
-    defer out.close(io);
-    try writeNew(io, out, "camera.bin", rgb);
-    errdefer out.deleteFile(io, "camera.bin") catch {};
-    try writeNew(io, out, "meta.json", meta);
-}
-
-fn writeNew(io: std.Io, dir: std.Io.Dir, name: []const u8, bytes: []const u8) !void {
-    const file = try dir.createFile(io, name, .{ .exclusive = true });
-    errdefer dir.deleteFile(io, name) catch {};
-    defer file.close(io);
-    try file.writeStreamingAll(io, bytes);
-}
-
-test "camera export never replaces an existing frame" {
-    const t = std.testing;
-    var tmp = t.tmpDir(.{});
-    defer tmp.cleanup();
-    try writeFrame(t.io, tmp.dir, "frame", "original", "{}");
-    try t.expectError(error.PathAlreadyExists, writeFrame(t.io, tmp.dir, "frame", "new", "other"));
-    var buf: [32]u8 = undefined;
-    try t.expectEqualStrings("original", try tmp.dir.readFile(t.io, "frame/camera.bin", &buf));
-    try t.expectEqualStrings("{}", try tmp.dir.readFile(t.io, "frame/meta.json", &buf));
+    try @import("camera_export.zig").write(io, dir, args[2], pixels, meta);
 }
 
 test "Q3 zero markers use original same-colour sites before demosaic" {
