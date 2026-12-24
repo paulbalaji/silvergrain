@@ -11,7 +11,7 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import baseline_metrics, dng_reference, nikon_warp, prophoto
+    from . import baseline_metrics, dng_reference, import_detail, nikon_warp, prophoto
     from . import test_enhanced_profile as fixture
     from .test_prophoto import profile
     from .profile_render import render
@@ -19,6 +19,7 @@ if __package__:
 else:
     import baseline_metrics
     import dng_reference
+    import import_detail
     import nikon_warp
     import prophoto
     import test_enhanced_profile as fixture
@@ -513,12 +514,6 @@ class ProfileRenderTests(unittest.TestCase):
             render(self.root, self.profile, linear, import_iso=100, **args)
         self.assertFalse(linear.exists())
 
-    def test_import_colour_filters_are_mutually_exclusive(self):
-        output = self.root / "double.tif"
-        with self.assertRaisesRegex(ValueError, "Choose one import colour filter"):
-            render(self.root, self.profile, output, import_iso=100, import_detail=True, **self.import_fixture())
-        self.assertFalse(output.exists())
-
     def test_import_iso_is_opt_in_and_preserves_channel_endpoints(self):
         args = self.import_fixture()
         plain = self.root / "plain.tif"
@@ -596,22 +591,15 @@ class ProfileRenderTests(unittest.TestCase):
         self.assertFalse(np.array_equal(frames[0], frames[1]))
         self.assertFalse(np.array_equal(frames[1], frames[2]))
 
-    def test_import_uses_validated_dng_sharpness_and_prophoto_intermediate(self):
-        if __package__:
-            from . import import_detail, test_enhanced_profile as fixture
-        else:
-            import import_detail
-            import test_enhanced_profile as fixture
+    def import_sharpness_fixture(self):
         dng = self.warp_fixture(sharpness=(133, 100))
-        path = self.root / "local.xmp"
-        path.write_text(fixture.XML.replace('crs:Clarity2012="+3"', ''))
-        self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)]
-                           + [(50936, "s", 0, "Synthetic", False)])
         buf = np.random.default_rng(1).integers(5000, 23000, (6, 132, 3), dtype="<u2")
         buf.tofile(self.root / "camera.bin")
-        ref = self.root / "ref.tif"
-        tifffile.imwrite(ref, buf[1:-1, 1:-1], photometric="rgb", iccprofile=profile())
-        args = dict(reference_dng=dng, prophoto_reference=ref, measured_tone=self.root, enhanced_profile=path)
+        return dict(self.import_fixture((4, 130, 3)), reference_dng=dng)
+
+    def test_import_uses_validated_dng_sharpness_and_prophoto_intermediate(self):
+        args = self.import_sharpness_fixture()
+        args.update(fitted_tone=False, measured_tone=self.root)
         plain, expected, result, unity = (self.root / (k + ".tif") for k in ("plain", "expected", "result", "unity"))
         with patch.object(baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097)):
             render(self.root, self.profile, plain, **args)
@@ -623,6 +611,19 @@ class ProfileRenderTests(unittest.TestCase):
         import_detail.render(plain, unity)
         np.testing.assert_array_equal(prophoto.read_tiff(result), prophoto.read_tiff(expected))
         self.assertFalse(np.array_equal(prophoto.read_tiff(result), prophoto.read_tiff(unity)))
+
+    def test_scene_filter_and_dng_sharpening_apply_colour_reduction_once(self):
+        args = self.import_sharpness_fixture()
+        args["import_iso"] = 250
+        scene, expected, result, double = (self.root / (k + ".tif") for k in ("scene", "expected", "result", "double"))
+        render(self.root, self.profile, scene, **args)
+        info = render(self.root, self.profile, result, import_detail=True, **args)
+        self.assertEqual(info["baselineSharpness"], 1.33)
+        self.assertEqual(info["importISO"], 250)
+        import_detail.render(scene, expected, "sharpen", baseline_sharpness=1.33)
+        import_detail.render(scene, double, "both", baseline_sharpness=1.33)
+        np.testing.assert_array_equal(prophoto.read_tiff(result), prophoto.read_tiff(expected))
+        self.assertFalse(np.array_equal(prophoto.read_tiff(result), prophoto.read_tiff(double)))
 
     def test_enhanced_look_and_shoulder_are_explicit_experiments(self):
         if __package__:

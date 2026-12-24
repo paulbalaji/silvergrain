@@ -451,7 +451,7 @@ Keep this as an experiment. Import Y SSIM fell on all eight frames. The α7 IV a
 
 #### Filter colour before Adobe Color
 
-For an untouched import comparison, add `--import-iso "$iso"` to the existing `Scripts/profile_render.py` command that renders the Adobe Color candidate. Use the sensitivity from that original exposure. Keep the same profile, tone response, lens settings and ProPhoto RGB16 export. Then apply only the sharpening stage.
+For an untouched import comparison, add `--import-iso "$iso"` to the existing `Scripts/profile_render.py` command that renders the Adobe Color candidate. Use the sensitivity from that original exposure. Keep the same profile, tone response, lens settings and ProPhoto RGB16 export. Then apply only the sharpening stage. With a matched DNG, you can instead include `--import-detail` in the same command to sharpen using its BaselineSharpness. This skips the second colour filter. Omit the separate sharpening command in that case.
 
 ```sh
 "$py" Scripts/import_detail.py "$candidate" "$out" --stage sharpen
@@ -478,7 +478,7 @@ Run independent scenes before changing any app defaults. In a synthetic test wit
 
 #### Compare post-tone filters
 
-Omit `--import-iso` for the controlled Adobe Color and Adobe Standard comparisons and for the earlier post-tone experiment below. The renderer rejects combining `--import-detail` with `--import-iso`. Applying `--stage both` after scene filtering would also apply colour noise reduction twice.
+Omit `--import-iso` for the controlled Adobe Color and Adobe Standard comparisons and for the earlier post-tone experiment below. Applying `--stage both` after scene filtering would apply colour noise reduction twice.
 
 Use the offline Adobe Color candidate from [the green edge test](#check-green-edge-contrast). For each additional camera, retain the [same neutral settings](#compare-the-additional-cameras) and add `--green-detail --enhanced-profile "$look"`. Use the corresponding import ICC. The GR III's negative baseline requires `--linear-gain`. For the α7 IV import, also add `--sony-distortion` because Lightroom enabled the lens profile. Do not use a Lightroom export as the candidate. Run each treatment on the same full-size ProPhoto RGB16 TIFF and use a new output path.
 
@@ -1041,7 +1041,7 @@ diagnostics reuse existing scenes and do not change the 38/52 count.
 For a separate untouched SDR comparison, add `--import-detail` to the
 [converted α7 IV optics](#separate-optional-sony-optics-from-lateral-ca)
 command with the Adobe Color Look, measured or fitted tone and a full-size
-ProPhoto TIFF reference. The command runs both import filters. Do not
+ProPhoto TIFF reference. Without `--import-iso` the command runs both post-tone filters. Do not
 apply `import_detail.py` again. Keep this switch off for neutral and
 controlled Look comparisons.
 
@@ -1082,3 +1082,32 @@ The fitted tone replay of the same import also passed (mean ΔE00
 0.98578). Substituting this one Sony import in the 38/52 comparison
 above gives 10/16 untouched passes and 39/52 overall. All other entries
 are carried forward. This count covers the offline experiments only.
+
+#### Combine scene colour and DNG sharpening
+
+Keep the same converted α7 IV optics, Lightroom import and DNG sharpening
+as above. Add `--import-iso 250` for this exposure alongside
+`--import-detail`. This moves colour filtering before the Look and keeps
+the 1.33 sharpening baseline after it. The single command produced the
+same RGB16 pixels as the two separate stages with both tone curves.
+
+| Same α7 IV exposure, measured response | Post-tone colour | Scene colour |
+|---|---:|---:|
+| Mean ΔE00 | 0.98573 | 0.98112 |
+| p95 ΔE00 | 2.34033 | 2.29776 |
+| Y SSIM | 0.994176 | 0.994179 |
+| Linear Y RMSE | 0.009383 | 0.009363 |
+
+The fitted response also passed at 0.98106 mean ΔE00. The older
+Lightroom import of this same exposure differs by 40 white endpoints.
+Against that earlier pair the measured mean moved from 0.98479 to
+0.98027. Count the exposure once.
+
+Keeping the converted Sony settings fixed and applying the
+[scene filter](#filter-colour-before-adobe-color) across all 16 public
+imports, the pass count rose from 10 to 12. Mean frame ΔE00 fell from
+0.99166 to 0.91391. The two new passes are both Q3 frames. Two other
+Q3 frames and two ZR frames still miss. Carrying forward 15/18 neutral
+and 14/18 controlled Adobe Color passes gives 41/52 offline comparisons.
+The 5D Mark IV still uses a same-frame exposure estimate. These are
+development results, with no independent camera or app sign-off.

@@ -200,11 +200,9 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
-           fitted_tone=False, import_detail=False, dng_gain_map=False, import_iso=None):
+           fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if import_iso is not None:
-        if import_detail:
-            raise ValueError("Choose one import colour filter")
         if type(import_iso) is not int or not 1 <= import_iso < 65535:
             raise ValueError("Expected an integer import ISO between 1 and 65534")
         if not (enhanced_profile and prophoto_reference and (measured_tone or fitted_tone)):
@@ -402,7 +400,9 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "profile.tif"
             write(source, icc)
-            apply_detail(source, output, baseline_sharpness=ref["baselineSharpness"])
+            # With import_iso the scene colour was filtered before the Look.
+            detail_stage = "sharpen" if import_iso is not None else "both"
+            apply_detail(source, output, detail_stage, baseline_sharpness=ref["baselineSharpness"])
         lens["baselineSharpness"] = ref["baselineSharpness"]
     else:
         write(output, icc)
@@ -437,11 +437,10 @@ if __name__ == "__main__":
     highlights.add_argument("--patch-shoulder", action="store_true", help="Test the gain-dependent synthetic patch fit")
     parser.add_argument("--auto-black", action="store_true", help="Estimate a shadow offset before tone mapping")
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
-    treatment = parser.add_mutually_exclusive_group()
-    treatment.add_argument("--import-iso", type=int,
-                           help="Filter scene chroma before the SDR Look using the capture ISO (strength limited to 100 through 500)")
-    treatment.add_argument("--import-detail", action="store_true",
-                           help="Apply import colour NR and sharpening with the matched DNG BaselineSharpness")
+    parser.add_argument("--import-iso", type=int,
+                        help="Filter scene chroma before the SDR Look using capture ISO (strength limited to 100 to 500)")
+    parser.add_argument("--import-detail", action="store_true",
+                        help="Sharpen with DNG BaselineSharpness and filter colour after the Look unless --import-iso is set")
     parser.add_argument("--sony-distortion", action="store_true",
                         help="Add α7 IV radial distortion from the ARW or the matching bicubic DNG warp")
     parser.add_argument("--nikon-vignette", action="store_true",
