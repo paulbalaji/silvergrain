@@ -406,6 +406,18 @@ class ProfileRenderTests(unittest.TestCase):
             replay = self.root / "replay.tif"
             look_replay.replay(plain, replay, profile_render._look(path)[1], ramp)
             np.testing.assert_allclose(prophoto.read_tiff(replay), pixels, atol=2)
+            # Negative DNG offsets must use the pre-Look linear gain.
+            darker = self.root / "darker.tif"
+            with self.assertRaisesRegex(ValueError, "linear-gain"):
+                render(self.root, self.profile, darker, baseline=-1, **args)
+            dark_base = self.root / "dark-base.tif"
+            dark_replay = self.root / "dark-replay.tif"
+            dark = dict(baseline=-1, linear_gain=True, prophoto_reference=ref)
+            render(self.root, self.profile, dark_base, measured_tone=self.root, **dark)
+            render(self.root, self.profile, darker, **args, **dark)
+            look_replay.replay(dark_base, dark_replay, profile_render._look(path)[1], ramp)
+            np.testing.assert_allclose(prophoto.read_tiff(darker), prophoto.read_tiff(dark_replay), atol=2)
+            self.assertLess(prophoto.read_tiff(darker).max(), pixels.max())
             # A saturated primary must halve before the squared response.
             # Moving the table behind tone would instead leave a 0.5 peak.
             altered = bytearray(fixture.RAW)

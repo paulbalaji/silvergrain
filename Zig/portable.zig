@@ -24,4 +24,6 @@ test {
     _ = @import("profile_render.zig");
     _ = @import("enhanced_profile.zig");
     _ = @import("local_tone.zig");
+    _ = @import("import_chroma.zig");
+    _ = @import("import_sharpen.zig");
 }

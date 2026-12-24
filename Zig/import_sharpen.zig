@@ -1,0 +1,173 @@
+//! Offline untouched-import experiment for single-gamma ProPhoto RGB16.
+//! Sharpen square-root luminance, preserving RGB ratios until clipping.
+const std = @import("std");
+const Pixel = [3]u16;
+
+fn offsets(i: usize, size: usize) [5]usize {
+    return .{ i -| 2, i -| 1, i, @min(i + 1, size - 1), @min(i + 2, size - 1) };
+}
+
+// B is a separable [1,2,1]/4 blur. B twice is [1,4,6,4,1]/16.
+// Evaluate both on the same clamped 5x5 neighbourhood.
+fn scale(luminance: []const f64, rows: [5]usize, col: usize, width: usize) f64 {
+    const x = @sqrt(luminance[rows[2] + col]);
+    const fade = std.math.clamp(8 * @min(x, 1 - x) - 0.5, 0, 1);
+    if (fade == 0) return 1;
+    const narrow = [5]f64{ 0, 1, 2, 1, 0 };
+    const wide = [5]f64{ 1, 4, 6, 4, 1 };
+    const cols = offsets(col, width);
+    var low = x;
+    var high = x;
+    var small: f64 = 0;
+    var large: f64 = 0;
+    var square: f64 = 0;
+    for (rows, 0..) |row, j| {
+        for (cols, 0..) |c, i| {
+            const y = luminance[row + c];
+            const root = @sqrt(y);
+            low = @min(low, root);
+            high = @max(high, root);
+            small += narrow[i] * narrow[j] * root;
+            large += wide[i] * wide[j] * root;
+            square += wide[i] * wide[j] * y;
+        }
+    }
+    const mean = large / 256;
+    const detail = x - mean + 0.4 * (small / 16 - mean);
+    const lift = 0.8 * fade * detail / @sqrt(1 + 64 * detail * detail);
+    // Suppress noise in flat areas and limit halos to the same tolerance
+    // beyond the local extrema, in square-root luminance units.
+    const tolerance = 0.008;
+    const variance = @max(0, square / 256 - mean * mean);
+    const amount = variance / (variance + tolerance * tolerance);
+    const target = std.math.clamp(x + lift * amount, low - tolerance, high + tolerance);
+    // Square to get the linear RGB gain, then encode at gamma 461/256.
+    return std.math.pow(f64, target / x, 512.0 / 461.0);
+}
+
+/// Counts are pixels. The linear Y plane covers the input strip, including
+/// two rows of halo on each interior side. Output starts at input row top.
+export fn sg_import_sharpen(
+    input: [*]const Pixel,
+    luminance: [*]const f64,
+    input_count: usize,
+    output: [*]Pixel,
+    output_count: usize,
+    width: usize,
+    top: usize,
+) c_int {
+    if (width == 0 or input_count == 0 or output_count == 0 or
+        input_count > std.math.maxInt(usize) / @sizeOf(f64) or
+        input_count % width != 0 or output_count % width != 0) return 1;
+    const height = input_count / width;
+    const count = output_count / width;
+    if (top > height or count > height - top) return 1;
+    const plane = luminance[0..input_count];
+    for (plane) |y| if (!(y >= 0 and y <= 1 + 1e-12)) return 2;
+
+    for (0..count) |j| {
+        var rows = offsets(top + j, height);
+        for (&rows) |*row| row.* *= width;
+        for (0..width) |col| {
+            const pixel = input[rows[2] + col];
+            const channels: @Vector(3, u16) = pixel;
+            const peak = @reduce(.Max, channels);
+            if (@reduce(.Min, channels) == 0 or peak == 65535) {
+                output[j * width + col] = pixel;
+                continue;
+            }
+            // Leave half the available headroom. Keep every channel
+            // strictly inside the endpoints when rounding back to RGB16.
+            const ceiling = 1 + @as(f64, @floatFromInt((65535 - peak) / 2)) / @as(f64, @floatFromInt(peak));
+            const gain = std.math.clamp(scale(plane, rows, col, width), 0.5, ceiling);
+            for (&output[j * width + col], pixel) |*dst, value| {
+                const code = gain * @as(f64, @floatFromInt(value));
+                dst.* = @intFromFloat(@round(code));
+            }
+        }
+    }
+    return 0;
+}
+
+const testing = std.testing;
+
+test "flat colour and luminance endpoints are unchanged" {
+    const input: [6]Pixel = @splat(.{ 1234, 22000, 54672 });
+    const y: [6]f64 = @splat(0.17);
+    var output: [6]Pixel = undefined;
+    try testing.expectEqual(0, sg_import_sharpen(&input, &y, 6, &output, 6, 3, 0));
+    try testing.expectEqualSlices(Pixel, &input, &output);
+    const extremes = [2]Pixel{ @splat(0), @splat(65535) };
+    try testing.expectEqual(0, sg_import_sharpen(&extremes, &.{ 0, 1 + 1e-15 }, 2, &output, 2, 1, 0));
+    try testing.expectEqualSlices(Pixel, &extremes, output[0..2]);
+}
+
+test "bounded sharpening limits a neutral step to 0.008 beyond the local range" {
+    // Square-root luminance 0.2 to 0.8 in a one-row strip.
+    var input: [8]Pixel = undefined;
+    var y: [8]f64 = undefined;
+    for (&input, &y, 0..) |*pixel, *light, i| {
+        pixel.* = @splat(if (i < 4) 10969 else 51150);
+        light.* = if (i < 4) 0.04 else 0.64;
+    }
+    var output: [8]Pixel = undefined;
+    try testing.expectEqual(0, sg_import_sharpen(&input, &y, 8, &output, 8, 8, 0));
+    const expected = [_]u16{ 10969, 10969, 10483, 10483, 51718, 51718, 51150, 51150 };
+    for (output, expected) |pixel, code| try testing.expectEqual(@as(Pixel, @splat(code)), pixel);
+}
+
+test "low-variance noise gains less than ten percent contrast" {
+    var input: [8]Pixel = undefined;
+    var y: [8]f64 = undefined;
+    for (&input, &y, 0..) |*pixel, *light, i| {
+        pixel.* = @splat(if (i % 2 == 0) 17081 else 17336);
+        const x: f64 = if (i % 2 == 0) 0.298 else 0.302;
+        light.* = x * x;
+    }
+    var output: [8]Pixel = undefined;
+    try testing.expectEqual(0, sg_import_sharpen(&input, &y, 8, &output, 8, 1, 0));
+    const contrast = output[3][0] - output[2][0];
+    try testing.expect(contrast > 255 and contrast < 281);
+}
+
+test "reject malformed strips and invalid luminance including the halo" {
+    const input: [3]Pixel = @splat(@splat(32000));
+    const y = [_]f64{ 0.2, 0.3, 0.4 };
+    var output: [3]Pixel = undefined;
+    try testing.expectEqual(1, sg_import_sharpen(&input, &y, 3, &output, 1, 0, 0));
+    try testing.expectEqual(1, sg_import_sharpen(&input, &y, 3, &output, 2, 2, 0));
+    try testing.expectEqual(1, sg_import_sharpen(&input, &y, 3, &output, 1, 1, 3));
+    try testing.expectEqual(1, sg_import_sharpen(&input, &y, 3, &output, 0, 1, 0));
+    for ([_]f64{ -1e-10, 1.00001, std.math.nan(f64), std.math.inf(f64) }) |bad| {
+        try testing.expectEqual(2, sg_import_sharpen(&input, &.{ bad, 0.3, 0.4 }, 3, &output, 1, 1, 1));
+    }
+}
+
+test "two rows of halo reproduce the complete frame through clamped edges" {
+    const width = 7;
+    const height = 9;
+    var input: [height * width]Pixel = undefined;
+    var light: [input.len]f64 = undefined;
+    for (&input, &light, 0..) |*pixel, *y, i| {
+        pixel.* = .{ 1234, @intCast(100 + i * 950), 32000 };
+        y.* = @as(f64, @floatFromInt((i * 13) % 29)) / 30;
+    }
+    var frame: [input.len]Pixel = undefined;
+    try testing.expectEqual(0, sg_import_sharpen(&input, &light, input.len, &frame, frame.len, width, 0));
+    try testing.expect(!std.mem.eql(u8, std.mem.asBytes(&input), std.mem.asBytes(&frame)));
+    for (0..height) |row| {
+        const first = row -| 2;
+        const stop = @min(row + 3, height);
+        var strip: [width]Pixel = undefined;
+        try testing.expectEqual(0, sg_import_sharpen(input[first * width ..].ptr, light[first * width ..].ptr, (stop - first) * width, &strip, width, width, row - first));
+        try testing.expectEqualSlices(Pixel, frame[row * width ..][0..width], &strip);
+    }
+}
+
+test "channel endpoints stay fixed and gain reserves highlight headroom" {
+    const input = [_]Pixel{ .{ 0, 5000, 9000 }, .{ 65535, 7000, 6000 }, .{ 65531, 18000, 14000 }, .{ 2500, 3500, 1500 } };
+    var output: [4]Pixel = undefined;
+    try testing.expectEqual(0, sg_import_sharpen(&input, &.{ 0.03, 0.4, 0.5, 0.01 }, 4, &output, 4, 4, 0));
+    try testing.expectEqualSlices(Pixel, input[0..2], output[0..2]);
+    try testing.expectEqual(65533, output[2][0]);
+}

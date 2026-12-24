@@ -295,7 +295,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 raise ValueError({1: "Invalid DCP", 2: "Camera model mismatch",
                                   3: "Unsupported calibration or curve", 4: "Invalid input",
                                   5: "Measured tone requires a missing curve and default black rendering",
-                                  6: "Look requires matching DCP, nonnegative EV and measured tone",
+                                  6: "Look requires matching DCP, measured tone and --linear-gain for negative EV",
                                   7: "Highlight experiment requires zero EV or above and measured tone without linear gain",
                                   8: "Patch shoulder requires maximum channel gain in [1.5, 4]"}[code])
             dst = dst[y - first:end - first]

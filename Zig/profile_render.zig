@@ -169,7 +169,9 @@ export fn sg_profile_render(
     const early = mode == .early or mode == .early_recover;
     if (preserve and (response == null or ev < 0 or linear_gain)) return 7;
     const look = if (blob) |bytes_look| blk: {
-        if (response == null or ev < 0 or points == null or base_name == null) return 6;
+        // A negative offset can precede the Look as a linear gain.
+        // The negative-EV tone shoulder is a separate experiment.
+        if (response == null or (ev < 0 and !linear_gain) or points == null or base_name == null) return 6;
         const base = std.mem.span(base_name.?);
         if (!std.mem.eql(u8, profile.name, base) and
             !(std.mem.eql(u8, base, "Adobe Standard") and std.mem.eql(u8, profile.name, "Adobe Standard v2"))) return 6;

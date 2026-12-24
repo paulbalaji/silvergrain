@@ -90,7 +90,7 @@ LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --o
 "$py" Scripts/reference_score.py .build/colour.tif "$ref" .build/paired/look_repeat/Frame001.tif
 ```
 
-Compare without `--enhanced-profile` against both the same Look target and the neutral control. The Look experiment requires nonnegative total EV, a matching profile name (Adobe Standard also accepts Adobe Standard v2) and the measured response. Separately test `--preserve-highlights` with unit reference scale and nonnegative total EV. This carries signed and above-white values through the DCP tables, then compresses peaks above 0.5 before the enhanced table and measured tone. It cannot reconstruct missing sensor samples. Compare fine detail on the original clipped mask, since a shoulder alone can turn a clipped plateau into a darker plateau.
+Compare without `--enhanced-profile` against both the same Look target and the neutral control. The Look experiment requires nonnegative total EV or explicit `--linear-gain` for a negative offset, a matching profile name (Adobe Standard also accepts Adobe Standard v2) and the measured response. Separately test `--preserve-highlights` with unit reference scale and nonnegative total EV. This carries signed and above-white values through the DCP tables, then compresses peaks above 0.5 before the enhanced table and measured tone. It cannot reconstruct missing sensor samples. Compare fine detail on the original clipped mask, since a shoulder alone can turn a clipped plateau into a darker plateau.
 
 **Synthetic controls.** Run `Scripts/profile_ramps.py prepare .build/scales --lightroom 16.1 --process 15.4 --reuse-catalogue "$base"` with the same Python environment. After capture, run `Scripts/profile_ramps.py compare .build/scales`. Compare four constant-hue bands at three map strengths and two baseline exposures. The Zig control starts from the analytic signal, bypassing demosaic and mosaic quantisation. Check ceiling columns, distinct late codes and late slope alongside linear peak error. Keep negative baseline results separate from Develop exposure.
 
@@ -238,6 +238,32 @@ Lightroom Classic 16.1, process 15.4. All ten neutral and six Adobe Color compar
 R6 Mark III B with Adobe Color now meets the p95 target at 2.982. Its mean of 1.072 still misses. Across all 16 comparisons, the black and white endpoint disagreement counts stayed unchanged. The six Q3 and R6 Mark III neutral renders also retained the same jump scores at 2,586,636 clipped-green crossings. Both green sweeps and both grey surround charts returned identical patch scores with this option off and on.
 
 **Untouched import.** Compare each offline Adobe Color render separately with the corresponding untouched export. On four Q3 frames, mean ΔE00 fell from 2.265 to 2.252 while luminance SSIM fell from 0.98621 to 0.98450. All four missed. Exclude the two Canon imports because their repeats differed. Keep the filter off by default and check independently captured fine textures before changing the app.
+
+### Compare untouched import detail
+
+Use the offline Adobe Color candidate from [the green edge test](#check-green-edge-contrast). For each additional camera, retain the [same neutral settings](#compare-the-additional-cameras) and add `--green-detail --enhanced-profile "$look"`. Use the corresponding import ICC. The GR III's negative baseline requires `--linear-gain`. Do not use a Lightroom export as the candidate. Run each treatment on the same full-size ProPhoto RGB16 TIFF and use a new output path.
+
+```sh
+for stage in chroma sharpen both; do
+  "$py" Scripts/import_detail.py "$candidate" "$stage.tif" --stage "$stage"
+  "$py" Scripts/reference_score.py "$stage.tif" "$imported" "$imported_repeat"
+done
+```
+
+The colour filter holds D50 L* fixed. Average a* and b* at radii 1, 3 and 7, scaling each average by the ratio of local to smoothed L* + 16. Use less smoothing where colour varies strongly. Keep original pixels at or outside the RGB gamut boundary. Sharpening acts on square-root luminance with two binomial blurs. It fades near black and white, suppresses low-variance noise and bounds overshoot to 0.008 beyond the local range. Apply the resulting gain to all three channels with half the headroom reserved. The combined treatment filters colour first. These settings were developed on the four Q3 frames. They do not implement Lightroom slider values.
+
+**Lightroom Classic 16.1, process 15.4.** The untouched exports reported Adobe Color, sharpening 40, luminance noise reduction 0 and colour noise reduction 25. The before column uses the same offline render with both filters off. All seven scored pairs repeated exactly and registered at zero in 9/9 and 77/77 tiles for every treatment. Endpoint disagreement counts stayed unchanged. Give every frame equal weight, including when averaging per-frame p95 values.
+
+| Camera | Frames | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after | Passes after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Q3 | 4 | 2.252 | 1.414 | 6.356 | 4.066 | 0.98450 | 0.99481 | 0 |
+| 5D Mark IV | 1 | 1.208 | 0.718 | 3.091 | 1.774 | 0.98847 | 0.99125 | 1 |
+| ZR lossless | 1 | 2.471 | 1.937 | 6.722 | 5.023 | 0.96504 | 0.97992 | 0 |
+| GR III | 1 | 2.039 | 1.226 | 5.509 | 3.494 | 0.97456 | 0.98782 | 0 |
+
+On Q3, colour filtering alone reduced mean ΔE00 to 1.629. Sharpening alone reached 2.055 and raised Y SSIM to 0.99485. Together they reduced mean ΔE00 by 37.2%. All four Q3 frames still missed the colour targets. Only the 5D Mark IV cleared all three gates, using +0.35 EV fitted on this frame. Repeat on independent scenes before using these settings in the app.
+
+Keep three exclusions in the ten-frame comparison. The two R6 Mark III imports failed repeatability. The α7 IV import enabled the lens profile and only 19/77 dense tiles aligned at zero after lateral aberration correction. Its controlled neutral comparison remains valid. There is no matched iPhone import. These results apply to the offline experiment alone.
 
 ### Measure warp phase
 

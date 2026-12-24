@@ -107,3 +107,19 @@ def lab(rgb):
     d = 6 / 29
     x, light, z = np.moveaxis(np.where(xyz > d**3, np.cbrt(xyz), xyz / (3*d*d) + 4/29), -1, 0)
     return np.stack((116 * light - 16, 500 * (x - light), 200 * (light - z)), axis=-1)
+
+
+def from_lab(values, original):
+    """Convert D50 Lab to ProPhoto RGB16, retaining original pixels outside the gamut."""
+    light, a, b = np.moveaxis(values, -1, 0)
+    f = (light + 16) / 116
+    xyz = np.stack((f + a / 500, f, f - b / 200), axis=-1)
+    d = 6 / 29
+    xyz = np.where(xyz > d, xyz**3, 3 * d * d * (xyz - 4/29)) * _WHITE
+    linear = np.einsum("...c,dc->...d", xyz, np.linalg.inv(_XYZ))
+    rgb = encode(linear)
+    # Reject out-of-gamut changes and any edit that creates or removes
+    # a channel endpoint. Scaling the encoded difference would change L*.
+    endpoints = ((rgb == 0) | (rgb == 65535) | (original == 0) | (original == 65535)).any(axis=-1)
+    rgb[endpoints] = original[endpoints]
+    return rgb
