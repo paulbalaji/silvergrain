@@ -18,6 +18,40 @@ else:
 
 
 class ColourEdgeTests(unittest.TestCase):
+    def test_pixel_bands_use_brighter_reference_y_including_lower_edge(self):
+        # A single supported gradient with a candidate reversing direction.
+        reference = np.zeros((5, 2, 2))
+        reference[:, 0, 0] = 2
+        light = np.zeros((5, 2))
+        light[:, 0] = 1/32
+        keys = ("pairs", "coherent", "flat", "missed", "reversed", "spurious")
+        for order in (1, -1):
+            bands = {k: np.zeros(6, dtype=np.int64) for k in keys}
+            ref = reference[:, ::order]
+            masks = colour_edges._pixels(Counter(), -ref, ref)
+            colour_edges._bin_pixels(bands, light[:, ::order], masks)
+            for k in keys:
+                expected = int(k in ("pairs", "coherent", "reversed"))
+                self.assertEqual(bands[k].tolist(), [0, 0, 0, expected, 0, 0])
+
+    def test_pixel_bands_partition_counts_across_strips(self):
+        rng = np.random.default_rng(82)
+        ref = rng.integers(0, 65536, (133, 21, 3), dtype=np.uint16)
+        ref[:67] //= 16
+        ref[70:78] = 0
+        src = np.roll(ref, 1, axis=0)
+        for a, b in ((src, ref), (src.swapaxes(0, 1), ref.swapaxes(0, 1))):
+            report = colour_edges._measure(a, b)
+            bands = report["pixel_by_y"]
+            self.assertEqual([r["min_y"] for r in bands], [0, .01, 1/64, 1/32, 1/16, 1/8])
+            for k in ("pairs", "coherent", "flat", "missed", "reversed", "spurious"):
+                self.assertEqual(sum(r[k] for r in bands), report["pixel"][k])
+            light = colour_edges.prophoto.y(b)
+            high = np.concatenate([np.maximum(y[2:-2, :-1], y[2:-2, 1:]).ravel()
+                                   for y in (light, light.T)])
+            counts = np.histogram(high, [r["min_y"] for r in bands] + [np.inf])[0]
+            self.assertEqual(counts.tolist(), [r["pairs"] for r in bands])
+
     def test_displaced_stripe_across_strip_boundary_in_both_axes(self):
         ref = np.full((79, 11, 3), 20000, np.uint16)
         src = ref.copy()
@@ -27,6 +61,12 @@ class ColourEdgeTests(unittest.TestCase):
         self.assertGreater(distance, 3)
         for axis in (0, 1):
             report = colour_edges._measure(src.swapaxes(0, axis), ref.swapaxes(0, axis))
+            # The extra stripe touches only darker reference pixels.
+            band = next(row for row in report["pixel_by_y"] if row["missed"])
+            self.assertEqual([band[k] for k in ("missed", "reversed", "spurious")], [7, 7, 0])
+            lower = next(row for row in report["pixel_by_y"] if row["spurious"])
+            self.assertEqual(lower["spurious"], 7)
+            self.assertLess(lower["min_y"], band["min_y"])
             # One edge disappears, the next reverses and a third appears.
             # Only 19 by 2 complete blocks fit in this image.
             for scale, pairs, count in (("pixel", 75 * 10 + 78 * 7, 7), ("blocks", 19 + 18 * 2, 2)):
@@ -99,6 +139,7 @@ class ColourEdgeTests(unittest.TestCase):
                 if expected:
                     self.assertNotIn("residual_rms", report)
                     self.assertNotIn("pixel", report)
+                    self.assertNotIn("pixel_by_y", report)
                     self.assertNotIn("blocks", report)
                 return report
 

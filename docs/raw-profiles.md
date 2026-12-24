@@ -745,6 +745,28 @@ dot products by the sum of squared reference lengths. A value near
 one can hide large errors. Check `mae`, the mean length of the vector
 difference in Lab units, as well. Both are null without coherent pairs.
 
+Use `pixel_by_y` to check whether an improvement holds in shadows and
+highlights. The six rows repeat the pixel counts, including their
+denominators, for the same brightness bands as `--gradients`. Use the
+brighter **reference** pixel in each pair. The inclusive `min_y` values
+are 0, 0.01, 1/64, 1/32, 1/16 and 1/8 in linear ProPhoto Y. Empty bands
+have zero counts. Sum each count across rows to recover its `pixel` total.
+
+On four [high ISO Q3 Adobe Color](reference-rendering.md#reconstruct-high-iso-q3-adobe-color)
+controls (Q6, H1, H4 and H5), a rejected filter reduced missed individual
+colour changes from 524,833 to 496,792 out of 465,675,383. Misses on
+214,957,102 coherent changes rose from 96,890 to 107,636. H4 added 3,743
+coherent misses, including 2,686 below Y = 0.01. All six H4 bands got
+worse.
+
+To reproduce the trial from `8651360`, work on the encoded ProPhoto
+RGB16 output. For each channel, add one fifth of the difference between
+the mean of the four immediate diagonal neighbours and the mean of
+the eight axial neighbours at distances one and two. Multiply the
+correction by the smaller of one and the brightest channel's remaining
+headroom divided by 8,192 codes. Read the original pixels throughout,
+round half up, clamp to RGB16 and keep a two-pixel border unchanged.
+
 #### Separate fine detail from broad colour error
 
 The same command returns `residual_rms` on eligible pairs. Each row

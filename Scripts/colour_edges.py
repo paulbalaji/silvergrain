@@ -1,6 +1,7 @@
 """Measure signed D50 Lab (a*, b*) edges on a registered ProPhoto RGB16 pair.
 
-Pool both axes. A reference pixel change longer than 1 needs support
+Pool both axes. Split pixel counts by the brighter reference Y as in --gradients.
+A reference pixel change longer than 1 needs support
 from three of four parallel neighbours. Compare complete, non-overlapping
 4x4 block means from origin (0, 0) at threshold 3 without a support test.
 For each scale, coherent counts these selected edges. Gain is the sum of
@@ -37,16 +38,20 @@ def _count(row, actual, expected, threshold, supported=True):
     row["pairs"] += strength.size
     row["coherent"] += int(np.count_nonzero(coherent))
     row["flat"] += int(np.count_nonzero(flat))
-    row["spurious"] += int(np.count_nonzero(flat & (rendered > threshold**2)))
+    spurious = flat & (rendered > threshold**2)
+    row["spurious"] += int(np.count_nonzero(spurious))
 
     a, b = actual[coherent], expected[coherent]
     dot = _dot(a, b)
     size = rendered[coherent]
-    row["missed"] += int(np.count_nonzero(size < (threshold / 4)**2))
-    row["reversed"] += int(np.count_nonzero((size > threshold**2) & (dot < 0)))
+    missed = size < (threshold / 4)**2
+    reversed_edge = (size > threshold**2) & (dot < 0)
+    row["missed"] += int(np.count_nonzero(missed))
+    row["reversed"] += int(np.count_nonzero(reversed_edge))
     row["projection"] += float(dot.sum())
     row["energy"] += float(strength[coherent].sum())
     row["error"] += float(np.linalg.norm(a - b, axis=-1).sum())
+    return coherent, flat, spurious, missed, reversed_edge
 
 
 def _pixels(row, candidate, reference):
@@ -56,7 +61,19 @@ def _pixels(row, candidate, reference):
     limit = .7 * np.sqrt(_dot(centre, centre))
     neighbours = (delta[:-4], delta[1:-3], delta[3:-1], delta[4:])
     votes = sum(_dot(centre, other) > limit for other in neighbours)
-    _count(row, np.diff(candidate[2:-2], axis=1), centre, 1, votes >= 3)
+    return _count(row, np.diff(candidate[2:-2], axis=1), centre, 1, votes >= 3)
+
+
+def _bin_pixels(totals, light, masks):
+    coherent, flat, spurious, missed, reversed_edge = masks
+    y = light[2:-2]
+    band = np.searchsorted(reference_score.GRADIENT_EDGES, np.maximum(y[:, :-1], y[:, 1:]), side="right")
+    # Misses and reversals index only the selected reference edges.
+    selected = band[coherent]
+    for key, indices in (("pairs", band.ravel()), ("coherent", selected), ("flat", band[flat]),
+                         ("spurious", band[spurious]), ("missed", selected[missed]),
+                         ("reversed", selected[reversed_edge])):
+        totals[key] += np.bincount(indices, minlength=len(totals[key]))
 
 
 def _blocks(ab):
@@ -79,14 +96,18 @@ def _accumulate_residuals(totals, delta):
 def _measure(candidate, reference):
     pixel, blocks = Counter(), Counter()
     totals = np.zeros((5, 3))
+    lower = (0, *reference_score.GRADIENT_EDGES)
+    bands = {k: np.zeros(len(lower), dtype=np.int64)
+             for k in ("pairs", "coherent", "flat", "missed", "reversed", "spurious")}
     for y in range(0, len(reference), 64):
         # The four extra rows complete the last horizontal support window
         # and the next block for the last vertical comparison.
         a, b = (prophoto.lab(rgb[y:y+68]) for rgb in (candidate, reference))
         _accumulate_residuals(totals, a[:64] - b[:64])
         a, b = a[..., 1:], b[..., 1:]
-        _pixels(pixel, a, b)
-        _pixels(pixel, a[:65].swapaxes(0, 1), b[:65].swapaxes(0, 1))
+        light = prophoto.y(reference[y:y+68])
+        _bin_pixels(bands, light, _pixels(pixel, a, b))
+        _bin_pixels(bands, light[:65].T, _pixels(pixel, a[:65].swapaxes(0, 1), b[:65].swapaxes(0, 1)))
         p, q = _blocks(a), _blocks(b)
         _count(blocks, np.diff(p[:16], axis=1), np.diff(q[:16], axis=1), 3)
         _count(blocks, np.diff(p, axis=0), np.diff(q, axis=0), 3)
@@ -104,7 +125,8 @@ def _measure(candidate, reference):
             break
         residuals.append(dict(side=side, count=count, lightness=math.sqrt(light / count),
                               colour=math.sqrt((red_green + yellow_blue) / count)))
-    return dict(pixel=dict(pixel), blocks=dict(blocks), residual_rms=residuals)
+    by_y = [dict(min_y=value, **{k: int(v[i]) for k, v in bands.items()}) for i, value in enumerate(lower)]
+    return dict(pixel=dict(pixel), pixel_by_y=by_y, blocks=dict(blocks), residual_rms=residuals)
 
 
 def score(candidate, reference, repeat):

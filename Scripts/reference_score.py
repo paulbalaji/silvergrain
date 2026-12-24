@@ -25,6 +25,10 @@ else:
     from exposure_sweep import identical
 
 
+# Bin by the brighter of the two reference pixels in linear ProPhoto Y.
+GRADIENT_EDGES = (.01, 1/64, 1/32, 1/16, 1/8)
+
+
 def _tail_counts(de, dl, colour_squared):
     """Partition pixels at or above the p95 limit by component errors."""
     mask = de >= 3
@@ -84,7 +88,7 @@ def _passes(row):
 
 def _gradients(candidate, reference):
     """Compare linear Y changes and Lab (a*, b*) vectors on the same pairs."""
-    edges = (.01, 1/64, 1/32, 1/16, 1/8)
+    edges = GRADIENT_EDGES
     size = len(edges) + 1
     counts = np.zeros((size, 6), dtype=np.int64)
     errors = np.zeros(size)
