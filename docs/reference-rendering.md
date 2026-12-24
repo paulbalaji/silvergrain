@@ -408,6 +408,74 @@ a pixel change.
 
 The [offline lens experiment](raw-profiles.md#compare-the-additional-cameras) registered the lossless ZR frame in all 77 regions. Keep that result separate from the app and from [DNG rescue](raw-profiles.md#recover-an-unsupported-mosaic) for the two rejected variants. The [demosaicing experiment](raw-profiles.md#compare-two-demosaicing-methods) compares two estimates of missing colour channels. The [untouched import experiment](raw-profiles.md#compare-untouched-import-detail) compares offline colour noise reduction and sharpening with the defaults. The [Q3 and R6 Mark III controls](raw-profiles.md#check-clipped-edges-and-automatic-black) track neutral and Adobe Color separately.
 
+### Compare 5D Mark IV capture modes
+
+We captured 27 full-size exports in Lightroom Classic 16.1, build
+202612111216, process 15.4. Samples 980, 982 and 981 are different
+exposures from one shoot. We used Silvergrain `cc97cfd` and kept
+untouched import, Adobe Standard with controls at zero and Monochrome
+with B&W Mix at zero separate. Every pair of app renders and each
+corresponding Lightroom repeat matched in RGB16. All nine required
+registration tiles aligned in every comparison.
+
+| Mode | Native output | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
+| --- | --- | ---: | ---: | ---: |
+| Dual Pixel | Untouched | 2.93070 | 4.92039 | 0.962811 |
+| Dual Pixel | Neutral request | 2.79792 | 4.95829 | 0.988587 |
+| Dual Pixel | Monochrome | 2.93055 | 5.04224 | 0.956060 |
+| mRAW | Untouched | 1.57419 | 3.03845 | 0.989115 |
+| mRAW | Neutral request | 1.21097 | 2.13000 | 0.998565 |
+| mRAW | Monochrome | 1.84211 | 3.50813 | 0.977965 |
+| sRAW | Untouched | 1.62839 | 3.25883 | 0.985656 |
+| sRAW | Neutral request | 1.12932 | 1.94086 | 0.998830 |
+| sRAW | Monochrome | 1.81441 | 3.69732 | 0.979099 |
+
+On mRAW and sRAW the neutral requests and untouched exports were
+identical within Silvergrain. Lightroom changed pixels between those
+stages. Setting Saturation to −8 in Silvergrain reduced the neutral
+mean to 1.03847 and 0.91602 respectively, but raised p95 against
+both untouched references. We rejected the adjustment.
+
+#### Reduced CR2 colour before profile replay
+
+We tested a linear colour adjustment offline on the two reduced
+neutral exports. We fitted on sampled mRAW neutral pixels and rounded
+the coefficients. We already knew the sRAW results of an earlier
+matrix trial. Both files are development controls. Use the following
+rows on a column of linear ProPhoto RGB, then quantize once with
+`prophoto.encode`. The rows preserve gray and stay within the RGB cube.
+
+```text
+0.92  0.04  0.04
+0.04  0.92  0.04
+0.03  0.00  0.97
+```
+
+For the two Looks, run [look_replay.py](../Scripts/look_replay.py)
+on the original and adjusted TIFFs with the same measured response,
+local profile and reference batch. Use `--monochrome` for Monochrome.
+The replay omits +8 Clarity. Each row scores every pixel against
+the repeated Lightroom target. For each Look the replay remains
+fixed. Only the input colour differs.
+
+| Mode | Target | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| mRAW | Neutral | 1.210969 | 0.898271 | 2.130005 | 1.782135 | 0.998565 | 0.998875 |
+| mRAW | Adobe Color | 1.362340 | 0.984131 | 2.490670 | 2.110254 | 0.998738 | 0.999082 |
+| mRAW | Adobe Monochrome | 0.820047 | 0.621641 | 2.256989 | 1.423799 | 0.996873 | 0.998033 |
+| sRAW | Neutral | 1.129324 | 0.778050 | 1.940858 | 1.433954 | 0.998830 | 0.999010 |
+| sRAW | Adobe Color | 1.304903 | 0.898882 | 2.143456 | 1.710255 | 0.998841 | 0.999040 |
+| sRAW | Adobe Monochrome | 0.930500 | 0.703488 | 2.412823 | 1.450038 | 0.996811 | 0.997965 |
+
+Two of six passed before adjustment and six of six after. The sRAW
+neutral linear Y RMSE rose from 0.010553 to 0.010580. Both Adobe
+Color comparisons lost chromatic edges. Misses rose from 86,511 to
+104,242 of 1,844,000 strong target transitions on mRAW and from
+2,641 to 3,469 of 2,056,930 on sRAW. For neutral pixels with app
+C* ≥ 20 and hue from 60° up to 75°, mean ΔE00 rose from 1.681 to
+2.470 on mRAW and from 2.119 to 2.969 on sRAW. We rejected the
+change for app use. These results concern controlled replay only.
+
 ## Capture two baselines
 
 Use the [comparison environment](../README.md#compare-with-lightroom-locally) and local Lightroom Classic on macOS. Choose a new directory. Set aside independent shoots before tuning. Include daylight, artificial and mixed light, skin tones, deep shadows, saturated highlights, straight edges and fine texture. Record the camera firmware, lens, profile file hash, OS build, GPU setting and shoot split locally. Keep the same source and rendering settings throughout each comparison. Exclude previously edited originals and inspect embedded settings, including DNG crops, masks, curves and HSL. The script verifies the listed controls only.
