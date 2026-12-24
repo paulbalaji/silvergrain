@@ -949,6 +949,15 @@ below-black deficits separately and subtracted them from clipped
 camera RGB. This reduced clipping disagreement on H4 but increased
 mean ΔE00 on H1 and H5. We kept measured samples clipped.
 
+Correcting clipped pixels alone cannot bring any of these six frames
+within either colour limit. On the renders from `001de7a`, set the
+error to zero wherever either image has an RGB16 channel at 0 or
+65,535. Keep the full pixel count as the denominator. Even with that
+assumption, mean ΔE00 ranges from 1.523 to 2.275 and 10.46% to 22.80%
+of each frame still has ΔE00 ≥ 3. Across the six frames, 63,360,445
+of the 71,309,979 pixels at or above 3 have no clipped channel
+in either image.
+
 ## Diagnose lens repeatability
 
 Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.
