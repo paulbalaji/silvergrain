@@ -177,14 +177,14 @@ On macOS 27.3, at least one original from each model passed full-size JPEG expor
 
 On 18 public scenes from six bodies, the [offline camera pipelines](docs/raw-profiles.md#protect-shadows-on-lossless-zr-imports) passed 51 of 52 comparisons with Lightroom Classic. That covers 18/18 controlled neutral, 18/18 controlled Adobe Color and 15/16 untouched imports. Separate [calibrated Adobe Monochrome replays](docs/reference-rendering.md#controlled-monochrome-measurements) passed 18/18. Highlight clipping and Clarity still differ.
 
-The app uses macOS RAW decoding. On [six public frames](docs/reference-rendering.md#test-both-sdr-looks-from-app-neutral), the app passed 0/11 eligible import and neutral comparisons. Offline profile replays from that neutral output passed 0/12. The app’s own Monochrome treatment passed 0/6. These tests lack an iPhone 18 Pro reference.
+The app uses macOS RAW decoding. On [six public frames](docs/reference-rendering.md#test-both-sdr-looks-from-app-neutral), the app passed 0/11 eligible import and neutral comparisons. Offline profile replays from that neutral output passed 0/12. The app’s own Monochrome treatment passed [0/18](docs/reference-rendering.md#can-a-brightness-curve-fix-monochrome) on an expanded set. These tests lack an iPhone 18 Pro reference.
 
 | Camera | Required original | Sample results |
 |---|---|---|
 | Leica Q3 | DNG | Passed. The [offline sensor path](docs/raw-profiles.md#test-relative-interpolation-on-the-q3) passed 7/7 neutral, 7/7 Adobe Color and 6/7 untouched comparisons. |
 | Canon EOS R6 Mark III | CR3 | Passed. Two untouched imports were excluded from the offline comparison because the Lightroom repeats changed. |
 | Nikon ZR | NEF | Six upright lossless NEFs passed [lens alignment](docs/reference-rendering.md#nikon-zr-lens-alignment) with one zoom lens. The app missed the colour targets. The [combined offline decoder](docs/raw-profiles.md#compare-relative-reconstruction-on-lossless-nikon-zr-files) passed 6/6 neutral and 6/6 Adobe Color comparisons. With [experimental `--zr-detail`](docs/raw-profiles.md#protect-shadows-on-lossless-zr-imports), it passed 6/6 untouched imports. High Efficiency★ failed in the app. The [LibRaw diagnostic](docs/raw-profiles.md#nikon-zr-decode-check) is separate. |
-| Canon EOS 5D Mark IV | CR2 | Standard RAW, Dual Pixel RAW, mRAW and sRAW passed. A multiple-exposure CR2 failed. The offline comparison estimated exposure on the same frame. |
+| Canon EOS 5D Mark IV | CR2 | Standard RAW, Dual Pixel RAW, mRAW and sRAW passed. A multiple-exposure CR2 failed. The [offline Dual Pixel primary image](docs/raw-profiles.md#check-the-5d-mark-iv-dual-pixel-primary-image) passed all four comparisons using the standard RAW exposure estimate from the same shoot. |
 | Sony α7 IV (ILCE-7M4) | ARW | Passed. The [offline ARW2 decoder](docs/raw-profiles.md#directional-interpolation-on-sony-α7-iv-arw2) passed neutral, Adobe Color and [untouched import](docs/raw-profiles.md#combine-scene-colour-and-dng-sharpening) on one scene. |
 | Ricoh GR III | DNG | Passed. The [offline directional decoder](docs/raw-profiles.md#directional-interpolation-on-the-ricoh-gr-iii) passed neutral, Adobe Color and untouched import on one scene. |
 | iPhone 18 Pro | DNG | Mosaic and linear RGB DNG passed. ProRAW rendering still needs a Lightroom comparison. |

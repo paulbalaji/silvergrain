@@ -204,23 +204,29 @@ class ProfileProbeTests(unittest.TestCase):
                 return [script, samples / f"{name}.CR2", os.environ["CANON_CR2_DCP"], "auto",
                         "--output", dest, "--dht"]
 
-            frame = Path(folder) / "frame"
-            subprocess.run(command("regular", frame), check=True, capture_output=True)
-            meta = json.loads((frame / "meta.json").read_text())
-            self.assertEqual(meta["model"], "Canon EOS 5D Mark IV")
-            self.assertEqual(meta["black"], [512, 511, 511, 512])
-            self.assertEqual(meta["white"], 16383)
-            self.assertEqual(meta["crop"], [12, 12, 6720, 4480])
-            # First active RGGB tile before interpolation, in raster order.
-            raw = np.array([650, 948, 961, 984], dtype=np.float32)
-            expected = ((raw - [512, 511, 512, 511]) * (65535 / 15872)).astype(np.uint16)
-            rgb = np.memmap(frame / "camera.bin", mode="r", dtype="<u2", shape=(4502, 6744, 3))
-            np.testing.assert_array_equal(rgb[[0, 0, 1, 1], [0, 1, 0, 1], [0, 1, 1, 2]], expected)
+            for name, tile in [("regular", [650, 948, 961, 984]), ("dual", [622, 846, 862, 879])]:
+                frame = Path(folder) / name
+                subprocess.run(command(name, frame), check=True, capture_output=True)
+                meta = json.loads((frame / "meta.json").read_text())
+                self.assertEqual(meta["model"], "Canon EOS 5D Mark IV")
+                self.assertEqual(meta["black"], [512, 511, 511, 512])
+                self.assertEqual(meta["white"], 16383)
+                self.assertEqual(meta["crop"], [12, 12, 6720, 4480])
+                if name == "dual":
+                    self.assertEqual((meta["rawCount"], meta["shotSelect"]), (2, 0))
+                else:
+                    self.assertNotIn("rawCount", meta)
+                    self.assertNotIn("shotSelect", meta)
+                # First active RGGB tile before interpolation, in raster order.
+                raw = np.array(tile, dtype=np.float32)
+                expected = ((raw - [512, 511, 512, 511]) * (65535 / 15872)).astype(np.uint16)
+                rgb = np.memmap(frame / "camera.bin", mode="r", dtype="<u2", shape=(4502, 6744, 3))
+                np.testing.assert_array_equal(rgb[[0, 0, 1, 1], [0, 1, 0, 1], [0, 1, 1, 2]], expected)
 
             rejected = Path(folder) / "rejected"
-            for name in ("dual", "small", "medium", "multi", "regular"):
+            for name in ("small", "medium", "multi", "regular", "dual"):
                 with self.subTest(name=name):
-                    flags = ["--canon-levels"] if name == "regular" else []
+                    flags = ["--canon-levels"] if name in ("regular", "dual") else []
                     result = subprocess.run([*command(name, rejected), *flags], capture_output=True)
                     self.assertEqual(result.returncode, 3)
                     self.assertFalse(rejected.exists())

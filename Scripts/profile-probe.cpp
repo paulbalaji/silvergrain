@@ -87,7 +87,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
     const auto filters = sensor.iparams.filters;
     const auto progress = directional(method) ? LIBRAW_PROGRESS_PRE_INTERPOLATE : LIBRAW_PROGRESS_INTERPOLATE;
     if (!sensor.raw_image || sensor.raw_image != sensor.raw_alloc || !raw.unpack_function_name() ||
-        sensor.iparams.raw_count != 1 || raw.is_fuji_rotated() || raw.is_floating_point() ||
+        raw.is_fuji_rotated() || raw.is_floating_point() ||
         filters <= 1000 || filters != (filters & 255u) * 0x01010101u ||
         s.flip < 0 || s.flip > 7 || s.pixel_aspect != 1 || !s.width || !s.height ||
         s.left_margin + s.width > s.raw_width || s.top_margin + s.height > s.raw_height ||
@@ -102,6 +102,12 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
         sensor.iparams.maker_index == LIBRAW_CAMERAMAKER_Canon &&
         !std::strcmp(raw.unpack_function_name(), "lossless_jpeg_load_raw()") &&
         !data.makernotes.canon.multishot[1] && !levels[4] && !levels[5];
+    // LibRaw counts two RAW images for Dual Pixel CR2. Only the primary
+    // mosaic of the validated 5D IV layout can use the single-frame path.
+    const bool dual = sensor.iparams.raw_count == 2 && perChannel && data.rawparams.shot_select == 0 &&
+        s.raw_width == 6880 && s.raw_height == 4544 && s.left_margin == 136 && s.top_margin == 42 &&
+        s.width == 6744 && s.height == 4502 && filters == 0xb4b4b4b4 && white == 16383;
+    if (sensor.iparams.raw_count != 1 && !dual) return 3;
     uint64_t black[4];
     for (int i = 0; i < 4; ++i) {
         if ((!perChannel && levels[i] != levels[0]) || data.color.pre_mul[i] != 1) return 3;
@@ -126,6 +132,8 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
     if (*std::max_element(black, black + 4) >= white || white > 65535 ||
         data.color.maximum != white - common) return 3;
     auto crop = s.raw_inset_crops[0];
+    if (dual && (crop.cleft != 148 || crop.ctop != 54 || crop.cwidth != 6720 || crop.cheight != 4480))
+        return 3;
     if (!crop.cwidth && !crop.cheight) crop = {s.left_margin, s.top_margin, s.width, s.height};
     if (!crop.cwidth || !crop.cheight || crop.cleft < s.left_margin || crop.ctop < s.top_margin ||
         crop.cleft + crop.cwidth > s.left_margin + s.width ||
@@ -211,6 +219,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
             << ',' << crop.cwidth << ',' << crop.cheight << ']'
             << ",\"black\":[" << black[0] << ',' << black[1] << ',' << black[2] << ',' << black[3] << ']'
             << ",\"white\":" << white;
+        if (dual) out << ",\"rawCount\":2,\"shotSelect\":0";
         if (method == Demosaic::Zr) out << ",\"demosaic\":\"zr-directional\"";
         if (method == Demosaic::ZrRelative) out << ",\"demosaic\":\"zr-relative\"";
         if (method == Demosaic::Gr3) out << ",\"demosaic\":\"gr3-directional\"";

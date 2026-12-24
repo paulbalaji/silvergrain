@@ -360,7 +360,7 @@ LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh Frame.ARW Camera.dcp a
 .build/metrics-env/bin/python Scripts/registration.py .build/profile.tif Reference.tif
 ```
 
-The adapter writes demosaiced, unbalanced RGB16 little-endian triples to `camera.bin` and frame metadata to `meta.json`. It requires a rectangular Bayer mosaic and a common post-black scale. For a standard EOS 5D Mark IV lossless CR2 it subtracts each RGBG site’s own black level. Other paths require a common level. It checks the measured channel of each sample against the unpacked mosaic. Allow six bytes per active pixel plus space for outputs.
+The adapter writes demosaiced, unbalanced RGB16 little-endian triples to `camera.bin` and frame metadata to `meta.json`. It requires a rectangular Bayer mosaic and a common post-black scale. For the tested EOS 5D Mark IV standard and Dual Pixel lossless CR2 layouts it subtracts each RGBG site’s own black level. Other paths require a common level. It checks the measured channel of each sample against the unpacked mosaic. Allow six bytes per active pixel plus space for outputs.
 
 For a mosaic DNG with a single full-area RGB GainMap in OpcodeList3, add `--dng-gain-map --reference-dng Frame.dng` using the original DNG passed to the probe. The offline renderer interpolates the shading correction at sensor pixel centres before crop, rotation and colour processing. It leaves `camera.bin` unchanged. Use the same command without `--dng-gain-map` as a control. This experiment requires unit pixel strides and matching active bounds, crop and white level. It excludes other opcodes, lens corrections and linear RGB DNGs. It does not change the app renderer.
 
@@ -916,7 +916,7 @@ The example uses the ZR. `--lens-source` reads the upright original for the same
 - ZR uses the mandatory radial correction, sensor shift and red and blue lateral aberration terms from [NEFInfo](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/Nikon.pm). Use the +0.25 EV baseline recorded for the matching conversion. The probe keeps its own white level of 16383. In the earlier direct polynomial test, the lens warp and measured tone gave a neutral mean of 2.272. Adding cross chroma gave 2.163. Adding the early shoulder and green estimate gave 2.056.
 - Sony uses the two 16-knot lateral aberration tables from ARW tag 0x7035. See [RawTherapee’s knot convention](https://github.com/RawTherapee/RawTherapee/blob/19241791/rtengine/lensmetadata.cc#L235-L264). Green is unchanged. Change the example baseline to 0.35 and add `--auto-black`. At this fitted exposure, adding the lens correction reduced mean ΔE00 from 1.336 to 1.305.
 - For the ARW-only experiment, combine `--sony-distortion` with `--lens-source` and a matching upright α7 IV probe. The [converted profile experiment](#separate-optional-sony-optics-from-lateral-ca) uses the DNG instead. Test only the observed monotone inward correction with ARW flag 0x7036 equal to 17. Read the 16 signed distortion knots from tag 0x7037. For radius `r` in half-diagonal units, interpolate at `max(0, 15r − 0.5)`. Divide 16384 plus this value by 16384 plus the last knot. Evaluate the lateral corrections at the resulting source radius and resample once in camera space. The test used the FE 50mm F2.5 G. It leaves shading unchanged.
-- 5D IV uses `--baseline 0.35 --cross-chroma` and measured tone only. The probe preserved all 30,361,488 active sites with black levels 512, 511, 511, 512 in RGBG order. This test uses native white 16383. The probe rejects nonstandard modes. The common-black DNG reference path does not accept this frame.
+- 5D IV uses `--baseline 0.35 --cross-chroma` and measured tone only. The probe preserved all 30,361,488 active sites with black levels 512, 511, 511, 512 in RGBG order. This test uses native white 16383. For Dual Pixel RAW, use the [primary mosaic check](#check-the-5d-mark-iv-dual-pixel-primary-image). The probe still rejects mRAW, sRAW and multiple exposure. The common-black DNG reference path does not accept this frame.
 - GR III uses `--reference-dng "$raw" --linear-gain --cross-chroma --auto-black` and measured tone. The DNG records −0.50624 EV. With cross chroma, changing to linear gain reduced mean ΔE00 from 1.909 to 1.706. Adding auto black gave 1.534.
 
 At fixed exposure, adding auto black to the ZR raised mean error from 2.056 to 2.104. On the 5D IV it rose from 0.870 to 0.876. Keep this option off for those two comparisons.
@@ -929,6 +929,56 @@ The Sony and Canon exposures were selected on each test image. Treat them as dia
 | α7 IV | 32,741,376 | 3.920 | 1.305 | 3.378 | 0.99453 |
 | 5D IV | 30,105,600 | 3.013 | 0.870 | 2.071 | 0.99633 |
 | GR III | 24,000,000 | 3.993 | 1.534 | 4.654 | 0.99409 |
+
+### Check the 5D Mark IV Dual Pixel primary image
+
+Sample 980 from the [public archive](https://raw.pixls.us/) contains two
+RAW images. The offline probe takes the first image only. It requires
+the lossless EOS 5D Mark IV decoder, normal single-exposure metadata,
+a 6880 × 4544 RGGB sensor with the tested margins, white 16383 and the
+6720 × 4480 inset. Look for `rawCount: 2` and `shotSelect: 0` in
+`meta.json`. LibRaw counts tied RAW candidates. The count alone
+does not identify the format. The probe makes no use of the second
+image for focus or parallax.
+
+Supply the original, matching Adobe Standard DCP, Adobe Color XMP,
+measured response and ProPhoto reference as in the preceding tests.
+Use fresh paths for the probe directory and each output.
+
+```sh
+LIBRAW_ROOT="$libraw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output "$probe" --dht-dcb
+render_5d() {
+  "$py" Scripts/profile_render.py "$probe" "$dcp" "$@" --prophoto-reference "$reference" \
+    --baseline 0.35 --cross-chroma --green-detail --measured-tone "$ramp"
+}
+render_5d "$neutral"
+render_5d "$controlled" --enhanced-profile "$color"
+render_5d "$filtered" --enhanced-profile "$color" --import-iso 100
+"$py" Scripts/import_detail.py "$filtered" "$imported" --stage sharpen
+```
+
+For Adobe Monochrome use the [SDR replay](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
+on the neutral TIFF with the local Monochrome profile. It omits Clarity
++8. We kept the +0.35 EV estimate from standard RAW sample 983. This
+is a different exposure from the same shoot, with no new exposure fit.
+The standard RAW control reproduced its earlier neutral and Adobe
+Color pixel hashes. On Dual Pixel the probe verified every one of
+30,361,488 measured sites on both demosaicing passes and after blending.
+
+| Lightroom target | Pixels | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
+| --- | ---: | ---: | ---: | ---: |
+| Untouched | 30,105,600 | 0.67271 | 1.77343 | 0.993354 |
+| Neutral | 30,105,600 | 0.70949 | 1.57496 | 0.997726 |
+| Adobe Color | 30,105,600 | 0.79940 | 2.09348 | 0.997801 |
+| Adobe Monochrome | 30,105,600 | 0.47148 | 1.13251 | 0.996050 |
+
+The four measured renders and Lightroom Classic 16.1 reference pairs
+repeated exactly. Replacing the measured response with the built-in
+fit for both the profile and Look stages also passed all four tests.
+All nine required and 77 dense tiles aligned per comparison. These
+are offline results on one additional exposure. Keep them separate
+from the [native app measurements](reference-rendering.md#compare-5d-mark-iv-capture-modes)
+and the original 18-scene benchmark.
 
 ### Check lens shading
 
