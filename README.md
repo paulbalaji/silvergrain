@@ -154,7 +154,7 @@ Develop scans `~/Library/Application Support/Adobe/CameraRaw/Settings` for XMP p
 
 The importer maps supported Basic controls, parametric and RGB point curves, HSL, grading, calibration, sharpening, manual noise reduction, lens and transform adjustments, vignette and grain. Silvergrain approximates these controls using Core Image. An imported As Shot white balance uses each frame’s camera neutral, even when the recipe includes temperature and tint readouts. Custom temperature still uses a 6500 K reference. Adobe profiles, local masks and exact Lightroom crop geometry are unsupported. See [preset compatibility](https://github.com/paulbalaji/silvergrain/issues/25) and the [Develop roadmap](https://github.com/paulbalaji/silvergrain/issues/28).
 
-On a supported RAW, applying an XMP preset with `Sharpness=0` switches off decoder sharpening in Develop, Navigator, the histogram and export. Omitting Sharpness leaves the previous setting alone. Changing Detail Amount manually or resetting Detail restores the decoder default. Old catalogue edits and untouched imports keep their original rendering. Grid, filmstrip and offline previews still use the cached JPEG.
+On a supported RAW, XMP presets can independently switch off decoder sharpening (`Sharpness=0`) and colour noise reduction (`ColorNoiseReduction=0`) in Develop, Navigator, the histogram and export. Omitting either setting preserves its previous value. Moving the corresponding Detail slider restores the decoder default for that control. Old catalogue edits and untouched imports keep their original rendering. Grid, filmstrip and offline previews still use the cached JPEG.
 
 ## Data and processing
 

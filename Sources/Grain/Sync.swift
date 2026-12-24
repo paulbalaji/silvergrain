@@ -146,6 +146,7 @@ extension Edits {
                 adjustments.lumaContrast = sourceFinish.lumaContrast
             case .colorNoise:
                 adjustments.chroma = sourceFinish.chroma
+                adjustments.disableRawColorNoiseReduction = sourceFinish.disableRawColorNoiseReduction
                 adjustments.chromaDetail = sourceFinish.chromaDetail
                 adjustments.smoothness = sourceFinish.smoothness
             case .lensProfile:
@@ -239,9 +240,13 @@ extension Edits {
                 target.sharpen = new.sharpen
                 target.disableRawSharpening = new.disableRawSharpening
             }
+            if old.chroma != new.chroma || old.disableRawColorNoiseReduction != new.disableRawColorNoiseReduction {
+                target.chroma = new.chroma
+                target.disableRawColorNoiseReduction = new.disableRawColorNoiseReduction
+            }
             copyChanges(&target, old, new, [
                 \.radius, \.detail, \.masking, \.luminance, \.lumaDetail, \.lumaContrast,
-                \.chroma, \.chromaDetail, \.smoothness, \.distortion, \.lensAmount, \.lensMidpoint,
+                \.chromaDetail, \.smoothness, \.distortion, \.lensAmount, \.lensMidpoint,
                 \.vertical, \.horizontal, \.rotation, \.aspect, \.scale, \.offsetX, \.offsetY,
                 \.amount, \.midpoint, \.roundness, \.feather, \.highlights, \.grain, \.size, \.roughness
             ])

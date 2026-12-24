@@ -118,8 +118,10 @@ package struct Photo: Identifiable, Codable, Sendable {
     package var edits = Edits() {
         didSet {
             // Sync, paste and Previous can carry decoder settings across formats.
-            if edits.finishing?.disableRawSharpening == true, !isRaw {
+            if edits.finishing?.disableRawSharpening == true || edits.finishing?.disableRawColorNoiseReduction == true,
+               !isRaw {
                 edits.finishing?.disableRawSharpening = nil
+                edits.finishing?.disableRawColorNoiseReduction = nil
                 if edits.finishing == FinishingEdits() { edits.finishing = nil }
             }
         }

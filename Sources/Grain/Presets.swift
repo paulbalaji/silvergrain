@@ -359,8 +359,9 @@ package struct Preset: Identifiable, Sendable {
         if controls["LensProfileEnable"] == 0 { photo.resolveLensWarp() }
         let prior = photo.edits.lens
         apply(to: &photo.edits)
-        if photo.isRaw, controls["Sharpness"] == 0, id.pathExtension.lowercased() == "xmp" {
-            photo.edits.finishing?.disableRawSharpening = true
+        if photo.isRaw, id.pathExtension.lowercased() == "xmp" {
+            if controls["Sharpness"] == 0 { photo.edits.finishing?.disableRawSharpening = true }
+            if controls["ColorNoiseReduction"] == 0 { photo.edits.finishing?.disableRawColorNoiseReduction = true }
         }
         if conflictsWithWarp(on: photo) {
             photo.edits.lens = (photo.requiresLensWarp == true && photo.correctable) || prior

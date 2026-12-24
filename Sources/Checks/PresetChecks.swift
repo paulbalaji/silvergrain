@@ -172,6 +172,38 @@ extension Checks {
         try expect(raw.edits.finishing == FinishingEdits(), "manual amount returns to decoder default")
         copied.sync(from: disabled, to: Edits())
         try expect(copied == Edits(), "auto sync clears explicit zero")
+        let noColorNoise = try read(#"c:ColorNoiseReduction="0""#)
+        raw = offline
+        noColorNoise.apply(to: &raw)
+        let colorOnly = raw.edits
+        try expect(colorOnly.modifiedGroups == [.colorNoise], "zero color noise is independent of sharpening")
+        jpegFrame.edits = colorOnly
+        try expect(jpegFrame.edits == Edits(), "RAW color noise choice stays off JPEG copies")
+        zero.apply(to: &raw)
+        let both = raw.edits
+        try expect(both.modifiedGroups == [.sharpening, .colorNoise] &&
+                   both.finishing?.luminance == 0, "separate RAW detail presets compose")
+        let reopened = try JSONDecoder().decode(Edits.self, from: JSONEncoder().encode(both))
+        try expect(reopened == both, "both RAW detail requests persist")
+        var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(both.finishing)) as? [String: Any] ?? [:]
+        old.removeValue(forKey: "disableRawColorNoiseReduction")
+        let oldDetail = try JSONDecoder().decode(FinishingEdits.self, from: JSONSerialization.data(withJSONObject: old))
+        try expect(oldDetail == disabled.finishing, "older zero chroma amounts keep decoder defaults")
+        copied = disabled
+        copied.apply(colorOnly, groups: [.colorNoise])
+        try expect(copied == both, "copy color noise preserves explicit sharpening")
+        copied.apply(Edits(), groups: [.colorNoise])
+        try expect(copied == disabled, "reset only color noise")
+        try read(#"c:ColorNoiseReduction="25""#).apply(to: &raw)
+        try expect(raw.edits.finishing?.chroma == 25, "positive XMP chroma restores manual reduction")
+        copied = raw.edits
+        copied.sync(from: disabled, to: both)
+        try expect(copied == both, "auto sync replaces sibling chroma on explicit zero")
+        copied.sync(from: both, to: disabled)
+        try expect(copied == disabled, "auto sync restores decoder color noise alone")
+        raw.edits = both
+        raw.edits.finishing?.chroma = 0
+        try expect(raw.edits == disabled, "manual chroma reset preserves RAW sharpening")
         for prior in [true, false] {
             offline.edits.lens = prior
             off.apply(to: &offline)

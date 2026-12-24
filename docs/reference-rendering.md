@@ -25,13 +25,13 @@ All seven bodies passed the delivery check on at least one sample. The iPhone 18
 
 In a separate exposure test, RenderPairs exported full-size 16-bit sRGB TIFFs at 0, −1, +1 and 0 EV in that order. Sixteen originals covering all seven bodies and two [rescue DNGs](raw-profiles.md#recover-an-unsupported-mosaic) passed. This includes Dual Pixel, mRAW and sRAW on the 5D Mark IV. For each input, mean encoded luma sampled every 31 pixels on both axes increased from −1 through 0 to +1 EV. All 18 repeats at 0 EV matched pixel for pixel. On the initial 11 inputs, applying a 0 EV preset also matched untouched Silvergrain output pixel for pixel in both JPEG and TIFF. Every input retained its original bytes. This checks the direction and repeatability of the edit. Comparing the amount of the change to Lightroom requires separate Develop exports.
 
-Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row uses one original and the app renderer at full size. Neutral uses Adobe Standard in Lightroom with As Shot white balance. Silvergrain uses the Apple camera profile and applies the supported controls, including zero decoder sharpening. [Public samples](https://raw.pixls.us/) 983, 3115 and 6932 are the standard 5D IV CR2, GR III DNG and α7 IV ARW respectively. The ZR lossless NEF came from [dkamera](https://www.dkamera.de/testbericht/nikon-zr/beispielaufnahmen.html).
+Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row uses one original and the app renderer at full size. Neutral uses Adobe Standard in Lightroom with As Shot white balance. Silvergrain uses the Apple camera profile and applies the supported controls, including zero decoder sharpening and colour noise reduction. [Public samples](https://raw.pixls.us/) 983, 3115 and 6932 are the standard 5D IV CR2, GR III DNG and α7 IV ARW respectively. The ZR lossless NEF came from [dkamera](https://www.dkamera.de/testbericht/nikon-zr/beispielaufnahmen.html).
 
 | Camera | Pixels | Import mean ΔE00 | Neutral mean ΔE00 | Result |
 |---|---:|---:|---:|---|
-| EOS 5D Mark IV | 6720 × 4480 | 2.873 | 2.985 | Miss |
-| GR III | 6000 × 4000 | 3.610 | 3.777 | Miss |
-| α7 IV | 7008 × 4672 | 3.934 | 3.541 | Miss |
+| EOS 5D Mark IV | 6720 × 4480 | 2.873 | 2.868 | Miss |
+| GR III | 6000 × 4000 | 3.610 | 3.631 | Miss |
+| α7 IV | 7008 × 4672 | 3.934 | 3.429 | Miss |
 | ZR | 6048 × 4032 | Excluded | Excluded | Registration failed |
 
 ### Explicit zero sharpening in the app
@@ -47,6 +47,20 @@ On RAW photos, the app used to apply zero finishing sharpening but leave decoder
 | EOS R6 Mark III B | 2.614 | 2.393 | 6.158 | 5.302 | 0.97998 | 0.99419 |
 
 All five scored frames improved on all three measures. None passed. Each Lightroom neutral repeated exactly and all 9 registration and 77 dense tiles aligned. White endpoint disagreements on the 5D IV rose from 0.00100% to 0.00125%. The four Q3 frames and lossless ZR failed registration in both treatments. The 5D IV, GR III and α7 IV untouched import metrics were unchanged. Sony aligned in 76 of 77 dense import tiles. Both R6 Mark III import repeats drifted. Applying zero decoder sharpening to untouched imports made all three scored means worse.
+
+### Explicit zero colour noise reduction in the app
+
+The same neutral recipe also asks for `ColorNoiseReduction=0`. At `a1ed55c` the decoder still applied its default amount of 0.5 on all five registered frames. Keep sharpening off and apply the colour noise setting to the decoder independently.
+
+| Neutral frame | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|
+| EOS 5D Mark IV | 2.985 | 2.868 | 5.288 | 5.086 | 0.98832 | 0.98862 |
+| GR III | 3.777 | 3.631 | 7.752 | 7.671 | 0.98096 | 0.98110 |
+| α7 IV | 3.541 | 3.429 | 7.281 | 7.260 | 0.99394 | 0.99422 |
+| EOS R6 Mark III A | 3.380 | 3.333 | 6.461 | 6.417 | 0.98379 | 0.98384 |
+| EOS R6 Mark III B | 2.393 | 2.251 | 5.302 | 5.177 | 0.99419 | 0.99446 |
+
+All five improved again and still missed. The GR III linear Y RMSE rose from 0.018285 to 0.018292. Sony white endpoint disagreements rose from 0.06615% to 0.06749%. Black disagreements rose slightly on the 5D IV, GR III and R6 Mark III A. All four Q3 frames and the ZR remain excluded. Q3 B fell from six to five aligned registration tiles out of nine. The three scored untouched imports kept their previous results.
 
 ### Additional capture modes
 

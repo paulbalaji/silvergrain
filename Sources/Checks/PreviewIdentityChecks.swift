@@ -130,6 +130,29 @@ extension Checks {
         let expected = try await rawReference(engine: engine, photo: exposed, edge: 2048, disableSharpening: true)
         let actual = try await engine.preview(exposed, edge: 2048)
         try expect(try matches(actual, expected), "RAW exposure keeps explicit zero sharpening")
+        let colorXML = xml.replacingOccurrences(of: "Sharpness", with: "ColorNoiseReduction")
+        try Data(colorXML.utf8).write(to: xmp)
+        guard let color = Preset.discover(in: [xmp]).presets.first else { throw Failure("Missing color noise preset.") }
+        var noColorNoise = neutral
+        color.apply(to: &noColorNoise)
+        var both = noColorNoise
+        zero.apply(to: &both)
+        for edge in [2048, 512] {
+            for (frame, sharp) in [(noColorNoise, false), (both, true)] {
+                let fresh = try await rawReference(engine: engine, photo: frame, edge: edge,
+                                                   disableSharpening: sharp, disableColorNoiseReduction: true)
+                let preview = try await engine.preview(frame, edge: edge)
+                try expect(try matches(preview, fresh), "zero RAW color noise at edge \(edge), zero sharpening \(sharp)")
+            }
+        }
+        both.edits.exposure = 1
+        let fresh = try await rawReference(engine: engine, photo: both, edge: 2048,
+                                           disableSharpening: true, disableColorNoiseReduction: true)
+        let combined = try await engine.preview(both, edge: 2048)
+        try expect(try matches(combined, fresh), "RAW exposure preserves both detail overrides")
+        let geometry = try await engine.preview(both, edge: 512, geometryOnly: true)
+        let normal = try await rawReference(engine: engine, photo: both, edge: 512)
+        try expect(try matches(geometry, normal), "geometry preview skips both RAW detail overrides")
         var edited = neutral
         for ev in [1.0, -1.0] {
             edited.edits.exposure = ev
@@ -156,6 +179,8 @@ extension Checks {
         let cold = Imaging(previews: cache)
         _ = try await cold.preview(unsharpened, edge: 2048)
         try expect(cold.cachedPreview(unsharpened, edge: 2048) == nil, "offline sharpening fallback stays uncached")
+        _ = try await cold.preview(noColorNoise, edge: 512)
+        try expect(cold.cachedPreview(noColorNoise, edge: 512) == nil, "offline color noise fallback stays uncached")
         for edge in [2048, 512] {
             let fallback = try await cold.preview(edited, edge: edge)
             let before = try await cold.preview(edited, edge: edge, original: true)
@@ -173,11 +198,12 @@ extension Checks {
     }
 
     private static func rawReference(engine: isolated Imaging, photo: Photo, edge: Int,
-                                     disableSharpening: Bool = false) throws -> CGImage {
+                                     disableSharpening: Bool = false, disableColorNoiseReduction: Bool = false) throws -> CGImage {
         guard let filter = CIRAWFilter(imageURL: photo.url) else { throw Failure("Cannot open test DNG.") }
         filter.exposure += Float(photo.edits.exposure)
         if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = photo.edits.lens }
         if disableSharpening, filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
+        if disableColorNoiseReduction, filter.isColorNoiseReductionSupported { filter.colorNoiseReductionAmount = 0 }
         guard let output = filter.outputImage else { throw Failure("Cannot develop test DNG.") }
         // The synthetic chart fits inside the 2048-pixel Develop frame.
         var remaining = photo.edits

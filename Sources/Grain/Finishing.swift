@@ -3,8 +3,8 @@ import CoreImage.CIFilterBuiltins
 import Foundation
 
 package struct FinishingEdits: Codable, Hashable, Sendable {
-    // Older records always stored an amount, even without a sharpening request.
-    // Editing Amount or bypassing Detail restores the decoder's default.
+    // Older records stored zero amounts even without an explicit RAW request.
+    // Editing either amount restores that decoder default. Detail bypass resets both.
     var disableRawSharpening: Bool?
     package var sharpen = 0.0 {
         didSet { disableRawSharpening = nil }
@@ -17,7 +17,10 @@ package struct FinishingEdits: Codable, Hashable, Sendable {
     package var lumaDetail = 50.0
     package var lumaContrast = 0.0
 
-    package var chroma = 0.0
+    var disableRawColorNoiseReduction: Bool?
+    package var chroma = 0.0 {
+        didSet { disableRawColorNoiseReduction = nil }
+    }
     package var chromaDetail = 50.0
     package var smoothness = 50.0
 
