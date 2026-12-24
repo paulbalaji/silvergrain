@@ -6,6 +6,14 @@ const RGB = [3]f32;
 const Camera = [3]u16;
 const Radial = [3][4]f64;
 
+// np.rint rounds ties to even. Input is in [0, 65535].
+pub fn quantize(code: f64) u16 {
+    const lower = @floor(code);
+    const whole: u16 = @intFromFloat(lower);
+    const fraction = code - lower;
+    return whole + @as(u16, @intFromBool(fraction > 0.5 or (fraction == 0.5 and whole & 1 == 1)));
+}
+
 fn mix(a: f64, b: f64, t: f64) f64 {
     return (1 - t) * a + t * b;
 }

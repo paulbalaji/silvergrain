@@ -7,7 +7,7 @@ const Ifd = tiff.Ifd;
 pub const sensor_width = 7040;
 pub const sensor_height = 4688;
 pub const active_width = sensor_width - 12;
-pub const crop = [4]usize{ 12, 8, 7008, 4672 };
+pub const crop = [4]u32{ 12, 8, 7008, 4672 };
 pub const black = [4]u16{ 512, 512, 512, 512 };
 pub const white = 16383;
 pub const strip_size = sensor_width * sensor_height;
@@ -19,10 +19,34 @@ const Layout = union(enum) {
 };
 
 pub const Input = struct {
+    raw: Ifd,
     payload: []const u8,
     layout: Layout,
     neutral: [3]f64,
     iso: u16,
+
+    pub fn rawSize(self: *const Input) [2]usize {
+        return switch (self.layout) {
+            .compressed => .{ sensor_width, sensor_height },
+            .lossless => .{ lossless.width, lossless.height },
+        };
+    }
+
+    // Only the corrected export requires lens metadata. The standalone
+    // probe can still decode frames without a lens correction table.
+    pub fn lateralCA(self: *const Input) ![2][16]i16 {
+        if (!try self.raw.matches(0x7034, &.{1})) return error.UnsupportedArw;
+        const words = try self.raw.read(0x7035, 8, 33);
+        if (tiff.short(words, .little) != 32) return error.UnsupportedArw;
+        var tables: [2][16]i16 = undefined;
+        for (&tables, 0..) |*plane, c| {
+            for (plane, 0..) |*knot, i| {
+                const offset = 2 * (1 + c * 16 + i);
+                knot.* = std.mem.readInt(i16, words[offset..][0..2], .little);
+            }
+        }
+        return tables;
+    }
 };
 
 fn long(ifd: Ifd, tag: u16) !u32 {
@@ -138,7 +162,7 @@ pub fn parse(bytes: []const u8) !Input {
         for (&curve, 0..) |*v, i| v.* = tiff.short(words[i * 2 ..], .little);
         break :blk .{ .compressed = curve };
     };
-    return .{ .payload = payload, .layout = layout, .neutral = try asShot(raw), .iso = try tiff.importIso(root) };
+    return .{ .raw = raw, .payload = payload, .layout = layout, .neutral = try asShot(raw), .iso = tiff.importIso(root) catch return error.InvalidIso };
 }
 
 fn fixture() [416]u8 {
@@ -195,10 +219,17 @@ test "ARW2 borrows one full strip and reads unsorted curve, white balance and IS
     try std.testing.expectEqual([4]u16{ 4000, 8200, 12000, 15000 }, input.layout.compressed);
     try std.testing.expectEqual([3]f64{ 0.5, 1, 0.25 }, input.neutral);
     try std.testing.expectEqual(250, input.iso);
+    try std.testing.expectError(error.MissingTag, input.lateralCA());
     try std.testing.expectError(error.InvalidOffset, parse(data[0 .. data.len - 1]));
     for (0..header.len) |n| {
         if (parse(data[0..n])) |_| return error.ExpectedRejection else |_| {}
     }
+
+    for ([_]u16{ 0, 65535 }) |bad| {
+        tiff.field(data, 106, .little, 34855, 3, 1, bad);
+        try std.testing.expectError(error.InvalidIso, parse(data));
+    }
+    @memcpy(data[0..header.len], &header);
 
     // Header, model, CFA, dimensions, compression, levels and crop.
     for ([_]usize{ 0, 18, 54, 62, 88, 94, 138, 150, 162, 174, 186, 198, 210, 222, 234, 246, 282, 294, 354, 366, 384, 400, 412 }) |i| {
@@ -255,4 +286,38 @@ test "Sony lossless tile byte ranges partition the strip in column order" {
     try std.testing.expectError(error.InvalidTile, tileStarts(dir, 4096, size));
     data[1200] ^= 1;
     try std.testing.expectError(error.UnsupportedArw, tileStarts(dir, 4096, size));
+}
+
+test "Sony lateral CA reads signed red then blue knots inside the metadata prefix" {
+    var bytes: [104]u8 = @splat(0);
+    bytes[8] = 2;
+    tiff.field(&bytes, 10, .little, 0x7034, 3, 1, 1);
+    tiff.field(&bytes, 22, .little, 0x7035, 8, 33, 38);
+    bytes[38] = 32;
+    for (0..32) |i|
+        std.mem.writeInt(i16, bytes[40 + 2 * i ..][0..2], @as(i16, @intCast(i)) - 16, .little);
+    const input = Input{
+        .raw = try mosaic(&bytes, 8),
+        .payload = &.{},
+        .layout = .{ .compressed = @splat(0) },
+        .neutral = .{ 1, 1, 1 },
+        .iso = 250,
+    };
+    const ca = try input.lateralCA();
+    try std.testing.expectEqual(-16, ca[0][0]);
+    try std.testing.expectEqual(-1, ca[0][15]);
+    try std.testing.expectEqual(0, ca[1][0]);
+    try std.testing.expectEqual(15, ca[1][15]);
+    for ([_]usize{ 18, 38 }) |i| {
+        bytes[i] ^= 1;
+        try std.testing.expectError(error.UnsupportedArw, input.lateralCA());
+        bytes[i] ^= 1;
+    }
+    for ([_]usize{ 24, 26 }) |i| {
+        bytes[i] ^= 1;
+        try std.testing.expectError(error.InvalidDirectory, input.lateralCA());
+        bytes[i] ^= 1;
+    }
+    bytes[30] += 1;
+    try std.testing.expectError(error.InvalidOffset, input.lateralCA());
 }

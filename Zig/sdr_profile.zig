@@ -19,7 +19,7 @@ const enhanced = @import("enhanced_profile.zig");
 const detail = @import("colour_detail.zig");
 const scene = @import("import_scene.zig");
 const sharpen = @import("import_sharpen.zig");
-const Treatment = enum { srgb, prophoto, monochrome, imported };
+const Treatment = enum { srgb, prophoto, monochrome, sony_mono_noise, imported };
 
 fn decodePixel(table: *const [65536]f64, rgb: Camera) RGB {
     return .{ table[rgb[0]], table[rgb[1]], table[rgb[2]] };
@@ -78,7 +78,7 @@ const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { q3: headroom.PatchShoulder, gr3 },
+    sensor: union(enum) { q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, gr3 },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -92,7 +92,7 @@ const Render = struct {
     fn linearPixel(self: *const Render, i: usize) !RGB {
         const src = headroom.unpack(self.camera[i]);
         var linear = switch (self.sensor) {
-            .q3 => |patch| blk: {
+            .q3, .a7iv => |patch| blk: {
                 const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
                 break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
             },
@@ -147,6 +147,7 @@ const Render = struct {
             const code = switch (self.sensor) {
                 .q3 => sharpenLightness(table, original, sharp),
                 .gr3 => sharp,
+                .a7iv => return error.UnsupportedTreatment,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
         }
@@ -191,6 +192,7 @@ const Render = struct {
                     const rgb: Camera = switch (self.treatment) {
                         .srgb => encode(linear),
                         .monochrome => @splat(proPhoto(monoLuminance(scene.luminance(linear), self.mono_noise))),
+                        .sony_mono_noise => @splat(sonyContrast(proPhoto(scene.luminance(linear)))),
                         .prophoto => .{
                             proPhoto(@as(f32, @floatCast(linear[0]))),
                             proPhoto(@as(f32, @floatCast(linear[1]))),
@@ -238,6 +240,78 @@ pub export fn sg_q3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     defer if (look) |l| l.deinit();
     const treatment: Treatment = if (imported) .imported else if (mono) .monochrome else .prophoto;
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, w, h, treatment, look);
+}
+
+// Controlled renders only. Sony import needs a separate lens profile,
+// shading and detail treatment. Neither calibration nor Look data is bundled.
+pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mono_noise: bool) c_int {
+    const sony = @import("sony_frame.zig");
+    if (w != sony.width or h != sony.height) return 2;
+    if (mono_noise and !mono) return 8;
+    const look = readLook(table, table_len, points, points_len, mono) catch return 8;
+    defer if (look) |l| l.deinit();
+    const input = @import("arw2_input.zig").parse(bytes[0..len]) catch |err| {
+        return if (mono_noise and err == error.InvalidIso) 9 else 1;
+    };
+    const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
+    if (!std.ascii.eqlIgnoreCase(p.model, "Sony ILCE-7M4")) return 4;
+    if (look != null and !std.mem.eql(u8, p.name, "Adobe Standard") and !std.mem.eql(u8, p.name, "Adobe Standard v2")) return 8;
+    // Both measured ARW layouts use +0.35 EV. The converted DNG's
+    // camera calibration varies between bodies. Infer the illuminant
+    // directly from this original's neutral and the supplied DCP.
+    const ev = 0.35 + p.exposure_offset;
+    if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
+    const allocator = std.heap.page_allocator;
+    const camera = sony.corrected(allocator, &input, mono_noise) catch |err| {
+        return switch (err) {
+            error.ExpectedLosslessIso12800 => 9,
+            error.OutOfMemory => 5,
+            else => 1,
+        };
+    };
+    defer allocator.free(camera);
+    const transform = Transform.init(p, "Sony ILCE-7M4", 0, input.neutral) catch return 4;
+    const ramp = @exp2(ev);
+    const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
+    var response: profile.Response = undefined;
+    profile.sg_fitted_response(&response);
+    return runProfile(.{
+        .sensor = .{ .a7iv = patch },
+        .look = look,
+        .treatment = if (mono_noise) .sony_mono_noise else if (mono) .monochrome else .prophoto,
+        .camera = camera,
+        .rgba = rgba[0 .. w * h],
+        .width = w,
+        .transform = transform,
+        .ramp = ramp,
+        .response = &response,
+    });
+}
+
+// Match the opt-in signed reconstruction's encoded RGB16 point curve.
+fn sonyContrast(gray: u16) u16 {
+    const z = @as(f64, @floatFromInt(gray)) / 65535;
+    return quantize(65535 * (z + 0.08 * z * (1 - z) * (2 * z - 1)));
+}
+
+test "Sony noise contrast preserves endpoints, symmetry and gray order" {
+    try std.testing.expectEqual(0, sonyContrast(0));
+    try std.testing.expectEqual(1, sonyContrast(1));
+    try std.testing.expectEqual(15892, sonyContrast(16384));
+    for (1..65536) |i| {
+        const code: u16 = @intCast(i);
+        try std.testing.expect(sonyContrast(code) >= sonyContrast(code - 1));
+        try std.testing.expectEqual(65535 - sonyContrast(code), sonyContrast(65535 - code));
+    }
+}
+
+test "Sony rejects mismatched dimensions, treatments and malformed originals before writing" {
+    var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
+    try std.testing.expectEqual(@as(c_int, 2), sg_a7iv_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false));
+    try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
 pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
@@ -445,13 +519,7 @@ const to_srgb = [3][3]f64{
     .{ -0.008469443904531202, -0.1533260005486564, 1.1617954444531875 },
 };
 
-// np.rint rounds ties to even. Input is in [0, 65535].
-fn quantize(code: f64) u16 {
-    const lower = @floor(code);
-    const whole: u16 = @intFromFloat(lower);
-    const fraction = code - lower;
-    return whole + @as(u16, @intFromBool(fraction > 0.5 or (fraction == 0.5 and whole & 1 == 1)));
-}
+const quantize = @import("warp_probe.zig").quantize;
 
 fn encode(rgb: RGB) [3]u16 {
     var out: [3]u16 = undefined;

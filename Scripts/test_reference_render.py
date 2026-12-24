@@ -209,8 +209,30 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-sdr"
         self.check_sdr_inputs(b"Expected a supported upright full-size GR III DNG")
 
-    def check_sdr_inputs(self, geometry):
-        raw = self.root / "other.dng"
+    def test_a7iv_sdr_requires_a_new_tiff_and_a_supported_input(self):
+        self.command[-1] = "--a7iv-sdr"
+        self.check_sdr_inputs("Expected a supported upright full-size α7 IV ARW".encode(), "other.ARW")
+
+    def test_a7iv_mono_noise_requires_monochrome_and_a_new_tiff(self):
+        self.command[-1] = "--a7iv-mono-noise"
+        raw, dcp, look = (self.root / n for n in ("bad.ARW", "bad.dcp", "look.xmp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, self.output]
+        usage = b"--a7iv-mono-noise ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp"
+        self.assertIn(usage, self.reject(*args))
+        self.assertIn(usage, self.reject(*args, look, look))
+        look.write_text(COLOR)
+        self.assertIn(b"requires Adobe Monochrome", self.reject(*args, look))
+        look.write_text(MONO)
+        self.assertIn(b"IV ARW", self.reject(*args, look))
+        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look))
+        self.output.write_bytes(b"keep")
+        self.assertIn(b"already exists", self.reject(*args, look))
+        self.assertEqual(self.output.read_bytes(), b"keep")
+
+    def check_sdr_inputs(self, geometry, name="other.dng"):
+        raw = self.root / name
         dcp = self.root / "other.dcp"
         raw.write_bytes(b"not a supported mosaic")
         dcp.write_bytes(b"not a camera profile")
@@ -242,6 +264,12 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-sdr"
         self.check_invalid_profiles(os.environ["GR3_DNG"], os.environ["GR3_DCP"])
 
+    @unittest.skipUnless(os.getenv("A7IV_ARW") and os.getenv("A7IV_DCP"),
+                         "requires an upright α7 IV ARW and matching local profile")
+    def test_a7iv_sdr_rejects_invalid_profiles_without_fallback(self):
+        self.command[-1] = "--a7iv-sdr"
+        self.check_invalid_profiles(os.environ["A7IV_ARW"], os.environ["A7IV_DCP"])
+
     @unittest.skipUnless(all(os.getenv(key) for key in ("Q3_DNG", "Q3_DCP", "GR3_DNG", "GR3_DCP")),
                          "requires both supported DNGs and their camera profiles")
     def test_native_sdr_rejects_swapped_cameras_and_profiles(self):
@@ -272,8 +300,34 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-sdr"
         self.check_sdr_looks("GR3")
 
+    @unittest.skipUnless(os.getenv("A7IV_ARW") and os.getenv("A7IV_DCP"),
+                         "requires an upright α7 IV ARW and matching local profile")
+    def test_a7iv_sdr_prophoto_and_optional_looks(self):
+        self.command[-1] = "--a7iv-sdr"
+        self.check_sdr_looks("A7IV")
+
+    @unittest.skipUnless(all(os.getenv(key) for key in ("A7IV_MONO_NOISE_ARW", "A7IV_DCP", "A7IV_MONO_XMP")),
+                         "requires a lossless ISO 12800 α7 IV ARW, matching profile and Adobe Monochrome")
+    def test_a7iv_mono_noise_is_opt_in(self):
+        raw = os.environ["A7IV_MONO_NOISE_ARW"]
+        dcp, mono = os.environ["A7IV_DCP"], os.environ["A7IV_MONO_XMP"]
+        images = []
+        for mode in ("--a7iv-sdr", "--a7iv-mono-noise"):
+            output = self.root / f"{mode}.tif"
+            result = subprocess.run([self.command[0], mode, raw, dcp, output, mono],
+                                    check=True, capture_output=True, timeout=180)
+            self.assertNotIn(b"untouched import", result.stdout)
+            rgb = prophoto.read_tiff(output, mmap=True)
+            self.assertEqual(rgb.shape, (4672, 7008, 3))
+            self.assertTrue(identical(rgb[..., 0], rgb[..., 1]))
+            self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
+            self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
+            images.append(rgb)
+        self.assertFalse(identical(*images))
+
     def check_sdr_looks(self, camera):
-        raw, dcp = os.environ[f"{camera}_DNG"], os.environ[f"{camera}_DCP"]
+        raw = os.environ["A7IV_ARW" if camera == "A7IV" else f"{camera}_DNG"]
+        dcp = os.environ[f"{camera}_DCP"]
 
         def render(output, *look, imported=False):
             mode = f"--{camera.lower()}-import" if imported else self.command[-1]
@@ -283,6 +337,8 @@ class SDRTests(unittest.TestCase):
             rgb = prophoto.read_tiff(output, mmap=True)
             if camera == "GR3":
                 self.assertEqual(rgb.shape, (4000, 6000, 3))
+            elif camera == "A7IV":
+                self.assertEqual(rgb.shape, (4672, 7008, 3))
             else:
                 self.assertEqual(sorted(rgb.shape[:2]), [6336, 9520])
             self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
@@ -303,6 +359,7 @@ class SDRTests(unittest.TestCase):
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
+                if variable == f"{camera}_COLOR_XMP" and camera != "A7IV":
                     full = render(self.root / "import.tif", os.environ[variable], imported=True)
                     self.assertEqual(full.shape, rgb.shape)
                     self.assertFalse(identical(full, rgb))

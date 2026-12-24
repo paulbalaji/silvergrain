@@ -2164,6 +2164,72 @@ gradient measure worsened on the four comparable ISO 100 imports. On 06,
 six of 48 gradient measures worsened and both treatments still missed.
 These are offline results on one lens, with no held-out exposure.
 
+#### Render a Sony SDR comparison
+
+For a supported upright, full-size α7 IV ARW, RenderPairs can go straight
+from the original to a new 7008 × 4672 ProPhoto RGB16 TIFF. Supply the
+local Sony ILCE-7M4 Adobe Standard DCP. For either Look, also supply its
+local XMP. Rendering needs no converted DNG or Lightroom export.
+
+```sh
+Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$neutral_out"
+Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$color_out" "$color"
+Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$mono_out" "$mono"
+# Only for lossless ISO 12800 with the Adobe Monochrome Look
+Scripts/zig.sh render -- --a7iv-mono-noise "$raw" "$dcp" "$noise_out" "$mono"
+```
+
+This offline comparison covers controlled neutral and the two SDR Looks.
+It omits Monochrome Clarity +8, optional import distortion and shading,
+import detail and Develop adjustments. The desktop renderer is unchanged.
+
+Both measured layouts use +0.35 EV before the profile offset. The renderer
+uses the ARW as-shot neutral and the DCP directly. The diagonal calibration
+in the DNG conversions varied across the sample set. Applying the prime
+frame’s diagonal to every file raised its own Adobe Color mean ΔE00 from
+0.90702 to 0.90729 with interpolated lens tables. We dropped that trial.
+The fitted shoulder requires a peak gain between 1.5 and 4.
+
+The original must signal lateral correction and contain 16 signed knots
+per corrected plane. Project them using the [radial fit](#check-the-converted-α7-iv-warp)
+and sample the visible margins before cropping. The centre is half the
+7040 × 4688 compressed or 7038 × 4686 lossless conversion extent. Green
+stays fixed. All 56 red and blue coefficients on the seven public files
+matched their individual DNG conversions within 1.4 × 10⁻¹⁴.
+
+We compared two native runs with identical reconstruction, white balance,
+profiles and tone. Only the lens calculation changed from interpolating
+the ARW tables to projecting them. Each row averages six per-frame results
+from Lightroom Classic 16.1, process 15.4, on one compressed ISO 250 frame
+and five lossless ISO 100 frames. Each frame has 32,741,376 pixels.
+
+| Controlled treatment | Mean ΔE00 before | Mean ΔE00 after | Mean p95 ΔE00 before | Mean p95 ΔE00 after | Mean Y SSIM before | Mean Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|
+| Neutral | 0.70393 | 0.67795 | 2.06175 | 1.96538 | 0.998815 | 0.998828 |
+| Adobe Color | 0.77426 | 0.74795 | 2.34701 | 2.25267 | 0.998765 | 0.998779 |
+| Adobe Monochrome | 0.48903 | 0.48818 | 1.47215 | 1.46841 | 0.996419 | 0.996437 |
+
+All 18 passed both ways. Mean and p95 error fell on every comparison.
+One Monochrome Y SSIM fell by 0.000004. Across 196,448,256 Adobe Color
+pixels the count at ΔE00 ≥ 3 fell from 5,965,783 to 5,408,009. Black
+disagreements rose from 31,452 to 31,468. White disagreements held at 94,297.
+
+The remaining lossless frame is the single ISO 12800 example. The last
+row uses [signed reconstruction and contrast](#test-lossless-sony-monochrome-at-iso-12800).
+
+| ISO 12800 treatment | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|
+| Neutral | 3.58946 | 3.57335 | 8.44299 | 8.38992 | 0.982724 | 0.982713 |
+| Adobe Color | 3.52086 | 3.50575 | 8.43611 | 8.38223 | 0.982613 | 0.982598 |
+| Adobe Monochrome | 1.03146 | 1.03229 | 2.94489 | 2.94648 | 0.973394 | 0.973358 |
+| Adobe Monochrome with signed reconstruction | 0.67139 | 0.67009 | 2.02655 | 2.02262 | 0.990473 | 0.990502 |
+
+Only the signed Monochrome comparison passed at ISO 12800. Its black
+disagreements rose from 406,517 to 409,353. Directional Monochrome
+worsened on all three measures. The signed option remains explicit.
+All 22 projected outputs aligned on all 9 required and 77 additional
+tiles and repeated with identical RGB16 pixels. Count the two Monochrome methods as one exposure.
+
 #### Check the converted α7 IV warp
 
 For a second neutral measurement, replace `--lens-source "$raw"` above with `--camera-warp --bicubic`. Use the same directional probe and conversion. The DNG declares all 7040 columns active. Its optical centre is (3520, 2344) and its radius is half the stored diagonal. The decoder supplies only 7028 columns. Silvergrain keeps the DNG coordinates and rejects a sample if its filter needs any missing column.

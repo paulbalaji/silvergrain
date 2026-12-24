@@ -1,4 +1,4 @@
-//! Offline ILCE-7M4 probe. Keep the full visible area for both lens paths.
+//! ILCE-7M4 reconstruction and offline probe. Keep the full visible area for both lens paths.
 const std = @import("std");
 const arw = @import("arw2_input.zig");
 const compressed = @import("arw2_decode.zig");
@@ -42,6 +42,28 @@ fn reconstruct(raw: []u16, pitch: usize, w: usize, pixels: []Camera, neutral: [3
     }
 }
 
+pub fn cameraFrame(allocator: std.mem.Allocator, input: *const arw.Input, relative: bool, mono: bool) ![]Camera {
+    const tiled = input.layout == .lossless;
+    if (mono and (!tiled or input.iso != 12800)) return error.ExpectedLosslessIso12800;
+    const stride, const rows = input.rawSize();
+    const pixels = try allocator.alloc(Camera, width * height);
+    errdefer allocator.free(pixels);
+    const raw = try allocator.alloc(u16, stride * rows);
+    defer allocator.free(raw);
+    switch (input.layout) {
+        .compressed => |curve| try compressed.decode(input.payload, curve, raw),
+        .lossless => |*tiles| try lossless.decode(input.payload, tiles, raw),
+    }
+    const visible = raw[0 .. stride * height];
+    if (mono) {
+        const active = try compact(visible, stride, width);
+        try @import("cr2_noise.zig").reconstructSony(allocator, active, width, height, input.neutral, pixels);
+    } else {
+        try reconstruct(visible, stride, width, pixels, input.neutral, tiled, relative);
+    }
+    return pixels;
+}
+
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
@@ -55,26 +77,9 @@ pub fn main(init: std.process.Init) !void {
     defer allocator.free(bytes);
     const input = try arw.parse(bytes);
     const tiled = input.layout == .lossless;
-    if (mono and (!tiled or input.iso != 12800)) return error.ExpectedLosslessIso12800;
-    const stride: usize = if (tiled) lossless.width else arw.sensor_width;
-    const rows: usize = if (tiled) lossless.height else height;
-    const pixels = try allocator.alloc(Camera, width * height);
+    const stride, const rows = input.rawSize();
+    const pixels = try cameraFrame(allocator, &input, relative, mono);
     defer allocator.free(pixels);
-    {
-        const raw = try allocator.alloc(u16, stride * rows);
-        defer allocator.free(raw);
-        switch (input.layout) {
-            .compressed => |curve| try compressed.decode(input.payload, curve, raw),
-            .lossless => |*tiles| try lossless.decode(input.payload, tiles, raw),
-        }
-        const visible = raw[0 .. stride * height];
-        if (mono) {
-            const active = try compact(visible, stride, width);
-            try @import("cr2_noise.zig").reconstructSony(allocator, active, width, height, input.neutral, pixels);
-        } else {
-            try reconstruct(visible, stride, width, pixels, input.neutral, tiled, relative);
-        }
-    }
     const meta = try std.json.Stringify.valueAlloc(arena, .{
         .model = "Sony ILCE-7M4",
         .orientation = 1,
@@ -152,4 +157,18 @@ test "Sony Monochrome halves the white balance in stops and subtracts black befo
     try mono(std.testing.allocator, &raw, 4, 4, .{ 0.25, 1, 0.5625 }, &out);
     for (out) |pixel| try std.testing.expectEqual(Camera{ 1057, 2114, 1586 }, pixel);
     try std.testing.expectError(error.InvalidNeutral, mono(std.testing.allocator, &raw, 4, 4, .{ 0.0001, 1, 1 }, &out));
+}
+
+test "Sony Monochrome noise reconstruction requires lossless ISO 12800 before allocation" {
+    var input = arw.Input{
+        .raw = .{ .data = &.{}, .order = .little, .rows = &.{} },
+        .payload = &.{},
+        .layout = .{ .compressed = @splat(0) },
+        .neutral = .{ 1, 1, 1 },
+        .iso = 12800,
+    };
+    try std.testing.expectError(error.ExpectedLosslessIso12800, cameraFrame(std.testing.allocator, &input, false, true));
+    input.layout = .{ .lossless = @splat(0) };
+    input.iso = 100;
+    try std.testing.expectError(error.ExpectedLosslessIso12800, cameraFrame(std.testing.allocator, &input, false, true));
 }

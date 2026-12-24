@@ -1,0 +1,59 @@
+//! Upright ILCE-7M4 sensor crop for controlled SDR exports.
+const std = @import("std");
+const arw = @import("arw2_input.zig");
+const render = @import("arw2_render.zig");
+const warp = @import("warp_probe.zig");
+const radial = @import("radial.zig");
+
+pub const width = arw.crop[2];
+pub const height = arw.crop[3];
+
+// At r = i/15 the signed lateral displacement is r * knot[i] /
+// 2,048,000. The first knot contributes no displacement at the centre.
+fn lateral(table: [16]i16) radial.Polynomial {
+    const weights = comptime radial.weights(15);
+    var scale: radial.Polynomial = @splat(0);
+    for (weights, table[1..]) |row, sample| {
+        const delta = @as(f64, @floatFromInt(sample)) / 2_048_000;
+        for (&scale, row) |*v, weight| v.* += delta * weight;
+    }
+    scale[0] += 1;
+    return scale;
+}
+
+/// Sample the visible camera margins before cropping. The optical centre
+/// uses the full converted sensor, including the columns outside the
+/// decoder's visible area. Never sample padding or invent missing columns.
+pub fn corrected(allocator: std.mem.Allocator, input: *const arw.Input, mono_noise: bool) ![][3]u16 {
+    const tables = try input.lateralCA();
+    const planes = [3]radial.Polynomial{ lateral(tables[0]), .{ 1, 0, 0, 0 }, lateral(tables[1]) };
+    const frame = try render.cameraFrame(allocator, input, false, mono_noise);
+    defer allocator.free(frame);
+    const camera = try allocator.alloc([3]u16, width * height);
+    errdefer allocator.free(camera);
+    const lossless = input.layout == .lossless;
+    const cx: f64 = if (lossless) 3519 else 3520;
+    const cy: f64 = if (lossless) 2343 else 2344;
+    const radius = @sqrt(cx * cx + cy * cy);
+    const rows = 128;
+    const temp = try allocator.alloc([3]f32, width * rows);
+    defer allocator.free(temp);
+    var y: usize = 0;
+    while (y < height) : (y += rows) {
+        const n = @min(rows, height - y);
+        if (warp.sg_warp_camera(frame.ptr, arw.active_width, if (lossless) 4686 else arw.sensor_height, temp.ptr, arw.crop[0], arw.crop[1] + y, width, n, cx, cy, radius, &planes, true, false) != 0) return error.InvalidLensCorrection;
+        for (camera[y * width ..][0 .. n * width], temp[0 .. n * width]) |*pixel, v| {
+            inline for (0..3) |c| pixel[c] = warp.quantize(std.math.clamp(v[c], 0, 65535));
+        }
+    }
+    return camera;
+}
+
+test "Sony projection preserves identity and recovers a signed quadratic" {
+    var table: [16]i16 = @splat(0);
+    table[0] = 123;
+    try std.testing.expectEqual(radial.Polynomial{ 1, 0, 0, 0 }, lateral(table));
+    for (1..16) |i| table[i] = -@as(i16, @intCast(64 * i * i));
+    for (lateral(table), radial.Polynomial{ 1, -0.00703125, 0, 0 }) |actual, expected|
+        try std.testing.expectApproxEqAbs(expected, actual, 1e-13);
+}
