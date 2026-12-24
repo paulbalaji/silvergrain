@@ -43,17 +43,50 @@ class CanonPhaseTests(unittest.TestCase):
             result = canon_phase.color(image, 1)
             np.testing.assert_array_equal(result[mask], image[mask])
 
+    def test_equal_lightness_colour_steps_do_not_stripe(self):
+        y, x = np.mgrid[-32:32, -40:40]
+        for dy, dx in ((0, 1), (1, 0), (1, 1), (-1, 1), (1, 2), (3, 1)):
+            for channel in (1, 2):
+                for amplitude in (16, 35):
+                    lab = np.zeros((64, 80, 3))
+                    lab[..., 0] = 50
+                    lab[..., channel] = np.where(dy*y + dx*x >= 0, amplitude, -amplitude)
+                    frame = prophoto.from_lab(lab, np.full(lab.shape, 32000, dtype=np.uint16))
+                    np.testing.assert_allclose(prophoto.lab(frame), lab, atol=.01)
+                    result = canon_phase.color(frame, 1)
+                    # Samples along the tangent must match even on opposite CFA phases.
+                    shifted = np.roll(result, (dx, -dy), axis=(0, 1))
+                    np.testing.assert_array_equal(result[10:-10, 10:-10], shifted[10:-10, 10:-10])
+                    edge = (dy*y + dx*x == 0)
+                    np.testing.assert_array_equal(result[edge], frame[edge])
+
+    def test_highlight_ramp_is_smooth_and_bounded(self):
+        lab = np.zeros((32, 96, 3))
+        lab[..., 0] = np.linspace(90, 99.5, 96)
+        frame = prophoto.from_lab(lab, np.full(lab.shape, 32000, dtype=np.uint16))
+        result = canon_phase.color(frame, 1)
+        light = prophoto.lab(result)[..., 0]
+        # A hard shoulder can create extra brightness steps near white.
+        self.assertTrue((np.diff(light, axis=1) > 0).all())
+        shift = light - prophoto.lab(frame)[..., 0]
+        self.assertLess(np.abs(shift[:, 6:-6]).max(), .03)
+        self.assertLess(shift[:, -10].max(), -.02)
+
     def test_constant_and_impulse_response(self):
         flat = np.full((24, 24, 3), (50., -12., 11.))
         for y, x in ((10, 10), (10, 11), (11, 10), (11, 11)):
             lab = flat.copy()
-            lab[y, x+1] += 1
-            corrected = canon_phase.correct(lab, canon_phase._LAB_WEIGHTS, 8)
-            # At G in a blue row the horizontal neighbour belongs to
-            # group (1, 0) in the transposed kernel, i.e. the fifth group.
+            lab[y, x+1] += (1, 2, -3)
+            mean = canon_phase._mean(lab)
+            prediction = canon_phase._predict(lab, mean)
+            # The green phase in a blue row transposes the stencil. Its
+            # horizontal neighbour is in the third group, offset (1, 0).
             phase = (y % 2) + (x % 2)
-            index = 4 if (y % 2, x % 2) == (1, 0) else 0
-            coeff = np.array(canon_phase._LAB_WEIGHTS[phase][index])
-            e = coeff / (2 if phase == 1 else 4)
-            np.testing.assert_allclose(corrected[y-4, x-4] - lab[y, x], e / (1 + (e / 8)**2), atol=1e-12)
-            np.testing.assert_array_equal(corrected[0], flat[4, 4:-4])
+            index = 2 if (y % 2, x % 2) == (1, 0) else 0
+            group = canon_phase._COLOR[phase][3*index:3*index+3]
+            light, a, b = lab[y-4:y+5, x-4:x+5].mean(axis=(0, 1))
+            terms = [1, a / (light + 16), b / (light + 16), 32 / (light + 16) - .67]
+            weights = (group[0] + 2*group[1] - 3*group[2]).reshape(4, 3)
+            expected = sum(t * w for t, w in zip(terms, weights)) / (2 if phase == 1 else 4)
+            np.testing.assert_allclose(prediction[y-4, x-4], expected, atol=1e-12)
+            np.testing.assert_array_equal(prediction[0], 0)

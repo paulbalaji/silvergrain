@@ -1836,10 +1836,11 @@ the camera.
 
 ### Check high-ISO 5D Mark IV Adobe Color
 
-The offline `--canon-color-detail` experiment reduced mean ΔE00 by
-32.1% on five frames. **None passed.** Keep the ordinary directional
-render as the control. The option leaves desktop rendering, untouched
-import, neutral and Monochrome unchanged.
+**Only frame 99 passed** the controlled SDR comparison. All five
+scored frames cleared the Y SSIM threshold. Four still missed both
+colour thresholds. The offline `--canon-color-detail` experiment
+leaves desktop rendering, untouched import, neutral and Monochrome
+unchanged.
 
 Reuse the [5D Mark IV setup](#decode-a-5d-mark-iv-cr2-in-zig) with a
 fresh directional decode, the Adobe Standard DCP, +0.35 EV and fitted
@@ -1856,36 +1857,49 @@ canon_sdr .build/5d-color-detail.tif --prophoto-reference "$controlled" \
 
 The comparison uses Lightroom Classic 16.1, process 15.4. Frame 06
 is a standard CR2. The others use the Dual Pixel primary. Frame 54
-remained ambiguous at (672, 3360) in both renders and is excluded.
-All 45 required tiles on the scored frames aligned. Of 385 dense
-tiles, 383 aligned and the same two were ambiguous in both runs.
+remained ambiguous at (672, 3360) and is excluded. All 45 required
+tiles on the scored frames aligned. Of 385 dense tiles, 383 aligned
+and the same two were ambiguous throughout.
+
+The table compares the same option at `37363d8` with the new
+cross-channel correction. For the directional control, omit
+`--canon-color-detail`. Its frame averages were 2.59327 mean ΔE00,
+5.64465 p95 ΔE00 and 0.977111 Y SSIM.
 
 | Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 06 | 6400 | 2.77921 | 2.00815 | 6.54887 | 4.76631 | 0.985749 | 0.995321 |
-| 28 | 6400 | 2.86761 | 1.76454 | 6.18325 | 4.11035 | 0.968731 | 0.992465 |
-| 96 | 4000 | 2.31639 | 1.69353 | 4.93365 | 3.99897 | 0.984199 | 0.992899 |
-| 97 | 8000 | 3.27117 | 2.17695 | 6.95129 | 5.27163 | 0.962898 | 0.988011 |
-| 99 | 2500 | 1.73196 | 1.16047 | 3.60620 | 2.69769 | 0.983975 | 0.994503 |
-| Frame average | | 2.59327 | 1.76073 | 5.64465 | 4.16899 | 0.977111 | 0.992640 |
+| 06 | 6400 | 2.00815 | 1.74798 | 4.76631 | 4.27088 | 0.995321 | 0.997233 |
+| 28 | 6400 | 1.76454 | 1.59445 | 4.11035 | 3.76960 | 0.992465 | 0.994635 |
+| 96 | 4000 | 1.69353 | 1.55570 | 3.99897 | 3.89160 | 0.992899 | 0.994205 |
+| 97 | 8000 | 2.17695 | 1.88257 | 5.27163 | 4.75321 | 0.988011 | 0.991005 |
+| 99 | 2500 | 1.16047 | 0.98471 | 2.69769 | 2.38901 | 0.994503 | 0.995301 |
+| Frame average |  | 1.76073 | 1.55308 | 4.16899 | 3.81486 | 0.992640 | 0.994476 |
 
-Of 150,528,000 pixels, 48,177,234 had ΔE00 ≥ 3 before and 20,867,799
-after. Endpoint counts were identical. All 180 gradient error counts
+Of 150,528,000 pixels, 20,867,799 had ΔE00 ≥ 3 before and 15,915,717
+after. Endpoint counts stayed identical. All 180 gradient error counts
 and 60 gradient error averages fell across six brightness bands.
-Linear Y RMSE between corresponding 8×8 block means fell 13.2%
-across 2,352,000 blocks. Both pixels stayed identical to the
-directional control on all 3,079 adjacent pairs where Lightroom
-changed by at least 30 L*.
+Both pixels stayed identical to the directional control on all 3,079
+adjacent pairs where Lightroom changed by at least 30 L*. On 300
+synthetic lightness or equal-lightness colour steps, the new filter
+preserved every pixel next to the step. Samples along each edge
+agreed across Bayer phases in the interior.
 
-Coherent colour edges still show losses. On 14,798,622 strong changes
-between neighbouring 4×4 blocks, reversals fell from 1,621 to 1,329.
-Two brightness bands on each of 96 and 99 gained one reversal each.
-Frame 99 went from 13 to 15 and two bands had higher mean absolute
-error. On 06, chroma RMS at 16×16 rose from 0.787 to 0.808 Lab units
-and mean signed linear Y error rose from 0.000014 to 0.000258.
-Blending back the original colour did not remove the two added
-reversals on 99. Test shadow colour on independent scenes before
-considering any default change.
+On 14,798,622 strong changes between neighbouring 4×4 blocks, missed
+changes fell from 2,466 to 1,927 and reversals from 1,329 to 1,239.
+Nine of 90 block counts increased across the five frames, three error
+types and six brightness bands. The largest increase was eight extra
+reversals on 97. Colour gain on strong block changes fell from
+0.98959 to 0.98350, further from unity. Linear Y RMSE between 8×8 block means
+fell from 0.005114 to 0.005061 over 2,352,000 blocks. It improved at
+all 64 grid offsets on every frame. Chroma RMS at 16×16 fell from
+0.999 to 0.717 Lab units, but the magnitude of the mean chroma error
+rose on 28, 96 and 99. Absolute mean Y bias rose on 97 and 99.
+
+Frame 99 contributed to the fit. Repeating the fit with only 06
+and 96 yielded a full-frame mean ΔE00 of 1.04794, p95 of 2.48985
+and Y SSIM of 0.994895. Nine of its 48 gradient checks
+worsened versus `37363d8` in that run. Keep this experiment optional
+and test new scenes before changing any defaults.
 
 #### Fit the colour correction
 
@@ -1898,16 +1912,27 @@ difference at the centre less its 9×9 mean. Require centre L* strictly
 between 5 and 89, L* population standard deviation below 5 over the
 10×10 cell and halo, and absolute target components below 20.
 
-Use the [Monochrome neighbour groups](#recover-high-iso-5d-mark-iv-monochrome-detail)
-and subtract the centre from each group mean. Solve separately for
-L* and for the pooled a* and b* samples, combining the two green
-orientations. Add 5 to the diagonal of each normal matrix and round
-coefficients to four decimals. The [filter](../Scripts/canon_phase.py)
-bounds the correction, fades it near high contrast edges and restores
-weak colour differences. A small midtone lift and a shadow adjustment
-estimated from the frame address the remaining brightness bias.
-Converting back to RGB16 preserves any pixel with an existing or
-proposed channel endpoint.
+Use the [Monochrome neighbour groups](#correct-the-remaining-bayer-pattern-in-monochrome)
+within a 5×5 window. Subtract the centre Lab vector from each group
+mean. For each component, multiply that difference by each of four
+terms computed from the 9×9 mean Lab vector. With `s = max(24, L + 16)`,
+use 1, a/s and b/s clipped separately to ±0.75, and `32/s - 0.67`
+clipped to [−0.4, 0.65].
+
+Predict all three target components together. Pool both green phases.
+Fit 25,420 red, 50,707 green and 25,478 blue samples separately by
+least squares. Add 300 to each normal matrix diagonal and round the
+648 coefficients to four decimals.
+
+The [filter](../Scripts/canon_phase.py) limits large corrections.
+To preserve colour boundaries even at constant lightness, compare
+the squared mean chroma step over 144 adjacent pairs with the sum
+of the two chroma variances. Add one to numerator and denominator.
+Fade the correction from zero at a ratio of 0.10 to full at 0.20.
+The filter also protects strong lightness steps, restores weak
+colour differences and adjusts shadows and midtones. The highlight
+adjustment reaches −0.025 L* at a surround of 98. Converting back to
+RGB16 preserves any pixel with an existing or proposed channel endpoint.
 
 ### Check high-ISO 5D Mark IV import
 
