@@ -14,7 +14,7 @@ if __package__:
     from . import baseline_metrics, dng_reference, import_detail, nikon_warp, prophoto
     from . import test_enhanced_profile as fixture
     from .test_prophoto import profile
-    from .profile_render import render
+    from .profile_render import render, _zr_shadows
     from .tone_metrics import read_tiff
 else:
     import baseline_metrics
@@ -24,7 +24,7 @@ else:
     import prophoto
     import test_enhanced_profile as fixture
     from test_prophoto import profile
-    from profile_render import render
+    from profile_render import render, _zr_shadows
     from tone_metrics import read_tiff
 
 
@@ -654,6 +654,21 @@ class ProfileRenderTests(unittest.TestCase):
         np.testing.assert_array_equal(prophoto.read_tiff(result), prophoto.read_tiff(expected))
         self.assertFalse(np.array_equal(prophoto.read_tiff(result), prophoto.read_tiff(unity)))
 
+    def test_zr_shadows_protect_adjacent_sharpening_neighbours_across_strips(self):
+        plain = np.full((260, 12, 3), 32000, dtype=np.uint16)
+        detail = plain + 200
+        plain[128, 4] = 16
+        plain[0, 0] = 16
+        full = _zr_shadows(plain, detail)
+        np.testing.assert_array_equal(full[125:132, 1:8], plain[125:132, 1:8])
+        np.testing.assert_array_equal(full[:4, :4], plain[:4, :4])
+        np.testing.assert_array_equal(full[132:], detail[132:])
+        np.testing.assert_array_equal(full[:, 8:], detail[:, 8:])
+        for y in range(0, len(plain), 128):
+            start, end = max(y - 3, 0), y + 131
+            strip = _zr_shadows(plain[start:end], detail[start:end])
+            np.testing.assert_array_equal(strip[y-start:y-start+128], full[y:y+128])
+
     def test_lossless_zr_import_pairs_half_black_with_weak_detail(self):
         shape = (36, 36, 3)
         self.meta.update(model="Nikon ZR", orientation=1, width=36, height=36, crop=[0, 0, 36, 36])
@@ -673,11 +688,29 @@ class ProfileRenderTests(unittest.TestCase):
 
             normal = run("zr-directional", "control.tif")
             paired = run("zr-relative", "scene.tif")
+            self.assertNotIn("cameraDetail", normal)
+            self.assertNotIn("cameraDetail", paired)
+            protected = run("zr-relative", "protected.tif", zr_detail=True)
+            self.assertEqual(protected["cameraDetail"], "zr-relative")
             self.assertGreater(normal["shadowBlack"], 0)
             self.assertEqual(paired["shadowBlack"], normal["shadowBlack"] / 2)
             self.assertEqual(run("zr-relative", "off.tif", auto_black=False)["shadowBlack"], 0)
             neutral = run("zr-relative", "neutral.tif", import_iso=None)
             self.assertEqual(neutral["shadowBlack"], normal["shadowBlack"])
+            self.assertNotIn("cameraDetail", neutral)
+            self.assertFalse(np.array_equal(prophoto.read_tiff(self.root / "protected.tif"),
+                                            prophoto.read_tiff(self.root / "scene.tif")))
+            run("zr-relative", "final.tif", zr_detail=True, import_detail=True)
+            import_detail.render(self.root / "protected.tif", self.root / "expected.tif", "sharpen-zr")
+            np.testing.assert_array_equal(prophoto.read_tiff(self.root / "final.tif"),
+                                          prophoto.read_tiff(self.root / "expected.tif"))
+            for method, options in (("zr-directional", {}), ("zr-relative", dict(import_iso=None)),
+                                    ("zr-relative", dict(cross_chroma=True)), ("zr-relative", dict(smooth_chroma=True))):
+                with self.assertRaisesRegex(ValueError, "ZR detail"):
+                    run(method, "invalid.tif", zr_detail=True, **options)
+            ref["baselineSharpness"] = 1.33
+            with self.assertRaisesRegex(ValueError, "BaselineSharpness"):
+                run("zr-relative", "invalid.tif", zr_detail=True, import_detail=True)
             for method, source, strength, stage in (
                     ("zr-relative", "scene.tif", 1, "sharpen-zr"),
                     ("zr-relative", "scene.tif", 1.33, "sharpen"),

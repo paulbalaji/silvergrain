@@ -33,6 +33,90 @@ fn validate(input: []const Pixel, output: []Pixel, width: usize, top: usize, neu
 
 const Triplet = @Vector(3, f64);
 
+const ZrSample = struct {
+    level: f64,
+    detail: f64,
+    chroma: Triplet,
+
+    fn init(pixel: Pixel, neutral: Triplet) ZrSample {
+        const raw: Triplet = @floatFromInt(@as(@Vector(3, u16), pixel));
+        const rgb = raw / neutral;
+        const level = (rgb[0] + 2 * rgb[1] + rgb[2]) / 4;
+        return .{
+            .level = level,
+            .detail = rgb[0] / 8 + rgb[2] / 2,
+            .chroma = (rgb - @as(Triplet, @splat(level))) / @as(Triplet, @splat(level + 64)),
+        };
+    }
+};
+
+/// Offline lossless ZR import. Work on white-scaled camera codes after
+/// the lens correction. Two rows of halo suffice for both spatial scales.
+pub fn zrDetail(input: []const Pixel, output: []Pixel, width: usize, top: usize, neutral: [3]f64) !void {
+    try validate(input, output, width, top, neutral);
+    for (neutral) |n| if (n < 0.001) return error.InvalidNeutral;
+    const height = input.len / width;
+    const allocator = std.heap.page_allocator;
+    const scratch = try allocator.alloc(ZrSample, 5 * width);
+    defer allocator.free(scratch);
+
+    // Keep a rolling window of five white-balanced rows. Extend the
+    // actual frame boundary by replicating its outermost samples.
+    for (0..output.len / width + 4) |row| {
+        const start = @min(height - 1, (top + row) -| 2) * width;
+        for (scratch[row % 5 * width ..][0..width], input[start..][0..width]) |*dst, px|
+            dst.* = ZrSample.init(px, neutral);
+        if (row < 4) continue;
+        const y = row - 4;
+        var rows: [5][]const ZrSample = undefined;
+        for (&rows, 0..) |*r, i| r.* = scratch[(y + i) % 5 * width ..][0..width];
+        pixels: for (output[y * width ..][0..width], 0..) |*dst, x| {
+            const pixel = input[(top + y) * width + x];
+            dst.* = pixel;
+            const codes: @Vector(3, u16) = pixel;
+            const centre = rows[2][x];
+            const floor = 1536;
+            if (centre.level <= floor or @reduce(.Min, codes) == 0 or @reduce(.Max, codes) == 65535) continue;
+
+            const taps = [5]f64{ 0, 1, 2, 1, 0 };
+            var level: f64 = 0;
+            var detail: f64 = 0;
+            var fine: Triplet = @splat(0);
+            var broad: Triplet = @splat(0);
+            for (rows, 0..) |r, j| {
+                for (taps, 0..) |tap, i| {
+                    const sample = r[@min(width - 1, (x + i) -| 2)];
+                    const w = tap * taps[j] / 16;
+                    level += sample.level * w;
+                    detail += sample.detail * w;
+                    fine += sample.chroma * @as(Triplet, @splat(w));
+                    broad += sample.chroma;
+                }
+            }
+            // Transfer fine red and blue texture to brightness. Bound
+            // the gain near sharp edges and fade it out in shadows.
+            const k = centre.level + 64;
+            const t = centre.detail / k - detail / (level + 64) + (centre.level - level) / (4 * (level + 64));
+            const gain = t / @sqrt(1 + 128 * t * t);
+            const weight = @min(1, (centre.level - floor) / floor);
+            // Reduce high-frequency colour noise without losing as much
+            // mid-frequency colour contrast as a single low-pass filter.
+            const near = fine - centre.chroma;
+            const far = broad / @as(Triplet, @splat(25)) - centre.chroma;
+            const signal = @as(Triplet, @splat(centre.level)) + centre.chroma * @as(Triplet, @splat(k / 2));
+            const change: [3]f64 = signal * @as(Triplet, @splat(gain)) + near * @as(Triplet, @splat(k / 2)) -
+                far * @as(Triplet, @splat(3 * k / 16));
+            var corrected: Pixel = undefined;
+            for (&corrected, pixel, neutral, 0..) |*out, code, n, i| {
+                const value = @as(f64, @floatFromInt(code)) + weight * n * change[i];
+                if (!(value >= 1 and value <= 65534)) continue :pixels;
+                out.* = quantize(value);
+            }
+            dst.* = corrected;
+        }
+    }
+}
+
 /// Filter a warped strip with a one-row halo. The four axial neighbours
 /// together contribute at most half the chroma. Subtracting the balanced
 /// luma difference preserves brightness detail before clipping and rounding.
@@ -173,11 +257,13 @@ test "strip halos agree with the full frame" {
     for (&input, 0..) |*v, i| v.* = .{ @intCast(500 * i), @intCast(300 * i), @intCast(65000 - i * 700) };
     var full: [input.len]Pixel = undefined;
     var strips: [input.len]Pixel = undefined;
-    try smooth(&input, &full, w, 0, unity);
-    try smooth(input[0 .. 5 * w], strips[0 .. 3 * w], w, 0, unity);
-    try smooth(input[w .. 8 * w], strips[3 * w .. 6 * w], w, 2, unity);
-    try smooth(input[4 * w ..], strips[6 * w ..], w, 2, unity);
-    try testing.expectEqualSlices(Pixel, &full, &strips);
+    inline for (.{ smooth, zrDetail }) |filter| {
+        try filter(&input, &full, w, 0, unity);
+        try filter(input[0 .. 5 * w], strips[0 .. 3 * w], w, 0, unity);
+        try filter(input[w .. 8 * w], strips[3 * w .. 6 * w], w, 2, unity);
+        try filter(input[4 * w ..], strips[6 * w ..], w, 2, unity);
+        try testing.expectEqualSlices(Pixel, &full, &strips);
+    }
 }
 
 test "reject invalid shape and camera neutral" {
@@ -285,4 +371,48 @@ test "green detail preserves a coloured brightness step" {
     try cross(&input, &before, input.len, 0, unity, false);
     try cross(&input, &after, input.len, 0, unity, true);
     try testing.expectEqualSlices(Pixel, &before, &after);
+}
+
+test "ZR detail preserves flat colours, shadow codes and endpoints" {
+    var input: [25]Pixel = @splat(.{ 5600, 11000, 3890 });
+    var out: [25]Pixel = undefined;
+    try zrDetail(&input, &out, 5, 0, .{ 0.45, 1, 0.63 });
+    try testing.expectEqualSlices(Pixel, &input, &out);
+    for ([_]Pixel{ .{ 1536, 1536, 1536 }, .{ 0, 15000, 8000 }, .{ 65000, 65535, 50000 }, .{ 65534, 65534, 65534 } }) |pixel| {
+        input[12] = pixel;
+        try zrDetail(&input, &out, 5, 0, unity);
+        try testing.expectEqual(pixel, out[12]);
+    }
+    try testing.expectError(error.InvalidNeutral, zrDetail(&input, &out, 5, 0, .{ 1, 0.0001, 1 }));
+    try testing.expectError(error.InvalidDimensions, zrDetail(&input, &out, 5, 1, unity));
+}
+
+test "ZR detail restores neutral texture and bounds the gain on steps" {
+    var input: [25]Pixel = @splat(.{ 8000, 8000, 8000 });
+    var out: [25]Pixel = undefined;
+    input[12] = .{ 16000, 16000, 16000 };
+    try zrDetail(&input, &out, 5, 0, unity);
+    const v = out[12][0];
+    try testing.expect(v > 16000 and v < 17600);
+    try testing.expectEqual(Pixel{ v, v, v }, out[12]);
+    try testing.expect(out[11][0] < 8000);
+    try zrDetail(input[12..13], out[0..1], 1, 0, unity);
+    try testing.expectEqual(input[12], out[0]);
+}
+
+test "ZR detail distinguishes red and blue texture at equal camera luminance" {
+    var input: [25]Pixel = @splat(.{ 8000, 8000, 8000 });
+    var out: [25]Pixel = undefined;
+    // Only the broad correction sees this corner.
+    input[0] = .{ 12000, 8000, 4000 };
+    try zrDetail(&input, &out, 5, 0, unity);
+    try testing.expectEqual(Pixel{ 7970, 8000, 8030 }, out[12]);
+
+    input[0] = input[12];
+    input[12] = .{ 12000, 8000, 4000 };
+    try zrDetail(&input, &out, 5, 0, unity);
+    try testing.expect(out[12][1] < 8000 and out[12][0] - out[12][2] < 8000);
+    input[12] = .{ 4000, 8000, 12000 };
+    try zrDetail(&input, &out, 5, 0, unity);
+    try testing.expect(out[12][1] > 8000 and out[12][2] - out[12][0] < 8000);
 }

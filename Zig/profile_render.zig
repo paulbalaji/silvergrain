@@ -122,6 +122,7 @@ export fn sg_camera_chroma(
     switch (mode) {
         0 => chroma.smooth(src, dst, width, top, neutral.*) catch return 4,
         1, 2 => chroma.cross(src, dst, width, top, neutral.*, mode == 2) catch return 4,
+        3 => chroma.zrDetail(src, dst, width, top, neutral.*) catch return 4,
         else => return 4,
     }
     return 0;

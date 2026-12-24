@@ -1592,7 +1592,7 @@ measured-response results on known scenes from six bodies. They exclude Monochro
 ### Recover weak detail on lossless ZR imports
 
 The [paired decoder](#compare-relative-reconstruction-on-lossless-nikon-zr-files)
-now passes 5/6 untouched imports from the public lossless ZR set. Use
+passed 5/6 untouched imports before [shadow protection](#protect-shadows-on-lossless-zr-imports). Use
 the same upright NEF, matched DNG, mandatory lens correction, local
 profile and measured response as the controlled run. Use the ISO from
 the original NEF. All six files have DNG BaselineSharpness 1.
@@ -1633,8 +1633,63 @@ Y RMSE improved on every frame. Across 292,565,952 adjacent pixel pairs,
 missed, reversed and spurious transitions decreased for both luminance
 and colour on each frame, including the subset below Y 0.01.
 
-The offline total is **50/52** on known scenes from six bodies. Controlled
+The offline total was **50/52** on known scenes from six bodies. Controlled
 neutral and Adobe Color remain at 18/18 each. Untouched imports rose to
-14/16. The remaining ZR miss measures 0.99186 mean and 3.20604 p95 ΔE00.
+14/16. The remaining ZR miss measured 0.99186 mean and 3.20604 p95 ΔE00.
 The Q3 miss remains at 1.05021 and 3.42095. The two unstable R6 Mark III
 repeat pairs, Monochrome, app output and iPhone 18 Pro are outside this total.
+
+### Protect shadows on lossless ZR imports
+
+All six untouched Nikon ZR imports pass when adding `--zr-detail` to
+the [paired import command](#recover-weak-detail-on-lossless-zr-imports).
+Leave it off to reproduce the 5/6 control.
+
+The paired offline decoder uses red and blue texture to recover fine
+brightness changes after lens correction and DNG white scaling. It
+compares a 3×3 weighted average with a 5×5 mean to suppress colour
+noise while retaining broader colour contrast. The correction fades
+out in dark camera samples and skips channel endpoints.
+
+The Look can still move a sample into deep shadow. The offline renderer
+therefore develops each strip twice, with and without the correction.
+Before sharpening it uses the uncorrected pixels wherever the lowest
+linear ProPhoto Y in a 7×7 neighbourhood is at most 1/64. It blends in
+the correction up to Y = 1/48. This experiment requires BaselineSharpness 1
+when sharpening and cannot be combined with another camera chroma filter.
+Controlled neutral and Adobe Color runs omit `--import-iso` and keep
+their existing paths.
+
+| Six ZR imports | Previous paired decoder | With protected detail |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.81828 | 0.77350 |
+| Average frame p95 ΔE00 | 2.44843 | 2.32077 |
+| Mean Y SSIM | 0.995729 | 0.997465 |
+| Pixels at ΔE00 ≥ 3 of 146,313,216 | 4,073,142 | 3,440,423 |
+| Missed luminance transitions of 292,565,952 pairs | 3,321,605 | 2,487,263 |
+| Missed colour transitions of 292,565,952 pairs | 873,150 | 855,095 |
+
+Each frame improved on mean and p95 ΔE00, Y SSIM and linear Y RMSE.
+Missed, reversed and spurious transitions fell for luminance and colour
+on every frame. The same counts and mean gradient errors below reference
+Y 0.01 stayed unchanged. Black and white clipping masks were identical.
+Lightroom repeats matched, with zero shifts on all 9 coarse and 77
+dense tiles per frame.
+
+These gains vary with brightness. Across six frames, six brightness
+bands and eight gradient measurements, 25 of 288 measurements worsened.
+For example, one frame had 885 more spurious luminance transitions at
+Y from 1/16 to 1/8. Another missed 643 more at Y from 1/32 to 1/16.
+
+The closest pass moved from 0.991862 to 0.918441 mean ΔE00 and from
+3.206036 to 2.998868 p95. That leaves little margin against the p95
+limit of 3. Using `--fitted-tone` instead of the measured response
+also moved the same six imports from 5/6 to 6/6. The closest frame
+then measured 0.918803 mean and 2.998794 p95. These are known public
+scenes with one zoom lens.
+
+The offline total is **51/52** across six bodies. Controlled neutral
+and Adobe Color each pass 18/18. Untouched imports pass 15/16, with
+one Leica Q3 miss at 1.05021 mean and 3.42095 p95. The two unstable
+R6 Mark III repeats, Monochrome, app output and iPhone 18 Pro remain
+outside this total.

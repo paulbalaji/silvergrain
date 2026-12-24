@@ -195,12 +195,27 @@ def _camera_black(rgb, warped, neutral, scale):
     return min(low, upper - low)
 
 
+def _zr_shadows(original, detailed):
+    # The Look can move a bright camera sample into the toe. Protect the
+    # two-pixel sharpening neighbourhood and its adjacent gradient pair.
+    low = prophoto.y(original)
+    for axis in (0, 1):
+        windows = np.lib.stride_tricks.sliding_window_view(
+            np.pad(low, ((3, 3), (0, 0)) if axis == 0 else ((0, 0), (3, 3)), mode="edge"),
+            7, axis=axis)
+        low = windows.min(axis=-1)
+    weight = np.clip(192 * low - 3, 0, 1)[..., None]
+    change = detailed.astype(np.float64) - original
+    return np.rint(original + weight * change).astype(np.uint16)
+
+
 def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, reference_dng=None,
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
-           fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False):
+           fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False,
+           zr_detail=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if import_iso is not None:
         if type(import_iso) is not int or not 1 <= import_iso < 65535:
@@ -339,6 +354,13 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
 
     zr_import = import_iso is not None and nikon_vignette and meta.get("demosaic") == "zr-relative"
     chroma_mode = 2 if green_detail else int(cross_chroma)
+    if zr_detail:
+        if not zr_import or smooth_chroma or cross_chroma:
+            raise ValueError("ZR detail requires a zr-relative Nikon import without another camera chroma filter")
+        if import_detail and ref["baselineSharpness"] != 1:
+            raise ValueError("ZR detail requires BaselineSharpness 1")
+        lens["cameraDetail"] = "zr-relative"
+        chroma_mode = 3
 
     def strips():
         camera_black = _camera_black(rgb, warped, neutral, scale) if auto_black else 0.0
@@ -346,24 +368,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             # The full floor estimate clips deep shadows on the paired
             # ZR reconstruction. Keep half the offset before the Look.
             camera_black *= 0.5
-        for y in range(0, len(rgb), 128):
-            end = min(y + 128, len(rgb))
-            halo = 2 if smooth_chroma else int(cross_chroma)
-            # Each scene chroma neighbour needs its own green recovery context.
-            margin = int(recover_green) + (7 if import_iso else 0)
-            first = max(0, y - margin)
-            last = min(end + margin, len(rgb))
-            start = max(0, first - halo)
-            stop = min(last + halo, len(rgb))
-            src = warped(start, stop) if warped else np.ascontiguousarray(rgb[start:stop], dtype=np.uint16)
-            if scale != 1:
-                src = np.rint(np.minimum(src * float(scale), 65535)).astype(np.uint16)
-            if halo:
-                filtered = np.empty((last - first, rgb.shape[1], 3), np.uint16)
-                if smooth(src, src.size // 3, filtered, filtered.size // 3,
-                          rgb.shape[1], first - start, neutral / neutral.max(), chroma_mode):
-                    raise ValueError("Invalid chroma input")
-                src = filtered
+
+        def develop(src):
             dst = np.empty(src.shape, np.float64)
             code = kernel(data, len(data), model, kelvin, neutral, signature, diagonal, index, baseline,
                           src, src.size // 3, src.shape[1], dst, info, linear_gain, response,
@@ -376,12 +382,41 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                                   7: "Highlight experiment requires zero EV or above and a tone response without linear gain",
                                   8: "Patch shoulder requires maximum channel gain in [1.5, 4]",
                                   9: "Invalid scene chroma input or insufficient memory"}[code])
-            dst = dst[y - first:end - first]
+            return dst
+
+        guard = 3 if zr_detail else 0
+        halo = 2 if smooth_chroma or zr_detail else int(cross_chroma)
+        for y in range(0, len(rgb), 128):
+            end = min(y + 128, len(rgb))
+            begin, finish = max(0, y - guard), min(end + guard, len(rgb))
+            # Each scene chroma neighbour needs its own green recovery context.
+            margin = int(recover_green) + (7 if import_iso else 0)
+            first = max(0, begin - margin)
+            last = min(finish + margin, len(rgb))
+            start = max(0, first - halo)
+            stop = min(last + halo, len(rgb))
+            src = warped(start, stop) if warped else np.ascontiguousarray(rgb[start:stop], dtype=np.uint16)
+            if scale != 1:
+                src = np.rint(np.minimum(src * float(scale), 65535)).astype(np.uint16)
+            if zr_detail:
+                original = src[first - start:last - start]
+            if halo:
+                filtered = np.empty((last - first, rgb.shape[1], 3), np.uint16)
+                if smooth(src, src.size // 3, filtered, filtered.size // 3,
+                          rgb.shape[1], first - start, neutral / neutral.max(), chroma_mode):
+                    raise ValueError("Invalid chroma input")
+                src = filtered
+            context = slice(begin - first, finish - first)
+            dst = develop(src)[context]
             if linear:
                 yield dst.astype("<f4")
             elif prophoto_reference is not None:
                 # Match the float32 stage dump before quantisation.
-                yield prophoto.encode(dst.astype("<f4"))
+                encoded = prophoto.encode(dst.astype("<f4"))
+                if zr_detail:
+                    plain = prophoto.encode(develop(original)[context].astype("<f4"))
+                    encoded = _zr_shadows(plain, encoded)[y - begin:end - begin]
+                yield encoded
             else:
                 yield _srgb(dst)
 
@@ -457,6 +492,8 @@ if __name__ == "__main__":
                         help="Add α7 IV radial distortion from the ARW or the matching bicubic DNG warp")
     parser.add_argument("--nikon-vignette", action="store_true",
                         help="Correct shading with the lossless ZR NEF metadata from --lens-source")
+    parser.add_argument("--zr-detail", action="store_true",
+                        help="Test shadow-protected texture on a zr-relative import with --nikon-vignette and --import-iso")
     parser.add_argument("--sony-vignette", type=Path, metavar="RAW.lcp",
                         help="Correct shading with a matching local RAW lens profile after --sony-distortion")
     parser.add_argument("--lens-source", type=Path, metavar="ORIGINAL",
