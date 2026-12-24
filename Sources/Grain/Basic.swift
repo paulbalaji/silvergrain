@@ -74,7 +74,7 @@ package struct BasicEdits: Hashable, Codable, Sendable {
         return true
     }
 
-    func apply(_ input: CIImage) throws -> CIImage {
+    func apply(_ input: CIImage, grayMixer: [String: Double]? = nil) throws -> CIImage {
         var image = input
         if highlights != 0 || shadows != 0 || blacks != 0 || whites != 0 {
             // Keep each interior anchor in its own region to preserve tonal order.
@@ -101,6 +101,9 @@ package struct BasicEdits: Hashable, Codable, Sendable {
                     kCIInputTargetImageKey: blurred, kCIInputTimeKey: -amount / 170
                 ]).cropped(to: input.extent)
             }
+        }
+        if profile == .mono, let grayMixer {
+            image = try ColourEdits.mixGray(image, bands: grayMixer)
         }
         if dehaze != 0 || profile != .standard {
             let contrast = profile == .soft ? 0.91 : profile == .vivid ? 1.08 : 1.0

@@ -4,7 +4,7 @@ package enum EditGroup: String, CaseIterable, Sendable {
     // Raw values are persisted in named subsets, independent of display labels.
     case profile, whiteBalance, exposure, contrast, highlights, shadows, whites, blacks
     case texture, clarity, dehaze, vibrance, saturation, parametricCurve, pointCurve
-    case mixer, grading, calibration, sharpening, luminanceNoise, colorNoise
+    case mixer, grayMixer, grading, calibration, sharpening, luminanceNoise, colorNoise
     case lensProfile, distortion, lensVignette, transform, vignette, grain, crop
 
     package var title: String {
@@ -25,6 +25,7 @@ package enum EditGroup: String, CaseIterable, Sendable {
         case .parametricCurve: "Parametric Curve"
         case .pointCurve: "Point Curve"
         case .mixer: "Color Mixer"
+        case .grayMixer: "B&W Mix"
         case .grading: "Color Grading"
         case .calibration: "Calibration"
         case .sharpening: "Sharpening"
@@ -49,7 +50,7 @@ package enum EditGroup: String, CaseIterable, Sendable {
             case .exposure, .contrast, .highlights, .shadows, .whites, .blacks: groups.tone
             case .texture, .clarity, .dehaze, .vibrance, .saturation: groups.presence
             case .parametricCurve, .pointCurve: groups.curves
-            case .mixer: groups.mixer
+            case .mixer, .grayMixer: groups.mixer
             case .grading: groups.grading
             case .calibration: groups.calibration
             case .sharpening, .luminanceNoise, .colorNoise: groups.detail
@@ -70,6 +71,7 @@ extension Edits {
         if vibrance == 0 { source.vibrance = nil }
         if var channels = colour {
             channels.mixer = channels.mixer.filter { $0.value != ColourControl() }
+            if channels.grayMixer?.values.allSatisfy({ $0 == 0 }) == true { channels.grayMixer = nil }
             channels.grading = channels.grading.filter { $0.value != ColourControl() }
             channels.primaries = channels.primaries.filter { $0.value != ColourControl() }
             source.colour = channels
@@ -127,6 +129,7 @@ extension Edits {
                 curvesToApply.green = sourceCurves.green
                 curvesToApply.blue = sourceCurves.blue
             case .mixer: channels.mixer = sourceColour.mixer
+            case .grayMixer: channels.grayMixer = sourceColour.grayMixer
             case .grading:
                 channels.grading = sourceColour.grading
                 channels.blending = sourceColour.blending
@@ -230,6 +233,10 @@ extension Edits {
             var target = colour ?? ColourEdits()
             copyChanges(&target, old, new, [\.blending, \.balance, \.shadowTint])
             syncChannels(&target.mixer, old.mixer, new.mixer)
+            for name in ColourEdits.names {
+                let value = new.grayMixer?[name] ?? 0
+                if value != (old.grayMixer?[name] ?? 0) { target.setGrayMixer(name, value: value) }
+            }
             syncChannels(&target.grading, old.grading, new.grading)
             syncChannels(&target.primaries, old.primaries, new.primaries)
             colour = target == ColourEdits() ? nil : target

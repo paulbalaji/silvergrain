@@ -43,6 +43,7 @@ struct SettingsPicker: View {
                 column {
                     section("Curve", [.parametricCurve, .pointCurve])
                     field(.mixer)
+                    field(.grayMixer)
                     field(.grading)
                     field(.calibration)
                     section("Detail", [.sharpening, .luminanceNoise, .colorNoise])

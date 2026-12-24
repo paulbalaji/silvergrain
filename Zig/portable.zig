@@ -17,6 +17,7 @@ comptime {
     _ = @import("delivery.zig");
     _ = @import("focus.zig");
     _ = @import("colour.zig");
+    _ = @import("gray_mix.zig");
 }
 
 test {

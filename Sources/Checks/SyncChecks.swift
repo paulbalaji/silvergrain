@@ -35,6 +35,7 @@ extension Checks {
             }
             if curves != CurveEdits() { value.curves = curves }
             if groups.contains(.mixer) { colour.mixer["Red", default: .init()].hue = 13 }
+            if groups.contains(.grayMixer) { colour.grayMixer = ["Red": -17, "Aqua": 42] }
             if groups.contains(.grading) {
                 colour.grading["Shadows", default: .init()].saturation = 60
                 colour.blending = 23; colour.balance = -14
@@ -97,6 +98,7 @@ extension Checks {
         explicit.tint = 0
         explicit.vibrance = 0
         explicit.colour?.mixer["Red"] = ColourControl()
+        explicit.colour?.grayMixer = ["Blue": 0]
         explicit.colour?.grading["Midtones"] = ColourControl()
         explicit.colour?.primaries["Blue"] = ColourControl()
         try expect(explicit.modifiedGroups.isEmpty, "ignore explicit neutral settings")
@@ -130,12 +132,14 @@ extension Checks {
         before.colour = ColourEdits()
         before.colour?.mixer["Red", default: .init()].hue = 12
         before.colour?.mixer["Yellow", default: .init()].luminance = 10
+        before.colour?.grayMixer = ["Red": 18, "Orange": -23]
 
         var after = before
         after.exposure = 1.5
         after.tint = nil
         after.basic?.shadows = 27
         after.colour?.mixer.removeAll()
+        after.colour?.grayMixer = ["Orange": -23, "Yellow": 17]
         after.colour?.grading["Shadows", default: .init()].saturation = 30
         after.colour?.primaries["Blue", default: .init()].hue = -40
         after.finishing = FinishingEdits()
@@ -152,6 +156,7 @@ extension Checks {
         target.finishing?.sharpen = 45
         target.finishing?.grain = 16
         target.colour?.mixer["Red"]?.saturation = 55
+        target.colour?.grayMixer = ["Red": -43, "Orange": -17, "Blue": 36]
         target.colour?.grading["Shadows", default: .init()].hue = 200
         target.colour?.primaries["Blue", default: .init()].saturation = -10
         target.curves = CurveEdits()
@@ -169,6 +174,8 @@ extension Checks {
                    "auto sync changes radius independently of sharpening and grain")
         try expect(target.colour?.mixer["Yellow"] == nil && target.colour?.mixer["Red"]?.hue == 0 &&
                    target.colour?.mixer["Red"]?.saturation == 55, "auto sync handles sparse mixer resets")
+        try expect(target.colour?.grayMixer == ["Orange": -17, "Blue": 36, "Yellow": 17],
+                   "auto sync replaces only changed B&W bands, including resets")
         try expect(target.colour?.grading["Shadows"]?.hue == 200 && target.colour?.grading["Shadows"]?.saturation == 30 &&
                    target.colour?.primaries["Blue"]?.hue == -40 && target.colour?.primaries["Blue"]?.saturation == -10,
                    "auto sync merges grading and calibration by component")

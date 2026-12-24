@@ -2,6 +2,7 @@ import Foundation
 import CryptoKit
 import Grain
 import GrainZig
+import SwiftUI
 
 // Exercise the packaged executable and its native bridges without opening
 // the user's projects, restoring windows or starting the import observers.
@@ -32,6 +33,8 @@ import GrainZig
         print("PASS packaged Zig workspace, macOS shortcuts and temporary SQLite catalogue")
         try checkBasicReset(root)
         print("PASS Basic group resets, Auto Sync, Undo and Redo")
+        try checkMixers(root)
+        print("PASS Color Mixer and B&W Mix targets, profile changes and resets")
         try checkSettings(root)
         print("PASS named subsets, selective Copy, Paste, Sync and Previous across cameras, Undo and Redo")
         try checkCrop(root)
@@ -274,6 +277,50 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
     }
     undo.undo()
     guard lib.photos.map(\.edits) == after else { throw Failure("One undo must restore both photos") }
+}
+
+@MainActor private func checkMixers(_ root: URL) throws {
+    let catalogue = try Catalogue(at: root.appending(path: "Mixers"))
+    let first = try workspacePhoto(root.appending(path: "colour.jpg"), bytes: Data([1]))
+    var second = try workspacePhoto(root.appending(path: "mono.jpg"), bytes: Data([2]))
+    second.edits.basic = BasicEdits()
+    second.edits.basic?.profile = .mono
+    try catalogue.save([first, second])
+    let lib = try Library(catalogue: catalogue)
+    lib.select(first)
+    lib.send(.develop)
+    let colour = Inspector(lib: lib, photo: first).colourEdits
+    let scale = SliderScale(-100...100, digits: 0)
+    let hsl = AdjustmentTarget(name: "Color Mixer/Color Mixer Luminance/Blue",
+                               value: colour.mixer.channel("Blue").luminance, scale: scale)
+    let gray = AdjustmentTarget(name: "B&W Mix/Blue", value: colour.grayBand("Blue"), scale: scale)
+    func step(_ target: AdjustmentTarget, _ direction: Int) {
+        target.available(in: lib)?.step(direction, coarse: false, fine: false, in: lib)
+    }
+    step(hsl, 1)
+    lib.monochrome()
+    guard hsl.available(in: lib) == nil else { throw Failure("Hidden HSL target in Monochrome") }
+    gray.value.wrappedValue = 12
+    lib.monochrome()
+    guard lib.active?.edits.basic?.profile == .mono, lib.draft?.edits.colour?.grayMixer == ["Blue": 12] else {
+        throw Failure("Switching profiles interrupted a B&W Mix drag")
+    }
+    lib.draft = nil
+    step(gray, -1)
+    lib.monochrome()
+    guard gray.available(in: lib) == nil, hsl.available(in: lib) != nil,
+          lib.active?.edits.colour?.mixer["Blue"]?.luminance == 5,
+          lib.active?.edits.colour?.grayMixer == ["Blue": -5] else {
+        throw Failure("Switching profiles lost a mixer or enabled a hidden target")
+    }
+    let saved = lib.photos[0].edits
+    lib.select(second)
+    step(gray, 1)
+    guard lib.active?.edits.colour?.grayMixer == ["Blue": 5] else { throw Failure("Stale B&W Mix binding") }
+    step(gray, -1)
+    guard try catalogue.load().map(\.edits) == [saved, second.edits] else {
+        throw Failure("B&W Mix reset left a neutral record or changed another photo")
+    }
 }
 
 @MainActor private func checkSettings(_ root: URL) throws {

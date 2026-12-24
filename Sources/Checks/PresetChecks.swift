@@ -380,6 +380,21 @@ extension Checks {
                    treatment.basic?.clarity == 0 && treatment.exposure == 0,
                    "Look parameters supply only a monochrome hint and retain unsupported profile warnings")
         let colour = try read(#"c:ConvertToGrayscale="False""#, parameters)
+        var bands = Edits()
+        try read(#"c:GrayMixerRed="60" c:GrayMixerOrange="-50" c:LuminanceAdjustmentRed="5""#).apply(to: &bands)
+        let manual = try read(#"c:AutoGrayscaleMix="False" c:GrayMixerRed="0" c:GrayMixerAqua="-101""#,
+                              "<c:GrayMixerBlue>+31.5</c:GrayMixerBlue>")
+        manual.apply(to: &bands)
+        try expect(manual.supported == ["GrayMixerBlue", "GrayMixerRed"] && manual.unsupported == ["GrayMixerAqua"] &&
+                   bands.colour?.grayMixer == ["Orange": -50, "Blue": 31.5] &&
+                   bands.colour?.mixer["Red"]?.luminance == 5 && bands.basic == nil,
+                   "manual B&W presets reset explicit zeros and preserve omitted bands, colour and treatment")
+        let automaticMix = try read(#"c:AutoGrayscaleMix="True""#)
+        try expect(automaticMix.unsupported == ["AutoGrayscaleMix"], "automatic B&W mix remains unsupported")
+        var resetMix = Edits()
+        try read(#"c:GrayMixerBlue="-20""#).apply(to: &resetMix)
+        try read(#"c:GrayMixerBlue="0""#).apply(to: &resetMix)
+        try expect(resetMix == Edits(), "resetting the final B&W band clears the empty colour record")
         var sliders = fixed
         try read(#"c:ConvertToGrayscale="True" c:Vibrance="-100" c:Saturation="100""#).apply(to: &sliders)
         let mixedMono = try await jpeg(sliders, "mono-sliders")

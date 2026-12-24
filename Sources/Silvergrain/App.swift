@@ -98,13 +98,7 @@ struct Workspace: View {
     @ViewState private var secondary = SecondaryPreview()
     @ViewState private var selectedAdjustment: AdjustmentTarget?
 
-    // A target can outlive a profile change or a change of photo.
-    private var adjustment: AdjustmentTarget? {
-        guard let target = selectedAdjustment else { return nil }
-        if target.name == "Basic/Vibrance" || target.name == "Basic/Saturation",
-           let photo = lib.active, lib.previewPhoto(photo).edits.basic?.profile == .mono { return nil }
-        return target
-    }
+    private var adjustment: AdjustmentTarget? { selectedAdjustment?.available(in: lib) }
 
     func module(_ title: String, develop: Bool, height: CGFloat) -> some View {
         let active = lib.develop == develop

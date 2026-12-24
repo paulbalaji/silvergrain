@@ -463,7 +463,8 @@ final class Library {
     }
 
     func monochrome() {
-        guard let active else { return }
+        // Switching treatment would remove the active mixer during a drag or preview.
+        guard draft == nil, let active else { return }
         var edits = active.edits
         var basic = edits.basic ?? BasicEdits()
         basic.profile = basic.profile == .mono ? .standard : .mono

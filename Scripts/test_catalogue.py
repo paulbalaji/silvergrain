@@ -81,6 +81,24 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(copy.attrib, {f"{{{CRS}}}WhiteBalance": "As Shot"})
         self.assertIsNone(xmp(parse_settings('s = { Look = { WhiteBalance = "As Shot" } }')))
 
+    def test_manual_gray_mixer_bands(self):
+        bands = {"Red": -100, "Orange": -42, "Yellow": -7, "Green": 0,
+                 "Aqua": 8, "Blue": 23.5, "Purple": 67, "Magenta": 100}
+        manual = ", ".join(f"GrayMixer{name} = {value}" for name, value in bands.items())
+        self.db.executemany("UPDATE Adobe_imageDevelopSettings SET text = ? WHERE image = ?", [
+            ('s = { AutoGrayscaleMix = true, GrayMixerRed = false, GrayMixerBlue = "45", '
+             'GrayMixerInfrared = 6, Look = { GrayMixerAqua = 22 } }', 10),
+            ('s = { ConvertToGrayscale = true, LuminanceAdjustmentBlue = -5, ' + manual + ' }', 12),
+        ])
+        self.db.commit()
+        master, copy = self.rows()
+        self.assertIsNone(master["settings"])
+        desc = ET.parse(copy["settings"]).getroot()[0]
+        self.assertEqual(desc.get(f"{{{CRS}}}ConvertToGrayscale"), "True")
+        self.assertEqual(desc.get(f"{{{CRS}}}LuminanceAdjustmentBlue"), "-5.0")
+        for name, value in bands.items():
+            self.assertEqual(desc.get(f"{{{CRS}}}GrayMixer{name}"), str(float(value)))
+
     def test_missing_and_ambiguous_files(self):
         self.image.unlink()
         with self.assertRaisesRegex(ValueError, "ambiguous"):

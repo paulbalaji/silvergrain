@@ -434,8 +434,11 @@ struct Inspector: View {
             section("Tone Curve") {
                 CurvePanel(value: staged(\.curves, CurveEdits()), lib: lib, photo: displayed)
             }
-            section("Color Mixer") { MixerPanel(value: staged(\.colour, ColourEdits())) }
-            section("Color Grading") { GradingPanel(value: staged(\.colour, ColourEdits())) }
+            let monochrome = edits.profile == .mono
+            section(monochrome ? EditGroup.grayMixer.title : EditGroup.mixer.title) {
+                MixerPanel(value: colourEdits, monochrome: monochrome)
+            }
+            section("Color Grading") { GradingPanel(value: colourEdits) }
             section("Detail") {
                 DetailPanel(value: staged(\.finishing, FinishingEdits()), lib: lib, photo: displayed)
             }
@@ -444,7 +447,7 @@ struct Inspector: View {
             }
             section("Transform") { TransformPanel(value: staged(\.finishing, FinishingEdits())) }
             section("Effects") { EffectsPanel(value: staged(\.finishing, FinishingEdits())) }
-            section("Calibration") { CalibrationPanel(value: staged(\.colour, ColourEdits())) }
+            section("Calibration") { CalibrationPanel(value: colourEdits) }
         }
         .environment(\.finishEdit, { if let draft = lib.draft, draft.id == photo.id { commit(draft.edits) } })
     }
@@ -612,6 +615,8 @@ struct Inspector: View {
         }
         .buttonStyle(.plain).help(title).accessibilityLabel(title)
     }
+
+    var colourEdits: Binding<ColourEdits> { staged(\.colour, ColourEdits()) }
 
     private func stage<T>(_ key: WritableKeyPath<Edits, T>) -> Binding<T> {
         // A keyboard adjustment can outlive this view's photo or its latest render.
@@ -831,7 +836,8 @@ private struct Fold<Content: View>: View {
             edits.vibrance = nil
             edits.saturation = 1
         case "Tone Curve": edits.curves = nil
-        case "Color Mixer": edits.colour?.mixer = [:]
+        case EditGroup.mixer.title: edits.apply(Edits(), groups: [.mixer])
+        case EditGroup.grayMixer.title: edits.apply(Edits(), groups: [.grayMixer])
         case "Color Grading": edits.colour?.grading = [:]
         case "Calibration":
             edits.colour?.primaries = [:]

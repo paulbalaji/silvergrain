@@ -1,11 +1,20 @@
 import Grain
 import SwiftUI
 
-private extension Binding where Value == [String: ColourControl] {
+extension Binding where Value == [String: ColourControl] {
     func channel(_ name: String) -> Binding<ColourControl> {
         Binding<ColourControl>(
             get: { wrappedValue[name] ?? .init() },
             set: { wrappedValue[name] = $0 == ColourControl() ? nil : $0 }
+        )
+    }
+}
+
+extension Binding where Value == ColourEdits {
+    func grayBand(_ name: String) -> Binding<Double> {
+        Binding<Double>(
+            get: { wrappedValue.grayMixer?[name] ?? 0 },
+            set: { wrappedValue.setGrayMixer(name, value: $0) }
         )
     }
 }
@@ -17,10 +26,28 @@ private func swatch(_ degrees: Double, saturation: Double = 0.82, brightness: Do
 
 struct MixerPanel: View {
     @Binding var value: ColourEdits
+    let monochrome: Bool
     @ViewState private var tab = "Hue"
     private let sections = ["Hue", "Saturation", "Luminance"]
 
     var body: some View {
+        if monochrome {
+            VStack(spacing: 0) {
+                ForEach(ColourEdits.names.indices, id: \.self) { index in
+                    let name = ColourEdits.names[index]
+                    DevelopSlider(name, value: $value.grayBand(name), colors: luminanceColors(ColourEdits.hues[index]))
+                }
+            }
+        } else {
+            hsl
+        }
+    }
+
+    private func luminanceColors(_ hue: Double) -> [Color] {
+        [swatch(hue, brightness: 0.22), swatch(hue), swatch(hue, saturation: 0.24, brightness: 1)]
+    }
+
+    private var hsl: some View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
                 ForEach(sections + ["All"], id: \.self) { name in
@@ -47,9 +74,7 @@ struct MixerPanel: View {
                         case "Saturation":
                             DevelopSlider(name, value: band.saturation, colors: [.gray, swatch(hue)])
                         default:
-                            DevelopSlider(name, value: band.luminance, colors: [
-                                swatch(hue, brightness: 0.22), swatch(hue), swatch(hue, saturation: 0.24, brightness: 1)
-                            ])
+                            DevelopSlider(name, value: band.luminance, colors: luminanceColors(hue))
                         }
                     }.adjustmentGroup("Color Mixer " + section)
                 }

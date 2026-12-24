@@ -51,6 +51,19 @@ struct AdjustmentTarget {
     let value: Binding<Double>
     let scale: SliderScale
 
+    // Keep the target across profile and photo changes, but pause hidden controls.
+    @MainActor func available(in lib: Library) -> AdjustmentTarget? {
+        guard let photo = lib.active else { return nil }
+        if lib.previewPhoto(photo).edits.basic?.profile == .mono {
+            if name == "Basic/Vibrance" || name == "Basic/Saturation" || name.hasPrefix(EditGroup.mixer.title + "/") {
+                return nil
+            }
+        } else if name.hasPrefix(EditGroup.grayMixer.title + "/") {
+            return nil
+        }
+        return self
+    }
+
     @MainActor func step(_ direction: Int, coarse: Bool, fine: Bool, in lib: Library) {
         guard let photo = lib.active, lib.draft == nil else { return }
         // The target can outlive the crop panel or its selected aspect.

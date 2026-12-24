@@ -169,6 +169,63 @@ Vibrance +100 previously reduced the GR III mean ΔE00 from 2.71589 to
 2.38289 while increasing its p95 from 4.39500 to 4.95632. At −100 the α7 IV p95 was 9.70055. With the
 fix it stays at 4.75176 at Vibrance −100, 0 and +100.
 
+#### Check manual B&W Mix in Monochrome
+
+On fresh copies of the six public controls, apply Adobe Monochrome.
+Turn off automatic mixing. Set all eight GrayMixer fields to zero and
+export the baseline. Test three combinations independently, clearing
+the other six bands each time.
+
+| Edit | First band | Second band |
+| --- | --- | --- |
+| Sky | Blue −55 | Aqua −20 |
+| Warm tones | Orange +45 | Red +25 |
+| Foliage | Green −50 | Yellow +25 |
+
+Repeat each export, check the settings readback and restore the zero
+mix. Run RenderPairs with the matching numeric XMP fields and
+`ConvertToGrayscale="True"`. Compare full-size ProPhoto RGB16 pixels.
+Reject unequal repeats, changed resets and missing registration tiles.
+
+For each pixel, subtract each renderer’s own baseline L* from its
+edited L*. The response error is the absolute difference between
+these changes. Ignoring the controls gives a predicted change of
+zero. This isolates the effect of a slider from the existing difference
+in Monochrome rendering. Report whole-image ΔE00 separately.
+
+In a 384-patch synthetic chart, we tested each band at −50 and +50
+and two combinations. The mean response error across the 18 edits
+fell from 1.004 to 0.413 L*. We used this chart to tune the mix.
+
+For the public RAWs, each row averages the eligible edits on one
+frame. We excluded the 5D Mark IV sky edit because one tile in the
+comparison with the old renderer had weak registration.
+
+| Camera | Edits | Mean response error before (L*) | Mean response error after (L*) |
+| --- | ---: | ---: | ---: |
+| GR III | 3 | 2.185 | 1.051 |
+| α7 IV | 3 | 1.905 | 1.153 |
+| 5D Mark IV | 2 | 0.410 | 0.253 |
+| Nikon ZR | 3 | 1.039 | 0.796 |
+| Q3 | 3 | 1.047 | 0.636 |
+| R6 Mark III | 3 | 1.767 | 0.752 |
+| All eligible edits | 17 | 1.450 | 0.804 |
+
+Mean absolute, RMS and 95th percentile response errors fell on all
+17 eligible edits. Whole-image mean ΔE00 fell from 2.949 to 2.540 across the edits,
+but increased on 6 of them. The largest increase was 0.434 on GR III warm tones.
+No edited frame met the absolute colour gate. The native Monochrome baseline
+still differs from Adobe Monochrome.
+
+Across 581,431,296 edited pixel comparisons, the mix brought 2,825
+additional pixels to black and 1,179 to white. While a slider was
+active, the synthetic neutral patch medians changed by less than
+0.039 L*.
+
+Resetting the mix returned the exact original Monochrome pixels on
+all six frames and the chart. The same inputs in colour with Blue −100
+also matched the previous colour output exactly.
+
 #### Can one linear grayscale mix improve all six cameras?
 
 We tested a simple model on the six app neutrals above. Convert each

@@ -46,6 +46,7 @@ struct FilmstripCell: View {
         if let finish = edit.finishing, finish != FinishingEdits() { return true }
         guard let colour = edit.colour else { return false }
         return colour.shadowTint != 0 || colour.mixer.values.contains { $0 != ColourControl() } ||
+            colour.grayMixer?.values.contains { $0 != 0 } == true ||
             colour.primaries.values.contains { $0 != ColourControl() } ||
             colour.grading.values.contains { $0.saturation != 0 || $0.luminance != 0 }
     }

@@ -319,6 +319,8 @@ package struct Preset: Identifiable, Sendable {
         let asShot = fields["WhiteBalance"] == "As Shot" && !ignored.contains("WhiteBalance")
         for (key, text) in fields where !ignored.contains(key) && key != "WhiteBalance" && key != Self.grayscale {
             if asShot && (key == "Temperature" || key == "Tint") { continue }
+            // Silvergrain only uses manual B&W Mix values.
+            if key == "AutoGrayscaleMix", ["false", "0"].contains(text.lowercased()) { continue }
             guard let value = Double(text), value.isFinite else { ignored.insert(key); continue }
             switch key {
             case "Exposure2012" where (-5...5).contains(value): settings[key] = value
@@ -361,7 +363,7 @@ package struct Preset: Identifiable, Sendable {
         var finishing = edits.finishing ?? FinishingEdits()
         if basic.setXMP(key, value: value) { edits.basic = basic }
         else if curves.setXMP(key, value: value) { edits.curves = curves }
-        else if colour.setXMP(key, value: value) { edits.colour = colour }
+        else if colour.setXMP(key, value: value) { edits.colour = colour == ColourEdits() ? nil : colour }
         else if finishing.setXMP(key, value: value) { edits.finishing = finishing }
         else { return false }
         return true

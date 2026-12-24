@@ -64,6 +64,10 @@ int32_t sg_colour_cube(const sg_control *controls, size_t control_count,
                        uint32_t mix, double blending, double balance,
                        double shadow_tint, float *out, size_t out_count);
 
+// Eight B&W Mix sliders in mixer order. Same RGBA layout as sg_colour_cube.
+int32_t sg_gray_mix_cube(const double *controls, size_t control_count,
+                         float *out, size_t out_count);
+
 #ifdef __cplusplus
 }
 #endif

@@ -83,6 +83,7 @@ import UniformTypeIdentifiers
         try await presetChecks(photo, engine: engine)
         try curveChecks()
         try colourChecks()
+        try await grayMixerPixelChecks(engine: engine)
         try await finishingChecks(engine: engine)
         try syncChecks()
         try sliderChecks()
@@ -307,6 +308,21 @@ import UniformTypeIdentifiers
         let inertPair = try paired.plan([negative, renderedSibling])
         let inert = try await engine.deliver(inertPair[0], folder: folder, options: paired)
         try expect(inert.failed.isEmpty && inert.written.count == 1, "inert RAW settings preserve the JPEG preference")
+        var mix = ColourEdits()
+        mix.setGrayMixer("Blue", value: -35)
+        negative.edits = Edits()
+        negative.edits.colour = mix
+        paired.prefix = "colour-mix"
+        let colourPair = try paired.plan([negative, renderedSibling])
+        let colour = try await engine.deliver(colourPair[0], folder: folder, options: paired)
+        try expect(colour.failed.isEmpty && colour.written.count == 1, "dormant B&W Mix on RAW keeps the colour JPEG")
+        negative.edits.basic = BasicEdits()
+        negative.edits.basic?.profile = .mono
+        renderedSibling.edits.colour = mix
+        paired.prefix = "mono-mix"
+        let monoPair = try paired.plan([renderedSibling, negative])
+        let mono = try await engine.deliver(monoPair[0], folder: folder, options: paired)
+        try expect(mono.failed.count == 1 && mono.written.isEmpty, "dormant B&W Mix on JPEG keeps the Monochrome RAW")
         let changed = try options.plan([jpeg, dng])
         let partial = try await engine.deliver(changed[0], folder: folder, options: options)
         try expect(try partial.renderedJPEG?.verifiedURL() == partial.written.first && partial.written.count == 1 && partial.failed.count == 1 &&

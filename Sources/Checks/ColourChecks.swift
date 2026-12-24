@@ -3,7 +3,69 @@ import Foundation
 import Grain
 
 extension Checks {
+    static func grayMixerPixelChecks(engine: isolated Imaging) throws {
+        // One row of saturated red, saturated blue and neutral grey in sRGB.
+        let patches = Data([216, 24, 24, 255, 24, 24, 216, 255, 128, 128, 128, 255])
+        let source = CIImage(bitmapData: patches, bytesPerRow: patches.count, size: CGSize(width: 3, height: 1),
+                             format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        func pixels(_ edits: Edits, on engine: isolated Imaging) throws -> [Int] {
+            let frame = try engine.render(source, edits: edits, edge: 0)
+            guard let bytes = frame.dataProvider?.data, CFDataGetLength(bytes) >= patches.count else {
+                throw Failure("Missing B&W patch pixels")
+            }
+            return (bytes as Data).prefix(patches.count).map(Int.init)
+        }
+
+        let colour = try pixels(Edits(), on: engine)
+        var mono = Edits()
+        mono.basic = BasicEdits()
+        mono.basic?.profile = .mono
+        let baseline = try pixels(mono, on: engine)
+        var mixed = mono
+        mixed.colour = ColourEdits()
+        mixed.colour?.setGrayMixer("Red", value: 50)
+        let up = try pixels(mixed, on: engine)
+        mixed.colour?.setGrayMixer("Red", value: -50)
+        let down = try pixels(mixed, on: engine)
+        try expect(up[0] - baseline[0] > abs(up[4] - baseline[4]) && down[0] < baseline[0],
+                   "B&W Red brightens red more than blue and reverses direction for a negative amount")
+        try expect(abs(up[0] - up[2]) <= 1 && abs(down[0] - down[2]) <= 1 &&
+                   abs(up[8] - baseline[8]) <= 1 && abs(down[8] - baseline[8]) <= 1,
+                   "B&W Mix stays monochrome and preserves the neutral patch")
+        mixed.apply(Edits(), groups: [.grayMixer])
+        try expect(try pixels(mixed, on: engine) == baseline, "B&W Mix reset restores the exact Monochrome pixels")
+
+        mixed.colour = ColourEdits()
+        mixed.colour?.setGrayMixer("Red", value: 50)
+        mixed.basic = nil
+        try expect(try pixels(mixed, on: engine) == colour, "B&W Mix is dormant in colour")
+        mixed.colour?.mixer["Red", default: .init()].luminance = -60
+        let hsl = try pixels(mixed, on: engine)
+        mixed.basic = mono.basic
+        try expect(try pixels(mixed, on: engine) == up, "Color Mixer is dormant in Monochrome")
+        mixed.basic = nil
+        mixed.apply(Edits(), groups: [.grayMixer])
+        try expect(try pixels(mixed, on: engine) == hsl && hsl != colour, "colour restores independent HSL edits")
+    }
+
+    private static func grayMixerChecks() throws {
+        let old = #"{"mixer":{},"grading":{},"primaries":{},"blending":50,"balance":0,"shadowTint":0}"#
+        var edits = try JSONDecoder().decode(ColourEdits.self, from: Data(old.utf8))
+        try expect(edits == ColourEdits() && edits.grayMixer == nil, "older colour edits have no B&W mix")
+        for (index, name) in ColourEdits.names.enumerated() {
+            let value = index.isMultiple(of: 2) ? 100.0 : -100.0
+            try expect(edits.setXMP("GrayMixer" + name, value: value) && edits.grayMixer?[name] == value,
+                       "B&W mix accepts signed endpoints for \(name)")
+        }
+        let saved = try JSONEncoder().encode(edits)
+        try expect(try JSONDecoder().decode(ColourEdits.self, from: saved) == edits, "B&W mix survives reopen")
+        try expect(!edits.setXMP("GrayMixerRed", value: .nan) && !edits.setXMP("GrayMixerRed", value: 101) &&
+                   !edits.setXMP("GrayMixerRed", value: -101) && !edits.setXMP("GrayMixerInfrared", value: 30) &&
+                   edits.grayMixer?["Red"] == 100, "invalid B&W values leave existing bands untouched")
+    }
+
     static func colourChecks() throws {
+        try grayMixerChecks()
         let context = CIContext()
         let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
         func render(_ edits: ColourEdits, _ r: UInt8, _ g: UInt8, _ b: UInt8) throws -> [UInt8] {

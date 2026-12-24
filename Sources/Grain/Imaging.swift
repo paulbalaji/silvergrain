@@ -276,9 +276,12 @@ package actor Imaging {
                 kCIInputContrastKey: steps.contrast, kCIInputSaturationKey: steps.saturation
             ])
         }
-        if let basic = edits.basic { image = try basic.apply(image) }
+        if let basic = edits.basic { image = try basic.apply(image, grayMixer: edits.colour?.grayMixer) }
         if let curves = edits.curves { image = try curves.apply(image) }
-        if let colour = edits.colour { image = try colour.apply(image) }
+        if var colour = edits.colour {
+            if edits.basic?.profile == .mono { colour.mixer = [:] }
+            image = try colour.apply(image)
+        }
         if steps.apply_finishing == 1, let finishing = edits.finishing { image = finishing.apply(image) }
         var bounds = Self.extent(image), fit = sg_render_fit()
         try Self.planned(sg_render_fit_edge(&bounds, Int64(edge), &fit))

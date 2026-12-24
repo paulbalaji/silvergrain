@@ -45,9 +45,15 @@ package struct DeliveryReport: Sendable {
 
 extension Photo {
     package var isRaw: Bool { Imaging.raw.contains(url.pathExtension.lowercased()) }
-    // Presets can store explicit zeros, and the lens switch only affects supported RAWs.
+    // Saved settings can be dormant on this photo. Only rendering changes affect pairing.
     fileprivate var hasDeliveryEdits: Bool {
-        edits.modifiedGroups.contains { $0 != .lensProfile || correctable }
+        edits.modifiedGroups.contains { group in
+            switch group {
+            case .lensProfile: correctable
+            case .grayMixer: edits.basic?.profile == .mono
+            default: true
+            }
+        }
     }
 
     fileprivate var isJPEG: Bool { ["JPG", "JPEG"].contains(format) }

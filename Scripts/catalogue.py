@@ -31,8 +31,9 @@ PerspectiveAspect PerspectiveScale PerspectiveX PerspectiveY PostCropVignetteAmo
 PostCropVignetteMidpoint PostCropVignetteRoundness PostCropVignetteFeather
 PostCropVignetteHighlightContrast GrainAmount GrainSize GrainFrequency
 """.split())
-CONTROLS.update(a + "Adjustment" + b for a in ("Hue", "Saturation", "Luminance")
-                for b in ("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"))
+CONTROLS.update(prefix + band
+                for prefix in ("HueAdjustment", "SaturationAdjustment", "LuminanceAdjustment", "GrayMixer")
+                for band in ("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"))
 CONTROLS.update(a + b for a in ("Red", "Green", "Blue") for b in ("Hue", "Saturation"))
 CONTROLS.update("ColorGrade" + a + b for a in ("Shadow", "Midtone", "Highlight", "Global")
                 for b in ("Hue", "Sat", "Lum"))
