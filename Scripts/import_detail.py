@@ -13,7 +13,7 @@ else:
     import prophoto
 
 
-STAGES = ("chroma", "sharpen", "both")
+STAGES = ("chroma", "sharpen", "both", "sharpen-lightness")
 
 
 def _chroma(library):
@@ -45,7 +45,7 @@ def render(source, output, stage="both", *, baseline_sharpness=1.0):
     with tifffile.TiffFile(source) as tiff:
         icc = tiff.pages[0].tags.valueof(34675)
     library = profile_render._library("import_detail.zig")
-    chroma = _chroma(library) if stage != "sharpen" else None
+    chroma = _chroma(library) if stage in ("chroma", "both") else None
     sharpen = _sharpen(library) if stage != "chroma" else None
     height, width, _ = rgb.shape
 
@@ -68,7 +68,7 @@ def render(source, output, stage="both", *, baseline_sharpness=1.0):
                 out = np.empty((end - y, width, 3), dtype=np.uint16)
                 if sharpen(pixels, light, light.size, out, out.size // 3, width, y - first, baseline_sharpness):
                     raise ValueError("Invalid import sharpening strip")
-                if baseline_sharpness > 1:
+                if baseline_sharpness > 1 or stage == "sharpen-lightness":
                     # Keep the pre-sharpening D50 chroma. from_lab retains
                     # original pixels at endpoints and outside the RGB gamut.
                     original = pixels[y - first:end - first]

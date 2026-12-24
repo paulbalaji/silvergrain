@@ -83,6 +83,24 @@ class ImportDetailTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 import_detail.render(self.source, path, stage, baseline_sharpness=amount)
 
+    def test_sharpen_lightness_preserves_input_chroma_across_strips(self):
+        tile = np.random.default_rng(7).integers(15000, 48000, (32, 35, 3), dtype=np.uint16)
+        pixels = np.tile(tile, (9, 1, 1))
+        self.write(pixels)
+        sharp, light = self.root / "sharp.tif", self.root / "light.tif"
+        import_detail.render(self.source, sharp, "sharpen")
+        import_detail.render(self.source, light, "sharpen-lightness")
+        expected = prophoto.lab(prophoto.read_tiff(sharp))
+        original = prophoto.lab(pixels)
+        expected[..., 1:] = original[..., 1:]
+        result = prophoto.read_tiff(light)
+        np.testing.assert_array_equal(result, prophoto.from_lab(expected, pixels))
+        for y in (128, 256):
+            np.testing.assert_array_equal(result[48:80], result[y-16:y+16])
+        delta = prophoto.lab(result) - original
+        self.assertGreater(np.max(abs(delta[..., 0])), 1)
+        self.assertLess(np.max(abs(delta[..., 1:])), .02)
+
     def test_sharpen_and_colour_preserve_channel_endpoints(self):
         pixels = np.random.default_rng(8).integers(0, 65536, (28, 32, 3), dtype=np.uint16)
         pixels[:, ::6, 1] = 65535

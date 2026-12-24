@@ -1303,3 +1303,38 @@ Keep the result separate from Monochrome and untouched import.
 Substituting only these controlled comparisons in the earlier public
 set gives 17/18 neutral, 16/18 Adobe Color and 12/16 untouched,
 or 45/52 offline. These are development measurements on six bodies.
+
+### Preserve colour when sharpening a Q3 import
+
+Use the [relative Q3 export](#test-relative-interpolation-on-the-q3)
+with the same measured response and camera warp. In
+`Scripts/profile_render.py`, use the untouched import as the ProPhoto
+reference, add `--enhanced-profile "$look" --import-iso "$iso"` for
+Adobe Color and the exposure's recorded ISO, and leave `--import-detail`
+off. Use the following separate pass on that output.
+
+```sh
+python Scripts/import_detail.py "$out" "$result" --stage sharpen-lightness
+python Scripts/reference_score.py "$result" "$imported" "$imported_repeat"
+```
+
+The scene filter has already reduced colour noise. This pass takes
+D50 L* from the sharpened image and a* and b* from the input, retaining
+the original pixels at endpoints and outside the representable gamut.
+The existing `sharpen` and `both` treatments are unchanged.
+
+| Untouched Q3, seven public frames | Original | Relative sensor only | Relative sensor and lightness sharpening |
+|---|---:|---:|---:|
+| Mean ΔE00 | 0.91517 | 0.87046 | 0.85287 |
+| Average frame p95 ΔE00 | 2.57246 | 2.37739 | 2.34472 |
+| Mean Y SSIM | 0.996830 | 0.997209 | 0.997209 |
+| Passes | 5/7 | 6/7 | 6/7 |
+
+With ordinary sharpening, relative interpolation increased mean
+ΔE00 by 0.000034 and p95 by 0.000701 on one import. The combined
+experiment improved both metrics, Y SSIM and linear Y RMSE against
+the original on every frame. One frame gained 165 black endpoint
+disagreements. The remaining miss measured 1.05021 mean and 3.42095
+p95 ΔE00. Carrying forward the controlled scores gives 13/16 untouched
+and 46/52 overall. The additional pass is a Q3 import. This comparison
+excludes Monochrome, HDR and the app's rendering path.
