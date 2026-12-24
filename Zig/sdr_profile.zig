@@ -3,6 +3,7 @@ const std = @import("std");
 const dng = @import("dng_warp.zig");
 const cr2 = @import("cr2_ifd.zig");
 const canon = @import("canon_frame.zig");
+const canon_mono = @import("canon_mono.zig");
 const gr3 = @import("gr3_dng.zig");
 const ricoh = @import("gr3_frame.zig");
 const bayer = @import("bayer.zig");
@@ -80,7 +81,7 @@ const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3, canon5d4 },
+    sensor: union(enum) { q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3, canon5d4: ?headroom.PatchShoulder },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -100,6 +101,12 @@ const Render = struct {
                 break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
             },
             .gr3, .canon5d4 => blk: {
+                if (self.sensor == .canon5d4) {
+                    if (self.sensor.canon5d4) |patch| {
+                        const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
+                        break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
+                    }
+                }
                 // Clip in camera space, then defer the LookTable until
                 // after exposure, as in sg_profile_render.
                 var transform = self.transform;
@@ -447,9 +454,14 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     defer allocator.free(camera);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    return runProfile(.{
+    const patch = if (mono and input.iso == 100 and input.orientation == 1 and
+        canon_mono.needsShoulder(camera, w, transform.neutral))
+        headroom.PatchShoulder.init(transform.neutral, @exp2(ev)) catch null
+    else
+        null;
+    const result = runProfile(.{
         .response = &response,
-        .sensor = .canon5d4,
+        .sensor = .{ .canon5d4 = patch },
         .import_iso = if (imported) input.iso else 0,
         .look = look,
         .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
@@ -459,6 +471,8 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         .transform = transform,
         .ramp = @exp2(ev),
     });
+    if (result == 0 and patch != null) canon_mono.finish(rgba[0 .. w * h], w);
+    return result;
 }
 
 test "5D IV invalid source or import treatment leaves dimensions and pixels alone" {
@@ -850,7 +864,7 @@ test "imports at both sharpening radii match one continuous pass across every wo
         .import_iso = 100,
     };
     const patch = job.sensor.q3;
-    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .gr3, .canon5d4 }) |sensor| {
+    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .gr3, .{ .canon5d4 = null } }) |sensor| {
         job.sensor = sensor;
         job.ramp = if (sensor == .gr3) @exp2(-0.5) else 1;
         job.import_iso = 100;

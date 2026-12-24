@@ -1532,9 +1532,10 @@ untouched import comparison uses cross chroma, green detail, ISO-based
 scene colour filtering and unit-strength RGB sharpening. The high-ISO
 reconstruction experiments below remain separate.
 
-Across 13 public originals, all 52 decoded RGB16 arrays matched the
-earlier directional outputs exactly. The table counts passes against
-repeated Lightroom references. Sample 54 had an ambiguous required
+The initial native comparison matched all 52 directional RGB16
+outputs across 13 public originals. The table shows those initial
+passes against repeated Lightroom references, before the
+[ISO 100 Monochrome correction](#protect-5d-mark-iv-monochrome-highlights-at-iso-100). Sample 54 had an ambiguous required
 tile in all four comparisons and is excluded.
 
 | Public set | Eligible frames | Neutral passes | Adobe Color passes | Adobe Monochrome passes | Untouched import passes |
@@ -1547,6 +1548,57 @@ For the native smoke tests, set `RENDER_PAIRS`, `CANON_CR2`,
 `CANON_CR2_DCP`, `CANON_CR2_COLOR_XMP`, `CANON_CR2_MONO_XMP` and
 `Q3_DCP` (the wrong-camera control). Run
 `"$py" -m unittest -v -k 5d4 Scripts.test_reference_render`.
+
+#### Protect 5D Mark IV Monochrome highlights at ISO 100
+
+The native `--5d4-sdr` Adobe Monochrome comparison checks for broad
+highlight clipping on upright ISO 100 captures. Sample the directional
+crop at `[8::17, 8::17]`. Count a site once if any channel exceeds
+its white level after As Shot balance. At least 1,043 of 104,280 sites
+(1%) must exceed white. The four qualifying frames had 1,553 to 8,110
+such sites. The other three had one to three each.
+
+For qualifying frames, recover green and apply the existing
+gain-dependent highlight curve before both DCP tables. Use the original
+directional path if the gain lies outside the curve's measured range.
+Keep the +0.35 EV baseline and the measured optical black levels.
+The comparison still omits the profile's +8 Clarity.
+
+On the resulting grey codes, subtract the centre from each of the
+3 × 3 and 5 × 5 means. Add a quarter of the first difference and
+subtract three sixteenths of the second. Fade the correction in as
+the darkest code among the centre and four axial neighbours rises
+from 18,432 to 22,528. Fade it out as the full window span rises from
+24,576 to 32,768 or the proposed displacement rises from 256 to
+1,024 codes. Keep channel endpoints fixed and reject new ones.
+
+| Controlled Adobe Monochrome, seven ISO 100 frames | Directional | With highlight and detail correction |
+| --- | ---: | ---: |
+| Frames passing | 6/7 | 7/7 |
+| Mean of frame means, ΔE00 | 0.76815 | 0.66807 |
+| Mean of frame p95 values, ΔE00 | 1.71204 | 1.68963 |
+| Mean Y SSIM | 0.993966 | 0.994764 |
+| Mean linear Y RMSE | 0.016478 | 0.010044 |
+| Pixels at ΔE00 ≥ 3 of 210,739,200 | 1,086,217 | 966,001 |
+| White endpoint disagreements of 210,739,200 | 5,800,627 | 64,670 |
+| Missed Y changes of 292,806,868 strong pairs | 6,431,201 | 3,897,935 |
+| Reversed Y changes of 292,806,868 strong pairs | 4,780,242 | 4,471,698 |
+| False Y changes of 47,040,198 flat pairs | 4,618,372 | 4,229,421 |
+| Dense tiles aligned at zero | 524/539 | 539/539 |
+
+On dkamera 02, the previous miss, mean ΔE00 fell from 1.05780 to
+0.82821. All four changed frames improved on each full-frame metric.
+All 63 required tiles aligned at zero. No frame worsened in any of
+the six brightness bands on missed, reversed or false Y changes or
+mean absolute Y gradient error. White clipping remains imperfect.
+Extra white pixels fell from 5,800,608 to 2,985 while missed white
+pixels rose from 19 to 61,685. Black endpoint counts stayed fixed.
+
+All seven controls came from two known shoots. We used them to select
+the treatment and check its limits. The six other public originals
+retained their previous Monochrome output, including the excluded
+rotated frame. Neutral, Adobe Color and untouched import retained
+their original pixels across all 13 files. Desktop rendering is unchanged.
 
 #### Compare ISO 100 shadow and highlight handling
 
