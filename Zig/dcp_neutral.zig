@@ -6,6 +6,7 @@ const matrix = @import("dcp_matrix.zig");
 const Matrix = [9]f64;
 const Vector = [3]f64;
 const XY = struct { x: f64, y: f64 };
+const pcs_white = Vector{ 0.9642956764295676, 1, 0.8251046025104602 };
 
 fn temperature(code: ?u16) !f64 {
     return switch (code orelse return error.MissingLight) {
@@ -82,9 +83,7 @@ fn correlated(xy: XY) !f64 {
 // Scaling each calibration separately can change the interpolated white.
 fn normalized(input: Matrix) !Matrix {
     var peak: f64 = 0;
-    for (0..3) |row| {
-        const i = row * 3;
-        const d50 = input[i] * 0.9642956764295676 + input[i + 1] + input[i + 2] * 0.8251046025104602;
+    for (multiply(input, pcs_white)) |d50| {
         if (!std.math.isFinite(d50)) return error.InvalidMatrix;
         peak = @max(peak, d50);
     }
@@ -101,33 +100,103 @@ fn determinant(a: Vector, b: Vector, c: Vector) f64 {
         a[2] * (b[0] * c[1] - b[1] * c[0]);
 }
 
-// Solve ColorMatrix * XYZ = camera neutral, then normalize XYZ to xy.
-fn solve(m: Matrix, neutral: Vector) !XY {
+fn solveLinear(m: Matrix, rhs: Vector) !Vector {
     const x: Vector = .{ m[0], m[3], m[6] };
     const y: Vector = .{ m[1], m[4], m[7] };
     const z: Vector = .{ m[2], m[5], m[8] };
     const det = determinant(x, y, z);
     if (!std.math.isFinite(det) or @abs(det) < 1e-12) return error.InvalidMatrix;
-    const xyz = Vector{ determinant(neutral, y, z) / det, determinant(x, neutral, z) / det, determinant(x, y, neutral) / det };
+    return .{ determinant(rhs, y, z) / det, determinant(x, rhs, z) / det, determinant(x, y, rhs) / det };
+}
+
+// Solve ColorMatrix * XYZ = camera neutral, then normalize XYZ to xy.
+fn solve(m: Matrix, neutral: Vector) !XY {
+    const xyz = try solveLinear(m, neutral);
     for (xyz) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
     const sum = xyz[0] + xyz[1] + xyz[2];
     return .{ .x = xyz[0] / sum, .y = xyz[1] / sum };
+}
+
+fn interpolate(first: Matrix, second: Matrix, share: f64) Matrix {
+    var m: Matrix = undefined;
+    for (&m, first, second) |*v, a, b| v.* = share * a + (1 - share) * b;
+    return m;
 }
 
 pub fn infer(p: dcp.Profile, neutral: Vector) !f64 {
     for (neutral) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
     const first = try normalized(p.matrix1 orelse return error.InvalidMatrix);
     const second = if (p.matrix2) |m| try normalized(m) else return correlated(try solve(first, neutral));
+    return dualTemperature(p, neutral, first, second);
+}
+
+fn dualTemperature(p: dcp.Profile, neutral: Vector, first: Matrix, second: Matrix) !f64 {
     var white = XY{ .x = 0.3457, .y = 0.3585 }; // D50
     for (0..30) |_| {
         const share = try weight(p, try correlated(white));
-        var m: Matrix = undefined;
-        for (&m, first, second) |*v, a, b| v.* = share * a + (1 - share) * b;
-        const next = try solve(m, neutral);
+        const next = try solve(interpolate(first, second, share), neutral);
         if (@abs(next.x - white.x) + @abs(next.y - white.y) < 1e-7) return correlated(next);
         white = next;
     }
     return error.UnstableWhitePoint;
+}
+
+const bradford_matrix = Matrix{
+    0.8951,  0.2664,  -0.1614,
+    -0.7502, 1.7135,  0.0367,
+    0.0389,  -0.0685, 1.0296,
+};
+
+fn multiply(m: Matrix, v: Vector) Vector {
+    var result: Vector = undefined;
+    for (&result, 0..) |*c, i| c.* = m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2];
+    return result;
+}
+
+// Validate both endpoints even when the inferred white selects just one.
+fn calibration(input: ?Matrix) !Matrix {
+    const m = try normalized(input orelse return error.InvalidMatrix);
+    const det = determinant(m[0..3].*, m[3..6].*, m[6..9].*);
+    if (!std.math.isFinite(det) or @abs(det) < 1e-12) return error.InvalidMatrix;
+    for (multiply(m, pcs_white)) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidMatrix;
+    return m;
+}
+
+/// Dual ColorMatrix path for identity CameraCalibration and unity AnalogBalance.
+/// Multiply unbalanced linear camera RGB by this row-major matrix exactly once.
+/// The result is signed linear ProPhoto RGB, with no exposure or tone adjustment.
+pub fn cameraToProPhoto(p: dcp.Profile, neutral: Vector) !Matrix {
+    if (p.forward1 != null or p.forward2 != null) return error.UnsupportedProfile;
+    const first = try calibration(p.matrix1);
+    const second = try calibration(p.matrix2);
+    const white = try matrix.cameraWhite(neutral);
+    const kelvin = try dualTemperature(p, white, first, second);
+    const m = interpolate(first, second, try weight(p, kelvin));
+    const xyz = try solveLinear(m, white);
+    for (xyz) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
+    const source = multiply(bradford_matrix, xyz);
+    const target = multiply(bradford_matrix, pcs_white);
+    for (source) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
+
+    // Adapt inverse ColorMatrix to D50 in Bradford cone space. Scaling each
+    // column by camera white cancels the white division in matrix.convert.
+    var forward: Matrix = undefined;
+    for (0..3) |col| {
+        var camera = Vector{ 0, 0, 0 };
+        camera[col] = white[col];
+        var cone = multiply(bradford_matrix, try solveLinear(m, camera));
+        for (&cone, source, target) |*c, from, to| c.* *= to / from;
+        const adapted = try solveLinear(bradford_matrix, cone);
+        for (adapted, 0..) |v, row| forward[3 * row + col] = v;
+    }
+    var result: Matrix = undefined;
+    for (0..3) |col| {
+        var unit = Vector{ 0, 0, 0 };
+        unit[col] = 1;
+        const rgb = try matrix.convert(forward, forward, 1, white, unit);
+        for (rgb, 0..) |v, row| result[3 * row + col] = v;
+    }
+    return result;
 }
 
 test "Robertson reference off the locus and nominal CIE whites" {
@@ -142,15 +211,17 @@ test "Robertson reference off the locus and nominal CIE whites" {
     try std.testing.expectApproxEqAbs(@as(f64, 2856), try correlated(.{ .x = 0.44757, .y = 0.40745 }), 5);
 }
 
+const dual_fixture = dcp.Profile{
+    .matrix1 = .{ 0.8, 0.1, 0, 0, 1, 0, 0, -0.1, 0.9 },
+    .matrix2 = .{ 0.76, 0.1, 0.01, -0.1, 1.05, 0.06, 0.02, -0.07, 0.9 },
+    .illuminant1 = 17,
+    .illuminant2 = 21,
+};
+
 test "dual calibration recovers a 4000 K neutral, independent of scale and order" {
     // Forward projection of the 250 mired white (XYZ 1.00979395, 1, 0.64444212)
     // through the two synthetic cameras with weights 0.49009210526 and 0.50990789474.
-    const p = dcp.Profile{
-        .matrix1 = .{ 0.8, 0.1, 0, 0, 1, 0, 0, -0.1, 0.9 },
-        .matrix2 = .{ 0.76, 0.1, 0.01, -0.1, 1.05, 0.06, 0.02, -0.07, 0.9 },
-        .illuminant1 = 17,
-        .illuminant2 = 21,
-    };
+    const p = dual_fixture;
     const neutral = Vector{ 0.8961515711721773, 1, 0.5087875681266146 };
     const k = try infer(p, neutral);
     try std.testing.expectApproxEqAbs(@as(f64, 4000), k, 0.02);
@@ -158,7 +229,11 @@ test "dual calibration recovers a 4000 K neutral, independent of scale and order
     std.mem.swap(?Matrix, &reversed.matrix1, &reversed.matrix2);
     std.mem.swap(?u16, &reversed.illuminant1, &reversed.illuminant2);
     for (&reversed.matrix2.?) |*c| c.* *= 2;
-    try std.testing.expectApproxEqAbs(k, try infer(reversed, .{ neutral[0] * 2, 2, neutral[2] * 2 }), 1e-8);
+    const scaled = Vector{ neutral[0] * 2, 2, neutral[2] * 2 };
+    try std.testing.expectApproxEqAbs(k, try infer(reversed, scaled), 1e-8);
+    const direct = try cameraToProPhoto(p, neutral);
+    const swapped = try cameraToProPhoto(reversed, scaled);
+    for (direct, swapped) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-12);
 }
 
 test "singular calibration and unusable white points fail closed" {
@@ -178,4 +253,59 @@ test "oscillating calibration is rejected instead of returning an arbitrary endp
         .illuminant2 = 21,
     };
     try std.testing.expectError(error.UnstableWhitePoint, infer(p, .{ 0.80747549, 1, 0.62093788 }));
+}
+
+test "inverse ColorMatrix adapts both endpoints and interpolated white to ProPhoto" {
+    // Project Robertson 400, 250 and 125 mired whites through the fixture.
+    // NumPy reference: solve(ProPhotoToPCS, solve(B, diag(D50cones / whiteCones)
+    // @ B @ inv(ColorMatrix))) @ sample, with no camera gain on the sample.
+    const cases = [_]struct { neutral: Vector, expected: Vector }{
+        .{
+            .neutral = .{ 1, 0.9780317825110558, 0.13478977854998175 },
+            .expected = .{ 0.15000362887215082, 0.5006247391191353, 0.6852954499050092 },
+        },
+        .{
+            .neutral = .{ 0.8961515711721773, 1, 0.5087875681266145 },
+            .expected = .{ 0.1662602127065383, 0.4231488456583866, 0.25848414109342727 },
+        },
+        .{
+            .neutral = .{ 0.7510336225510604, 0.9125921061781448, 1 },
+            .expected = .{ 0.24069786236204616, 0.4549593790157304, 0.1440029748157698 },
+        },
+    };
+    for (cases) |case| {
+        const m = try cameraToProPhoto(dual_fixture, case.neutral);
+        for (multiply(m, case.neutral)) |v| try std.testing.expectApproxEqAbs(@as(f64, 1), v, 1e-12);
+        const rgb = multiply(m, .{ 0.2, 0.35, 0.125 });
+        for (rgb, case.expected) |actual, expected| try std.testing.expectApproxEqAbs(expected, actual, 1e-8);
+    }
+}
+
+test "inverse ColorMatrix rejects invalid endpoints and camera white" {
+    const neutral = Vector{ 0.9, 1, 0.5 };
+    var p = dual_fixture;
+    p.matrix2 = null;
+    try std.testing.expectError(error.InvalidMatrix, cameraToProPhoto(p, neutral));
+    p.matrix2 = .{ 1, 0, 0, 0, 1, 0, 0, 1, 0 };
+    try std.testing.expectError(error.InvalidMatrix, cameraToProPhoto(p, neutral));
+    p.matrix2 = .{ 1, 0, 0, 0, 1, 0, 0, 0, -1 };
+    try std.testing.expectError(error.InvalidMatrix, cameraToProPhoto(p, neutral));
+    p = dual_fixture;
+    p.matrix1.?[3] = std.math.nan(f64);
+    try std.testing.expectError(error.InvalidMatrix, cameraToProPhoto(p, neutral));
+    p = dual_fixture;
+    p.illuminant2 = p.illuminant1;
+    try std.testing.expectError(error.InvalidTemperature, cameraToProPhoto(p, neutral));
+    p.illuminant2 = null;
+    try std.testing.expectError(error.MissingLight, cameraToProPhoto(p, neutral));
+    p = dual_fixture;
+    p.matrix1 = .{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    p.matrix2 = p.matrix1;
+    // Positive XYZ with a negative Bradford blue response.
+    try std.testing.expectError(error.InvalidNeutral, cameraToProPhoto(p, .{ 1, 1, 0.01 }));
+    p.forward1 = p.matrix1;
+    try std.testing.expectError(error.UnsupportedProfile, cameraToProPhoto(p, neutral));
+    for ([_]f64{ 0, -1, std.math.inf(f64), std.math.nan(f64) }) |bad| {
+        try std.testing.expectError(error.InvalidNeutral, cameraToProPhoto(dual_fixture, .{ 1, bad, 1 }));
+    }
 }

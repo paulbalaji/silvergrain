@@ -172,7 +172,7 @@ On macOS 27.3, at least one original from each model passed full-size JPEG expor
 
 | Camera | Required original | Sample results |
 |---|---|---|
-| Leica Q3 | DNG | Passed |
+| Leica Q3 | DNG | Passed. A separate [Zig sensor renderer](docs/raw-profiles.md#render-a-q3-from-the-sensor-mosaic) tests full-size neutral output offline. |
 | Canon EOS R6 Mark III | CR3 | Passed |
 | Nikon ZR | NEF | Lossless passed. High Efficiency★ failed in the app. The [LibRaw diagnostic](docs/raw-profiles.md#nikon-zr-decode-check) is separate. |
 | Canon EOS 5D Mark IV | CR2 | Standard RAW, Dual Pixel RAW, mRAW and sRAW passed. A multiple-exposure CR2 failed. |

@@ -1,6 +1,7 @@
 // Detect mandatory DNG or NEF geometry without decoding pixels. Only visit IFD0
 // and its direct SubIFDs, never follow arbitrary directory chains.
 const std = @import("std");
+const dcp = @import("dcp.zig");
 const Endian = std.lang.Endian;
 
 fn word(bytes: []const u8, order: Endian) u32 {
@@ -207,7 +208,7 @@ const Ifd = struct {
             1, 2, 7 => 1,
             3 => 2,
             4 => 4,
-            5 => 8,
+            5, 10 => 8,
             else => unreachable,
         });
         return if (size <= 4) row[8..][0..size] else region(self.data, word(row[8..], self.order), size);
@@ -230,9 +231,9 @@ const Ifd = struct {
     }
 };
 
-// WarpRectilinear uses indices inside the larger, unrotated active area.
-// Apple decodes the default crop in upright orientation.
-fn q3Geometry(data: []const u8) ![17]f64 {
+const Q3 = struct { root: Ifd, raw: Ifd, orientation: u16 };
+
+fn q3Layout(data: []const u8) !Q3 {
     const order = try byteOrder(data);
     const main = try Ifd.init(data, order, word(data[4..], order));
     const version = try main.read(50706, 1, 4);
@@ -265,6 +266,98 @@ fn q3Geometry(data: []const u8) ![17]f64 {
             word(first[12..], .big) != 0 or word(first[16..], .big) != 8)
             return error.UnsupportedDng;
     }
+    return .{ .root = main, .raw = raw, .orientation = orientation };
+}
+
+// Original sensor order, before defect correction, black subtraction or crop.
+pub fn q3Strip(data: []const u8) ![]const u8 {
+    const raw = (try q3Layout(data)).raw;
+    if (!try raw.matches(258, &.{14}) or !try raw.matches(259, &.{7}) or
+        word(try raw.read(278, 4, 1), raw.order) != 6344 or
+        raw.find(324) != null or raw.find(325) != null or
+        raw.find(50974) != null or raw.find(50975) != null or raw.find(52547) != null or
+        (raw.find(50711) != null and !try raw.matches(50711, &.{1}))) return error.UnsupportedDng;
+    const offset = word(try raw.read(273, 4, 1), raw.order);
+    const count = word(try raw.read(279, 4, 1), raw.order);
+    return region(data, offset, count);
+}
+
+pub const Q3Calibration = struct {
+    profile: dcp.Profile,
+    neutral: [3]f64,
+};
+
+fn q3Matrix(root: Ifd, tag: u16) ![9]f64 {
+    const bytes = try root.read(tag, 10, 9);
+    var matrix: [9]f64 = undefined;
+    for (&matrix, 0..) |*value, i| {
+        const num: i32 = @bitCast(word(bytes[8 * i ..], root.order));
+        const den: i32 = @bitCast(word(bytes[8 * i + 4 ..], root.order));
+        if (den <= 0) return error.UnsupportedDng;
+        value.* = @as(f64, @floatFromInt(num)) / @as(f64, @floatFromInt(den));
+        if (@abs(value.*) > 4 or (i % 4 == 0 and value.* <= 0)) return error.UnsupportedDng;
+    }
+    return matrix;
+}
+
+// Offline probe only. Accept the observed rectangular RGGB levels and
+// unadjusted two-illuminant calibration independently of warp eligibility.
+pub fn q3Calibration(data: []const u8) !Q3Calibration {
+    const layout = try q3Layout(data);
+    const raw = layout.raw;
+    const root = layout.root;
+    const order = raw.order;
+    if (!try raw.matches(50711, &.{1}) or !try raw.matches(50713, &.{ 2, 2 }) or
+        !try raw.matches(50714, &.{ 512, 512, 512, 512 }) or
+        word(try raw.read(50717, 4, 1), order) != 16383 or
+        (raw.find(50733) != null and word(try raw.read(50733, 4, 1), order) != 0)) return error.UnsupportedDng;
+    // No linearization table or horizontal/vertical black deltas.
+    for ([_]u16{ 50712, 50715, 50716 }) |tag| if (raw.find(tag) != null) return error.UnsupportedDng;
+    const op = try raw.read(51008, 7, 28);
+    if (word(op[20..], .big) != 0 or word(op[24..], .big) != 0) return error.UnsupportedDng;
+
+    // The probe uses only the embedded ColorMatrix pair. Decline other
+    // calibration, white balance, profile tables and baseline adjustments.
+    for (root.rows) |*row| switch (short(row, order)) {
+        50723...50727, 50729, 50739, 50831...50834, 50879 => return error.UnsupportedDng,
+        50933, 50934, 50937...50940, 50964, 50965, 50981, 50982, 51109, 51110 => return error.UnsupportedDng,
+        52525, 52529...52534, 52537, 52538, 52543, 52544 => return error.UnsupportedDng,
+        else => {},
+    };
+    const light1 = short(try root.read(50778, 3, 1), order);
+    const light2 = short(try root.read(50779, 3, 1), order);
+    const baseline = try root.read(50730, 10, 1);
+    if (word(baseline, order) != 0 or @as(i32, @bitCast(word(baseline[4..], order))) <= 0 or
+        !try root.unit(50731, &.{1}) or !try root.unit(50732, &.{1}) or !try root.unit(50734, &.{1}) or
+        light1 != 17 or light2 != 21) return error.UnsupportedDng;
+
+    const bytes = try root.read(50728, 5, 3);
+    var neutral: [3]f64 = undefined;
+    for (&neutral, 0..) |*value, i| {
+        const num = word(bytes[8 * i ..], order);
+        const den = word(bytes[8 * i + 4 ..], order);
+        if (num == 0 or num > den) return error.UnsupportedDng;
+        value.* = @as(f64, @floatFromInt(num)) / @as(f64, @floatFromInt(den));
+        if (value.* < 0.001) return error.UnsupportedDng;
+    }
+    if (neutral[1] != 1) return error.UnsupportedDng;
+    return .{
+        .profile = .{
+            .matrix1 = try q3Matrix(root, 50721),
+            .matrix2 = try q3Matrix(root, 50722),
+            .illuminant1 = light1,
+            .illuminant2 = light2,
+        },
+        .neutral = neutral,
+    };
+}
+
+// WarpRectilinear uses indices inside the larger, unrotated active area.
+// Apple decodes the default crop in upright orientation.
+fn q3Geometry(data: []const u8) ![17]f64 {
+    const layout = try q3Layout(data);
+    const raw = layout.raw;
+    const orientation = layout.orientation;
     const list = try raw.read(51022, 7, 184);
     if (!try required(list, 3) or word(list, .big) != 1 or
         word(list[12..], .big) != 0) return error.InvalidWarp;
@@ -682,4 +775,130 @@ test "Q3 declines unsupported crops, orientations, opcodes and unbounded maps wi
         try std.testing.expect(!sg_q3_geometry(&b, b.len, &out));
     }
     try std.testing.expectEqualSlices(f64, &before, &out);
+}
+
+test "Q3 probe reads one bounded 14-bit strip without changing warp eligibility" {
+    var b: [724]u8 = @splat(0);
+    b[0..520].* = q3Fixture();
+    try std.testing.expectError(error.MissingTag, q3Strip(&b));
+    // Move the raw IFD after the warp to make room for strip fields.
+    put(&b, 298, 520, .little);
+    b[520] = 16;
+    @memcpy(b[522..558], b[146..182]);
+    field(&b, 558, .little, 258, 3, 1, 14);
+    field(&b, 570, .little, 259, 3, 1, 7);
+    @memcpy(b[582..594], b[182..194]);
+    field(&b, 594, .little, 273, 4, 1, 720);
+    @memcpy(b[606..618], b[194..206]);
+    field(&b, 618, .little, 278, 4, 1, 6344);
+    field(&b, 630, .little, 279, 4, 1, 4);
+    @memcpy(b[642..714], b[206..278]);
+    @memcpy(b[720..], "\xff\xd8\xff\xd9");
+    try std.testing.expectEqualSlices(u8, b[720..], try q3Strip(&b));
+    try std.testing.expectError(error.InvalidOffset, q3Strip(b[0..723]));
+    try std.testing.expectEqual(try q3Geometry(&q3Fixture()), try q3Geometry(&b));
+    for ([_]usize{ 558, 570, 618 }) |row| {
+        var other = b;
+        other[row + 8] ^= 1;
+        try std.testing.expectError(error.UnsupportedDng, q3Strip(&other));
+    }
+    // Substitute optional tags for the unused warp. Sensor order must be
+    // rectangular and free from row, column or subtile reordering.
+    for ([_]u16{ 50974, 50975, 52547 }) |tag| {
+        var other = b;
+        field(&other, 702, .little, tag, 4, 1, 2);
+        try std.testing.expectError(error.UnsupportedDng, q3Strip(&other));
+    }
+    @memmove(b[678..714], b[666..702]);
+    field(&b, 666, .little, 50711, 3, 1, 2);
+    try std.testing.expectError(error.UnsupportedDng, q3Strip(&b));
+    field(&b, 666, .little, 50711, 3, 1, 1);
+    try std.testing.expectEqualSlices(u8, b[720..], try q3Strip(&b));
+    field(&b, 630, .little, 279, 4, 2, 4);
+    try std.testing.expectError(error.InvalidDirectory, q3Strip(&b));
+}
+
+fn q3CalibrationFixture() [1092]u8 {
+    var b: [1092]u8 = @splat(0);
+    b[0..520].* = q3Fixture();
+    // Extend IFD0 and its first SubIFD after the existing fixture.
+    put(&b, 4, 520, .little);
+    b[520] = 12;
+    @memcpy(b[522..594], b[10..82]);
+    field(&b, 594, .little, 50721, 10, 9, 916);
+    field(&b, 606, .little, 50722, 10, 9, 988);
+    field(&b, 618, .little, 50728, 5, 3, 1060);
+    field(&b, 630, .little, 50730, 10, 1, 1084);
+    field(&b, 642, .little, 50778, 3, 1, 17);
+    field(&b, 654, .little, 50779, 3, 1, 21);
+    put(&b, 298, 680, .little);
+    b[680] = 16;
+    @memcpy(b[682..766], b[146..230]);
+    field(&b, 766, .little, 50711, 3, 1, 1);
+    field(&b, 778, .little, 50713, 3, 2, (2 << 16) | 2);
+    field(&b, 790, .little, 50714, 3, 4, 880);
+    field(&b, 802, .little, 50717, 4, 1, 16383);
+    @memcpy(b[814..850], b[230..266]);
+    field(&b, 850, .little, 51008, 7, 28, 888);
+    @memcpy(b[862..874], b[266..278]);
+    for ([_]usize{ 880, 884 }) |i| put(&b, i, (512 << 16) | 512, .little);
+    put(&b, 888, 1, .big);
+    put(&b, 892, 4, .big);
+    put(&b, 896, 0x01030000, .big);
+    put(&b, 904, 8, .big);
+    for ([_]usize{ 916, 988 }) |base| {
+        for (0..9) |i| {
+            put(&b, base + 8 * i, if (i % 4 == 0) 4 else 0, .little);
+            put(&b, base + 8 * i + 4, 4, .little);
+        }
+    }
+    put(&b, 924, 0xffffffff, .little); // -1/4
+    for ([_]u32{ 2, 4, 3 }, 0..) |n, i| {
+        put(&b, 1060 + 8 * i, n, .little);
+        put(&b, 1064 + 8 * i, 4, .little);
+    }
+    put(&b, 1088, 100, .little);
+    return b;
+}
+
+test "Q3 calibration reads signed matrices and unsigned as-shot neutral" {
+    const b = q3CalibrationFixture();
+    const result = try q3Calibration(&b);
+    try std.testing.expectEqual([3]f64{ 0.5, 1, 0.75 }, result.neutral);
+    try std.testing.expectEqual([9]f64{ 1, -0.25, 0, 0, 1, 0, 0, 0, 1 }, result.profile.matrix1.?);
+    try std.testing.expectEqual([9]f64{ 1, 0, 0, 0, 1, 0, 0, 0, 1 }, result.profile.matrix2.?);
+    try std.testing.expectEqual(17, result.profile.illuminant1.?);
+    try std.testing.expectEqual(21, result.profile.illuminant2.?);
+    try std.testing.expectError(error.InvalidOffset, q3Calibration(b[0 .. b.len - 1]));
+}
+
+test "Q3 calibration refuses unsupported levels, phase, lighting and adjustments" {
+    const original = q3CalibrationFixture();
+    // CFA layout, repeat dimensions, a black site, white, bad value and Bayer phase.
+    for ([_]usize{ 774, 786, 886, 810, 911, 915, 650, 662, 1084 }) |i| {
+        var b = original;
+        b[i] ^= 1;
+        try std.testing.expectError(error.UnsupportedDng, q3Calibration(&b));
+        try std.testing.expectEqual(try q3Geometry(&original), try q3Geometry(&b));
+    }
+    for ([_]usize{ 920, 992, 1060, 1064, 1088 }) |i| {
+        var b = original;
+        put(&b, i, 0, .little);
+        try std.testing.expectError(error.UnsupportedDng, q3Calibration(&b));
+    }
+    // Implausible matrix coefficient, negative denominator, unnormalised
+    // green and near-zero blue must not reach the white-point solver.
+    for ([_][2]u32{ .{ 916, 17 }, .{ 992, 0xffffffff }, .{ 1068, 2 }, .{ 1080, 10000 } }) |change| {
+        var b = original;
+        put(&b, change[0], change[1], .little);
+        try std.testing.expectError(error.UnsupportedDng, q3Calibration(&b));
+    }
+    for ([_]u16{ 50723, 50727, 50729, 50831, 50964, 51109, 52530 }) |tag| {
+        var b = original;
+        b[520] += 1;
+        const i: usize = if (tag < 50728) 618 else if (tag < 50730) 630 else 666;
+        @memmove(b[i + 12 .. 678], b[i..666]);
+        field(&b, i, .little, tag, 3, 1, 1);
+        try std.testing.expectError(error.UnsupportedDng, q3Calibration(&b));
+    }
 }

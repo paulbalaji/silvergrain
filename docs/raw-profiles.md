@@ -17,6 +17,37 @@ The comparison report counts requests, available Apple switches, mapped switches
 
 For Nikon ZR, check the full-resolution NEF subdirectory for [NEFInfo distortion metadata](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/Nikon.pm#L12378-L12418). Only version 0100 with the required flag (3) qualifies. An optional correction remains optional. This check cannot add decoding support for High Efficiency★ files. On older catalogue entries, applying a lens-disable preset checks the source digest before saving previously unknown warp metadata. If the original is offline or replaced, the preset keeps the previous lens choice and applies its other controls. No existing edits are rewritten in bulk.
 
+## Render a Q3 from the sensor mosaic
+
+This offline experiment compares a complete Zig render with the app's Apple decoder. It needs Zig 0.17.1 and the [comparison environment](../README.md#compare-with-lightroom-locally). Use an original 60 MP Leica Q3 DNG and its two [neutral exports](reference-rendering.md). Use new output paths. Keep sensor dumps as private as the original.
+
+```sh
+.build/toolchain/bin/python-zig run Zig/q3_mosaic.zig -OReleaseSafe -- "$raw" .build/q3.u16
+.build/metrics-env/bin/python Scripts/q3_render.py "$raw" "$neutral" .build/q3.tif
+.build/metrics-env/bin/python Scripts/reference_score.py .build/q3.tif "$neutral" "$repeat"
+```
+
+The first command is an optional sensor check. It writes 9536 × 6344 unsigned little-endian 16-bit values in original RGGB order, before black subtraction, defect correction, crop or orientation. It supports one lossless JPEG strip, 14 bits, two components, horizontal prediction and the observed single DC table layout. See [T.81 Annex H](https://www.w3.org/Graphics/JPEG/itu-t81.pdf). On four originals, all 241,985,536 samples matched LibRaw immediately after unpacking.
+
+The second command reads the DNG independently. It uses the reference only to check dimensions and copy its validated ProPhoto ICC profile. No LibRaw, Core Image, external DCP or measured Lightroom tone curve is needed to generate the pixels. The renderer checks the observed black level of 512, white of 16383, zero baseline exposure and dual illuminants. It declines zero-valued defect markers, unsupported calibrations and other layouts.
+
+1. Interpolate missing channels with the Malvar, He and Cutler filters. Scale once after interpolation. Rotate orientation 8 and sample the embedded radial warp per camera channel at the default crop.
+2. Interpolate the two embedded ColorMatrix values at the inferred illuminant. Invert and adapt the as-shot white to D50 with Bradford, then convert to linear ProPhoto. Apply white balance once.
+3. Apply a fixed shoulder to the lowest and highest channels and interpolate the middle one. For input `0 < x < 2`, use `a = (√2 x)^1.5`, `b = 0.5 − 0.25 x` and `a / (a + b²)`. Keep 7/8 of the chroma around ProPhoto luminance. Encode RGB16 at the output.
+
+### Q3 neutral results
+
+Lightroom Classic 16.1, process 15.4, Adobe Standard v2, as shot. Compare the app at `05f10bc` with the offline renderer. Each row uses all 60,318,720 pixels. All repeats matched. Each offline frame registered on all 9 coarse and 77 dense tiles. The initial analytic curve without the half-stop lift and chroma reduction averaged 5.942 mean ΔE00. We selected the revised response on A and B before checking it on C and D. All four scenes had appeared in earlier experiments.
+
+| Q3 | App mean ΔE00 | Zig mean ΔE00 | App p95 ΔE00 | Zig p95 ΔE00 | App Y SSIM | Zig Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|
+| A | 5.769 | 3.676 | 11.931 | 8.915 | 0.97000 | 0.99025 |
+| B | 4.983 | 3.527 | 11.405 | 8.874 | 0.97886 | 0.98664 |
+| C | 6.173 | 3.954 | 12.070 | 8.888 | 0.96245 | 0.98511 |
+| D | 5.476 | 4.015 | 14.131 | 12.039 | 0.97547 | 0.98787 |
+
+All four still miss the colour targets. The output covers controlled neutral only. Validate new scenes, clipped texture, edge colour and other white balances before considering app integration. Untouched imports and Develop edits require separate comparisons.
+
 ## Run the camera-space probe
 
 Use a local RAW and a matching, lawfully available standalone DCP. Nothing is installed in the app. The optional C++ adapter reads the [LibRaw](https://www.libraw.org/docs/API-datastruct-eng.html) buffer before colour conversion. Build the [tested revision](https://github.com/LibRaw/LibRaw/blob/2dba47617082c23ac149d4840457c468f0f5e632/Changelog.txt) on Apple Silicon with the repository’s Zig toolchain and Xcode command-line tools.
