@@ -775,6 +775,71 @@ to the right and below against the reference. Across 5,982,224 such
 pairs, mean absolute gradient error rose from 0.00002080 to 0.00002161.
 Every exposure worsened on this check. We rejected the filter.
 
+#### Compare high ISO Q3 detail across the two Looks
+
+We added controlled Adobe Color and Adobe Monochrome pairs for
+[H1 through H5](raw-profiles.md#isolate-the-q3-high-iso-colour-noise-estimate)
+and repeated the analysis for Q6. These are six exposures from one collection.
+H2 and H3 are part of the same ISO sequence. Each score covers 60,318,720
+pixels. Use the [direct SDR renderer](raw-profiles.md#render-a-q3-sdr-comparison)
+with Adobe Standard v2 and the corresponding local Look. Keep sharpening
+and noise reduction at zero. The Monochrome renderer omits +8 Clarity.
+
+All twelve controlled Lightroom exports repeated exactly. All 108
+required tiles aligned. For each Look, 461 of 462 additional tiles
+aligned and one on H5 was ambiguous. All five new neutral exports matched
+the earlier neutral references pixel for pixel.
+
+| Frame | ISO | Color mean ΔE00 | Mono mean ΔE00 | Color p95 ΔE00 | Mono p95 ΔE00 | Color SSIM | Mono SSIM | Mono SSIM upper bound |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Q6 | 8000 | 3.174566 | 0.774210 | 7.604633 | 2.545312 | 0.988985 | 0.982768 | 0.985251 |
+| H1 | 8000 | 3.645968 | 1.062335 | 8.303463 | 2.802360 | 0.983999 | 0.975870 | 0.980711 |
+| H2 | 3200 | 2.298923 | 0.663734 | 5.575887 | 2.061851 | 0.991744 | 0.986893 | 0.989399 |
+| H3 | 6400 | 2.732942 | 0.720295 | 6.491199 | 2.260031 | 0.991168 | 0.986264 | 0.988686 |
+| H4 | 12500 | 3.719475 | 0.856879 | 9.154452 | 2.681750 | 0.988927 | 0.984641 | 0.988559 |
+| H5 | 5000 | 3.514389 | 0.988844 | 7.914697 | 2.632349 | 0.979010 | 0.963697 | 0.968140 |
+
+Neither Look passed on any of the six frames. Every Adobe Color
+comparison missed both ΔE00 limits. Five Monochrome comparisons met
+both ΔE00 limits, but all six missed SSIM. Even matching the local
+mean and optimising the gain independently in each 8×8 window
+would leave all six below 0.99.
+
+To check for shared detail errors, subtract the Silvergrain linear Y
+from Lightroom linear Y for each Look. Subtract each error map’s own
+mean within each 8×8 window. Cosine similarity between the two
+centred maps ranged from 0.79748 to 0.91326 over all six exposures.
+On Q6 it was 0.86124. Adding the centred Adobe Color error to
+Silvergrain Monochrome and clipping to [0, 1] raised SSIM from 0.982768
+to 0.994254. This calculation needs a Lightroom export of the same
+exposure. It cannot count as a passing render.
+Keeping the Silvergrain Monochrome mean and substituting the centred
+Silvergrain Color detail in each window reduced SSIM to 0.979985.
+
+To locate the errors, use the renderer’s green-channel lens correction
+to map each output pixel to sensor coordinates. In each 8×8 window, divide
+each squared centred error by the sum of the two window variances
+plus 0.03². Then keep locations less than 1/8 pixel from a sample
+along both axes. Compare the mean of this quantity for each of
+the four Bayer positions within the same 112×96 output region. Keep
+regions with at least 32 pixels for each position.
+
+The sites nearest blue had the largest mean in **29,057 of 31,222**
+regions for Monochrome and **27,696 of 31,222** for Color. This groups
+errors by the nearest site. Bicubic resampling mixes neighbouring
+samples, so the grouping alone cannot identify the cause.
+
+We tested a different shadow offset in the [Bayer interpolation](../Zig/bayer.zig).
+For the centre and the two same-colour neighbours used to estimate
+green along each axis, replace the 192-code offset with 192 times
+the channel’s as-shot neutral. Keep the green offset at 192. Over
+the six high ISO frames, mean Monochrome ΔE00 fell from 0.844382
+to 0.790371 and mean SSIM rose from 0.980022 to 0.982610. All six
+still failed. On H1 the number of missed colour edges in Adobe Color
+rose from 80,007 to 81,012 across the six gradient bands. On the ISO
+100 control Q1, Monochrome black endpoint disagreements rose from
+10,285 to 10,392 pixels. We rejected this change.
+
 ## Diagnose lens repeatability
 
 Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.
