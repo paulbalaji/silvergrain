@@ -58,7 +58,6 @@ export fn sg_r6_render(
     wide: bool,
     info: *[8]f64,
 ) c_int {
-    if (perturbed and (mono or table != null or points != null or base != null)) return 3;
     if (output_count != count or !(floor >= 0 and std.math.isFinite(floor)) or
         !std.mem.eql(f64, &planes[1], &.{ 1, 0, 0, 0 })) return 1;
     const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 2;
@@ -144,7 +143,7 @@ test "R6 validates geometry and profile before reading camera samples or writing
     var info: [8]f64 = @splat(0);
     var black: f64 = 0;
     try std.testing.expectEqual(@as(c_int, 1), sg_r6_prepare(&out, 1, &out, count, &planes, 4200, &unity, &black));
-    try std.testing.expectEqual(@as(c_int, 3), sg_r6_render(&out, count, &planes, 4200, 0, &unity, &unity, "", 0, "", 0, null, null, 0, null, 0, true, true, false, &info));
+    try std.testing.expectEqual(@as(c_int, 2), sg_r6_render(&out, count, &planes, 4200, 0, &unity, &unity, "", 0, "", 0, null, null, 0, null, 0, true, true, false, &info));
     const full = count;
     const call = struct {
         fn run(n: usize, k: *const [3][4]f64, target: *[1]Pixel, metadata: *[8]f64) c_int {
@@ -197,7 +196,7 @@ test "R6 cross and recovery retain two rows of context through a one-row final s
     }
 }
 
-test "R6 neutral +1 EV holds only the shoulder at the highest measured gain" {
+test "R6 +1 EV holds only the shoulder at the highest measured gain" {
     const wb = RGB{ 0.5, 1, 0.625 };
     const last = try headroom.PatchShoulder.init(wb, 2);
     try std.testing.expectEqual(last, try shoulder(wb, 2.4, true));

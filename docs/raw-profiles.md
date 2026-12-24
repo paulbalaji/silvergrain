@@ -866,8 +866,58 @@ boosted black estimate. The last knot reduced white disagreements from
 mean ΔE00 from 0.66566 to 0.66728 and average p95 from 1.71350 to
 1.71739. Frame 40 still has extensive false clipping. Leaving both
 black and the shoulder at zero EV settings gave a mean of 0.68415.
-This opt-in diagnostic covers one neutral exposure edit. It does not
-measure either Adobe Look, other exposure values or desktop edits.
+These scores cover only the neutral edit.
+
+### Check both R6 Adobe profiles at +1 EV
+
+Capture the [paired Looks](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
+with `--look-plus-one` and both local XMPs. Validate the capture with
+`reference_run.py --look-plus-one`. Use the neutral +1 EV command above
+with a fresh output and the matching Look TIFF as the ProPhoto reference.
+
+| Profile | Options in place of `--r6-detail` | Reference and repeat directories |
+| --- | --- | --- |
+| Adobe Color | `--r6-detail --enhanced-profile "$look"` | `look`, `look_repeat` |
+| Adobe Monochrome | `--monochrome-profile "$mono_xmp"` | `mono`, `mono_repeat` |
+
+Keep `--perturbed` in both commands. Both require the same centred warp,
+unshifted green plane and tested lenses as neutral. Monochrome omits
++8 Clarity and the Bayer detail pass. Validate the JSON exposure of
++1 EV separately from the +0.26 EV baseline.
+
+Two Lightroom Classic 16.1 runs (build 202612111216, process 15.4)
+used the same six public originals in opposite order. Both Looks
+repeated exactly within each run. On five frames the two runs also
+matched each other exactly. Both treatments passed on those five,
+with all 90 required tiles and 766 of 770 supplementary tiles aligned
+at zero. Two supplementary tiles on 40 were ambiguous in each Look.
+On 37 the runs differed and the required tile at (3480, 696) was
+ambiguous in both Looks in both runs. Exclude 37 and all untouched
+imports. Each scored row covers 32,294,400 pixels.
+
+| Frame | Profile | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM | False whites (pixels) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A | Adobe Color | 0.61544 | 1.40308 | 0.999203 | 6,243 |
+| B | Adobe Color | 0.75380 | 2.06528 | 0.998596 | 9,197 |
+| 02 | Adobe Color | 0.91674 | 2.50857 | 0.999284 | 0 |
+| 03 | Adobe Color | 0.66971 | 1.54772 | 0.997777 | 0 |
+| 40 | Adobe Color | 0.76772 | 2.33479 | 0.998424 | 408,420 |
+| A | Adobe Monochrome | 0.55652 | 1.62225 | 0.995254 | 9,741 |
+| B | Adobe Monochrome | 0.77182 | 1.67987 | 0.994139 | 3,286 |
+| 02 | Adobe Monochrome | 0.35324 | 0.88908 | 0.998170 | 0 |
+| 03 | Adobe Monochrome | 0.45469 | 1.11188 | 0.992869 | 0 |
+| 40 | Adobe Monochrome | 0.58517 | 1.88079 | 0.994944 | 392,444 |
+
+False whites have at least one channel at 65535 where Lightroom has
+none. Neither Look missed a Lightroom white endpoint on these frames.
+Most excess clipping remains on 40. A's neutral exports match a
+[different reference state](reference-rendering.md#check-both-r6-mark-iii-reference-states)
+from the preceding neutral table. Use the two matching +1 EV neutral
+exports from these runs for any comparison of the Look effect.
+
+The 36 existing zero-EV renders and six neutral +1 EV renders retained
+their RGB16 hashes. These are offline checks on the existing ISO 100
+conversions. They add no independent shoot or desktop result.
 
 ### Verify R6 sensor samples before demosaicing
 

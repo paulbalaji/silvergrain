@@ -268,6 +268,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                   and not neutralize_white and not kelvin)
     if perturbed:
         _check_r6_perturbation(r6_detail, enhanced_profile, monochrome_profile)
+        if not r6_control:
+            raise ValueError("R6 +1 EV requires the controlled ProPhoto DNG recipe")
     if r6_detail and (not r6_control or monochrome_profile is not None):
         raise ValueError("R6 detail requires the controlled neutral or Adobe Color ProPhoto DNG recipe")
     native_r6 = r6_control and (r6_detail or monochrome_profile is not None)
@@ -277,7 +279,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         else:
             import r6_detail as detail
         # The general Monochrome path also accepts off-centre warps.
-        geometry = detail.geometry(reference_dng, required=r6_detail)
+        geometry = detail.geometry(reference_dng, required=r6_detail or perturbed)
         native_r6 = geometry is not None
     if canon_color_detail:
         if (meta["model"] != "Canon EOS 5D Mark IV" or meta.get("decoder") != "silvergrain-cr2"
@@ -654,8 +656,10 @@ def render_iphone_dng(folder, profile, output, *, prophoto_reference=None, enhan
 
 
 def _check_r6_perturbation(detail, color, mono):
-    if not detail or color is not None or mono is not None:
-        raise ValueError("R6 +1 EV requires --r6-detail with the neutral profile")
+    if mono is None and not detail:
+        raise ValueError("R6 +1 EV requires --r6-detail for neutral or Adobe Color")
+    if mono is not None and (detail or color is not None):
+        raise ValueError("R6 +1 EV requires --monochrome-profile alone for Adobe Monochrome")
 
 
 def render_r6_dng(folder, **options):
@@ -680,10 +684,10 @@ def render_r6_dng(folder, **options):
                 or raw.tags.valueof(50829) != (98, 162, 4760, 7144)
                 or any(code in raw.tags for code in (50830, 51008, 51009))):
             raise ValueError("Expected an upright full-size lossless ISO 100 EOS R6 Mark III DNG")
-        if options.get("r6_detail"):
+        if options.get("r6_detail") or options.get("perturbed"):
             lens = exif.get("LensModel")
             if lens not in ("RF20mm F1.4 L VCM", "RF45mm F1.2 STM", "RF50mm F1.4 L VCM"):
-                raise ValueError("R6 detail requires a tested RF20mm, RF45mm or RF50mm lens")
+                raise ValueError("R6 detail or +1 EV requires a tested RF20mm, RF45mm or RF50mm lens")
             options["_r6_wide"] = lens == "RF20mm F1.4 L VCM"
         # Compression 7 also covers lossy JPEG. These conversions put the
         # 16-bit lossless frame header immediately after SOI in every tile.
@@ -706,7 +710,7 @@ if __name__ == "__main__":
     source.add_argument("--iphone-dng", action="store_const", const=render_iphone_dng, dest="run",
                         help="Read a linear iPhone 18 Pro DNG for a controlled SDR comparison")
     parser.add_argument("--perturbed", action="store_true", default=argparse.SUPPRESS,
-                        help="Compare +1 EV with --iphone-dng or neutral --r6-dng --r6-detail")
+                        help="Compare +1 EV with --iphone-dng or controlled --r6-dng")
     parser.set_defaults(run=render)
     parser.add_argument("profile", type=Path)
     parser.add_argument("output", type=Path)
@@ -763,5 +767,5 @@ if __name__ == "__main__":
     options = vars(parser.parse_args())
     run = options.pop("run")
     if options.get("perturbed") and run not in (render_iphone_dng, render_r6_dng):
-        parser.error("--perturbed requires --iphone-dng or --r6-dng --r6-detail")
+        parser.error("--perturbed requires --iphone-dng or --r6-dng")
     print(json.dumps(run(**options), allow_nan=False))

@@ -1,5 +1,6 @@
 """The offline R6 conversion must supply both the mosaic and its calibration."""
 from io import BytesIO
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 import json
@@ -85,13 +86,33 @@ class R6DngTests(unittest.TestCase):
                 profile_render.render(root, dcp, root / "out.tif", reference_dng=self.source,
                                       camera_warp=True, bicubic=True)
 
-    def test_perturbed_requires_neutral_detail_before_decode(self):
+    def test_perturbed_rejects_conflicting_profiles_and_detail_before_decode(self):
+        self.tags[34665]["LensModel"] = "RF45mm F1.2 STM"
+        color = dict(enhanced_profile=Path("color.xmp"))
+        mono = dict(monochrome_profile=Path("mono.xmp"))
         with patch.object(profile_render.subprocess, "run") as probe:
-            for options in ({}, {"r6_detail": True, "enhanced_profile": self.source},
-                            {"r6_detail": True, "monochrome_profile": self.source}):
-                with self.subTest(options=options), self.assertRaisesRegex(ValueError, "neutral profile"):
+            for options in ({}, color, dict(mono, r6_detail=True), color | mono, dict(color | mono, r6_detail=True)):
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, r"R6 \+1 EV requires"):
                     self.run_conversion(perturbed=True, **options)
             probe.assert_not_called()
+
+    def test_perturbed_lens_scope_applies_to_all_three_profiles(self):
+        profiles = (dict(r6_detail=True), dict(r6_detail=True, enhanced_profile=Path("color.xmp")),
+                    dict(monochrome_profile=Path("mono.xmp")))
+        with patch.object(profile_render.subprocess, "run") as probe, patch.object(profile_render, "render") as render:
+            self.tags[34665]["LensModel"] = "RF35mm F1.4 L VCM"
+            for options in profiles:
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, "RF45mm"):
+                    self.run_conversion(perturbed=True, **options)
+            probe.assert_not_called()
+            self.tags[34665]["LensModel"] = "RF20mm F1.4 L VCM"
+            for options in profiles:
+                with self.subTest(options=options):
+                    self.run_conversion(perturbed=True, **options)
+                    self.assertTrue(render.call_args.kwargs["perturbed"])
+                    self.assertTrue(render.call_args.kwargs["_r6_wide"])
+                    for key, value in options.items():
+                        self.assertEqual(render.call_args.kwargs[key], value)
 
     def test_detail_lens_scope_does_not_restrict_the_control(self):
         exif = self.tags[34665]
@@ -127,6 +148,12 @@ class R6DngTests(unittest.TestCase):
                            dict(enhanced_profile=root / "look.xmp", import_iso=100)):
                 with self.subTest(change=change), self.assertRaisesRegex(ValueError, "R6 detail"):
                     profile_render.render(root, dcp, **(options | change))
+            with patch.object(r6_detail, "geometry") as geometry:
+                for extra in ({}, dict(enhanced_profile=root / "color.xmp"),
+                              dict(r6_detail=False, monochrome_profile=root / "mono.xmp")):
+                    with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, r"R6 \+1 EV requires"):
+                        profile_render.render(root, dcp, perturbed=True, **dict(options, auto_black=False, **extra))
+                geometry.assert_not_called()
             meta["decoder"] = "crxLoadRaw()"
             (root / "meta.json").write_text(json.dumps(meta))
             del options["_r6_source"]
@@ -150,25 +177,33 @@ class R6DngTests(unittest.TestCase):
                 args[-1][:] = [5200, .25, 0, 1, 1, 0, 1, .0002]
                 return pixels
 
-            for mono, plus in ((False, False), (True, False), (False, True)):
-                output = root / ("plus.tif" if plus else "mono.tif" if mono else "color.tif")
-                look = dict(name="Adobe Monochrome" if mono else "Adobe Color", sha256="test",
-                            camera_profile="Adobe Standard", adjustments={})
+            for name, plus in product((None, "Adobe Color", "Adobe Monochrome"), (False, True)):
+                mono = name == "Adobe Monochrome"
+                output = root / f"{name}-{int(plus)}.tif"
+                profile = root / f"{name}.xmp" if name else None
+                look = dict(name=name, sha256="test", camera_profile="Adobe Standard", adjustments={})
+                table = (b"test", 4, b"curve", 5)
                 with patch.object(dng_reference, "read_reference", return_value=ref), \
                         patch.object(profile_render, "_frame", return_value=frame) as read, \
-                        patch.object(profile_render, "_look", return_value=(look, ())), \
+                        patch.object(profile_render, "_look", return_value=(look, table)) as load_look, \
                         patch.object(profile_render.prophoto, "reference_icc", return_value=None), \
-                        patch.object(r6_detail, "geometry"), patch.object(profile_render, "_library"), \
+                        patch.object(r6_detail, "geometry") as geometry, patch.object(profile_render, "_library"), \
                         patch.object(r6_detail, "prepare", return_value=(pixels, .0002)), \
                         patch.object(r6_detail, "render", side_effect=render) as native:
                     result = profile_render.render(
                         root, dcp, output, _r6_source=self.source, r6_detail=not mono,
-                        monochrome_profile=self.source if mono else None,
-                        enhanced_profile=None if mono or plus else self.source, prophoto_reference=self.source,
-                        perturbed=plus,
+                        monochrome_profile=profile if mono else None, enhanced_profile=None if mono else profile,
+                        prophoto_reference=self.source, perturbed=plus,
                         camera_warp=True, bicubic=True, fitted_tone=True, auto_black=True,
                         cross_chroma=True, green_detail=True, patch_shoulder=True,
                         early_shoulder=True, recover_green=True)
+                geometry.assert_called_once_with(self.source, required=plus or not mono)
+                if profile is None:
+                    load_look.assert_not_called()
+                else:
+                    load_look.assert_called_once_with(profile, monochrome=mono)
+                self.assertEqual(native.call_args.args[-5], table if profile else (None, 0, None, 0))
+                self.assertEqual(result["enhancedProfile"], name)
                 self.assertEqual(result["baselineEV"], .26)
                 self.assertEqual(result.get("exposureEV", 0), 1 if plus else 0)
                 self.assertEqual(native.call_args.args[-4], plus)
