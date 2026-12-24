@@ -105,6 +105,20 @@ fn boundedChroma(original: Pair, base: Pair, guided: Pair) Pair {
 /// only at frame edges. top counts the supplied rows above the first output.
 /// Output is separate. At a frame edge repeat the nearest original pixel.
 pub fn filter(allocator: std.mem.Allocator, input: []const Pixel, output: []Pixel, width: usize, top: usize) !void {
+    return filterStrip(allocator, input, output, width, top, null);
+}
+
+/// In scene space, approximate shot noise variance in Lab by ISO / (L* + 16).
+/// The derivative of the cube root scales as Y^(-2/3), so variance proportional
+/// to Y becomes proportional to Y^(-1/3). Stop at the linear Lab toe.
+/// The scale is an offline estimate for the ISO 100–500 controls.
+fn noiseVariance(iso: ?u16, lightness: f64) f64 {
+    const sensitivity = iso orelse return 2.25;
+    const gain = @as(f64, @floatFromInt(std.math.clamp(sensitivity, 100, 500))) / 100;
+    return gain * (48 / @max(24, lightness + 16));
+}
+
+pub fn filterStrip(allocator: std.mem.Allocator, input: []const Pixel, output: []Pixel, width: usize, top: usize, iso: ?u16) !void {
     if (width == 0 or input.len == 0 or input.len % width != 0 or output.len % width != 0)
         return error.InvalidDimensions;
     const height = input.len / width;
@@ -143,9 +157,10 @@ pub fn filter(allocator: std.mem.Allocator, input: []const Pixel, output: []Pixe
             const fine: Pair = moments[3][x + 3][0..2].*;
             const mid = chroma(medium[x], l);
             const wide = chroma(coarse[x], l);
-            const fine_divisor: Pair = @splat(1 + variance / 9);
+            const noise = noiseVariance(iso, l);
+            const fine_divisor: Pair = @splat(1 + variance / (4 * noise));
             const base = fine + (mid - fine) / fine_divisor +
-                (wide - mid) / @as(Pair, @splat(1 + variance / 2.25));
+                (wide - mid) / @as(Pair, @splat(1 + variance / noise));
 
             // Regularise the smaller neighbourhood more strongly. The
             // 12 and 6 L* scales are for this offline import treatment.
@@ -156,7 +171,7 @@ pub fn filter(allocator: std.mem.Allocator, input: []const Pixel, output: []Pixe
             const gap = guided_wide - guided_mid;
             const distance_sq = @reduce(.Add, gap * gap);
             const guided = fine + (guided_mid - fine) / fine_divisor +
-                gap / @as(Pair, @splat(1 + @max(variance, distance_sq) / 2.25));
+                gap / @as(Pair, @splat(1 + @max(variance, distance_sq) / noise));
             const c = boundedChroma(input[(top + y) * width + x][1..3].*, base, guided);
             dst.* = .{ l, c[0], c[1] };
         }
@@ -288,4 +303,14 @@ test "wide colour outside the variance window has limited influence" {
     // The centre has zero local variance. The outer three taps contribute
     // 48 * (3 + 2 + 1) / 64 = 4.5 before the wide-scale limiter.
     try testing.expectApproxEqAbs(0.45, output[7][1], 1e-12);
+}
+
+test "scene chroma follows shot noise up to the Lab toe and bounds the ISO extrapolation" {
+    try testing.expectEqual(2.25, noiseVariance(null, 32));
+    try testing.expectEqual(1, noiseVariance(100, 32));
+    try testing.expectEqual(0.5, noiseVariance(100, 80));
+    try testing.expectEqual(5, noiseVariance(250, 8));
+    try testing.expectEqual(5, noiseVariance(250, 0));
+    try testing.expectEqual(noiseVariance(500, 32), noiseVariance(6400, 32));
+    try testing.expectEqual(noiseVariance(100, 32), noiseVariance(50, 32));
 }

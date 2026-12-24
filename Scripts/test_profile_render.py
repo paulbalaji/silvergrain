@@ -12,6 +12,7 @@ import tifffile
 
 if __package__:
     from . import baseline_metrics, dng_reference, nikon_warp, prophoto
+    from . import test_enhanced_profile as fixture
     from .test_prophoto import profile
     from .profile_render import render
     from .tone_metrics import read_tiff
@@ -20,6 +21,7 @@ else:
     import dng_reference
     import nikon_warp
     import prophoto
+    import test_enhanced_profile as fixture
     from test_prophoto import profile
     from profile_render import render
     from tone_metrics import read_tiff
@@ -421,13 +423,115 @@ class ProfileRenderTests(unittest.TestCase):
                     render(self.root, self.profile, output)
                 self.assertFalse(output.exists())
 
+    def import_fixture(self, shape=(3, 2, 3)):
+        look = self.root / "import.xmp"
+        look.write_text(fixture.XML.replace('crs:Clarity2012="+3"', ''))
+        self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)]
+                           + [(50936, "s", 0, "Synthetic", False)])
+        ref = self.root / "import-ref.tif"
+        tifffile.imwrite(ref, np.zeros(shape, np.uint16), photometric="rgb", iccprofile=profile())
+        return dict(enhanced_profile=look, prophoto_reference=ref, fitted_tone=True)
+
+    def test_import_iso_requires_integer_sensitivity_and_enhanced_prophoto_tone(self):
+        args = self.import_fixture()
+        output = self.root / "invalid.tif"
+        for iso in (0, -1, 65535, 65536, True, 100.0, "100"):
+            with self.subTest(iso=iso), self.assertRaises(ValueError):
+                render(self.root, self.profile, output, import_iso=iso, **args)
+            self.assertFalse(output.exists())
+        for missing in args:
+            options = {key: value for key, value in args.items() if key != missing}
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                render(self.root, self.profile, output, import_iso=100, **options)
+            self.assertFalse(output.exists())
+        linear = output.with_suffix(".npy")
+        with self.assertRaises(ValueError):
+            render(self.root, self.profile, linear, import_iso=100, **args)
+        self.assertFalse(linear.exists())
+
+    def test_import_iso_is_opt_in_and_preserves_channel_endpoints(self):
+        args = self.import_fixture()
+        plain = self.root / "plain.tif"
+        disabled = self.root / "disabled.tif"
+        info = render(self.root, self.profile, plain, **args)
+        self.assertEqual(info, render(self.root, self.profile, disabled, import_iso=None, **args))
+        expected = prophoto.read_tiff(plain)
+        np.testing.assert_array_equal(prophoto.read_tiff(disabled), expected)
+        self.assertTrue(np.any(expected == 0))
+        self.assertTrue(np.any(expected == 65535))
+        for iso in (1, 100, 65534):
+            with self.subTest(iso=iso):
+                output = self.root / f"import-{iso}.tif"
+                render(self.root, self.profile, output, import_iso=iso, **args)
+                actual = prophoto.read_tiff(output)
+                for code in (0, 65535):
+                    np.testing.assert_array_equal(actual == code, expected == code)
+
+    def test_import_chroma_precedes_the_enhanced_look(self):
+        # Use identity tone curves so the filter's scene lightness
+        # matches the rendered lightness before the hue rotation.
+        # A 120-degree hue rotation permutes RGB. Filtering in D50 Lab
+        # after this rotation would change the lightness used by the filter.
+        args = self.import_fixture()
+        args.update(fitted_tone=False, measured_tone=self.root)
+        identity = patch.object(baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097))
+        identity.start()
+        self.addCleanup(identity.stop)
+        look = args["enhanced_profile"]
+        look.write_text(look.read_text().replace("128, 120", "128, 128"))
+        camera = np.full((4, 5, 3), [4000, 12000, 8000], dtype="<u2")
+        camera[1, 1:4] = [[7200, 13000, 6000], [3000, 15500, 9000], [5200, 11000, 7000]]
+        camera.tofile(self.root / "camera.bin")
+        plain = self.root / "unfiltered.tif"
+        before = self.root / "filtered.tif"
+        after = self.root / "rotated.tif"
+        render(self.root, self.profile, plain, **args)
+        render(self.root, self.profile, before, import_iso=100, **args)
+        filtered = prophoto.read_tiff(before)
+        self.assertFalse(np.array_equal(filtered, prophoto.read_tiff(plain)))
+        table = bytearray(fixture.RAW)
+        for offset in range(20, len(table) - 4, 12):
+            struct.pack_into("<f", table, offset, 120)
+        rotated = fixture.encode(fixture.PACKED[:4] + zlib.compress(table))
+        look.write_text(look.read_text().replace(fixture.encode(fixture.PACKED), rotated))
+        render(self.root, self.profile, after, import_iso=100, **args)
+        expected = prophoto.lab(np.roll(filtered, 1, axis=2))
+        unfiltered = np.roll(prophoto.read_tiff(plain), 1, axis=2)
+        expected[..., 0] = prophoto.lab(unfiltered)[..., 0]
+        np.testing.assert_allclose(prophoto.lab(prophoto.read_tiff(after)), expected, atol=0.01)
+
+    def test_import_iso_uses_recovered_neighbours_across_strip_boundaries(self):
+        # A repeated 32-row signal puts the same detail inside a strip,
+        # at a seam, and at the start of a short final strip.
+        meta = dict(self.meta, orientation=1, height=280, crop=[0, 0, 5, 280])
+        (self.root / "meta.json").write_text(json.dumps(meta))
+        tile = np.full((32, 5, 3), [4369, 13107, 8738], dtype="<u2")
+        tile[::2, ::2] = [4720, 13107, 8034]
+        tile[[0, 7, 25]] = [26214, 65535, 52428]
+        tile[[1, 8, 26]] = [23500, 61000, 44000]
+        camera = tile[np.arange(meta["height"]) % len(tile)]
+        camera.tofile(self.root / "camera.bin")
+        args = self.import_fixture(camera.shape)
+        args.update(fitted_tone=False, measured_tone=self.root, patch_shoulder=True,
+                    early_shoulder=True, recover_green=True, cross_chroma=True)
+        with patch.object(baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097)):
+            frames = []
+            for iso in (None, 100, 1600):
+                path = self.root / f"strips-{iso}.tif"
+                render(self.root, self.profile, path, import_iso=iso, **args)
+                frame = prophoto.read_tiff(path)
+                for y in (128, 256):
+                    np.testing.assert_array_equal(frame[y-7:y+7], frame[25:39])
+                frames.append(frame)
+        self.assertFalse(np.array_equal(frames[0], frames[1]))
+        self.assertFalse(np.array_equal(frames[1], frames[2]))
+
     def test_enhanced_look_and_shoulder_are_explicit_experiments(self):
         if __package__:
-            from . import look_replay, profile_render, test_enhanced_profile as fixture
+            from . import look_replay, profile_render
         else:
             import look_replay
             import profile_render
-            import test_enhanced_profile as fixture
         path = self.root / "local.xmp"
         path.write_text(fixture.XML)
         with self.assertRaisesRegex(ValueError, "slider edits"):

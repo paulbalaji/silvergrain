@@ -423,6 +423,37 @@ Keep this as an experiment. Import Y SSIM fell on all eight frames. The α7 IV a
 
 ### Compare untouched import detail
 
+#### Filter colour before Adobe Color
+
+For an untouched import comparison, add `--import-iso "$iso"` to the existing `Scripts/profile_render.py` command that renders the Adobe Color candidate. Use the sensitivity from that original exposure. Keep the same profile, tone response, lens settings and ProPhoto RGB16 export. Then apply only the sharpening stage.
+
+```sh
+"$py" Scripts/import_detail.py "$candidate" "$out" --stage sharpen
+"$py" Scripts/reference_score.py "$out" "$imported" "$imported_repeat"
+```
+
+This offline treatment filters the camera profile's linear ProPhoto output before the enhanced colour table, base tone response and point curve. It uses seven rows of context on either side of a strip in addition to the rows needed by green recovery and camera filtering. The nonlinear profile can turn a colour change into a lightness change. Restore the unfiltered render's L* after the point curve. Keep the original pixel for out-of-gamut changes or if any channel in either render reaches an RGB16 endpoint. When the largest channel adjustment exceeds the smallest distance to black or white, fade the correction with one smoothstep weight shared by all channels.
+
+The filter approximates the shot-noise contribution to chroma variance as `(ISO / 100) × 48 / max(24, L* + 16)`. The cube-root part of Lab makes shot-noise variance approximately proportional to the inverse cube root of luminance. The denominator stops changing at the linear toe. The strength is held at the nearest tested limit outside ISO 100 to 500. The scale is an estimate from development scenes. It does not model individual sensors or read noise.
+
+On 16 public development scenes, compare with [21a0b73](https://github.com/paulbalaji/silvergrain/commit/21a0b73a09253883c835620cfdc76fa441071b72). Use the same Lightroom Classic 16.1 process 15.4 untouched imports, camera settings, sharpening, repeat and registration checks. The measured response and fitted response each covered 655,391,232 RGB16 pixels. Two additional Leica Q3 frames passed with both responses. With the measured response their mean ΔE00 fell from 1.18792 to 0.99931 and from 1.28928 to 0.98813. The first is close to the 1.0 limit.
+
+| Measured tone, equal frame weights | After the Look | Before the Look with ISO scaling |
+|---|---:|---:|
+| Mean ΔE00 | 1.01519 | 0.93663 |
+| Mean frame p95 ΔE00 | 2.78021 | 2.63141 |
+| Y SSIM | 0.994756 | 0.994767 |
+| Linear Y RMSE | 0.007898 | 0.007853 |
+| Passed imports | 9/16 | 11/16 |
+
+Every frame improved on mean ΔE00, Y SSIM and linear Y RMSE. One passing Nikon ZR frame's p95 rose from 2.54759 to 2.55312. The other 15 improved. Each frame matched all nine registration tiles. Of 1,232 dense tiles, 1,231 aligned at zero displacement and the same Q3 tile remained ambiguous. Black and white disagreement counts held. The R6 Mark III pairs still have unstable import repeats and the iPhone 18 Pro lacks a matched import.
+
+Run independent scenes before changing any app defaults. In a synthetic test with clean four-pixel colour bands of equal lightness, the previous filter retained 48% of the chroma contrast. This treatment retained 48% at ISO 100 and 22% at ISO 500. Check fine coloured texture at higher sensitivities.
+
+#### Compare post-tone filters
+
+Omit `--import-iso` for the controlled Adobe Color and Adobe Standard comparisons and for the earlier post-tone experiment below. Applying `--stage both` after scene filtering applies colour noise reduction twice.
+
 Use the offline Adobe Color candidate from [the green edge test](#check-green-edge-contrast). For each additional camera, retain the [same neutral settings](#compare-the-additional-cameras) and add `--green-detail --enhanced-profile "$look"`. Use the corresponding import ICC. The GR III's negative baseline requires `--linear-gain`. For the α7 IV import, also add `--sony-distortion` because Lightroom enabled the lens profile. Do not use a Lightroom export as the candidate. Run each treatment on the same full-size ProPhoto RGB16 TIFF and use a new output path.
 
 ```sh
