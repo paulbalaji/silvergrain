@@ -31,26 +31,57 @@ The first command is an optional sensor check. It writes 9536 × 6344 unsigned l
 
 The second command reads the DNG independently. It uses the reference only to check dimensions and copy its validated ProPhoto ICC profile. No LibRaw, Core Image, external DCP or measured Lightroom tone curve is needed to generate the pixels. The renderer checks the observed black level of 512, white of 16383, zero baseline exposure and dual illuminants. It declines zero-valued defect markers, unsupported calibrations and other layouts.
 
-1. Reconstruct green with the Malvar, He and Cutler filter. Subtract black and scale to 16 bits. Estimate missing red or blue by averaging the measured neighbours of that colour, each corrected by `AsShotNeutral[channel] × (G_here − G_neighbour)`. Use two neighbours along the matching axis at green sites and four diagonals at opposite-colour sites. Green has a neutral value of one. All measured channels retain their scaled values. Rotate orientation 8 and sample the embedded radial warp per camera channel at the default crop.
+1. Start with the Malvar, He and Cutler green estimate and favour the smoother axis at resolved edges. Subtract black and scale to 16 bits. Estimate missing red or blue by averaging the measured neighbours of that colour, each corrected by `AsShotNeutral[channel] × (G_here − G_neighbour)`. Use two neighbours along the matching axis at green sites and four diagonal neighbours at opposite-colour sites, weighting the two pairs by their colour differences. Green has a neutral value of one. All measured channels retain their scaled values. Rotate orientation 8 and sample the embedded radial warp per camera channel at the default crop.
 2. Interpolate the two embedded ColorMatrix values at the inferred illuminant. Invert and adapt the as-shot white to D50 with Bradford, then convert to linear ProPhoto. Apply white balance once.
 3. Apply a fixed shoulder to the lowest and highest channels and interpolate the middle one. For input `0 < x < 2`, use `a = (√2 x)^1.5`, `b = 0.5 − 0.25 x` and `a / (a + b²)`. Keep 7/8 of the chroma around ProPhoto luminance. Encode RGB16 at the output.
 
 ### Q3 neutral results
 
-Lightroom Classic 16.1, process 15.4, Adobe Standard v2, as shot. Compare the app at `05f10bc` with the offline renderer. Each row uses all 60,318,720 pixels. All repeats matched. Each offline frame registered on all 9 coarse and 77 dense tiles. The initial analytic curve without the half-stop lift and chroma reduction averaged 5.942 mean ΔE00. We selected the revised response on A and B before checking it on C and D. All four scenes had appeared in earlier experiments.
+Lightroom Classic 16.1, process 15.4, Adobe Standard v2, as shot. Compare the app at `05f10bc` with the DNG-only renderer. Each row uses all 60,318,720 pixels. All repeats matched. Each offline frame registered on all 9 coarse and 77 dense tiles. The initial analytic curve without the half-stop lift and chroma reduction averaged 5.942 mean ΔE00. We selected the revised response on A and B before checking it on C and D. All four scenes had appeared in earlier experiments.
 
 | Q3 | App mean ΔE00 | Zig mean ΔE00 | App p95 ΔE00 | Zig p95 ΔE00 | App Y SSIM | Zig Y SSIM |
 |---|---:|---:|---:|---:|---:|---:|
-| A | 5.769 | 2.988 | 11.931 | 6.122 | 0.97000 | 0.99086 |
-| B | 4.983 | 2.728 | 11.405 | 6.053 | 0.97886 | 0.98694 |
-| C | 6.173 | 3.246 | 12.070 | 6.240 | 0.96245 | 0.98719 |
-| D | 5.476 | 3.089 | 14.131 | 8.137 | 0.97547 | 0.98871 |
+| A | 5.769 | 2.939 | 11.931 | 5.888 | 0.97000 | 0.99112 |
+| B | 4.983 | 2.688 | 11.405 | 5.887 | 0.97886 | 0.98720 |
+| C | 6.173 | 3.198 | 12.070 | 6.033 | 0.96245 | 0.98733 |
+| D | 5.476 | 3.000 | 14.131 | 7.698 | 0.97547 | 0.98909 |
 
-We tested the interpolation change on all four frames. Against the first Zig version (`b81c564`), the equal-frame mean ΔE00 fell from 3.793 to 3.013 and the average of the four p95 values fell from 9.679 to 6.638. Mean Y SSIM rose from 0.98747 to 0.98843. All 241,985,536 measured channels matched the independently scaled sensor values.
+The DNG-only mean fell from 3.793 at `b81c564` to 3.013 at `1c25877` and 2.956 with the directional reconstruction below. All four still miss the colour targets. The app uses a separate decoder.
 
-There is a detail tradeoff. On 16-row strips sampled every 512 rows from row 80, the RMS luminance gradient relative to Lightroom fell from 1.008 to 0.985. Absolute L* error in textured 8 × 8 blocks (reference L* standard deviation of at least 5) increased on three frames.
+### Compare the Q3 sensor path with a local profile
 
-All four still miss the colour targets. The output covers controlled neutral only. Validate new scenes, clipped texture, edge colour and other white balances before considering app integration. Untouched imports and Develop edits require separate comparisons.
+The [Zig renderer](../Zig/q3_render.zig) can also stop after demosaicing. It writes a new private directory containing full sensor-order RGB16 in `camera.bin` and the matching crop, orientation, levels and camera neutral in `meta.json`. Keep both files local. Unlike the DNG-only test above, this comparison uses a matching local Adobe Standard v2 DCP, the [synthetic Lightroom ramp](#isolate-an-enhanced-look) from the same process version and the [camera-space renderer](#render-camera-profile-stages). No LibRaw build is required. The app still uses Apple RAW.
+
+Set `raw` to the original supported Q3 DNG, `dcp` to the matching local profile and `neutral` and `repeat` to the two controlled exports. Use a new directory and TIFF for each frame.
+
+```sh
+py=.build/metrics-env/bin/python
+frame=.build/q3-camera
+out=.build/q3-neutral.tif
+.build/toolchain/bin/python-zig run Zig/q3_render.zig -OReleaseSafe -- "$raw" "$frame"
+"$py" Scripts/profile_render.py "$frame" "$dcp" "$out" --reference-dng "$raw" \
+  --prophoto-reference "$neutral" --measured-tone .build/ramp --camera-warp --bicubic \
+  --patch-shoulder --early-shoulder --recover-green --auto-black
+"$py" Scripts/reference_score.py "$out" "$neutral" "$repeat"
+```
+
+For controlled Adobe Color, add `--enhanced-profile "$look"` and use the matching Look reference, repeat and a new output. Both comparisons omit the extra cross-chroma and green detail filters. Untouched import also requires the [detail experiment](#compare-untouched-import-detail). Keep those scores separate.
+
+On the same four full-resolution Q3 frames, A, B and C met all three thresholds in both controlled treatments. D missed both colour targets. Every reference repeat matched exactly, and all 72 coarse and 616 dense tiles registered at zero offset across the eight comparisons. Each frame has 60,318,720 pixels. The targets are mean ΔE00 below 1, p95 below 3 and linear Y SSIM above 0.99. These four scenes informed the implementation.
+
+| Q3 | Neutral mean ΔE00 | Adobe Color mean ΔE00 | Neutral p95 ΔE00 | Adobe Color p95 ΔE00 | Neutral Y SSIM | Adobe Color Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|
+| A | 0.848 | 0.912 | 2.676 | 2.947 | 0.99934 | 0.99932 |
+| B | 0.877 | 0.971 | 2.522 | 2.830 | 0.99939 | 0.99942 |
+| C | 0.880 | 0.944 | 2.419 | 2.634 | 0.99926 | 0.99921 |
+| D | 1.197 | 1.269 | 3.991 | 4.266 | 0.99887 | 0.99889 |
+
+The [DHT/DCB experiment](#compare-dcb-against-aahd) averaged 1.202 mean ΔE00 on these neutral frames. Substituting the initial Zig reconstruction while retaining both filters gave 1.237. Removing the filters gave 1.037. Weighting diagonal colour differences gave 1.017. Estimating green along resolved edges gave 0.950. The automatic black estimate can change with reconstruction. Black endpoint disagreements rose from 200,238 with DHT/DCB to 209,541 with the final combination across 241,274,880 pixels. White disagreements stayed at nine.
+
+**Edge tradeoff.** At a red or blue site the smoother diagonal gets more weight only when the colour difference exceeds an estimated noise threshold. For green, favour the horizontal or vertical estimate only when the two gradient scores differ by more than three estimated standard deviations. The noise model is a proxy for shot noise. Keep the symmetric estimate at clipped centres and for green within two pixels of a boundary. All 241,985,536 measured sensor channels retained their scaled values.
+
+The diagonal change reduced alternating false colour on all 192 synthetic 45° green and magenta edges, but increased brightness variation there. The green change preserved that result and increased colour variation on all 96 full-contrast oblique edges with slopes 2 and 1/2. Recheck these cases, detailed foliage and new illuminants before app integration.
+
 
 ## Run the camera-space probe
 

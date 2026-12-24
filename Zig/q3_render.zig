@@ -92,3 +92,68 @@ test "neutral tone is monotone with black and highlight endpoints" {
     }
     try std.testing.expectEqual(1, last);
 }
+
+// Export the same sensor-order camera RGB as the profile probe, before
+// orientation, cropping or lens correction. Never copy a profile or preview.
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    if (args.len != 3) return error.ExpectedDngAndNewOutputDirectory;
+    const io = init.io;
+    const dir = std.Io.Dir.cwd();
+    const data = try dir.readFileAlloc(io, args[1], arena, .limited(256 << 20));
+    var geometry: [17]f64 = undefined;
+    if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return error.UnsupportedDng;
+    const calibration = try dng.q3Calibration(data);
+    const pixels = try cameraFrame(std.heap.page_allocator, data, false, calibration.neutral);
+    defer std.heap.page_allocator.free(pixels);
+    if (@import("builtin").target.cpu.arch.endian() == .big) {
+        for (pixels) |*pixel| for (pixel) |*c| {
+            c.* = @byteSwap(c.*);
+        };
+    }
+    const meta = try std.json.Stringify.valueAlloc(arena, .{
+        .model = "LEICA Q3",
+        .orientation = @as(u8, if (geometry[1] > geometry[0]) 8 else 1),
+        .width = width,
+        .height = height,
+        .rawWidth = width,
+        .rawHeight = height,
+        .left = 0,
+        .top = 0,
+        .crop = [4]usize{ 4, 4, 9520, 6336 },
+        .black = @as([4]u16, @splat(512)),
+        .white = 16383,
+        .neutral = calibration.neutral,
+        .decoder = "silvergrain-q3",
+    }, .{});
+    try writeFrame(io, dir, args[2], std.mem.sliceAsBytes(pixels), meta);
+}
+
+fn writeFrame(io: std.Io, dir: std.Io.Dir, path: []const u8, rgb: []const u8, meta: []const u8) !void {
+    try dir.createDir(io, path, .fromMode(0o700));
+    errdefer dir.deleteDir(io, path) catch {};
+    const out = try dir.openDir(io, path, .{});
+    defer out.close(io);
+    try writeNew(io, out, "camera.bin", rgb);
+    errdefer out.deleteFile(io, "camera.bin") catch {};
+    try writeNew(io, out, "meta.json", meta);
+}
+
+fn writeNew(io: std.Io, dir: std.Io.Dir, name: []const u8, bytes: []const u8) !void {
+    const file = try dir.createFile(io, name, .{ .exclusive = true });
+    errdefer dir.deleteFile(io, name) catch {};
+    defer file.close(io);
+    try file.writeStreamingAll(io, bytes);
+}
+
+test "camera export never replaces an existing frame" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeFrame(t.io, tmp.dir, "frame", "original", "{}");
+    try t.expectError(error.PathAlreadyExists, writeFrame(t.io, tmp.dir, "frame", "new", "other"));
+    var buf: [32]u8 = undefined;
+    try t.expectEqualStrings("original", try tmp.dir.readFile(t.io, "frame/camera.bin", &buf));
+    try t.expectEqualStrings("{}", try tmp.dir.readFile(t.io, "frame/meta.json", &buf));
+}

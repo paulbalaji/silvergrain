@@ -33,7 +33,7 @@ pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16,
         raw.len % width != 0 or raw.len / width != height) return error.InvalidDimensions;
     // Q3 AsShotNeutral is normalized to green.
     if (neutral[1] != 1) return error.InvalidNeutral;
-    for (neutral) |v| if (!(v > 0 and v <= 1)) return error.InvalidNeutral;
+    for (neutral) |v| if (!(v >= 0.001 and v <= 1)) return error.InvalidNeutral;
     const src = @intFromPtr(raw.ptr);
     const dst = @intFromPtr(output.ptr);
     const overlaps = if (src <= dst)
@@ -49,14 +49,13 @@ pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16,
         for (0..width) |x| {
             const left2, const left, _, const right, const right2 = neighbors(x, width);
             const c: i32 = rows[2][x];
-            const horizontal: i32 = rows[2][left] + rows[2][right];
-            const vertical: i32 = rows[1][x] + rows[3][x];
-            const far_h: i32 = rows[2][left2] + rows[2][right2];
-            const far_v: i32 = rows[0][x] + rows[4][x];
             const measured = scale(16 * c);
             const pixel = &output[y * width + x];
             if ((x ^ y) & 1 == 0) {
-                const green = scale(8 * c + 4 * (horizontal + vertical) - 2 * (far_h + far_v));
+                const h = Axis.init(rows[2][left], rows[2][right], rows[2][left2] + rows[2][right2]);
+                const v = Axis.init(rows[1][x], rows[3][x], rows[0][x] + rows[4][x]);
+                const interior = x >= 2 and y >= 2 and x + 2 < width and y + 2 < height;
+                const green = greenEstimate(c, if (y & 1 == 0) neutral[0] else neutral[2], h, v, interior);
                 pixel.* = if (y & 1 == 0) .{ measured, green, 0 } else .{ 0, green, measured };
             } else {
                 pixel.* = .{ 0, measured, 0 };
@@ -78,24 +77,90 @@ pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16,
             const r = xs[3];
             const pixel = &output[mid + x];
             if ((x ^ y) & 1 == 0) {
-                pixel[2 - row] = estimate(output, neutral, pixel[1], 2 - row, .{
+                pixel[2 - row] = diagonal(output, neutral, pixel.*, 2 - row, .{
                     above + l, above + r, below + l, below + r,
                 });
             } else {
-                pixel[row] = estimate(output, neutral, pixel[1], row, .{ mid + l, mid + r });
-                pixel[2 - row] = estimate(output, neutral, pixel[1], 2 - row, .{ above + x, below + x });
+                pixel[row] = quantize(average(output, neutral, pixel[1], row, .{ mid + l, mid + r }));
+                pixel[2 - row] = quantize(average(output, neutral, pixel[1], 2 - row, .{ above + x, below + x }));
             }
         }
     }
 }
 
-fn estimate(rgb: []const [3]u16, neutral: [3]f64, green: i32, channel: usize, indices: anytype) u16 {
+// Use the symmetric Malvar estimate near borders, at saturation and when
+// the directional difference is consistent with sensor noise. Otherwise
+// favour the smoother axis, comparing gradients in the measured channel.
+const Axis = struct {
+    greens: i32,
+    far: i32,
+    gradient: u32,
+
+    fn init(a: i32, b: i32, far: i32) Axis {
+        return .{ .greens = a + b, .far = far, .gradient = @abs(a - b) };
+    }
+};
+
+fn greenEstimate(c: i32, n: f64, h: Axis, v: Axis, interior: bool) u16 {
+    const base = 8 * c + 4 * (h.greens + v.greens) - 2 * (h.far + v.far);
+    if (!interior or c == white) return scale(base);
+    const h2: f64 = @floatFromInt(2 * c - h.far);
+    const v2: f64 = @floatFromInt(2 * c - v.far);
+    const dh = @as(f64, @floatFromInt(h.gradient)) * n + @abs(h2);
+    const dv = @as(f64, @floatFromInt(v.gradient)) * n + @abs(v2);
+    const green_sum: f64 = @floatFromInt(@max(0, h.greens + v.greens - 4 * black));
+    const colour_sum: f64 = @floatFromInt(@max(0, 4 * c + h.far + v.far - 8 * black));
+    const noise = @sqrt(4 + green_sum * n * n + colour_sum);
+    const excess = @abs(dh - dv) - 3 * noise;
+    if (excess <= 0) return scale(base);
+
+    const weight = excess / (dh + dv);
+    const pair: f64 = @floatFromInt(if (dh < dv) h.greens else v.greens);
+    const correction = if (dh < dv) h2 else v2;
+    const directional = 8 * pair + 4 * correction / n;
+    const blended = (1 - weight) * @as(f64, @floatFromInt(base)) + weight * directional;
+    return scale(@intFromFloat(@round(std.math.clamp(blended, 0, 16 * white))));
+}
+
+fn jump(a: [3]u16, b: [3]u16, c: usize, scale_g: f64) f64 {
+    const colour: f64 = @floatFromInt(@as(i32, a[c]) - b[c]);
+    const green: f64 = @floatFromInt(@as(i32, a[1]) - b[1]);
+    return @abs(colour - scale_g * green);
+}
+
+// At a red or blue site, prefer the diagonal with the smaller change in
+// white-balanced chroma. Leave clipped centres and low-contrast pairs alone.
+fn diagonal(rgb: []const [3]u16, neutral: [3]f64, centre: [3]u16, c: usize, indices: [4]usize) u16 {
+    const nw, const ne, const sw, const se = indices;
+    const a = jump(rgb[nw], rgb[se], c, neutral[c]);
+    const b = jump(rgb[ne], rgb[sw], c, neutral[c]);
+    if (a != b and centre[2 - c] < 65535) {
+        // Approximate shot noise in scaled camera codes. Use a four-code
+        // floor and steer only on jumps beyond three estimated deviations.
+        const signal: f64 = @floatFromInt(@as(u32, rgb[nw][c]) + rgb[ne][c] + rgb[sw][c] + rgb[se][c]);
+        const noise = @sqrt(16 + signal * (65535.0 / @as(f64, white - black)) * (1 + neutral[c]) / 2);
+        const wa = noise + @max(0, b - 3 * noise);
+        const wb = noise + @max(0, a - 3 * noise);
+        if (wa != wb) {
+            const first = average(rgb, neutral, centre[1], c, .{ nw, se });
+            const second = average(rgb, neutral, centre[1], c, .{ ne, sw });
+            return quantize((wa * first + wb * second) / (wa + wb));
+        }
+    }
+    return quantize(average(rgb, neutral, centre[1], c, indices));
+}
+
+fn quantize(value: f64) u16 {
+    return @intFromFloat(@round(std.math.clamp(value, 0, 65535)));
+}
+
+fn average(rgb: []const [3]u16, neutral: [3]f64, green: i32, channel: usize, indices: anytype) f64 {
     var sum: f64 = 0;
     inline for (indices) |i| {
         const delta: f64 = @floatFromInt(green - rgb[i][1]);
         sum += @as(f64, @floatFromInt(rgb[i][channel])) + neutral[channel] * delta;
     }
-    return @intFromFloat(@round(std.math.clamp(sum / indices.len, 0, 65535)));
+    return sum / indices.len;
 }
 
 const testing = std.testing;
@@ -136,6 +201,7 @@ test "invalid dimensions, overlapping storage and invalid samples leave output i
     try testing.expectError(error.OverlappingBuffers, demosaic(std.mem.bytesAsSlice(u16, std.mem.asBytes(&rgb))[1..5], 2, 2, &rgb, test_neutral));
     try testing.expectError(error.InvalidNeutral, demosaic(&raw, 2, 2, &rgb, .{ 0.5, 0.5, 1 }));
     try testing.expectError(error.InvalidNeutral, demosaic(&raw, 2, 2, &rgb, .{ 0, 1, 1 }));
+    try testing.expectError(error.InvalidNeutral, demosaic(&raw, 2, 2, &rgb, .{ 0.0001, 1, 1 }));
     for ([_]u16{ 0, 16384 }) |bad| {
         raw[3] = bad;
         try testing.expectError(error.InvalidSample, demosaic(&raw, 2, 2, &rgb, test_neutral));
@@ -152,4 +218,39 @@ test "as-shot gains affect interpolation only at missing sites" {
         const c = (i / 11) % 2 + (i % 11) % 2;
         try testing.expectEqual(scale(@as(i32, raw[i]) * 16), pixel[c]);
     }
+}
+
+test "opposite colour follows the smooth diagonal only on a resolved edge" {
+    var rgb = [_][3]u16{
+        .{ 0, 10000, 1000 },  .{ 0, 10000, 1000 },
+        .{ 0, 10000, 61000 }, .{ 0, 10000, 1000 },
+    };
+    const centre = [3]u16{ 20000, 10000, 0 };
+    const edge = diagonal(&rgb, test_neutral, centre, 2, .{ 0, 1, 2, 3 });
+    try testing.expect(edge > 1000 and edge < 2000);
+    try testing.expectEqual(edge, diagonal(&rgb, test_neutral, centre, 2, .{ 1, 0, 3, 2 }));
+    try testing.expectEqual(16000, diagonal(&rgb, test_neutral, .{ 65535, 10000, 0 }, 2, .{ 0, 1, 2, 3 }));
+    rgb[2][2] = 1100;
+    try testing.expectEqual(1025, diagonal(&rgb, test_neutral, centre, 2, .{ 0, 1, 2, 3 }));
+}
+
+test "green follows a resolved edge, retaining the symmetric estimate at borders and saturation" {
+    const smooth = Axis.init(3000, 3000, 6000);
+    const edge = Axis.init(3000, 15000, 6000);
+    const along = greenEstimate(3000, 0.5, smooth, edge, true);
+    try testing.expectEqual(along, greenEstimate(3000, 0.5, edge, smooth, true));
+    try testing.expect(along >= scale(16 * 3000) and along < scale(16 * 3500));
+    try testing.expectEqual(scale(16 * 6000), greenEstimate(3000, 0.5, smooth, edge, false));
+    try testing.expectEqual(greenEstimate(white, 0.5, smooth, edge, false), greenEstimate(white, 0.5, smooth, edge, true));
+    try testing.expectEqual(scale(16 * 3000), greenEstimate(3000, 0.5, smooth, smooth, true));
+}
+
+test "directional green scales curvature by the neutral and bounds large corrections" {
+    const edge = Axis.init(3000, 3000, 30000);
+    const peak = Axis.init(3000, 3000, 5900);
+    const dip = Axis.init(3000, 3000, 6100);
+    try testing.expectEqual(65535, greenEstimate(3000, 0.001, peak, edge, true));
+    try testing.expectEqual(0, greenEstimate(3000, 0.001, dip, edge, true));
+    const half = greenEstimate(3000, 0.5, peak, edge, true);
+    try testing.expect(half > greenEstimate(3000, 1, peak, edge, true));
 }
