@@ -43,6 +43,13 @@ int32_t sg_q3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   const uint8_t *table, size_t table_len, const uint8_t *points,
                   size_t points_len, bool monochrome, bool imported);
 
+// Two disjoint, equally sized ProPhoto RGBA16 outputs. The plain image
+// shares the Q3 import's camera processing and skips noise reduction and sharpening.
+int32_t sg_q3_import_pair(const uint8_t *bytes, size_t len, const uint8_t *profile,
+                          size_t profile_len, uint16_t *rgba, uint16_t *plain,
+                          size_t width, size_t height, const uint8_t *table,
+                          size_t table_len, const uint8_t *points, size_t points_len);
+
 // Same SDR layout and Look inputs. Query the oriented GR III crop first.
 bool sg_gr3_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);
 // Detail import requires the measured ISO 500 layout and Adobe Color.

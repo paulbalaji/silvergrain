@@ -9,6 +9,7 @@ enum NativeExport {
         case q3Profile = "--q3-profile"
         case q3SDR = "--q3-sdr"
         case q3Import = "--q3-import"
+        case q3ImportPair = "--q3-import-pair"
         case gr3SDR = "--gr3-sdr"
         case gr3Import = "--gr3-import"
         case gr3ImportDetail = "--gr3-import-detail"
@@ -28,7 +29,7 @@ enum NativeExport {
         var isA7IVImport: Bool { self == .a7ivImport || self == .a7ivImportNoise }
         var signedSony: Bool { self == .a7ivMonoNoise || self == .a7ivImportNoise }
         var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise || isA7IVImport }
-        var isImport: Bool { self == .q3Import || isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport }
+        var isImport: Bool { self == .q3Import || self == .q3ImportPair || isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport }
         var camera: String {
             if isZR { return "Nikon ZR" }
             if is5D4 { return "5D Mark IV" }
@@ -54,7 +55,8 @@ enum NativeExport {
             }
         } else if mode.isImport {
             guard arguments.count == 4 else {
-                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp NEW.tif COLOR.xmp")
+                let output = mode == .q3ImportPair ? "NEW_FOLDER" : "NEW.tif"
+                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp \(output) COLOR.xmp")
             }
         } else if sdr {
             guard (3...4).contains(arguments.count) else {
@@ -63,7 +65,9 @@ enum NativeExport {
         } else if arguments.count != 3 {
             throw Failure("Expected --q3-profile ORIGINAL.dng PROFILE.dcp NEW.tif|NEW.jpg")
         }
-        let destination = URL(fileURLWithPath: arguments[2])
+        let output = URL(fileURLWithPath: arguments[2])
+        let pair = mode == .q3ImportPair
+        let destination = pair ? output.appending(path: "native.tif") : output
         let jpeg: Bool
         switch destination.pathExtension.lowercased() {
         case "tiff", "tif": jpeg = false
@@ -74,7 +78,8 @@ enum NativeExport {
             }
             jpeg = true
         }
-        guard !FileManager.default.fileExists(atPath: destination.path) else {
+        if FileManager.default.fileExists(atPath: output.path) ||
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: output.path)) != nil {
             throw Failure("Destination already exists.")
         }
         let look = arguments.count >= 4 ? try SDRLook(read(arguments[3], limit: 1 << 20)) : nil
@@ -85,16 +90,22 @@ enum NativeExport {
             throw Failure("\(mode.rawValue) requires Adobe Monochrome.")
         }
         let lens = mode.isA7IVImport ? try read(arguments[4], limit: 1 << 20) : nil
-        let image = try render(original: arguments[0], profile: arguments[1], mode: mode, look: look, lens: lens)
+        let (image, unfiltered) = try render(original: arguments[0], profile: arguments[1], mode: mode, look: look, lens: lens)
+        if pair {
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        }
         let engine = Imaging(previews: destination.deletingLastPathComponent())
         if jpeg {
             try await engine.writeRenderedJPEG(image, to: destination, options: ExportOptions())
         } else {
             try await engine.writeRenderedTIFF(image, to: destination)
+            if let unfiltered {
+                try await engine.writeRenderedTIFF(unfiltered, to: output.appending(path: "plain.tif"))
+            }
         }
         let interpolation = switch mode {
         case .gr3ImportDetail: "directional + ISO 500 detail"
-        case .q3SDR, .q3Import: "relative"
+        case .q3SDR, .q3Import, .q3ImportPair: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
         case .q3Profile, .gr3SDR, .gr3Import, .eos5d4SDR, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
@@ -127,7 +138,7 @@ enum NativeExport {
                               0.031341576, 0.000085633, 0.8249])
     }
 
-    private static func render(original: String, profile: String, mode: Mode, look: SDRLook?, lens: Data?) throws -> CGImage {
+    private static func render(original: String, profile: String, mode: Mode, look: SDRLook?, lens: Data?) throws -> (CGImage, CGImage?) {
         let sdr = mode != .q3Profile
         let raw = try read(original, limit: 256 << 20)
         let dcp = try read(profile, limit: 64 << 20)
@@ -155,6 +166,7 @@ enum NativeExport {
                 (width, height) = (Int(geometry[0]), Int(geometry[1]))
             }
             var pixels = Data(count: width * height * 8)
+            var plain = Data(count: mode == .q3ImportPair ? pixels.count : 0)
             try Task.checkCancellation()
             let status = pixels.withUnsafeMutableBytes { output in
                 dcp.withUnsafeBytes { input in
@@ -167,6 +179,13 @@ enum NativeExport {
                         (look?.points ?? []).withUnsafeBytes { curve in
                             let points = curve.bindMemory(to: UInt8.self).baseAddress
                             let mono = look?.monochrome ?? false
+                            if mode == .q3ImportPair {
+                                return plain.withUnsafeMutableBytes { buffer in
+                                    sg_q3_import_pair(source, bytes.count, profile, input.count, rgba,
+                                                      buffer.bindMemory(to: UInt16.self).baseAddress, width, height,
+                                                      table.baseAddress, table.count, points, curve.count)
+                                }
+                            }
                             if mode.isA7IV {
                                 return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                    table.baseAddress, table.count, points, curve.count, mono,
@@ -196,6 +215,9 @@ enum NativeExport {
                 if status == 9 && mode == .gr3ImportDetail {
                     throw Failure("GR III detail requires a supported ISO 500 DNG.")
                 }
+                if status == 9 && mode == .q3ImportPair {
+                    throw Failure("Q3 import pair requires ISO 100–500.")
+                }
                 if status == 9 && mode.signedSony {
                     throw Failure("\(mode.rawValue) requires a lossless α7 IV ARW at ISO 12800.")
                 }
@@ -209,13 +231,16 @@ enum NativeExport {
             // The buffer is already encoded. A second Core Image render
             // would introduce another colour transform and lose 16-bit precision.
             let layout = CGBitmapInfo.byteOrder16Little.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
-            guard let provider = CGDataProvider(data: pixels as CFData),
-                  let space = sdr ? proPhoto() : CGColorSpace(name: CGColorSpace.sRGB),
-                  let image = CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64,
-                                      bytesPerRow: width * 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: layout),
-                                      provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-            else { throw Failure("Cannot wrap rendered \(mode.camera) pixels.") }
-            return image
+            func wrap(_ pixels: Data) throws -> CGImage {
+                guard let provider = CGDataProvider(data: pixels as CFData),
+                      let space = sdr ? proPhoto() : CGColorSpace(name: CGColorSpace.sRGB),
+                      let image = CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64,
+                                          bytesPerRow: width * 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: layout),
+                                          provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                else { throw Failure("Cannot wrap rendered \(mode.camera) pixels.") }
+                return image
+            }
+            return try (wrap(pixels), plain.isEmpty ? nil : wrap(plain))
         }
     }
 }

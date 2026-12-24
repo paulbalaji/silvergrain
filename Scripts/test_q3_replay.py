@@ -55,6 +55,53 @@ class ReplayTests(unittest.TestCase):
                 qr.replay(self.weights, self.native, self.plain, self.output, orientation)
             self.output.unlink()
 
+    def test_raw_command_uses_private_pair_and_original_orientation(self):
+        renderer, raw, dcp, color = [self.root / name for name in ("RenderPairs", "in.dng", "camera.dcp", "Color.xmp")]
+        argv = ["q3_replay", "raw", *map(str, (self.weights, raw, dcp, color, self.output)), "--renderer", str(renderer)]
+
+        def render(command, *, check):
+            self.assertTrue(check)
+            pair = command[4]
+            pair.mkdir()
+            (pair / "native.tif").touch()
+            (pair / "plain.tif").touch()
+
+        for orientation, iso in ((1, 100), (8, 500)):
+            tags = {50708: "LEICA Q3", 274: orientation, 34665: {"ISOSpeedRatings": iso}}
+            page = SimpleNamespace(tags=SimpleNamespace(valueof=tags.get))
+            with patch("sys.argv", argv), patch.object(qr.tifffile, "TiffFile") as reader, \
+                    patch.object(qr.subprocess, "run", side_effect=render) as run, patch.object(qr, "replay") as replay:
+                reader.return_value.__enter__.return_value.pages = [page]
+                qr.main()
+                pair = run.call_args.args[0][4]
+                run.assert_called_once_with([renderer.resolve(), "--q3-import-pair", raw, dcp, pair, color], check=True)
+                replay.assert_called_once_with(self.weights, pair / "native.tif", pair / "plain.tif",
+                                               self.output, orientation)
+                self.assertFalse(pair.parent.exists())
+
+    def test_raw_rejects_existing_destination_and_bad_metadata_before_rendering(self):
+        args = (self.weights, self.root / "in.dng", self.root / "camera.dcp", self.root / "Color.xmp",
+                self.output, self.root / "RenderPairs")
+        tags = {50708: "LEICA Q3", 274: 1, 34665: {"ISOSpeedRatings": 250}}
+        page = SimpleNamespace(tags=SimpleNamespace(valueof=tags.get))
+        with patch.object(qr.tifffile, "TiffFile") as reader, patch.object(qr.subprocess, "run") as run:
+            self.output.write_bytes(b"existing")
+            with self.assertRaises(FileExistsError):
+                qr.replay_raw(*args)
+            self.assertEqual(self.output.read_bytes(), b"existing")
+            self.output.unlink()
+            reader.return_value.__enter__.return_value.pages = [page]
+            for key, value in ((50708, "LEICA Q3 43"), (274, 6), (34665, None),
+                               (34665, {"ISOSpeedRatings": 99}), (34665, {"ISOSpeedRatings": 501})):
+                with self.subTest(value=value), patch.dict(tags, {key: value}), self.assertRaises(ValueError):
+                    qr.replay_raw(*args)
+            run.assert_not_called()
+            run.side_effect = qr.subprocess.CalledProcessError(1, "RenderPairs")
+            with self.assertRaises(qr.subprocess.CalledProcessError):
+                qr.replay_raw(*args)
+            self.assertFalse(run.call_args.args[0][4].parent.exists())
+            self.assertFalse(self.output.exists())
+
     def test_protected_pixels(self):
         rgb = np.full((18, 30, 3), 32000, np.uint16)
         rgb[7, 8] = 100

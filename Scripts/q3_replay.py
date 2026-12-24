@@ -1,10 +1,11 @@
 """Local Q3 and GR III import experiments on paired ProPhoto RGB16 renders.
 
 Training requires independent repeated Lightroom exports. Replay uses two
-Silvergrain renders and local weights. GR III replay also reads DNG metadata.
+Silvergrain renders and local weights. Raw replay and GR III transfer also read DNG metadata.
 """
 import argparse
 from pathlib import Path
+import subprocess
 import tempfile
 
 import mlx.core as mx
@@ -307,6 +308,28 @@ def replay(weights, native, unfiltered, output, orientation, *, gr3_dng=None):
             raise
 
 
+def replay_raw(weights, raw, dcp, color, output, renderer):
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    if output.suffix.lower() not in (".tif", ".tiff"):
+        raise ValueError("Expected a TIFF destination")
+    if weights.suffix != ".safetensors" or not weights.is_file():
+        raise ValueError("Expected local .safetensors weights")
+    with tifffile.TiffFile(raw) as dng:
+        tags = dng.pages[0].tags
+        orientation = tags.valueof(274)
+        exif = tags.valueof(34665)
+        iso = exif.get("ISOSpeedRatings") if isinstance(exif, dict) else None
+        if tags.valueof(50708) != "LEICA Q3" or orientation not in (1, 8):
+            raise ValueError("Expected a Leica Q3 DNG with orientation 1 or 8")
+        if not isinstance(iso, int) or not 100 <= iso <= 500:
+            raise ValueError("Expected Q3 ISO 100 to 500")
+    with tempfile.TemporaryDirectory() as folder:
+        pair = Path(folder) / "pair"
+        subprocess.run([renderer.resolve(), "--q3-import-pair", raw, dcp, pair, color], check=True)
+        replay(weights, pair / "native.tif", pair / "plain.tif", output, orientation)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -320,9 +343,15 @@ def main():
     source = apply.add_mutually_exclusive_group(required=True)
     source.add_argument("--orientation", type=int, choices=(1, 8))
     source.add_argument("--gr3-dng", type=Path, help="Guarded transfer on a measured GR III DNG at ISO 400 or 500")
+    raw = commands.add_parser("raw", help="Replay a Leica Q3 DNG at ISO 100 to 500")
+    for name in ("weights", "raw", "dcp", "color", "output"):
+        raw.add_argument(name, type=Path)
+    raw.add_argument("--renderer", type=Path, required=True, help="Path to RenderPairs")
     args = parser.parse_args()
     if args.command == "train":
         train(args.weights, args.example)
+    elif args.command == "raw":
+        replay_raw(args.weights, args.raw, args.dcp, args.color, args.output, args.renderer)
     else:
         replay(args.weights, args.native, args.unfiltered, args.output, args.orientation, gr3_dng=args.gr3_dng)
 

@@ -90,6 +90,7 @@ const Render = struct {
     look: ?enhanced.Look = null,
     decode: ?*const [65536]f64 = null,
 
+    plain: ?[][4]u16 = null,
     import_iso: u16 = 0,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
@@ -125,7 +126,9 @@ const Render = struct {
         return curves.applyTone(linear, self.response, profile.lookup);
     }
 
-    fn importCodes(self: *const Render, allocator: std.mem.Allocator, first: usize, rgb: []Camera) !void {
+    const PlainStrip = struct { offset: usize, pixels: [][4]u16 };
+
+    fn importCodes(self: *const Render, allocator: std.mem.Allocator, first: usize, rgb: []Camera, output: ?PlainStrip) !void {
         const w = self.width;
         const last = first + rgb.len;
         const low = first -| 7 * w;
@@ -133,7 +136,16 @@ const Render = struct {
         const linear = try allocator.alloc(RGB, high - low);
         defer allocator.free(linear);
         for (linear, low..) |*pixel, i| pixel.* = try self.linearPixel(i);
-        try profile.applyImportLook(allocator, linear, w, first - low, last - low, self.import_iso, self.look.?, self.response);
+        const plain = try profile.applyImportLook(allocator, linear, w, first - low, last - low, self.import_iso, self.look.?, self.response);
+        defer allocator.free(plain);
+        if (output) |out| {
+            // Neighbouring strips share the sharpening halo. Only publish
+            // the rows owned by this worker, in the same RGB16 encoding.
+            for (plain[out.offset..][0..out.pixels.len], out.pixels) |pixel, *dst| {
+                for (pixel, dst[0..3]) |v, *code| code.* = proPhoto(@as(f32, @floatCast(v)));
+                dst[3] = 65535;
+            }
+        }
         for (linear[first - low .. last - low], rgb) |pixel, *codes| {
             for (pixel, codes) |v, *code| code.* = proPhoto(@as(f32, @floatCast(v)));
         }
@@ -151,14 +163,14 @@ const Render = struct {
             filtered.camera = try allocator.alloc(Camera, high - low);
             defer allocator.free(filtered.camera);
             try @import("camera_chroma.zig").zrDetail(self.camera, filtered.camera, w, low / w, self.transform.neutral);
-            try filtered.importCodes(allocator, first - low, rgb);
+            try filtered.importCodes(allocator, first - low, rgb, null);
         }
         // Only the unfiltered render needs the shadow guard's outer rows.
         const low = first -| 3 * w;
         const high = @min(self.camera.len, last + 3 * w);
         const plain = try allocator.alloc(Camera, high - low);
         defer allocator.free(plain);
-        try self.importCodes(allocator, low, plain);
+        try self.importCodes(allocator, low, plain, null);
         const light = try allocator.alloc(f64, plain.len);
         defer allocator.free(light);
         for (plain, light) |pixel, *y| y.* = scene.luminance(decodePixel(self.decode.?, pixel));
@@ -183,7 +195,10 @@ const Render = struct {
         if (self.sensor == .zr)
             try self.zrImportCodes(allocator, first, rgb)
         else
-            try self.importCodes(allocator, first, rgb);
+            try self.importCodes(allocator, first, rgb, if (self.plain) |out| .{
+                .offset = start - first,
+                .pixels = out[start..end],
+            } else null);
         const light = try allocator.alloc(f64, rgb.len);
         defer allocator.free(light);
         for (rgb, light) |pixel, *y| y.* = scene.luminance(decodePixel(table, pixel));
@@ -308,7 +323,7 @@ const Render = struct {
 
 // Caller owns disjoint, tightly packed upright RGBA16 sRGB. Discard on failure.
 pub export fn sg_q3_profile(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize) c_int {
-    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, w, h, .srgb, null);
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, null, w, h, .srgb, null);
 }
 
 fn supportsLook(name: []const u8) bool {
@@ -326,7 +341,13 @@ pub export fn sg_q3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const treatment: Treatment = if (imported) .imported else if (mono) .monochrome else .prophoto;
-    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, w, h, treatment, look);
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, null, w, h, treatment, look);
+}
+
+pub export fn sg_q3_import_pair(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, plain: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
+    const look = (readLook(table, table_len, points, points_len, false) catch return 8) orelse return 8;
+    defer look.deinit();
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, plain, w, h, .imported, look);
 }
 
 const sony_shading = @import("sony_shading.zig");
@@ -626,12 +647,13 @@ test "Q3 Monochrome sensor response fades in and leaves white fixed" {
     try std.testing.expectEqual(1, monoLuminance(1, 1));
 }
 
-fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look) c_int {
+fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, plain: ?[*][4]u16, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look) c_int {
     var geometry: [17]f64 = undefined;
     if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return 1;
     if (w != @as(usize, @intFromFloat(geometry[0])) or h != @as(usize, @intFromFloat(geometry[1]))) return 2;
     const calibration = dng.q3Calibration(data) catch return 3;
     const iso = if (treatment == .imported) dng.q3ImportIso(data) catch return 9 else 0;
+    if (plain != null and (iso < 100 or iso > 500)) return 9;
     // The fitted SDR response requires default black treatment, no
     // profile tone curve and a non-negative exposure offset for the early shoulder.
     const p = profiles.parse(dcp) catch return 4;
@@ -652,6 +674,7 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h
     profile.sg_fitted_response(&response);
     return runProfile(.{
         .sensor = .{ .q3 = patch },
+        .plain = if (plain) |out| out[0 .. w * h] else null,
         .mono_noise = bayer.isoStrength(noise.iso),
         .camera_chroma = bayer.isoStrength(iso),
         .import_iso = iso,
@@ -932,6 +955,21 @@ test "imports at both sharpening radii match one continuous pass across every wo
         .decode = table,
         .import_iso = 100,
     };
+    // The unfiltered half of a pair must match the direct Look even
+    // across strip boundaries and the short final strip.
+    var plain: [count][4]u16 = @splat(@splat(0));
+    job.plain = &plain;
+    try job.render();
+    job.plain = null;
+    job.rgba = &actual;
+    try job.importStrip(alloc, 0, count);
+    try std.testing.expectEqualSlices([4]u16, &expected, &actual);
+    for (plain, 0..) |pixel, i| {
+        const direct = try job.develop(i);
+        for (pixel[0..3], direct) |code, v| try std.testing.expectEqual(proPhoto(@as(f32, @floatCast(v))), code);
+        try std.testing.expectEqual(65535, pixel[3]);
+    }
+    try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&plain), std.mem.asBytes(&expected)));
     const patch = job.sensor.q3;
     for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3 = .standard }, .{ .gr3 = .detail }, .{ .canon5d4 = null } }) |sensor| {
         job.sensor = sensor;

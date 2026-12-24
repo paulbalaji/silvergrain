@@ -130,6 +130,33 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--q3-import"
         self.check_import_inputs(b"Expected a supported full-size Q3 DNG")
 
+    def test_q3_import_pair_requires_color_and_a_new_folder(self):
+        self.command[-1] = "--q3-import-pair"
+        raw, dcp, folder, look = (self.root / n for n in ("bad.dng", "bad.dcp", "pair", "look.xmp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, folder]
+        usage = b"--q3-import-pair ORIGINAL.dng PROFILE.dcp NEW_FOLDER COLOR.xmp"
+        self.assertIn(usage, self.reject(*args))
+        self.assertIn(usage, self.reject(*args, self.output, look))
+        look.write_text(MONO)
+        self.assertIn(b"requires Adobe Color", self.reject(*args, look))
+        look.write_text(XML)
+        self.assertIn(b"Look", self.reject(*args, look))
+        look.write_text(COLOR)
+        self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look))
+        alias = self.root / "alias"
+        alias.symlink_to(folder, target_is_directory=True)
+        self.assertIn(b"already exists", self.reject(raw, dcp, alias, look))
+        folder.mkdir()
+        self.assertIn(b"already exists", self.reject(*args, look))
+        (folder / "native.tif").write_bytes(b"keep")
+        self.assertIn(b"already exists", self.reject(raw, dcp, alias, look))
+        self.assertEqual((folder / "native.tif").read_bytes(), b"keep")
+        self.assertFalse((folder / "plain.tif").exists())
+        self.assertIn(b"already exists", self.reject(raw, dcp, raw, look))
+        self.assertEqual(raw.read_bytes(), b"invalid")
+
     def test_gr3_import_requires_color_and_a_new_tiff(self):
         self.command[-1] = "--gr3-import"
         self.check_import_inputs(b"Expected a supported full-size GR III DNG")

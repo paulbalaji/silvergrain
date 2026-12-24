@@ -4248,19 +4248,22 @@ paired exports. The app and `--q3-import` stay unchanged. Keep originals,
 exports, profiles and fitted weights local. The weights depend on the
 training images. Use only public fixtures for the comparison below.
 
-Use the [native Q3 import](#compare-a-q3-untouched-import) as the first
-input. For the second, use the same sensor reconstruction, fitted tone
-response and Adobe Color Look without noise reduction or sharpening.
-Both TIFFs must be upright, full-size ProPhoto RGB16 renders. The second
-command below uses the first render for its profile and dimensions.
+For a 60 MP Leica Q3 DNG at ISO 100 to 500, create both inputs in one
+native pass. Supply the same local Adobe Standard v2 DCP and Adobe Color
+XMP used for the [native import](#compare-a-q3-untouched-import). Choose a
+new folder for each exposure.
 
 ```sh
-.build/toolchain/bin/python-zig run Zig/q3_render.zig -OReleaseSafe -- "$raw" "$frame" --relative
-.build/metrics-env/bin/python Scripts/profile_render.py "$frame" "$dcp" "$plain" \
-  --reference-dng "$raw" --camera-warp --bicubic --auto-black \
-  --patch-shoulder --early-shoulder --recover-green --fitted-tone \
-  --enhanced-profile "$color_xmp" --prophoto-reference "$native"
+Scripts/zig.sh render -- --q3-import-pair "$raw" "$dcp" "$dir" "$color_xmp"
 ```
+
+The two full-size ProPhoto RGB16 TIFFs share sensor reconstruction,
+lens correction, black estimation and the fitted tone response.
+`native.tif` is the regular import. `plain.tif` applies the Look before
+colour noise reduction and skips sharpening. The controlled SDR command
+has a separate colour detail pass and cannot replace the plain input.
+The command expects a new directory. If writing fails, discard any
+partial pair before retrying.
 
 For calibration, supply each pair with the matching untouched Lightroom
 import and repeat. The script checks dimensions, nine registration tiles
@@ -4280,6 +4283,16 @@ for name in A B E F G; do
   set -- "$@" --example "$dir/native.tif" "$dir/plain.tif" "$dir/imported.tif" "$dir/repeat.tif"
 done
 "$py" -m Scripts.q3_replay train "$weights" "$@"
+```
+
+Once RenderPairs is built and the weights are available, replay
+directly from a supported DNG. The command reads orientation from the
+original and removes its temporary TIFFs after use. Allow room for about
+690 MiB of temporary data plus the new output.
+
+```sh
+renderer="$(swift build -c release --show-bin-path)/RenderPairs"
+"$py" -m Scripts.q3_replay raw "$weights" "$raw" "$dcp" "$color_xmp" "$output" --renderer "$renderer"
 ```
 
 Apply the same weights to all seven pairs. Specify the original DNG

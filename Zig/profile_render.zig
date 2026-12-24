@@ -94,12 +94,14 @@ pub fn applyLook(look: enhanced.Look, samples: *const Response, linear: RGB) RGB
     return look.finish(curves.applyTone(mapped, samples, lookup));
 }
 
-// The scene filter reads the full strip. Only render the requested whole rows.
-pub fn applyImportLook(allocator: std.mem.Allocator, strip: []RGB, width: usize, first: usize, last: usize, iso: u16, look: enhanced.Look, response: *const Response) !void {
-    const filtered = try scene.filter(allocator, strip, width, first, last, iso);
-    defer allocator.free(filtered);
-    for (strip[first..last], filtered) |*dst, candidate| {
+// Render the requested whole rows in place. Reuse the scene filter's
+// allocation for the plain Look before noise reduction. Caller frees it.
+pub fn applyImportLook(allocator: std.mem.Allocator, strip: []RGB, width: usize, first: usize, last: usize, iso: u16, look: enhanced.Look, response: *const Response) ![]RGB {
+    const plain = try scene.filter(allocator, strip, width, first, last, iso);
+    for (strip[first..last], plain) |*dst, *slot| {
+        const candidate = slot.*;
         const original = applyLook(look, response, dst.*);
+        slot.* = original;
         dst.* = original;
         if (scene.atEndpoint(original)) continue;
         const result = applyLook(look, response, candidate);
@@ -108,6 +110,7 @@ pub fn applyImportLook(allocator: std.mem.Allocator, strip: []RGB, width: usize,
         // in edge contrast. Restore rendered lightness before sharpening.
         dst.* = scene.keepLightness(original, result);
     }
+    return plain;
 }
 
 export fn sg_look_replay(blob: [*]const u8, len: usize, points: [*]const u8, size: usize, samples: *const Response, rgb: [*]RGB, count: usize) c_int {
@@ -310,7 +313,8 @@ export fn sg_profile_render(
         dst.* = rgb;
     }
     if (import_iso != 0) {
-        applyImportLook(allocator, output[0..count], width, 0, count, import_iso, look.?, response.?) catch return 9;
+        const plain = applyImportLook(allocator, output[0..count], width, 0, count, import_iso, look.?, response.?) catch return 9;
+        allocator.free(plain);
     }
     return 0;
 }
