@@ -45,7 +45,7 @@ def stress_charts():
         yield name, GAINS[0][1], surround
 
 
-def charts(folder, source, *, stress=False):
+def camera_tags(source):
     # Read only camera identity and the two embedded calibration illuminants
     # and matrices. No image data, previews, serial number, EXIF or XMP.
     with tifffile.TiffFile(source) as image:
@@ -58,9 +58,12 @@ def charts(folder, source, *, stress=False):
             matrix = page.tags.get(code)
             if matrix is None or matrix.dtype != 10 or matrix.count != 9 or not all(matrix.value[1::2]):
                 raise ValueError("Invalid Q3 colour matrix")
-        tags = [(t.code, t.dtype, t.count, t.value, False) for t in page.tags
+        return [(t.code, t.dtype, t.count, t.value, False) for t in page.tags
                 if t.code in (271, 272, 50708, 50721, 50722, 50778, 50779)]
 
+
+def charts(folder, source, *, stress=False):
+    tags = camera_tags(source)
     patches = np.array(BANDS)[:, None, :] * LEVELS[None, :, None]
     controls = stress_charts() if stress else ((name, gains, patches) for name, gains in GAINS)
     for name, gains, signal in controls:

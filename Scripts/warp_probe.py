@@ -103,7 +103,7 @@ def _kernel():
     warp.argtypes = [array(np.float32, ndim=3, flags="C_CONTIGUOUS"), *frame, ct.c_size_t, ct.c_size_t, *geometry]
     warp.restype = ct.c_int
     camera.argtypes = [array(np.uint16, ndim=3, flags="C_CONTIGUOUS"), *frame,
-                       ct.c_size_t, ct.c_size_t, ct.c_size_t, ct.c_size_t, *geometry, ct.c_bool]
+                       ct.c_size_t, ct.c_size_t, ct.c_size_t, ct.c_size_t, *geometry, ct.c_bool, ct.c_bool]
     camera.restype = ct.c_int
     return warp, camera
 

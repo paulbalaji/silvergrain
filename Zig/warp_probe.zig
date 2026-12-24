@@ -10,15 +10,23 @@ fn mix(a: f64, b: f64, t: f64) f64 {
     return (1 - t) * a + t * b;
 }
 
-// Keys cubic convolution, a = -0.75. Integer coordinates only need one
-// tap, including at the edge of the active area. Never extend the source.
+// Fit to neutral sinusoid sweeps with and without a 0.999 radial scale.
+// Mitchell-Netravali family with B = 0.4, C = 0.9. Unlike Keys, even the
+// zero phase has nonzero neighbours. Require the full source footprint.
+fn inner(t: f64) f64 {
+    return (5.2 + t * t * (3 * t - 7.8)) / 6;
+}
+
+fn outer(t: f64) f64 {
+    return t * t * (t / 15 - 0.9 * (1 - t));
+}
+
 fn cubic(t: f64) [4]f64 {
-    const u = 1 - t;
-    return .{ -0.75 * t * u * u, 1 - t * t * (2.25 - 1.25 * t), 1 - u * u * (2.25 - 1.25 * u), -0.75 * u * t * t };
+    return .{ outer(1 - t), inner(t), inner(1 - t), outer(t) };
 }
 
 fn sampleCubic(input: [*]const Camera, width: usize, height: usize, c: usize, i: usize, j: usize, u: f64, v: f64) ?f64 {
-    if ((u != 0 and (i == 0 or i + 2 >= width)) or (v != 0 and (j == 0 or j + 2 >= height))) return null;
+    if (i == 0 or i + 2 >= width or j == 0 or j + 2 >= height) return null;
     const wx = cubic(u);
     const wy = cubic(v);
     var value: f64 = 0;
@@ -53,7 +61,7 @@ pub export fn sg_warp_rectilinear(
     radius: f64,
     k: ?*const Radial,
 ) c_int {
-    return warp(RGBA, rgba, width, height, rgb_out, 0, top, width, rows, cx, cy, radius, k, false);
+    return warp(RGBA, rgba, width, height, rgb_out, 0, top, width, rows, cx, cy, radius, k, false, false);
 }
 
 /// Camera RGB16 includes active margins. Crop and centre use the same
@@ -72,8 +80,9 @@ pub export fn sg_warp_camera(
     radius: f64,
     k: ?*const Radial,
     bicubic: bool,
+    rotated: bool,
 ) c_int {
-    return warp(Camera, camera, width, height, rgb_out, left, top, columns, rows, cx, cy, radius, k, bicubic);
+    return warp(Camera, camera, width, height, rgb_out, left, top, columns, rows, cx, cy, radius, k, bicubic, rotated);
 }
 
 fn warp(
@@ -91,6 +100,7 @@ fn warp(
     radius: f64,
     k: ?*const Radial,
     bicubic: bool,
+    rotated: bool,
 ) c_int {
     const input = source orelse return 1;
     const output = rgb_out orelse return 1;
@@ -129,7 +139,11 @@ fn warp(
                 const u = sx - @as(f64, @floatFromInt(i));
                 const v = sy - @as(f64, @floatFromInt(j));
                 if (Pixel == Camera and bicubic) {
-                    dst[c] = @floatCast(sampleCubic(input, width, height, c, i, j, u, v) orelse return 2);
+                    // Quantise in sensor coordinates. Orientation 8 reverses
+                    // upright y, so flooring the sensor phase rounds y up.
+                    const tx = @floor(u * 32) / 32;
+                    const ty = (if (rotated) @ceil(v * 32) else @floor(v * 32)) / 32;
+                    dst[c] = @floatCast(sampleCubic(input, width, height, c, i, j, tx, ty) orelse return 2);
                     continue;
                 }
                 const right = i + @as(usize, @intFromBool(u != 0));
@@ -162,25 +176,26 @@ test "camera warp uses active margins and rejects unsupported footprints" {
     k[0][0] = 1.25;
     k[2][1] = -0.5;
     const radius = @sqrt(@as(f64, 45));
-    try testing.expectEqual(0, sg_warp_camera(&input, 8, 6, &out, 2, 3, 5, 1, 2, 3, radius, &k, false));
+    try testing.expectEqual(0, sg_warp_camera(&input, 8, 6, &out, 2, 3, 5, 1, 2, 3, radius, &k, false, false));
     try testing.expectEqual(@as(f32, 28.7), out[3][2]);
     try testing.expectEqual(@as(f32, 31), out[4][0]);
     try testing.expectEqual(@as(f32, 30), out[4][1]);
     k[0][0] = 1.3;
-    try testing.expectEqual(2, sg_warp_camera(&input, 8, 6, &out, 2, 3, 5, 1, 2, 3, radius, &k, false));
+    try testing.expectEqual(2, sg_warp_camera(&input, 8, 6, &out, 2, 3, 5, 1, 2, 3, radius, &k, false, false));
     k[0][0] = 1.1;
-    try testing.expectEqual(2, sg_warp_camera(&input, 8, 6, &out, 2, 3, 5, 1, 2, 3, radius, &k, true));
-    try testing.expectEqual(1, sg_warp_camera(&input, 8, 6, &out, 4, 0, 5, 1, 2, 3, radius, &k, false));
+    try testing.expectEqual(2, sg_warp_camera(&input, 8, 6, &out, 2, 3, 5, 1, 2, 3, radius, &k, true, false));
+    try testing.expectEqual(1, sg_warp_camera(&input, 8, 6, &out, 4, 0, 5, 1, 2, 3, radius, &k, false, false));
 }
 
-test "camera cubic preserves integer edges and returns signed overshoot before quantisation" {
-    const input = [_]Camera{ .{ 0, 16, 0 }, .{ 16, 0, 1 }, .{ 16, 0, 2 }, .{ 0, 16, 3 } };
-    var out: [4]RGB = undefined;
-    try testing.expectEqual(0, sg_warp_camera(&input, 4, 1, &out, 0, 0, 4, 1, 1.5, 0, 2, &identity, true));
-    try testing.expectEqual(RGB{ 0, 16, 3 }, out[3]);
-    const k: Radial = .{ .{ 1.5, 0, 0, 0 }, .{ 1.5, 0, 0, 0 }, .{ 1.25, 0, 0, 0 } };
-    try testing.expectEqual(0, sg_warp_camera(&input, 4, 1, &out, 1, 0, 1, 1, 0, 0, 2, &k, true));
-    try testing.expectEqual(RGB{ 19, -3, 1.296875 }, out[0]);
+test "camera cubic uses neighbours even at phase zero and returns signed overshoot" {
+    const row = [_]Camera{ .{ 0, 48, 0 }, .{ 48, 0, 15 }, .{ 48, 0, 0 }, .{ 0, 48, 0 } };
+    var input: [16]Camera = undefined;
+    for (&input, 0..) |*pixel, i| pixel.* = row[i % 4];
+    var out: [1]RGB = undefined;
+    try testing.expectEqual(2, sg_warp_camera(&input, 4, 4, &out, 0, 1, 1, 1, 0, 1, 2, &identity, true, false));
+    const k: Radial = .{ .{ 1.5, 0, 0, 0 }, .{ 1.5, 0, 0, 0 }, .{ 1, 0, 0, 0 } };
+    try testing.expectEqual(0, sg_warp_camera(&input, 4, 4, &out, 1, 1, 1, 1, 0, 1, 2, &k, true, false));
+    try testing.expectEqual(RGB{ 58, -10, 13 }, out[0]);
 }
 
 test "identity preserves extended linear values at exact edges including one-column frames" {

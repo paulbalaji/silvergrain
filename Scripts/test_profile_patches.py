@@ -8,9 +8,10 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import profile_patches as patches
+    from . import profile_patches as patches, warp_controls
 else:
     import profile_patches as patches
+    import warp_controls
 
 
 class PatchTests(unittest.TestCase):
@@ -92,6 +93,37 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(errors[2]["mean"], 0)
             with self.assertRaisesRegex(ValueError, "complete"):
                 patches.measure(capture, self.source, self.root)
+
+    def test_warp_controls_sample_the_same_scene(self):
+        charts = list(warp_controls.charts(self.root, self.source))
+        self.assertEqual(len(charts), 4)
+        for i, (path, profile) in enumerate(charts):
+            self.assertEqual(profile, patches.PROFILE)
+            with tifffile.TiffFile(path) as dng:
+                page = dng.pages[0]
+                self.assertNotIn(50735, page.tags)
+                self.assertEqual(page.samplesperpixel, 1 if i < 2 else 3)
+                self.assertEqual(51022 in page.tags, bool(i % 2))
+                if i % 2:
+                    np.testing.assert_array_equal(page.asarray(), pixels)
+                    continue
+                pixels = page.asarray()
+                if i == 0:
+                    mosaic = pixels
+                else:
+                    for row, col in np.ndindex(2, 2):
+                        np.testing.assert_array_equal(mosaic[row::2, col::2], pixels[row::2, col::2, row+col])
+
+    def test_warp_trace_preserves_phase_and_ignores_dc(self):
+        x = np.arange(2048)
+        signal = np.cos(x * np.pi / 2)
+        target = np.interp(1024 + (x-1024) * .999, x, signal) + .25
+        errors = warp_controls.trace_errors(signal, target, x[32:-32])
+        self.assertLess(errors["bilinear"], 1e-12)
+        self.assertGreater(errors["keys"], .01)
+        self.assertGreater(errors["measured"], .01)
+        with self.assertRaisesRegex(ValueError, "contrast"):
+            warp_controls.trace_errors(signal, np.zeros_like(target), x[32:-32])
 
     def test_fit_ignores_clipped_steps(self):
         x = patches.LEVELS

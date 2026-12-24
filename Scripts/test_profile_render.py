@@ -139,18 +139,19 @@ class ProfileRenderTests(unittest.TestCase):
         return path
 
     def test_camera_warp_reads_the_same_physical_margin_after_rotation(self):
-        # The first column maps half a pixel into the red margin. The
-        # synthetic profile swaps red with blue and applies 3x red gain.
+        # The first column maps .409 pixels into the red margin. Both
+        # orientations must floor the sensor phase (.591) to 18/32.
+        # The synthetic profile swaps red with blue and applies 3x gain.
         for orientation in (1, 8):
-            dng = self.warp_fixture(orientation, factor=1 + .5 / 65, margins=True)
-            for bicubic, weight in ((False, .5), (True, .59375)):
+            dng = self.warp_fixture(orientation, factor=1 + .409 / 65, margins=True)
+            for bicubic, code in ((False, 1675), (True, 2230)):
                 output = self.root / f"margin-{orientation}-{bicubic}.npy"
                 info = render(self.root, self.profile, output, stage="matrix", reference_dng=dng,
                               camera_warp=True, bicubic=bicubic)
                 self.assertEqual(info["bicubic"], bicubic)
                 frame = np.load(output)
                 upright = np.rot90(frame, -1) if orientation == 8 else frame
-                np.testing.assert_allclose(upright[:, 0, 2], weight * 4096 * 3 / 65535, atol=2e-6)
+                np.testing.assert_allclose(upright[:, 0, 2], code * 3 / 65535, atol=2e-6)
                 self.assertLess(upright[:, 1:].max(), 1e-5)
 
     def test_experiment_dependencies(self):

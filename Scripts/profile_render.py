@@ -135,7 +135,7 @@ def _warp_reader(folder, dng, meta, bicubic):
         rows = stop - start
         dst = np.empty((rows, w, 3), np.float32)
         status = warp(camera, camera.shape[1], camera.shape[0], dst, dx, dy + start, w, rows,
-                      info["cx"] + dx, info["cy"] + dy, info["radius"], k, bicubic)
+                      info["cx"] + dx, info["cy"] + dy, info["radius"], k, bicubic, info["orientation"] == 8)
         if status or not np.isfinite(dst).all():
             raise ValueError(f"Invalid camera warp (status {status})")
         # Negative cubic lobes can push valid samples beyond the RGB16
