@@ -322,6 +322,20 @@ All 12 controlled references repeated exactly. All 77 dense tiles per pair regis
 
 **Untouched import.** The same offline Adobe Color candidate scored 2.409 mean ΔE00 against the four Q3 imports. None passed. Lightroom kept its default sharpening and colour noise reduction on import. Reject both Canon import comparisons because 308 and 196 pixels changed between repeats. Develop and JPEG delivery remain separate.
 
+### Separate lightness from colour error
+
+Can a change to Lab lightness alone pass the two ΔE00 limits? On each registered pair, convert both renders to D50 Lab with `prophoto.lab`. Replace only the candidate L* with the reference L* and recompute ΔE00 for every pixel. The colour terms, including the chroma and hue interaction, stay fixed. The squared lightness term falls to zero. This gives a lower bound on both the full-frame mean and p95, even if the ideal Lab value is outside the output gamut. Keep these bounds separate from actual scores.
+
+On the measured-tone diagnostic at `21a0b73`, 38 of 52 Lightroom Classic 16.1 comparisons passed. Twelve of the 14 misses still exceeded a colour limit with perfect lightness. The table gives the closest neutral miss after substitution and the only two cases where both bounds were below the limits.
+
+| Comparison | Mean ΔE00 before | Mean ΔE00 with reference L* | p95 ΔE00 before | p95 ΔE00 with reference L* |
+|---|---:|---:|---:|---:|
+| Leica Q3 E neutral | 0.98138 | 0.87829 | 3.10098 | 3.01027 |
+| Nikon ZR 5 Adobe Color | 1.07282 | 0.91434 | 2.78954 | 2.65837 |
+| Nikon ZR 5 untouched | 1.08710 | 0.84133 | 2.77337 | 2.43632 |
+
+These bounds apply only when a* and b* stay fixed. A change earlier in the RGB pipeline can affect all three coordinates. An actual candidate still needs a separate SSIM and detail check.
+
 ### Check shadow detail
 
 Add `--gradients` to the [reference score](../Scripts/reference_score.py) command for both the unchanged render and the experiment. The option adds a diagnostic after repeat and registration checks. It leaves the pass criteria unchanged.
