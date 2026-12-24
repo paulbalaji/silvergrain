@@ -66,7 +66,39 @@ def _passes(row):
     return row["delta_e_00_mean"] < 1 and row["delta_e_00_p95"] < 3 and row["ssim_y"] > .99
 
 
-def score(candidate, reference, repeat):
+def _gradients(candidate, reference):
+    """Compare signed horizontal and vertical changes in linear ProPhoto Y."""
+    edges = (.01, 1/64, 1/32, 1/16, 1/8)
+    size = len(edges) + 1
+    counts = np.zeros((size, 6), dtype=np.int64)
+    errors = np.zeros(size)
+    for y in range(0, len(reference), 128):
+        # The extra row supplies the lower neighbour across the strip boundary.
+        a, b = (prophoto.y(rgb[y:y+129]) for rgb in (candidate, reference))
+        for src, ref in ((a.T, b.T), (a[:128], b[:128])):
+            left, right = ref[:, :-1], ref[:, 1:]
+            band = np.searchsorted(edges, np.maximum(left, right).ravel(), side="right")
+            actual = np.diff(src, axis=1).ravel()
+            expected = (right - left).ravel()
+            strong = np.abs(expected) > .001
+            flat = np.abs(expected) < .00025
+            missed = strong & (np.abs(actual) < .00025)
+            reversed_edge = strong & (np.abs(actual) > .001) & (actual * expected < 0)
+            spurious = flat & (np.abs(actual) > .001)
+            counts[:, 0] += np.bincount(band, minlength=size)
+            for i, mask in enumerate((strong, flat, missed, reversed_edge, spurious), 1):
+                counts[:, i] += np.bincount(band[mask], minlength=size)
+            errors += np.bincount(band, weights=np.abs(actual - expected), minlength=size)
+
+    result = []
+    for lower, row, error in zip((0, *edges), counts.tolist(), errors):
+        pairs, strong, flat, missed, reversed_edge, spurious = row
+        result.append(dict(min_y=lower, pairs=pairs, strong=strong, flat=flat, missed=missed,
+                           reversed=reversed_edge, spurious=spurious, mae=error / pairs if pairs else None))
+    return result
+
+
+def score(candidate, reference, repeat, *, gradients=False):
     """Paths must identify separate files. No resampling or alignment correction."""
     if candidate.samefile(reference) or candidate.samefile(repeat) or reference.samefile(repeat):
         raise ValueError("Expected three separate files")
@@ -85,6 +117,8 @@ def score(candidate, reference, repeat):
         return report
     row = _measure(a, b)
     report.update(metrics=row, passed=_passes(row))
+    if gradients:
+        report["gradients"] = _gradients(a, b)
     return report
 
 
@@ -92,9 +126,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("candidate", "reference", "repeat"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--gradients", action="store_true",
+                        help="Report edge errors by reference luminance without changing the score")
     args = parser.parse_args(argv)
     try:
-        report = score(args.candidate, args.reference, args.repeat)
+        report = score(args.candidate, args.reference, args.repeat, gradients=args.gradients)
         print(json.dumps(report, allow_nan=False))
     except (OSError, TypeError, ValueError) as exc:
         error = "Cannot read inputs or write temporary scores" if isinstance(exc, OSError) else str(exc)

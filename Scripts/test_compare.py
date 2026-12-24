@@ -61,11 +61,6 @@ class PairTests(unittest.TestCase):
 
     def test_project_version_matching_and_ambiguous_edits(self):
         ref = self.root / "input.xmp"
-        ref.write_text('<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
-                       'xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/">'
-                       '<r:Description><c:Look><r:Description><c:Parameters>'
-                       '<r:Description c:ConvertToGrayscale="True"/>'
-                       '</c:Parameters></r:Description></c:Look></r:Description></r:RDF>')
         project = self.root / "example.silvergrain"
         db = sqlite3.connect(project)
         self.addCleanup(db.close)
@@ -77,12 +72,32 @@ class PairTests(unittest.TestCase):
         save("Standard")
         save("Monochrome")
         pairs = [dict(raw=str(self.raw.resolve()), settings=str(ref))]
-        skipped = Counter()
-        selected = project_pairs(project, pairs, skipped)
-        self.assertEqual(selected[0]["record"]["edits"]["basic"]["profile"], "Monochrome")
+        direct = '<r:Description c:ConvertToGrayscale="True"/>'
+        parameters = f'<c:Parameters>{direct}</c:Parameters>'
+        nested = f'<r:Description>{parameters}</r:Description>'
+
+        def check(outer, body, expected):
+            ref.write_bytes(self.packet(outer, f'<c:Look>{body}</c:Look>'))
+            skipped = Counter()
+            selected = project_pairs(project, pairs, skipped)
+            if expected is None:
+                self.assertFalse(selected)
+                self.assertEqual(skipped, {"missing or ambiguous project version": 1})
+            else:
+                self.assertFalse(skipped)
+                self.assertEqual(selected[0]["record"]["edits"]["basic"]["profile"], expected)
+
+        check("", nested, "Monochrome")
+        check("", direct, "Monochrome")
+        check("", '<c:ConvertToGrayscale> 1 </c:ConvertToGrayscale>', "Monochrome")
+        check('c:ConvertToGrayscale=" False "', nested, "Standard")
+        check('c:ConvertToGrayscale="unknown"', nested, None)
+        check("", nested.replace("True", "False"), None)
+        check("", f'<r:Description>{parameters}{parameters}</r:Description>', None)
+        check("", f'<r:Description c:ConvertToGrayscale="False">{parameters}</r:Description>', None)
+        check("", f'<c:MaskGroupBasedCorrections>{direct}</c:MaskGroupBasedCorrections>', None)
         save("Monochrome")
-        self.assertFalse(project_pairs(project, pairs, skipped))
-        self.assertEqual(skipped, {"missing or ambiguous project version": 1})
+        check("", nested, None)
 
     def test_crop_dimensions_stay_separate_from_colour_scores(self):
         row = dict(raw="one", camera="body", time="", reference=self.ref, crop=True, record={})

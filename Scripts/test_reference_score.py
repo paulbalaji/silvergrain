@@ -27,10 +27,10 @@ class ReferenceScoreTests(unittest.TestCase):
         tifffile.imwrite(self.paths[i], frame, photometric="rgb", byteorder=">" if i == 2 else "<",
                          iccprofile=profile() if icc else None, metadata=None)
 
-    def run_cli(self, expected):
+    def run_cli(self, expected, *options):
         capture = io.StringIO()
         with redirect_stdout(capture):
-            result = scorer.main([str(p) for p in self.paths])
+            result = scorer.main([*map(str, self.paths), *options])
         report = json.loads(capture.getvalue())
         json.dumps(report, allow_nan=False)
         self.assertEqual(result, expected, report)
@@ -49,6 +49,36 @@ class ReferenceScoreTests(unittest.TestCase):
         self.assertEqual(q["metrics"]["ssim_y"], 1)
         self.write(0, self.frame // 2)
         self.assertLess(self.run_cli(1)["metrics"]["ssim_y"], .99)
+
+    def test_optional_gradients_leave_scores_unchanged(self):
+        for i in range(3):
+            self.write(i, self.frame)
+        plain = self.run_cli(0)
+        report = self.run_cli(0, "--gradients")
+        bands = report.pop("gradients")
+        self.assertEqual(plain, report)
+        self.assertEqual(sum(b["pairs"] for b in bands), 218 * 235 + 219 * 234)
+        self.assertTrue(all(b["mae"] == 0 for b in bands if b["pairs"]))
+        self.write(0, np.roll(self.frame, 2, axis=0))
+        self.assertNotIn("gradients", self.run_cli(2, "--gradients"))
+
+    def test_gradient_direction_and_strip_boundary(self):
+        # All three changes straddle a strip boundary or lie in the last strip.
+        ref = np.zeros((131, 1, 3), np.uint16)
+        src = ref.copy()
+        ref[128] = 4000
+        src[129] = 4000
+        for axis in (0, 1):
+            bands = scorer._gradients(src.swapaxes(0, axis), ref.swapaxes(0, axis))
+            dark = bands[0]
+            self.assertEqual((dark["pairs"], dark["strong"], dark["flat"]), (130, 2, 128))
+            self.assertEqual((dark["missed"], dark["reversed"], dark["spurious"]), (1, 1, 1))
+            self.assertAlmostEqual(dark["mae"], 4 * scorer.prophoto.y(ref)[128, 0] / 130)
+            self.assertTrue(all(b["mae"] is None for b in bands[1:]))
+        ref[128] = 65535
+        bands = scorer._gradients(src, ref)
+        self.assertEqual(bands[-1]["pairs"], 2)
+        self.assertEqual(bands[0]["pairs"], 128)
 
     def test_invalid_or_unregistered(self):
         self.write(1, self.frame)
