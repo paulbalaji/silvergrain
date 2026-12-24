@@ -1701,9 +1701,11 @@ For the native smoke tests, set `RENDER_PAIRS`, `CANON_CR2`,
 The native `--5d4-sdr` Adobe Monochrome comparison checks for broad
 highlight clipping on upright ISO 100 captures. Sample the directional
 crop at `[8::17, 8::17]`. Count a site once if any channel exceeds
-its white level after As Shot balance. At least 1,043 of 104,280 sites
-(1%) must exceed white. The four qualifying frames had 1,553 to 8,110
-such sites. The other three had one to three each.
+its white level after As Shot balance. [Skip fully clipped sites](#check-seven-more-5d-mark-iv-files-at-iso-100)
+where all three camera codes reach 65,530. This is sensor white after
+scaling a plane whose black level is one code above the minimum.
+At least 1,043 of 104,280 sites (1%) must qualify. The four qualifying
+frames had 1,552 to 8,109 such sites. The other three had one to three.
 
 For qualifying frames, recover green and apply the existing
 gain-dependent highlight curve before both DCP tables. Use the original
@@ -1789,6 +1791,43 @@ Together with the ISO 100 correction, 12/12 eligible public frames
 passed, up from 6/12. These are known scenes used during development.
 Neutral, Adobe Color and untouched import retained the original RGB16
 pixels on all 13 files. Desktop rendering is unchanged.
+
+#### Check seven more 5D Mark IV files at ISO 100
+
+Lightroom Classic 16.1, process 15.4, exported 63 TIFFs from seven
+more [public originals](https://www.photographyblog.com/reviews/canon_eos_5d_mark_iv_review/sample_images).
+We used samples 01, 09, 20, 33 and 70 to check the clipping rule and
+reserved 42 and 91 for a second batch. Samples 20 and 91 needed the
+[510 and 511 black levels](#decode-a-5d-mark-iv-cr2-in-zig).
+Every controlled pair repeated exactly. Both native comparisons
+passed on all seven frames, with 63/63 required tiles aligned per
+profile. Sample 09 had one ambiguous dense tile per profile.
+
+| Controlled SDR, seven frames | Adobe Color | Adobe Monochrome |
+| --- | ---: | ---: |
+| Mean of frame means, ΔE00 | 0.510526 | 0.477730 |
+| Mean of frame p95 values, ΔE00 | 1.338520 | 1.550650 |
+| Mean Y SSIM | 0.998699 | 0.996358 |
+| Dense tiles aligned at zero | 538/539 | 538/539 |
+
+Samples 01, 09 and 42 crossed the 1% threshold only when fully
+clipped sites counted. Excluding those sites left 721, 626 and 926
+respectively. None of the seven triggered the revised correction.
+The first seven ISO 100 comparisons retained their previous pixels.
+
+Counting fully clipped sites gave slightly better average ΔE00 on
+the additional frames, but sample 01 gained 6,773 pixels at ΔE00 ≥ 3.
+On sample 42 the brightest band gained 29,292 reversed and 84,171 false
+Y changes. Applying the correction only in the top sixteenth of the
+grey range still added 80,220 false changes in that band. We retained
+the directional output for these scenes. This also gives up an
+improvement on 09, where full correction lowered mean ΔE00 from
+0.46001 to 0.41675 and aligned one more dense tile.
+
+Across all 20 public originals the native controlled comparisons
+passed 19/19 eligible frames for Adobe Monochrome and 11/19 for
+Adobe Color. Sample 54 remains excluded. These results cover the
+offline comparison with +8 Clarity omitted from Monochrome.
 
 #### Compare ISO 100 shadow and highlight handling
 

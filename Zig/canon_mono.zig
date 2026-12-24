@@ -17,6 +17,9 @@ pub fn needsShoulder(camera: []const [3]u16, width: usize, neutral: [3]f64) bool
         const first = (8 + 17 * y) * width + 8;
         for (0..cols) |x| {
             const pixel = camera[first + 17 * x];
+            // A sensor-clipped triplet carries no channel detail to recover.
+            // White on a plane one code above the common black maps to 65530.
+            if (@min(pixel[0], pixel[1], pixel[2]) >= 65530) continue;
             for (pixel, white) |code, limit| {
                 if (@as(f64, @floatFromInt(code)) > limit) {
                     over += 1;
@@ -102,10 +105,12 @@ test "one percent of sampled sites must exceed balanced white" {
     // 101 samples. Equality, off-grid values, and two channels at
     // the same site all leave the count below two.
     pixels[8 * width + 9] = @splat(65535);
-    pixels[8 * width + 8] = @splat(65535);
+    pixels[8 * width + 8] = .{ 65535, 65535, 65529 };
     try std.testing.expect(!needsShoulder(&pixels, width, neutral));
     pixels[pixels.len - 1][0] += 1;
     try std.testing.expect(needsShoulder(&pixels, width, neutral));
+    pixels[8 * width + 8][2] = 65530;
+    try std.testing.expect(!needsShoulder(&pixels, width, neutral));
     try std.testing.expect(!needsShoulder(&pixels, width, .{ 1, 0, 1 }));
 }
 
