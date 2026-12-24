@@ -958,6 +958,38 @@ of each frame still has ΔE00 ≥ 3. Across the six frames, 63,360,445
 of the 71,309,979 pixels at or above 3 have no clipped channel
 in either image.
 
+##### Separate block colour from fine detail
+
+On the six controlled Adobe Color renders from `001de7a`, replacing
+only `L*` with Lightroom lightness leaves mean ΔE00 between 1.560
+and 2.456. Replacing only `a*` and `b*` with Lightroom colour brings
+all six below both ΔE00 limits. These substitutions isolate sources
+of error in Lab. They do not measure the SSIM of a rendered image.
+
+To locate the remaining error by scale, divide each registered image
+into non-overlapping 2×2 blocks from the top left. In D50 Lab, write
+each pixel as the block mean plus its deviation from that mean. Swap
+either the mean or the deviation with Lightroom's value, across all
+three components. Recompute ΔE00 per pixel before taking each frame's
+mean and p95. Each column covers all 60,318,720 pixels per frame.
+
+| Frame | Mean ΔE00 with block means | p95 ΔE00 with block means | Mean ΔE00 with detail | p95 ΔE00 with detail |
+|---|---:|---:|---:|---:|
+| Q6 | 1.626 | 3.822 | 1.580 | 3.785 |
+| H1 | 1.755 | 4.057 | 1.706 | 3.957 |
+| H2 | 1.217 | 2.836 | 1.143 | 2.553 |
+| H3 | 1.394 | 3.200 | 1.286 | 2.942 |
+| H4 | 1.846 | 4.527 | 1.924 | 5.030 |
+| H5 | 1.680 | 3.842 | 1.481 | 3.274 |
+
+Neither substitution reaches mean ΔE00 below 1 on any frame. With
+Lightroom block means, 35,644,430 pixels still have ΔE00 ≥ 3.
+With Lightroom detail, 29,709,881 do. These are separate
+experiments on the same 361,912,320 pixels.
+The split uses output coordinates after lens correction. It cannot
+identify the original sensor sites or establish a limit for a
+different interpolation algorithm.
+
 ## Diagnose lens repeatability
 
 Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.
