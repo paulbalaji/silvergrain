@@ -73,7 +73,7 @@ def _look(path):
     return meta, (blob, len(blob), points, len(points))
 
 
-def _frame(folder, meta):
+def _frame(folder, meta, gain_map=None):
     width, height, orientation = meta["width"], meta["height"], meta["orientation"]
     x, y, w, h = meta["crop"]
     raw = folder / "camera.bin"
@@ -81,7 +81,19 @@ def _frame(folder, meta):
             or min(w, h) <= 0 or min(x, y) < 0 or x + w > width or y + h > height
             or not 1 <= orientation <= 8 or raw.stat().st_size != width * height * 6):
         raise ValueError("Invalid frame, crop or orientation")
-    rgb = np.memmap(raw, mode="r", dtype="<u2", shape=(height, width, 3))[y:y+h, x:x+w]
+    # Private copy-on-write pages keep the probe unchanged. Shade once in
+    # sensor coordinates before the crop, rotation or overlapping strip reads.
+    rgb = np.memmap(raw, mode="c" if gain_map is not None else "r", dtype="<u2", shape=(height, width, 3))
+    if gain_map is not None:
+        grid, sx, sy, ox, oy = gain_map
+        apply = _library("dng_gain_map.zig").sg_dng_gain_map
+        apply.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
+                          ct.c_size_t, ct.c_size_t, np.ctypeslib.ndpointer(np.float32, ndim=3, flags="C_CONTIGUOUS"),
+                          ct.c_size_t, ct.c_size_t, ct.c_double, ct.c_double, ct.c_double, ct.c_double]
+        apply.restype = ct.c_int
+        if apply(rgb, width, height, grid, grid.shape[1], grid.shape[0], sx, sy, ox, oy):
+            raise ValueError("Invalid DNG GainMap samples or coordinates")
+    rgb = rgb[y:y+h, x:x+w]
     if orientation > 4:
         rgb = rgb.swapaxes(0, 1)
     if orientation in (2, 3, 6, 7):
@@ -188,7 +200,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
-           fitted_tone=False, import_detail=False, import_iso=None):
+           fitted_tone=False, import_detail=False, dng_gain_map=False, import_iso=None):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if import_iso is not None:
         if import_detail:
@@ -220,6 +232,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     if import_detail and (reference_dng is None or stage != "tone" or prophoto_reference is None
                           or enhanced_profile is None or output.suffix.lower() not in (".tif", ".tiff")):
         raise ValueError("Import detail requires a matched DNG, enhanced Look and a ProPhoto TIFF")
+    if dng_gain_map and (reference_dng is None or camera_warp or lens_source is not None):
+        raise ValueError("DNG GainMap requires a reference DNG without another lens correction")
     if camera_warp and reference_dng is None:
         raise ValueError("Camera warp requires a reference DNG")
     if reference_dng is not None:
@@ -229,7 +243,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             from dng_reference import read_reference
         if baseline:
             raise ValueError("Do not combine a reference DNG with an explicit baseline")
-        ref = read_reference(reference_dng, meta, import_detail=import_detail)
+        ref = read_reference(reference_dng, meta, import_detail=import_detail, gain_map=dng_gain_map)
         if (camera_warp or lens_source is not None) and ref["crop"] != meta["crop"]:
             raise ValueError("Camera warp requires matching crop origin and size")
         meta["crop"], baseline, scale = ref["crop"], ref["baseline"], ref["scale"]
@@ -249,7 +263,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     # and shading, before the shoulder.
     if highlight_mode and scale != 1 and not (lens_source is not None and meta["model"] == "Nikon ZR"):
         raise ValueError("Highlight experiment requires unit reference scale")
-    rgb, model, neutral = _frame(folder, meta)
+    rgb, model, neutral = _frame(folder, meta, ref["gain_map"] if dng_gain_map else None)
     info = np.empty(8)
     index = STAGES.index(stage)
     if linear_gain and stage not in ("look", "tone"):
@@ -291,6 +305,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             raise ValueError("ProPhoto reference requires TIFF output")
         icc = prophoto.reference_icc(prophoto_reference, rgb.shape)
     lens = {}
+    if dng_gain_map:
+        lens["vignetteCorrection"] = "dng-gain-map"
     if lens_source is not None:
         if meta["model"] == "Nikon ZR":
             if __package__:
@@ -434,6 +450,8 @@ if __name__ == "__main__":
                         help="Correct shading with a matching local RAW lens profile after --sony-distortion")
     parser.add_argument("--lens-source", type=Path, metavar="ORIGINAL",
                         help="Test upright ZR lossless NEF geometry or ILCE-7M4 ARW2 lateral CA")
+    parser.add_argument("--dng-gain-map", action="store_true",
+                        help="Apply a single full-area RGB GainMap from the same mosaic DNG")
     parser.add_argument("--camera-warp", action="store_true",
                         help="Apply the matching reference DNG warp in camera RGB before the profile")
     parser.add_argument("--bicubic", action="store_true", help="Use cubic convolution for the camera warp")

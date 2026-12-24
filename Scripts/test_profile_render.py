@@ -110,9 +110,13 @@ class ProfileRenderTests(unittest.TestCase):
                 # A single forward matrix cancels the diagonal after white balance.
                 np.testing.assert_array_equal(np.load(output), np.load(self.root / "plain.npy"))
 
-    def warp_fixture(self, orientation=1, *, origin=1, bottom=6, factor=.5, margins=False, sharpness=None):
+    def warp_fixture(self, orientation=1, *, origin=1, bottom=6, factor=.5, margins=False,
+                     sharpness=None, opcode=None, extra=()):
         meta = dict(self.meta, width=132, height=6, rawWidth=132, rawHeight=6, left=0, top=0,
                     black=[0]*4, white=65535, crop=[1, 1, 130, 4], orientation=orientation)
+        if opcode is not None:
+            # Stage-three map dimensions exclude the tiled storage padding.
+            meta.update(rawWidth=136, rawHeight=8)
         if margins:
             meta.update(width=138, height=12, rawWidth=140, rawHeight=14,
                         left=2, top=2, crop=[5, 4, 130, 4], canonLevels=True)
@@ -126,7 +130,7 @@ class ProfileRenderTests(unittest.TestCase):
         raw.tofile(self.root / "camera.bin")
         k = np.zeros((3, 6))
         k[:, 0] = (factor, 1, 1 if margins else .75)
-        op = struct.pack(">6I20d", 1, 1, 0x01030000, 0, 164, 3, *k.flat, .5, .5)
+        op = opcode or struct.pack(">6I20d", 1, 1, 0x01030000, 0, 164, 3, *k.flat, .5, .5)
         tags = [
             (274, "H", 1, orientation, False), (50706, "B", 4, (1, 4, 0, 0), False),
             (50708, "s", 0, meta["model"], False), (50714, "H", 1, 0, False),
@@ -136,6 +140,7 @@ class ProfileRenderTests(unittest.TestCase):
         ]
         if sharpness is not None:
             tags.append((50732, "2I", 1, sharpness, False))
+        tags.extend(extra)
         path = self.root / "camera.dng"
         if margins:
             tags = [t for t in tags if t[0] not in (50719, 50829)]
@@ -143,6 +148,63 @@ class ProfileRenderTests(unittest.TestCase):
         tifffile.imwrite(path, np.zeros((meta["rawHeight"], meta["rawWidth"]), np.uint16), photometric=32803,
                          metadata=None, extratags=tags)
         return path
+
+    def test_gain_map_precedes_crop_rotation_and_chroma(self):
+        # Keep this independent interpolation away from half-code rounding
+        # ties. The kernel tests ties separately with exactly representable gains.
+        grid = np.array([[[1.01, 1.23, 1.51], [2.02, 1.04, 1.09]],
+                         [[.53, 1.01, 3.03], [1.08, 2.06, .73]]], dtype=">f4")
+        op = struct.pack(">15I4dI", 1, 9, 0x01030000, 0, 76 + grid.nbytes,
+                         0, 0, 6, 132, 0, 3, 1, 1, 2, 2, .5, .5, .25, .25, 3) + grid.tobytes()
+        # Independent full-frame oracle. Upright rows 127 and 128 share a halo.
+        y, x = np.mgrid[:6, :132]
+        u = np.clip((x + .5) / 66 - .5, 0, 1)[..., None]
+        v = np.clip((y + .5) / 3 - .5, 0, 1)[..., None]
+        a, b = [row[0] * (1 - u) + row[1] * u for row in grid]
+        gains = a * (1 - v) + b * v
+        camera = self.root / "camera.bin"
+        for orientation in (1, 6, 8):
+            dng = self.warp_fixture(orientation, opcode=op)
+            original = camera.read_bytes()
+            output = self.root / f"gain-{orientation}.npy"
+            actual = render(self.root, self.profile, output, reference_dng=dng,
+                            dng_gain_map=True, cross_chroma=True)
+            self.assertEqual(actual["vignetteCorrection"], "dng-gain-map")
+            self.assertEqual(camera.read_bytes(), original)
+            pixels = np.frombuffer(original, "<u2").reshape(6, 132, 3)
+            np.rint(pixels * gains).astype("<u2").tofile(camera)
+            expected = self.root / f"manual-{orientation}.npy"
+            render(self.root, self.profile, expected, reference_dng=dng, cross_chroma=True)
+            np.testing.assert_array_equal(np.load(output), np.load(expected))
+
+    def test_gain_map_rejects_unsupported_lists_and_invalid_grids(self):
+        valid = struct.pack(">15I4dI3f", 1, 9, 0x01030000, 0, 88, 0, 0, 6, 132, 0, 3, 1, 1,
+                            1, 1, 1, 1, 0, 0, 3, 1, 1, 1)
+        dng = self.warp_fixture(opcode=valid)
+        plain, unity = self.root / "plain.npy", self.root / "unity.npy"
+        render(self.root, self.profile, plain, reference_dng=dng)
+        render(self.root, self.profile, unity, reference_dng=dng, dng_gain_map=True)
+        np.testing.assert_array_equal(np.load(unity), np.load(plain))
+        output = self.root / "rejected.npy"
+        for opts in ({}, dict(reference_dng=dng, camera_warp=True),
+                     dict(reference_dng=dng, lens_source=dng)):
+            with self.assertRaises(ValueError):
+                render(self.root, self.profile, output, dng_gain_map=True, **opts)
+        for tag in ((50710, "B", 3, (2, 1, 0), False), (51009, 7, 4, bytes(4), False)):
+            dng = self.warp_fixture(opcode=valid, extra=[tag])
+            with self.assertRaisesRegex(ValueError, "GainMap"):
+                render(self.root, self.profile, output, reference_dng=dng, dng_gain_map=True)
+        for offset, fmt, value in [(0, "I", 2), (4, "I", 1), (8, "I", 0), (12, "I", 1),
+                                   (16, "I", 87), (20, "I", 1), (44, "I", 2), (52, "I", 0),
+                                   (56, "I", 2**32-1), (60, "d", 0), (76, "d", np.inf),
+                                   (92, "I", 1), (96, "f", np.nan), (104, "f", -1)]:
+            with self.subTest(offset=offset):
+                op = bytearray(valid)
+                struct.pack_into(">" + fmt, op, offset, value)
+                dng = self.warp_fixture(opcode=bytes(op))
+                with self.assertRaisesRegex(ValueError, "GainMap"):
+                    render(self.root, self.profile, output, dng_gain_map=True, reference_dng=dng)
+                self.assertFalse(output.exists())
 
     def test_camera_warp_reads_the_same_physical_margin_after_rotation(self):
         # The first column maps .409 pixels into the red margin. Both

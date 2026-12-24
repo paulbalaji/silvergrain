@@ -1,6 +1,8 @@
 """Read calibration and crop tags from a conversion of the same RAW capture."""
 from pathlib import Path
+import struct
 
+import numpy as np
 import tifffile
 
 
@@ -20,7 +22,26 @@ def _numbers(page, code, default=None):
     return v if isinstance(v, tuple) else (v,)
 
 
-def read_reference(path: Path, meta: dict, *, import_detail=False) -> dict:
+def _gain_map(raw, height, width):
+    """DNG 1.3, OpcodeList3 only. Reject any unmodelled processing."""
+    tag = raw.tags.get(51022)
+    if (raw.is_reduced or raw.samplesperpixel != 1 or raw.tags.valueof(50710, bytes(range(3))) != bytes(range(3))
+            or 51008 in raw.tags or 51009 in raw.tags or tag is None or tag.dtype != 7
+            or not 96 < tag.count <= 16 << 20):
+        raise ValueError("Expected a single DNG GainMap")
+    data = tag.value
+    if len(data) != tag.count or struct.unpack_from(">5I", data) != (1, 9, 0x01030000, 0, len(data) - 20):
+        raise ValueError("Unsupported DNG GainMap header")
+    if struct.unpack_from(">8I", data, 20) != (0, 0, height, width, 0, 3, 1, 1):
+        raise ValueError("Expected a dense full-area RGB GainMap")
+    rows, cols, sy, sx, oy, ox, planes = struct.unpack_from(">2I4dI", data, 52)
+    if planes != 3 or not rows or not cols or 96 + 12 * rows * cols != len(data):
+        raise ValueError("Invalid DNG GainMap grid")
+    gains = np.frombuffer(data, dtype=">f4", offset=96).reshape(rows, cols, 3)
+    return np.ascontiguousarray(gains, dtype=np.float32), sx, sy, ox, oy
+
+
+def read_reference(path: Path, meta: dict, *, import_detail=False, gain_map=False) -> dict:
     """Check consistency with the probe export. Tags alone cannot prove capture identity."""
     with tifffile.TiffFile(path) as dng:
         main = dng.pages[0]
@@ -82,4 +103,11 @@ def read_reference(path: Path, meta: dict, *, import_detail=False) -> dict:
             if not 1 <= sharpness <= 4 / 3:
                 raise ValueError("Unsupported DNG BaselineSharpness")
             reference["baselineSharpness"] = sharpness
+        if gain_map:
+            # Stage three uses the active image, excluding trailing tile padding.
+            if ((top, left, bottom, right) != (0, 0, meta["height"], meta["width"])
+                    or meta["left"] or meta["top"]
+                    or reference["crop"] != meta["crop"] or reference["scale"] != 1):
+                raise ValueError("GainMap requires matching sensor extent, crop and white level")
+            reference["gain_map"] = _gain_map(raw, bottom, right)
         return reference
