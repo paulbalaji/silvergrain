@@ -1251,3 +1251,55 @@ Of 97,520 pixels, 39,728 reached ΔE00 of at least 3. This measures
 Lightroom against itself with different sensor inputs. It includes
 any input-dependent processing and does not count towards the public
 camera pass totals.
+
+### Test relative interpolation on the Q3
+
+Pass `--relative` after the new output directory in the
+[Q3 sensor export](#compare-the-q3-sensor-path-with-a-local-profile).
+
+```sh
+.build/toolchain/bin/python-zig run Zig/q3_render.zig -OReleaseSafe -- "$raw" "$frame" --relative
+```
+
+The optional export records `silvergrain-q3-relative` in the frame
+metadata. The default export, RenderPairs and the app keep their
+existing decoders. This experiment applies only to the Q3 sensor path.
+
+At red and blue sites, the [Bayer filter](../Zig/bayer.zig) estimates
+green along each axis using a geometric mean corrected for curvature
+in the measured colour. Relative changes in green and the measured
+colour determine how much to trust each direction. At missing red
+or blue sites, the filter estimates a local colour-to-green ratio
+with a bias towards the as-shot neutral. It falls back to additive
+interpolation near clipping and for large extrapolations. The filter
+retains the measured channel at every site.
+
+For the controlled comparison, use the measured response, the same
+camera profile and warp, and the [colour detail filter](#check-colour-detail-on-controlled-q3-renders)
+in both arms. Each of seven public frames contributes 60,318,720
+pixels. Means and percentiles below are averaged over frames.
+
+| Treatment | Mean ΔE00 before | Mean ΔE00 after | Average p95 before | Average p95 after | Passes before | Passes after |
+|---|---:|---:|---:|---:|---:|---:|
+| Neutral | 0.79117 | 0.66379 | 2.29846 | 1.80697 | 6/7 | 7/7 |
+| Adobe Color | 0.87548 | 0.74081 | 2.60445 | 2.13156 | 5/7 | 7/7 |
+
+Mean and p95 ΔE00, Y SSIM and linear Y RMSE improved in all 14
+comparisons. The largest Adobe Color p95 fell from 3.73580 to
+2.95785. All 126 coarse registration tiles and 1,076 reliable dense
+tiles retained zero shift. Two dense tiles had weak correlations.
+
+Across the seven frames, disagreement at black fell from 227,111
+to 221,715 pixels for neutral and from 231,002 to 227,082 for
+Adobe Color. One frame gained 188 neutral and 175 Adobe Color
+disagreements at black. Each treatment covers 422,231,040 pixels.
+On the synthetic edge controls, an affine transform estimated from
+the flats put the reconstructed mosaic closer to Lightroom's mosaic
+in the edge band (4.743 to 3.076 mean ΔE00). Against Lightroom's
+full RGB reference, the fraction at or above 3 increased from 40.58%
+to 44.10%. These estimates are specific to the chart.
+
+Keep the result separate from Monochrome and untouched import.
+Substituting only these controlled comparisons in the earlier public
+set gives 17/18 neutral, 16/18 Adobe Color and 12/16 untouched,
+or 45/52 offline. These are development measurements on six bodies.

@@ -39,12 +39,16 @@ fn develop(src: RGB, matrix: *const Matrix) RGB {
 }
 
 pub fn cameraFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64) ![]Camera {
+    return decodeFrame(allocator, data, rotated, neutral, bayer.demosaic);
+}
+
+fn decodeFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64, comptime reconstruct: anytype) ![]Camera {
     const frame = try allocator.alloc(Camera, width * height);
     errdefer allocator.free(frame);
     {
         const raw = try mosaic.decode(allocator, data);
         defer allocator.free(raw);
-        try bayer.demosaic(raw, width, height, frame, neutral);
+        try reconstruct(raw, width, height, frame, neutral);
     }
     if (!rotated) return frame;
 
@@ -103,14 +107,18 @@ test "neutral tone is monotone with black and highlight endpoints" {
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    if (args.len != 3) return error.ExpectedDngAndNewOutputDirectory;
+    const relative = args.len == 4 and std.mem.eql(u8, args[3], "--relative");
+    if (args.len != 3 and !relative) return error.ExpectedDngAndNewOutputDirectory;
     const io = init.io;
     const dir = std.Io.Dir.cwd();
     const data = try dir.readFileAlloc(io, args[1], arena, .limited(256 << 20));
     var geometry: [17]f64 = undefined;
     if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return error.UnsupportedDng;
     const calibration = try dng.q3Calibration(data);
-    const pixels = try cameraFrame(std.heap.page_allocator, data, false, calibration.neutral);
+    const pixels = if (relative)
+        try decodeFrame(std.heap.page_allocator, data, false, calibration.neutral, bayer.q3)
+    else
+        try cameraFrame(std.heap.page_allocator, data, false, calibration.neutral);
     defer std.heap.page_allocator.free(pixels);
     if (@import("builtin").target.cpu.arch.endian() == .big) {
         for (pixels) |*pixel| for (pixel) |*c| {
@@ -130,7 +138,7 @@ pub fn main(init: std.process.Init) !void {
         .black = @as([4]u16, @splat(512)),
         .white = 16383,
         .neutral = calibration.neutral,
-        .decoder = "silvergrain-q3",
+        .decoder = if (relative) @as([]const u8, "silvergrain-q3-relative") else "silvergrain-q3",
     }, .{});
     try writeFrame(io, dir, args[2], std.mem.sliceAsBytes(pixels), meta);
 }

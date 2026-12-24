@@ -1,9 +1,9 @@
 //! Offline demosaic for unrotated 14-bit RGGB active areas.
-//! Green reconstruction follows Malvar, He and Cutler, "High-Quality Linear Interpolation for
+//! The additive green estimate follows Malvar, He and Cutler, "High-Quality Linear Interpolation for
 //! Demosaicing of Bayer-Patterned Color Images" (ICASSP 2004).
 const std = @import("std");
 
-const Levels = struct { black: comptime_int, white: comptime_int = 16383 };
+const Levels = struct { black: comptime_int, white: comptime_int = 16383, relative: bool = false };
 const q3_levels = Levels{ .black = 512 };
 const zr_levels = Levels{ .black = 1008 };
 const gr3_levels = Levels{ .black = 64, .white = 16314 };
@@ -32,6 +32,12 @@ fn scale(comptime levels: Levels, value: i32) u16 {
 /// Reject defect markers until the decoder handles FixBadPixels.
 pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
     return interpolate(q3_levels, raw, width, height, output, neutral);
+}
+
+/// Q3-only relative interpolation. Sony uses the same levels but retains
+/// the additive reconstruction above.
+pub fn q3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
+    return interpolate(.{ .black = q3_levels.black, .relative = true }, raw, width, height, output, neutral);
 }
 
 pub fn zr(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
@@ -69,7 +75,15 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
                 const h = Axis.init(rows[2][left], rows[2][right], rows[2][left2] + rows[2][right2]);
                 const v = Axis.init(rows[1][x], rows[3][x], rows[0][x] + rows[4][x]);
                 const interior = x >= 2 and y >= 2 and x + 2 < width and y + 2 < height;
-                const green = greenEstimate(levels, c, if (y & 1 == 0) neutral[0] else neutral[2], h, v, interior);
+                const n = if (y & 1 == 0) neutral[0] else neutral[2];
+                const green = if (levels.relative and interior and c != levels.white) green: {
+                    const code = relativeGreen(c, n, rows, x, left, right, left2, right2);
+                    // Both fades can apply on a saturated coloured edge.
+                    const shadow = if (code < 1024) blend(greenEstimate(levels, c, n, h, v, true), code, code) else code;
+                    const headroom = 65535 - measured;
+                    if (headroom >= 1024) break :green shadow;
+                    break :green blend(greenEstimate(levels, c, n, h, v, false), shadow, headroom);
+                } else greenEstimate(levels, c, n, h, v, interior);
                 pixel.* = if (y & 1 == 0) .{ measured, green, 0 } else .{ 0, green, measured };
             } else {
                 pixel.* = .{ 0, measured, 0 };
@@ -77,8 +91,8 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
         }
     }
 
-    // Interpolate R-G and B-G in white-balanced units. Only the green
-    // difference changes scale, leaving every measured channel untouched.
+    // Fill only missing red and blue. Keep the additive estimate at
+    // the border and at clipped centres.
     for (0..height) |y| {
         const ys = neighbors(y, height);
         const above = ys[1] * width;
@@ -90,7 +104,20 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
             const l = xs[1];
             const r = xs[3];
             const pixel = &output[mid + x];
-            if ((x ^ y) & 1 == 0) {
+            if (levels.relative and x >= 2 and y >= 2 and x + 2 < width and y + 2 < height) {
+                if ((x ^ y) & 1 == 0) {
+                    const indices = [4]usize{ above + l, above + r, below + l, below + r };
+                    const headroom = 65535 - pixel[row];
+                    const relative = relativeDiagonal(output, neutral, pixel[1], 2 - row, indices);
+                    pixel[2 - row] = if (headroom < 1024)
+                        blend(quantize(average(levels, output, neutral, pixel[1], 2 - row, indices)), relative, headroom)
+                    else
+                        relative;
+                } else {
+                    pixel[row] = relativePair(output, neutral, pixel[1], row, mid + l, mid + r);
+                    pixel[2 - row] = relativePair(output, neutral, pixel[1], 2 - row, above + x, below + x);
+                }
+            } else if ((x ^ y) & 1 == 0) {
                 pixel[2 - row] = diagonal(levels, output, neutral, pixel.*, 2 - row, .{
                     above + l, above + r, below + l, below + r,
                 });
@@ -100,6 +127,78 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
             }
         }
     }
+}
+
+// Work in positive camera codes, retaining a pedestal to limit shadow gain.
+fn lifted(code: i32) f64 {
+    return @as(f64, @floatFromInt(@max(0, code - q3_levels.black))) + 192;
+}
+
+const Estimate = struct {
+    value: f64,
+    cost: f64,
+
+    fn along(centre: f64, n: f64, a: u16, b: u16, l: u16, r: u16) Estimate {
+        const gl = lifted(a);
+        const gr = lifted(b);
+        const cl = lifted(l);
+        const cr = lifted(r);
+        const green = @sqrt(gl * gr);
+        const colour = @sqrt(cl * cr);
+        const delta = centre - colour;
+        // First-order rational approximation of (centre/colour)^(n/2)
+        // about unity, matching its linear and quadratic terms.
+        const q = n / 2;
+        const gain = 1 + q * delta / (colour + 0.5 * (1 - q) * delta);
+        const slope = 2 * (gl - gr) / (gl + gr);
+        const mismatch = slope - 2 * (cl - cr) / (cl + cr);
+        const bend = 4 * delta / (centre + colour);
+        const change = @abs(slope) + @max(@abs(mismatch), @abs(bend));
+        return .{ .value = green * gain, .cost = change };
+    }
+};
+
+fn relativeGreen(c: i32, n: f64, rows: [5][]const u16, x: usize, l: usize, r: usize, l2: usize, r2: usize) u16 {
+    const h = Estimate.along(lifted(c), n, rows[2][l], rows[2][r], rows[2][l2], rows[2][r2]);
+    const v = Estimate.along(lifted(c), n, rows[1][x], rows[3][x], rows[0][x], rows[4][x]);
+    // Use a common floor when neither axis is resolved. On a sharp
+    // stripe a flat axis should win without contamination from across it.
+    const floor = @max(0, 0.375 - @max(h.cost, v.cost));
+    const wh = @max(floor, v.cost) * @max(floor, v.cost);
+    const wv = @max(floor, h.cost) * @max(floor, h.cost);
+    const value = (h.value * wh + v.value * wv) / (wh + wv);
+    return scale(q3_levels, @intFromFloat(@round(std.math.clamp(16 * (value + q3_levels.black - 192), 0, 16 * q3_levels.white))));
+}
+
+fn blend(base: u16, value: u16, distance: u16) u16 {
+    const w: f64 = @as(f64, @floatFromInt(distance)) / 1024;
+    return quantize(w * @as(f64, @floatFromInt(value)) + (1 - w) * @as(f64, @floatFromInt(base)));
+}
+
+fn relativePair(rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, i: usize, j: usize) u16 {
+    const a = rgb[i];
+    const b = rgb[j];
+    const s: f64 = @floatFromInt(@as(u32, a[1]) + b[1]);
+    const m: f64 = @floatFromInt(@as(u32, a[c]) + b[c]);
+    const d = @as(f64, @floatFromInt(g)) - s / 2;
+    const base = average(q3_levels, rgb, n, g, c, .{ i, j });
+    // Fade back to the additive estimate across clipped or poorly supported edges.
+    const floor: f64 = @floatFromInt(@min(a[1], b[1], a[c], b[c], g));
+    if (floor == 0 or @abs(d) * 4 >= s) return quantize(base);
+    const ceiling: f64 = @floatFromInt(65535 - @max(a[1], b[1], a[c], b[c], g));
+    const support = @min(1, @min(floor, ceiling) / 1024) * @min(1, 4 - 16 * @abs(d) / s);
+    const ratio = m / 2 + d * ((m + 2048 * n[c]) / (s + 2048));
+    return quantize(base + support * (ratio - base));
+}
+
+fn relativeDiagonal(rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, indices: [4]usize) u16 {
+    const nw, const ne, const sw, const se = indices;
+    const ac = relativePair(rgb, n, g, c, nw, se);
+    const bc = relativePair(rgb, n, g, c, ne, sw);
+    const ga: f64 = @floatFromInt(@abs(@as(i32, rgb[nw][1]) - rgb[se][1]));
+    const gb: f64 = @floatFromInt(@abs(@as(i32, rgb[ne][1]) - rgb[sw][1]));
+    const t = @as(f64, @floatFromInt(g)) / 8 + 256;
+    return quantize((@as(f64, @floatFromInt(ac)) * (gb + t) + @as(f64, @floatFromInt(bc)) * (ga + t)) / (ga + gb + 2 * t));
 }
 
 // Use the symmetric Malvar estimate near borders, at saturation and when
@@ -389,6 +488,11 @@ test "GR III uses the Ricoh black pedestal and DNG white" {
 }
 
 test "a narrow stripe with constant colour differences has no alternating tint along its length" {
+    try checkStripe(demosaic);
+    try checkStripe(q3);
+}
+
+fn checkStripe(comptime reconstruct: anytype) !void {
     // A 1.5-pixel stripe covers one column fully and the next by half.
     // Moving it by one pixel exchanges red and blue sampling phases.
     const size = 16;
@@ -404,7 +508,7 @@ test "a narrow stripe with constant colour differences has no alternating tint a
                 const channels = [3]u16{ green / 2 + 1200, green, green / 2 - 600 };
                 sample.* = q3_levels.black + channels[(x & 1) + (y & 1)];
             }
-            try demosaic(&raw, size, size, &rgb, .{ 0.5, 1, 0.5 });
+            try reconstruct(&raw, size, size, &rgb, .{ 0.5, 1, 0.5 });
             for (4..size - 4) |y| {
                 for (4..size - 4) |x| {
                     const i = y * size + x;
@@ -420,4 +524,84 @@ test "a narrow stripe with constant colour differences has no alternating tint a
             }
         }
     }
+}
+
+test "Q3 relative interpolation preserves RGGB measurements and transposes exactly" {
+    const side = 13;
+    var raw: [side * side]u16 = undefined;
+    var transposed: [raw.len]u16 = undefined;
+    var rgb: [raw.len][3]u16 = undefined;
+    var rotated: [raw.len][3]u16 = undefined;
+    for (&raw, 0..) |*v, i| {
+        v.* = switch (i % 17) {
+            0 => 1,
+            1 => 512,
+            2 => 16383,
+            else => @intCast(1 + (i * 1237) % 16383),
+        };
+        transposed[(i % side) * side + i / side] = v.*;
+    }
+    try q3(&raw, side, side, &rgb, test_neutral);
+    try q3(&transposed, side, side, &rotated, test_neutral);
+    for (rgb, 0..) |pixel, i| {
+        const c = (i / side) % 2 + (i % side) % 2;
+        try testing.expectEqual(scale(q3_levels, @as(i32, raw[i]) * 16), pixel[c]);
+        try testing.expectEqual(pixel, rotated[(i % side) * side + i / side]);
+    }
+}
+
+test "Q3 flat competing axes and extrapolation tolerate a one-code change" {
+    var raw: [81]u16 = @splat(1512);
+    var rgb: [raw.len][3]u16 = undefined;
+    raw[31] = 10512;
+    raw[49] = 10512;
+    try q3(&raw, 9, 9, &rgb, test_neutral);
+    const original = rgb[40][1];
+    try testing.expectEqual(scale(q3_levels, 16 * (5500 + 512)), original);
+    raw[41] += 1;
+    try q3(&raw, 9, 9, &rgb, test_neutral);
+    try testing.expect(@abs(@as(i32, rgb[40][1]) - original) <= 5);
+    raw[39] = 512;
+    raw[41] = 514;
+    try q3(&raw, 9, 9, &rgb, test_neutral);
+    const shadow = rgb[40][1];
+    raw[41] += 1;
+    try q3(&raw, 9, 9, &rgb, test_neutral);
+    try testing.expect(@abs(@as(i32, rgb[40][1]) - shadow) <= 5);
+
+    for (&raw, 0..) |*code, i| {
+        const x = i % 9;
+        const y = i / 9;
+        code.* = if ((x ^ y) & 1 == 0) 8512 else if (x == 5) 6512 else 4512;
+    }
+    try q3(&raw, 9, 9, &rgb, test_neutral);
+    const red = rgb[41][0];
+    raw[41] += 1;
+    try q3(&raw, 9, 9, &rgb, test_neutral);
+    try testing.expect(@abs(@as(i32, rgb[41][0]) - red) <= 16);
+}
+
+test "Q3 avoids a green discontinuity at sensor white" {
+    var raw: [81]u16 = @splat(1512);
+    var rgb: [raw.len][3]u16 = undefined;
+    for ([_]usize{ 22, 38, 42, 58 }) |i| raw[i] = 2512;
+    raw[40] = 16382;
+    try q3(&raw, 9, 9, &rgb, test_neutral);
+    const previous = rgb[40];
+    raw[40] += 1;
+    try q3(&raw, 9, 9, &rgb, test_neutral);
+    try testing.expectEqual(65535, rgb[40][0]);
+    for (1..3) |c| try testing.expect(@abs(@as(i32, rgb[40][c]) - previous[c]) < 160);
+}
+
+test "Q3 shadow fallback stays continuous as the measured colour approaches white" {
+    var raw: [81]u16 = @splat(512);
+    var rgb: [raw.len][3]u16 = undefined;
+    for ([_]usize{ 22, 38, 42, 58 }) |i| raw[i] = 2512;
+    raw[40] = 16135;
+    try q3(&raw, 9, 9, &rgb, test_neutral);
+    const green = rgb[40][1];
+    raw[40] += 1;
+    try q3(&raw, 9, 9, &rgb, test_neutral);
+    try testing.expect(@abs(@as(i32, rgb[40][1]) - green) < 160);
 }
