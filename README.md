@@ -225,7 +225,7 @@ For an unedited 60 MP Leica Q3 original, [RenderPairs can export a TIFF or JPEG 
 
 For an upright 24 MP Ricoh GR III DNG, [compare the same SDR treatments](docs/raw-profiles.md#render-a-gr-iii-sdr-comparison) with `--gr3-sdr` and `--gr3-import`. The GR III import sharpens all three colour channels.
 
-For a full-size Canon EOS 5D Mark IV CR2, [render the standard or Dual Pixel primary image](docs/raw-profiles.md#render-a-5d-mark-iv-sdr-comparison) with `--5d4-sdr` or `--5d4-import`. The native comparison uses the directional reconstruction and an estimated +0.35 EV baseline.
+For a full-size Canon EOS 5D Mark IV CR2, [render the standard or Dual Pixel primary image](docs/raw-profiles.md#render-a-5d-mark-iv-sdr-comparison) with `--5d4-sdr` or `--5d4-import`. The native comparison uses the directional reconstruction and an estimated +0.35 EV baseline. A separate [ISO 100 Adobe Color experiment](docs/raw-profiles.md#check-the-iso-100-bayer-phase-correction) passed seven controlled comparisons from two shoots.
 
 For an upright lossless Nikon ZR NEF, [compare neutral, Adobe Color and Adobe Monochrome](docs/raw-profiles.md#render-a-nikon-zr-sdr-comparison) with `--zr-sdr`. The native comparison uses the embedded lens correction and paired reconstruction. For an [untouched import comparison](docs/raw-profiles.md#compare-an-untouched-zr-import-from-the-original), `--zr-import` applies shadow-protected detail and requires Adobe Color.
 

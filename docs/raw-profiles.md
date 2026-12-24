@@ -1529,7 +1529,7 @@ Keep the measured plane blacks, As Shot balance and the first trial’s
 shadow and highlight settings. This approximates exposure only. It
 does not apply the DNG camera calibration.
 
-After encoding, compare L* with its four nearest neighbours. As the
+The original correction compared L* with its four nearest neighbours. As the
 absolute difference from their mean rises from 0.5 to 2 L*, move a*
 and b* towards their respective means by up to 1/8 and 3/8. Taper
 proposed chroma changes from two to four Lab units, leaving larger
@@ -1554,6 +1554,60 @@ endpoint. Against the directional control, p95 and the count at
 ΔE00 ≥ 3 rose on both 983 and 980. On 983 mean error also rose from
 0.54109 to 0.55928. Keep this a manual comparison. Desktop rendering,
 native defaults and the high-ISO detail experiments are unchanged.
+
+#### Check the ISO 100 Bayer phase correction
+
+The command above now applies a correction for the position of each
+pixel in the RGGB pattern. Use revision `409a450` for the original
+four-neighbour comparison. Both runs use the same exposure, shadow
+subtraction and highlight handling.
+
+For each pixel, subtract its D50 Lab value from three means of four
+neighbours each. Use the nearest horizontal and vertical sites, the
+diagonals, then the horizontal and vertical sites two pixels away.
+Fit these nine differences to the Lightroom minus rendered Lab residual
+separately at red, green and blue sites, pooling both greens.
+
+The fit used 983 and dkamera 01, 02 and 05. Sample every thirteenth
+row and column after excluding eight pixels on each side. Use the
+directional render for 983 and the adjusted exposure and range for
+the three dkamera frames. For each frame and site colour, run three
+weighted least squares solves with a diagonal penalty of 0.001 per
+sample. Start with weights of `1 / sqrt(mean(input²) + 4)` and update
+with `1 / sqrt(mean(residual²) + 0.5)` per sample. Take the median of
+each coefficient across frames and round to three decimals. The
+render uses fixed coefficients and reads no reference pixels.
+
+Blend the predicted chroma with the four-neighbour correction. Average
+a small part of the prediction across adjacent sites to limit false
+colour. The original correction takes over where the darkest of the
+centre and its four neighbours falls from 24 to 16 L*, or where the
+centre rises from 90 to 95 L*. Limit the combined change to two Lab
+units before RGB16 encoding. Retain the same endpoint checks.
+
+| Controlled Adobe Color, seven ISO 100 frames | Four neighbours | Bayer phase |
+| --- | ---: | ---: |
+| Frames passing | 7/7 | 7/7 |
+| Mean of frame means, ΔE00 | 0.72725 | 0.70137 |
+| Mean of frame p95 values, ΔE00 | 2.19187 | 2.09213 |
+| Highest frame p95, ΔE00 | 2.99770 | 2.86149 |
+| Mean Y SSIM | 0.998773 | 0.999053 |
+| Pixels at ΔE00 ≥ 3 of 210,739,200 | 5,049,768 | 4,377,316 |
+| Missed colour changes of 209,919,510 | 426,495 | 383,895 |
+| Reversed colour changes of 209,919,510 | 1,599,607 | 1,327,732 |
+| False colour changes of 71,403,022 flat pairs | 436,465 | 388,079 |
+
+Mean and p95 ΔE00, Y SSIM and Y RMSE improved on every frame.
+All 63 required and 539 dense tiles aligned at zero. No frame lost
+ground in any of the six brightness bands on Y or colour gradient
+error, missed changes, reversals or false transitions. Endpoint counts
+were unchanged, including the 62,146 missed highlight pixels.
+
+This remains a manual comparison. The seven controls come from two
+shoots and were all used to evaluate the guards. Against the original
+directional render, p95 and Y RMSE remain higher on 983 and 980.
+Mean ΔE00 and false colour transitions also remain higher on 983.
+Desktop rendering, the native comparison and untouched import are unchanged.
 
 #### Compare ISO 100 import sharpening
 

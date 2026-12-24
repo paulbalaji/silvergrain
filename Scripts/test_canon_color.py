@@ -28,21 +28,46 @@ class CanonColorTests(unittest.TestCase):
         rgb = np.random.default_rng(57).integers(18000, 25000, (257, 9, 3), dtype=np.uint16)
         before = rgb.copy()
         lab = prophoto.lab(rgb)
-        mean = sum(lab.take(np.arange(lab.shape[axis]) + step, axis=axis, mode="clip")
-                   for axis in (0, 1) for step in (-1, 1)) / 4
-        dl, da, db = np.moveaxis(mean - lab, -1, 0)
-        weight = np.interp(abs(dl), [0.5, 2], [0, 1])
-        shift = np.sqrt((weight * da / 8)**2 + (weight * db * 3 / 8)**2)
-        weight *= np.interp(shift, [2, 4], [1, 0])
-        lab[..., 1] += weight * da / 8
-        lab[..., 2] += weight * db * 3 / 8
-        expected = prophoto.from_lab(lab, rgb)
+        padded = np.pad(lab, ((3, 3), (3, 3), (0, 0)), mode="edge")
+        expected = prophoto.from_lab(canon_color._correct(padded), rgb)
         result = self.render(rgb)
         np.testing.assert_array_equal(result, expected)
         np.testing.assert_array_equal(rgb, before)
-        self.assertLess(np.max(np.abs(prophoto.y(result) - prophoto.y(rgb))), 1 / 65535)
+        movement = np.linalg.norm(prophoto.lab(result) - lab, axis=-1)
+        self.assertLessEqual(movement.max(), 2.01)
+        self.assertGreater(movement.max(), 1)
         for y in (0, 127, 128, 255, 256):
             self.assertTrue(np.any(result[y] != rgb[y]))
+
+    def test_bayer_sites_use_the_crop_origin(self):
+        # A small impulse in L* and a* makes all three differences equal
+        # at the centre. Test the fitted lightness response independently.
+        for y, x, expected in ((4, 4, .195), (4, 5, .145), (5, 4, .145), (5, 5, .444)):
+            with self.subTest(y=y, x=x):
+                lab = np.full((10, 10, 3), (50., 0., 0.))
+                lab[y, x] = (49., -1., 0.)
+                corrected = canon_color._correct(np.pad(lab, ((3, 3), (3, 3), (0, 0)), mode="edge"))
+                self.assertAlmostEqual(corrected[y, x, 0], 49 + expected)
+
+    def test_neighbour_spacing_at_red_site(self):
+        lab = np.full((9, 9, 3), (50., 0., 0.))
+        lab[4, 5] += (4., 1., 0.)
+        lab[5, 5] += (0., 2., 0.)
+        lab[4, 6] += (0., 0., 3.)
+        corrected = canon_color._correct(np.pad(lab, ((3, 3), (3, 3), (0, 0)), mode="edge"))
+        self.assertAlmostEqual(corrected[4, 4, 0], 50 + .490 - .134 / 4 + .073 / 2 - .006 * .75)
+
+    def test_dark_and_near_white_sites_retain_four_neighbour_correction(self):
+        for light in (10., 96.):
+            lab = np.full((7, 7, 3), (light + 2., 1., -2.))
+            lab[3, 3] = (light, 0., 0.)
+            corrected = canon_color._correct(np.pad(lab, ((3, 3), (3, 3), (0, 0)), mode="edge"))
+            np.testing.assert_array_equal(corrected[3, 3], (light, .125, -.75))
+
+    def test_neutral_luminance_detail_stays_neutral(self):
+        ramp = np.linspace(10000, 50000, 16, dtype=np.uint16)
+        rgb = np.broadcast_to(ramp[None, :, None], (129, 16, 3))
+        np.testing.assert_array_equal(self.render(rgb), rgb)
 
     def test_endpoints_preserve_the_entire_pixel(self):
         rgb = np.random.default_rng(58).integers(1, 65535, (129, 12, 3), dtype=np.uint16)
