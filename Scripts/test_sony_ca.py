@@ -170,6 +170,38 @@ class SonyCATests(unittest.TestCase):
             with self.subTest(packet=bad), self.assertRaises(ValueError):
                 sony_ca._distortion(bad.encode())
 
+    def test_wide_zoom_accepts_only_a_mixed_first_term(self):
+        packet = (b'<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+                  b'xmlns:a="http://ns.adobe.com/exif/1.0/aux/"><r:RDF><r:Description '
+                  b'a:LensDistortInfo="33792/32768 -134217728/1073741824 0/1073741824 0/1073741824"/>'
+                  b'</r:RDF></x:xmpmeta>')
+        np.testing.assert_array_equal(sony_ca._distortion(packet, zoom=True), [1.03125, -.125, 0, 0])
+        with self.assertRaises(ValueError):
+            sony_ca._distortion(packet)
+        for bad in (packet.replace(b"33792", b"32768"), packet.replace(b"33792", b"65536"),
+                    packet.replace(b"-134217728/1073741824", b"-4096/32768")):
+            with self.assertRaises(ValueError):
+                sony_ca._distortion(bad, zoom=True)
+
+    def test_zoom_scale_fits_both_sides_of_unity_at_the_limiting_radius(self):
+        info = dict(width=100, height=80, cx=51, cy=40, radius=66.)
+        for p, edge in (([1.03, -.1, .05, -.01], 39), ([.972, .018, .008, 0], np.hypot(51, 40))):
+            p = np.array(p)
+            adjusted = sony_ca._crop_distortion(p, info)
+            scale = adjusted[0] / p[0]
+            self.assertAlmostEqual(scale * 32768, round(scale * 32768))
+            self.assertEqual(scale < 1, p[0] > 1)
+
+            def projected(s):
+                return sum(c * s ** (2*i+1) * (edge/66.) ** (2*i) for i, c in enumerate(p))
+
+            self.assertLessEqual(projected(scale), 1)
+            self.assertGreater(projected(scale + 1 / 32768), 1)
+            np.testing.assert_allclose(adjusted, p * scale ** np.arange(1, 8, 2))
+        for invalid in ([.7, -.5, 0., 0.], [.8, 0., 0., 0.]):
+            with self.assertRaises(ValueError):
+                sony_ca._crop_distortion(np.array(invalid), info)
+
     def test_optional_profile_rejects_ambiguous_camera_warp(self):
         info = dict(active=[0, 0, 7040, 4688], cropX=12, cropY=8, width=7008, height=4672,
                     cx=3508., cy=2336., radius=np.hypot(3520, 2344))
@@ -178,6 +210,16 @@ class SonyCATests(unittest.TestCase):
             k[1, 0] = green
             with self.assertRaisesRegex(ValueError, "lateral"):
                 sony_ca.profile_reader(None, None, self.meta, dict(info, **bad), k, None, None)
+
+        # A zoom profile must not use the unscaled prime-lens path, even
+        # if its four longer-focal-length coefficients are all Q30.
+        self.main.tags[700] = SimpleNamespace(dtype=1, count=1, value=b"x")
+        self.main.tags[34665] = dict(LensModel=sony_ca.ZOOM)
+        k[1, 0] = 1
+        with patch.object(sony_ca.tifffile, "TiffFile") as tif:
+            tif.return_value.__enter__.return_value.pages = [self.main]
+            with self.assertRaisesRegex(ValueError, "lossless Sony zoom"):
+                sony_ca.profile_reader(None, None, self.meta, info, k, None, None)
 
     def test_vignette_matches_raw_lens_and_apex_aperture(self):
         exif = dict(LensModel="FE 50mm F2.5 G", FocalLength=(500, 10),
@@ -228,6 +270,30 @@ class SonyCATests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     path.write_text(xml)
                     sony_ca.vignette(None, path)
+
+            near = item.replace("4.970854", "4.970853").replace('Param1="-1"', 'Param1="-2"')
+            for order in (item + near, near + item):
+                path.write_text(packet.format(order))
+                with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                    sony_ca.vignette(None, path)
+
+            # Four independent corners in focal length and APEX. The
+            # target is the midpoint of each axis, f/8 at 42 mm.
+            exif.update(LensModel=sony_ca.ZOOM, FocalLengthIn35mmFilm=42,
+                        FocalLength=(42, 1), FNumber=(8, 1))
+            rows = []
+            for length, stop, strength in [(35, 5, .8), (35, 7, .9), (49, 5, 1.), (49, 7, 1.1)]:
+                rows.append(item.replace("FE 50mm F2.5 G", sony_ca.ZOOM)
+                            .replace('Length="50"', f'Length="{length}"')
+                            .replace('Value="4.970854"', f'Value="{stop}"')
+                            .replace('Param1="-1"', f'Param1="{-strength}"'))
+            path.write_text(packet.format("".join(rows)))
+            np.testing.assert_allclose(sony_ca.vignette(None, path, crop_width=7008),
+                                       [42 / 35.04, -.95, .5, -.25])
+            for changed in (rows[:-1], rows + [rows[1]], [r.replace('Distance="3"', 'Distance="9"') for r in rows]):
+                path.write_text(packet.format("".join(changed)))
+                with self.assertRaises(ValueError):
+                    sony_ca.vignette(None, path, crop_width=7008)
 
     def test_signed_red_and_blue_knots(self):
         ca, radial = self.tables()

@@ -101,11 +101,13 @@ export fn sg_lens_profile(
             const rr = dx * dx + dy * dy;
             const t = rr / r2;
             const g = p[0] + t * (p[1] + t * (p[2] + t * p[3]));
-            // Only the observed inward profile is supported. Never
-            // synthesise an edge sample from padding or repeated pixels.
-            if (!(t <= 1 and g > 0 and g <= 1)) return 2;
+            // At 24 mm the centre expands before the edges turn inward.
+            // Keep every sample centre within the original crop boundaries.
+            if (!(t <= 1 and g > 0)) return 2;
             const sx = fx + 2 + dx * (g - 1);
             const sy = fy + 2 + dy * (g - 1);
+            if (g > 1 and !(p[0] > 1 and p[1] < 0 and sx >= 1.5 and sx < width + 1.5 and
+                sy >= 1.5 and sy < height + 1.5)) return 2;
             const u = @floor((sx - @floor(sx)) * 32) / 32;
             const v = @floor((sy - @floor(sy)) * 32) / 32;
             const dst = &out[(y - start) * w + x];
@@ -320,7 +322,7 @@ test "Sony profile samples at pixel centres and retains a true two-pixel border"
     try std.testing.expectEqual(Pixel{ 2600, 2600, 2600 }, strip[0]);
 }
 
-test "Sony profile rejects folded scales, outward displacement and invalid inputs" {
+test "Sony profile rejects folded scales, expanding corners and invalid inputs" {
     const input: [8 * 6]Pixel = @splat(@splat(1000));
     var out: [4]Pixel = undefined;
     const p = [4]f64{ 0.98, 0, 0, 0 };
@@ -343,4 +345,14 @@ test "embedded shading uses source radius and requires calibrated coverage" {
     try std.testing.expectEqual(3, sg_lens_profile(&input, 4, 2, &out, 0, 1, 1.5, 0.5, 4, &p, null, &points, 2));
     const invalid = [_]Point{ .{ 0, 1 }, .{ 0, 0.5 } };
     try std.testing.expectEqual(1, sg_lens_profile(&input, 4, 2, &out, 0, 1, 1.5, 0.5, 4, &p, null, &invalid, 2));
+}
+
+test "Sony wide zoom permits centre expansion with full cubic support" {
+    const camera: [12 * 10]Pixel = @splat(.{ 1000, 2000, 3000 });
+    var out: [8 * 6]Pixel = undefined;
+    const barrel = [4]f64{ 1.03, -0.1, 0.05, -0.01 };
+    try std.testing.expectEqual(0, sg_lens_profile(&camera, 8, 6, &out, 0, 6, 4, 3, 5, &barrel, null, null, 0));
+    for (out) |p| try std.testing.expectEqual(camera[0], p);
+    const excessive = [4]f64{ 1.25, -0.05, 0, 0 };
+    try std.testing.expectEqual(2, sg_lens_profile(&camera, 8, 6, &out, 0, 6, 4, 3, 5, &excessive, null, null, 0));
 }

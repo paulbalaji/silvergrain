@@ -1790,13 +1790,66 @@ both profiles. We kept directional interpolation as the default. Adding
 from 3.50441 to 3.57685. Adding `--green-detail` as well raised it to
 3.60796.
 
-Untouched import remains open for this zoom. Five files use a different
+The first zoom import trial missed the targets. Five files use a different
 scale for the first distortion coefficient at 24mm. A separate trial
 decoded that scale, allowed the centre to expand inside the available
 margins and interpolated local lens shading by aperture and focal length.
 None of the five eligible comparisons passed. Frame 04 at 42mm failed
 registration. We rejected that trial and kept the 50mm settings specific
 to the original exposure.
+
+#### Correct Sony zoom geometry on import
+
+We repeated the six lossless exposures above with three Lightroom Classic
+16.1 treatments. Export each twice in ProPhoto RGB16. Keep Adobe Color,
+as-shot white balance, sharpening 40, luminance NR 0 and colour NR 25.
+Start with untouched import, set only lens vignetting to zero, then turn
+off the lens profile. All 18 pairs repeated exactly within this batch.
+Four imports differed from the earlier batch, so both columns below use
+the new references. All six exposures informed the experiment.
+
+Use the directional probe and the fitted SDR Adobe Color command above
+with each matching DNG, `--camera-warp --bicubic` and the import ICC.
+Add `--sony-distortion --sony-vignette "$lcp" --import-iso "$iso" --import-detail`
+for untouched import. Use the recorded ISO and the local RAW LCP for the
+FE 24–105mm F4 G OSS. Omit only `--sony-vignette "$lcp"` for the second
+treatment. Use new output paths for every comparison.
+
+The [reader](../Scripts/sony_ca.py) decodes the first distortion term
+in Q15 at 24mm and Q30 at 42mm. The other terms are Q30. For the lossless
+zoom, interpolate shading first in APEX aperture and then in focal length
+in mm at the single calibrated focus distance. Keep the 50mm prime on
+its exact calibration.
+
+For radial polynomial P in squared radius, find the largest multiple
+of 1/32768 with `0 < s ≤ 1/r` and `s P((s r)²) ≤ 1`. Use the farthest crop corner
+for pincushion distortion. When the centre expands, reserve one sample
+at the nearest crop edge. Measure r in half-diagonals of the converted
+sensor. This gave 32763/32768 at 24mm and 32775/32768 at 42mm. Scale
+the four terms by s, s³, s⁵ and s⁷ before [cubic sampling](../Zig/sony_ca.zig).
+The lens-only check compared profile off against vignetting off on 1,461
+common tiles out of 1,482. The mean of the six median displacements
+fell from 0.372 to 0.013 pixels.
+
+Each untouched comparison covers 32,741,376 pixels. The baseline is the
+earlier experimental zoom correction without crop normalization. Frame
+04 failed registration there and has no eligible baseline score.
+
+| Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 01 | 100 | 1.05963 | 0.79328 | 3.66477 | 2.52514 | 0.985874 | 0.994676 |
+| 02 | 100 | 0.88848 | 0.70348 | 2.96115 | 2.07198 | 0.990001 | 0.996406 |
+| 03 | 100 | 1.14069 | 0.84837 | 3.55364 | 2.41308 | 0.986426 | 0.996391 |
+| 04 | 100 | — | 0.38528 | — | 1.21861 | — | 0.995823 |
+| 05 | 100 | 1.14856 | 0.88568 | 3.69293 | 2.57050 | 0.979391 | 0.993601 |
+| 06 | 12,800 | 7.69828 | 7.55672 | 18.23877 | 18.22711 | 0.934276 | 0.950693 |
+
+Only 02 passed before. After correction, 01–05 passed with and without
+shading. All 12 comparisons aligned on all nine primary and 77 dense
+tiles. On 03, black endpoint disagreements rose from 275 to 279. No
+gradient measure worsened on the four comparable ISO 100 imports. On 06,
+six of 48 gradient measures worsened and both treatments still missed.
+These are offline results on one lens, with no held-out exposure.
 
 #### Check the converted α7 IV warp
 

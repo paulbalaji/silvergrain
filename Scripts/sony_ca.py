@@ -71,15 +71,31 @@ def _tables(source, meta, distortion):
         return ca, (ct.c_int16 * 16)(*knots.value[1:])
 
 
+ZOOM = "FE 24-105mm F4 G OSS"
+
+
+def _interpolate(samples, value):
+    """Bracket one LCP axis. Never extrapolate beyond measured samples."""
+    nearby = [row for x, row in samples.items() if math.isclose(x, value, abs_tol=1e-6)]
+    if len(nearby) > 1:
+        raise ValueError("Ambiguous Sony shading calibration")
+    if nearby:
+        return nearby[0]
+    a = max((x for x in samples if x < value), default=None)
+    b = min((x for x in samples if x > value), default=None)
+    if a is None or b is None:
+        raise ValueError("Missing Sony shading calibration")
+    return samples[a] + (samples[b] - samples[a]) * ((value - a) / (b - a))
+
+
 def vignette(source, profile, *, crop_width=None):
-    """Read one exact full-frame LCP shading calibration. _tables validates the mosaic separately."""
+    """Match a prime calibration or interpolate the zoom in APEX and mm."""
     with tifffile.TiffFile(source) as tif:
         tags = tif.pages[0].tags
         exif = tags.valueof(34665)
         if (tags.valueof(271) != "SONY" or tags.valueof(272) != "ILCE-7M4" or tags.valueof(274) != 1
-                or not isinstance(exif, dict) or exif.get("LensModel") != "FE 50mm F2.5 G"
-                or exif.get("FocalLengthIn35mmFilm") != 50):
-            raise ValueError("Expected upright full-frame Sony α7 IV with FE 50mm F2.5 G")
+                or not isinstance(exif, dict) or exif.get("LensModel") not in ("FE 50mm F2.5 G", ZOOM)):
+            raise ValueError("Expected upright full-frame Sony α7 IV with a supported lens")
 
     def rational(key):
         pair = exif.get(key)
@@ -88,7 +104,10 @@ def vignette(source, profile, *, crop_width=None):
         return pair[0] / pair[1]
 
     focal, aperture = rational("FocalLength"), rational("FNumber")
-    if focal != 50 or not 2.5 <= aperture <= 22:
+    zoom = exif["LensModel"] == ZOOM
+    if (exif.get("FocalLengthIn35mmFilm") != focal
+            or (zoom and (crop_width is None or not 24 <= focal <= 105 or not 4 <= aperture <= 22))
+            or (not zoom and (focal != 50 or not 2.5 <= aperture <= 22))):
         raise ValueError("Invalid Sony focal length or aperture")
     with Path(profile).open("rb") as stream:
         packet = stream.read((1 << 20) + 1)
@@ -102,32 +121,27 @@ def vignette(source, profile, *, crop_width=None):
     cam = "{http://ns.adobe.com/photoshop/1.0/camera-profile}"
     ns = {"rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#", "ps": "http://ns.adobe.com/photoshop/1.0/"}
     rows = root.findall("./rdf:RDF/rdf:Description/ps:CameraProfiles/rdf:Seq/rdf:li/rdf:Description", ns)
-    matches = []
+    av = 2 * math.log2(aperture)
+    samples = {}
     for row in rows:
         if (row.get(cam + "Make") != "SONY" or row.get(cam + "Lens") != exif["LensModel"]
                 or row.get(cam + "CameraRawProfile") != "True" or row.get(cam + "SensorFormatFactor") != "1"
                 or row.get(cam + "PreferMetadataDistort") != "True"
-                or float(row.get(cam + "FocalLength", "nan")) != focal
-                or not math.isclose(float(row.get(cam + "ApertureValue", "nan")),
-                                    2 * math.log2(aperture), abs_tol=1e-6)):
+                or row.find(".//" + cam + "VignetteModel") is None):
             continue
-        # Distortion-only rows have no shading calibration. Do not interpolate focus distances.
-        if row.find(".//" + cam + "VignetteModel") is not None:
-            matches.append(row)
-    if len(matches) != 1:
-        raise ValueError("Expected one matching Sony RAW vignette calibration")
-    perspective, = matches[0]
-    model, = perspective
-    shading, = model
-    keys = [cam + f"VignetteModelParam{i}" for i in range(1, 4)]
-    if (perspective.tag != cam + "PerspectiveModel" or perspective.attrib
-            or model.tag != "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description"
-            or model.get(cam + "Version") != "2"
-            or model.attrib.keys() - {cam + k for k in ("Version", "ScaleFactor", "RadialDistortParam1",
-                                                         "RadialDistortParam2", "RadialDistortParam3")}
-            or shading.tag != cam + "VignetteModel" or len(shading) or shading.attrib.keys() != set(keys)):
-        raise ValueError("Expected a centred rectilinear Sony vignette model")
-    a, b, c = (float(shading.get(k)) for k in keys)
+        length = float(row.get(cam + "FocalLength", "nan"))
+        stop = float(row.get(cam + "ApertureValue", "nan"))
+        if not zoom and (length != focal or not math.isclose(stop, av, abs_tol=1e-6)):
+            continue
+        if (not math.isfinite(length) or not math.isfinite(stop) or length <= 0
+                or (zoom and row.get(cam + "FocusDistance") != "3")):
+            raise ValueError("Unexpected Sony calibration axes")
+        by_stop = samples.setdefault(length, {})
+        if stop in by_stop:
+            raise ValueError("Ambiguous Sony shading calibration")
+        by_stop[stop] = _model(row, cam)
+    a, b, c = _interpolate({length: _interpolate(by_stop, av)
+                            for length, by_stop in samples.items()}, focal)
     # Require positive, nonincreasing illumination through the 36 x 24 mm frame.
     # Check the quadratic derivative at its endpoints and any interior maximum.
     end = (18**2 + 12**2) / focal**2
@@ -150,6 +164,21 @@ def vignette(source, profile, *, crop_width=None):
         if not 35 <= mm <= 36:
             raise ValueError("Expected full-frame Sony focal plane")
     return focal / mm, a, b, c
+
+
+def _model(row, cam):
+    perspective, = row
+    model, = perspective
+    shading, = model
+    keys = [cam + f"VignetteModelParam{i}" for i in range(1, 4)]
+    if (perspective.tag != cam + "PerspectiveModel" or perspective.attrib
+            or model.tag != "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description"
+            or model.get(cam + "Version") != "2"
+            or model.attrib.keys() - {cam + k for k in ("Version", "ScaleFactor", "RadialDistortParam1",
+                                                         "RadialDistortParam2", "RadialDistortParam3")}
+            or shading.tag != cam + "VignetteModel" or len(shading) or shading.attrib.keys() != set(keys)):
+        raise ValueError("Expected a centred rectilinear Sony vignette model")
+    return np.array([float(shading.get(k)) for k in keys])
 
 
 def reader(folder, source, meta, library, distortion=False, profile=None):
@@ -177,8 +206,44 @@ def reader(folder, source, meta, library, distortion=False, profile=None):
     return read
 
 
-def _distortion(packet):
-    # Converted full-size ARW2 files carry optional distortion separately
+def _crop_distortion(p, info):
+    """Limit the radial map to the default crop in the converted DNG."""
+    cx, cy = info["cx"], info["cy"]
+    w, h = info["width"], info["height"]
+    # For barrel distortion the closest side limits the centre expansion.
+    # For pincushion distortion the farthest corner limits the scale.
+    if p[0] > 1:
+        # Reserve one whole sample at the nearest edge.
+        edge = min(cx, cy, w - cx, h - cy) - 1
+    else:
+        edge = math.hypot(max(cx, w - cx), max(cy, h - cy))
+    r = edge / info["radius"]
+    if not 0 < r <= 1:
+        raise ValueError("Invalid Sony crop radius")
+    # Positive derivative of s * P((s*r)^2) over the sensor radius.
+    a, b, c, d = p
+    if a + 3 * min(b, 0) + 5 * min(c, 0) + 7 * min(d, 0) <= 0:
+        raise ValueError("Non-monotone Sony distortion")
+
+    def fits(scale):
+        t = (scale * r) ** 2
+        return scale * (a + t * (b + t * (c + t * d))) <= 1
+
+    # Find the largest Q15 scale whose source coordinate stays in bounds.
+    if fits(1 / r):
+        raise ValueError("No Sony distortion crossing inside sensor")
+    lo, hi = 0, math.ceil(32768 / r)
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if fits(mid / 32768):
+            lo = mid
+        else:
+            hi = mid
+    return p * (lo / 32768) ** np.arange(1, 8, 2)
+
+
+def _distortion(packet, *, zoom=False):
+    # Converted full-size ARW files carry optional distortion separately
     # from the mandatory three-plane WarpRectilinear in OpcodeList3.
     key = "{http://ns.adobe.com/exif/1.0/aux/}LensDistortInfo"
     rdf = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
@@ -193,13 +258,24 @@ def _distortion(packet):
         if any(node.tag == key or (node is not outer and key in node.attrib) for node in doc.iter()):
             raise ValueError
         terms = outer.attrib[key].split()
-        if len(terms) != 4 or not all(re.fullmatch(r"-?[0-9]{1,10}/1073741824", t) for t in terms):
+        # The expanding zoom encodes its first term in unsigned Q15.
+        mixed = zoom and terms and terms[0].endswith("/32768")
+        if mixed and not re.fullmatch(r"[0-9]{5}/32768", terms[0]):
+            raise ValueError
+        if len(terms) != 4 or not all(re.fullmatch(r"-?[0-9]{1,10}/1073741824", t)
+                                      for t in terms[1 if mixed else 0:]):
             raise ValueError
         values = [int(t.split("/")[0]) for t in terms]
-        if any(abs(n) >= 2**31 for n in values) or not 0 < values[0] < 2**30:
+        if mixed:
+            if not 32768 < values[0] < 65536:
+                raise ValueError
+            values[0] <<= 15
+        elif not 0 < values[0] < 2**30:
+            raise ValueError
+        if any(abs(n) >= 2**31 for n in values):
             raise ValueError
     except (ET.ParseError, ValueError) as exc:
-        raise ValueError("Expected one Sony Q30 LensDistortInfo polynomial") from exc
+        raise ValueError("Expected one Sony LensDistortInfo polynomial") from exc
     return np.array(values, np.float64) / 2**30
 
 
@@ -217,7 +293,13 @@ def profile_reader(read, dng, meta, info, planes, profile, library):
         xmp = tags.get(700)
         if xmp is None or xmp.dtype != 1 or not 0 < xmp.count <= 1 << 20:
             raise ValueError("Missing or oversized Sony XMP")
-        radial = _distortion(xmp.value)
+        exif = tags.valueof(34665, {})
+        zoom = isinstance(exif, dict) and exif.get("LensModel") == ZOOM
+        if zoom and meta["decoder"] != "silvergrain-sony-ljpeg":
+            raise ValueError("Expected the lossless Sony zoom layout")
+        radial = _distortion(xmp.value, zoom=zoom)
+        if zoom:
+            radial = _crop_distortion(radial, info)
     if profile is not None:
         shading = (ct.c_double * 4)(*vignette(dng, profile, crop_width=w))
 
