@@ -2,9 +2,9 @@ import Foundation
 import Grain
 import zlib
 
-// Fixed SDR Looks for the explicit Q3 diagnostic. The caller supplies the XMP.
+// Fixed SDR Looks for the native diagnostics. The caller supplies the XMP.
 // Zig's enhanced_profile.init validates the unpacked table and builds the spline.
-struct Q3Look {
+struct SDRLook {
     let name: String
     let table: [UInt8]
     let points: [Float]

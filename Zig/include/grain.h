@@ -43,6 +43,12 @@ int32_t sg_q3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   const uint8_t *table, size_t table_len, const uint8_t *points,
                   size_t points_len, bool monochrome, bool imported);
 
+// Same SDR layout and Look inputs. GR III requires an upright 6000 × 4000 crop.
+int32_t sg_gr3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
+                   size_t profile_len, uint16_t *rgba, size_t width, size_t height,
+                   const uint8_t *table, size_t table_len, const uint8_t *points,
+                   size_t points_len, bool monochrome, bool imported);
+
 // True only for a recognized Nikon ZR NEF declaring required distortion correction.
 bool sg_nef_requires_warp(const uint8_t *bytes, size_t len);
 

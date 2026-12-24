@@ -25,6 +25,10 @@ else:
     from test_reference_capture import MONO
 
 
+COLOR = (XML.replace("Synthetic", "Adobe Standard").replace("Fixture", "Adobe Color")
+         .replace(' crs:Clarity2012="+3"', ''))
+
+
 @unittest.skipUnless(os.environ.get("RENDER_PAIRS"), "requires a local RenderPairs build")
 class ReferenceRenderTests(unittest.TestCase):
     def test_q3_export_never_falls_back_or_replaces_an_existing_destination(self):
@@ -107,7 +111,7 @@ class ReferenceRenderTests(unittest.TestCase):
 
 
 @unittest.skipUnless(os.getenv("RENDER_PAIRS"), "requires a local RenderPairs build")
-class Q3SDRTests(unittest.TestCase):
+class SDRTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -124,20 +128,26 @@ class Q3SDRTests(unittest.TestCase):
 
     def test_q3_import_requires_color_and_a_new_tiff(self):
         self.command[-1] = "--q3-import"
+        self.check_import_inputs(b"Expected a supported full-size Q3 DNG")
+
+    def test_gr3_import_requires_color_and_a_new_tiff(self):
+        self.command[-1] = "--gr3-import"
+        self.check_import_inputs(b"Expected a supported upright full-size GR III DNG")
+
+    def check_import_inputs(self, geometry):
         raw, dcp, look = (self.root / n for n in ("bad.dng", "bad.dcp", "look.xmp"))
         raw.write_bytes(b"invalid")
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, self.output]
-        self.assertIn(b"--q3-import", self.reject(*args))
-        self.assertIn(b"--q3-import", self.reject(*args, look, look))
+        usage = self.command[-1].encode()
+        self.assertIn(usage, self.reject(*args))
+        self.assertIn(usage, self.reject(*args, look, look))
         look.write_text(MONO)
         self.assertIn(b"Adobe Color", self.reject(*args, look))
         look.write_text(XML)
         self.assertIn(b"Look", self.reject(*args, look))
-        color = (XML.replace("Synthetic", "Adobe Standard").replace("Fixture", "Adobe Color")
-                 .replace(' crs:Clarity2012="+3"', ''))
-        look.write_text(color)
-        self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look))
+        look.write_text(COLOR)
+        self.assertIn(geometry, self.reject(*args, look))
         self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look))
         self.output.write_bytes(b"keep")
         self.assertIn(b"already exists", self.reject(*args, look))
@@ -152,20 +162,13 @@ class Q3SDRTests(unittest.TestCase):
 
         def check(label, xml, message=b"Invalid or unsupported fixed SDR Look"):
             with self.subTest(case=label):
-                args = [raw, dcp, out]
-                if xml is not None:
-                    look.write_text(xml, encoding="utf-8")
-                    args.append(look)
-                self.assertIn(message, self.reject(*args))
+                look.write_text(xml, encoding="utf-8")
+                self.assertIn(message, self.reject(raw, dcp, out, look))
 
         geometry = b"Expected a supported full-size Q3 DNG"
-        color = (XML.replace("Synthetic", "Adobe Standard").replace("Fixture", "Adobe Color")
-                 .replace(' crs:Clarity2012="+3"', ''))
-        check("neutral", None, geometry)
+        color = COLOR
         check("empty", "", b"Empty or oversized input")
         check("preset", color.replace('PresetType="Look"', 'PresetType="Normal"'))
-        check("color", color, geometry)
-        check("mono", MONO, geometry)
         wrapper = '<x:xmpmeta xmlns:x="adobe:ns:meta/">{}</x:xmpmeta>'
         check("wrapped and folded", wrapper.format(color.replace("vqf00", "vqf\n00")), geometry)
         blue = ("<crs:ToneCurvePV2012Blue><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li>"
@@ -200,13 +203,27 @@ class Q3SDRTests(unittest.TestCase):
             check(label, color.replace(encode(PACKED), text))
 
     def test_q3_sdr_requires_a_new_tiff_and_a_supported_input(self):
+        self.check_sdr_inputs(b"Expected a supported full-size Q3 DNG")
+
+    def test_gr3_sdr_requires_a_new_tiff_and_a_supported_input(self):
+        self.command[-1] = "--gr3-sdr"
+        self.check_sdr_inputs(b"Expected a supported upright full-size GR III DNG")
+
+    def check_sdr_inputs(self, geometry):
         raw = self.root / "other.dng"
         dcp = self.root / "other.dcp"
         raw.write_bytes(b"not a supported mosaic")
         dcp.write_bytes(b"not a camera profile")
-        self.reject(raw, dcp)
-        self.reject(raw, dcp, self.output, "one.xmp", "two.xmp")
-        self.reject(raw, dcp, self.output)
+        usage = self.command[-1].encode()
+        self.assertIn(usage, self.reject(raw, dcp))
+        self.assertIn(usage, self.reject(raw, dcp, self.output, "one.xmp", "two.xmp"))
+        self.assertIn(geometry, self.reject(raw, dcp, self.output))
+        look = self.root / "look.xmp"
+        for label, xml, message in (("invalid", XML, b"Invalid or unsupported fixed SDR Look"),
+                                    ("color", COLOR, geometry), ("mono", MONO, geometry)):
+            with self.subTest(look=label):
+                look.write_text(xml, encoding="utf-8")
+                self.assertIn(message, self.reject(raw, dcp, self.output, look))
         for suffix in (".jpg", ".png"):
             with self.subTest(suffix=suffix):
                 self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(suffix)))
@@ -217,7 +234,26 @@ class Q3SDRTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("Q3_DNG") and os.getenv("Q3_DCP"),
                          "requires a supported Q3 DNG and matching local profile")
     def test_q3_sdr_rejects_invalid_profiles_without_fallback(self):
-        raw, dcp = os.environ["Q3_DNG"], os.environ["Q3_DCP"]
+        self.check_invalid_profiles(os.environ["Q3_DNG"], os.environ["Q3_DCP"])
+
+    @unittest.skipUnless(os.getenv("GR3_DNG") and os.getenv("GR3_DCP"),
+                         "requires an upright GR III DNG and matching local profile")
+    def test_gr3_sdr_rejects_invalid_profiles_without_fallback(self):
+        self.command[-1] = "--gr3-sdr"
+        self.check_invalid_profiles(os.environ["GR3_DNG"], os.environ["GR3_DCP"])
+
+    @unittest.skipUnless(all(os.getenv(key) for key in ("Q3_DNG", "Q3_DCP", "GR3_DNG", "GR3_DCP")),
+                         "requires both supported DNGs and their camera profiles")
+    def test_native_sdr_rejects_swapped_cameras_and_profiles(self):
+        for camera, other in (("GR3", "Q3"), ("Q3", "GR3")):
+            with self.subTest(camera=camera):
+                self.command[-1] = f"--{camera.lower()}-sdr"
+                self.assertIn(b"DNG", self.reject(os.environ[f"{other}_DNG"],
+                                                  os.environ[f"{camera}_DCP"], self.output))
+                self.assertIn(b"profile", self.reject(os.environ[f"{camera}_DNG"],
+                                                      os.environ[f"{other}_DCP"], self.output))
+
+    def check_invalid_profiles(self, raw, dcp):
         invalid = self.root / "invalid.dcp"
         invalid.write_bytes(b"invalid")
         self.assertIn(b"profile", self.reject(raw, invalid, self.output))
@@ -228,18 +264,33 @@ class Q3SDRTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("Q3_DNG") and os.getenv("Q3_DCP"),
                          "requires a supported Q3 DNG and matching local profile")
     def test_q3_sdr_prophoto_and_optional_looks(self):
-        command = [*self.command, os.environ["Q3_DNG"], os.environ["Q3_DCP"]]
+        self.check_sdr_looks("Q3")
 
-        def render(output, *look):
-            subprocess.run([*command, output, *look], check=True, capture_output=True, timeout=180)
+    @unittest.skipUnless(os.getenv("GR3_DNG") and os.getenv("GR3_DCP"),
+                         "requires an upright GR III DNG and matching local profile")
+    def test_gr3_sdr_prophoto_and_optional_looks(self):
+        self.command[-1] = "--gr3-sdr"
+        self.check_sdr_looks("GR3")
+
+    def check_sdr_looks(self, camera):
+        raw, dcp = os.environ[f"{camera}_DNG"], os.environ[f"{camera}_DCP"]
+
+        def render(output, *look, imported=False):
+            mode = f"--{camera.lower()}-import" if imported else self.command[-1]
+            result = subprocess.run([self.command[0], mode, raw, dcp, output, *look],
+                                    check=True, capture_output=True, timeout=300 if imported else 180)
+            self.assertEqual(b"untouched import" in result.stdout, imported)
             rgb = prophoto.read_tiff(output, mmap=True)
-            self.assertEqual(sorted(rgb.shape[:2]), [6336, 9520])
+            if camera == "GR3":
+                self.assertEqual(rgb.shape, (4000, 6000, 3))
+            else:
+                self.assertEqual(sorted(rgb.shape[:2]), [6336, 9520])
             self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
             return rgb
 
         neutral = render(self.output)
         self.assertFalse(identical(neutral[..., 0], neutral[..., 1]))
-        for variable in ("Q3_COLOR_XMP", "Q3_MONO_XMP"):
+        for variable in (f"{camera}_COLOR_XMP", f"{camera}_MONO_XMP"):
             with self.subTest(look=variable):
                 if not os.getenv(variable):
                     self.skipTest(f"requires {variable}")
@@ -247,16 +298,12 @@ class Q3SDRTests(unittest.TestCase):
                 rgb = render(output, os.environ[variable])
                 self.assertEqual(rgb.shape, neutral.shape)
                 self.assertFalse(identical(rgb, neutral))
-                if variable == "Q3_MONO_XMP":
+                if variable == f"{camera}_MONO_XMP":
                     self.assertTrue(identical(rgb[..., 0], rgb[..., 1]))
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
-                    imported = self.root / "import.tif"
-                    subprocess.run([self.command[0], "--q3-import", os.environ["Q3_DNG"],
-                                    os.environ["Q3_DCP"], imported, os.environ[variable]],
-                                   check=True, capture_output=True, timeout=300)
-                    full = prophoto.read_tiff(imported, mmap=True)
+                    full = render(self.root / "import.tif", os.environ[variable], imported=True)
                     self.assertEqual(full.shape, rgb.shape)
                     self.assertFalse(identical(full, rgb))
                     self.assertFalse(identical(full[..., 0], full[..., 1]))

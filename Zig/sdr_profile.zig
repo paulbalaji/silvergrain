@@ -1,6 +1,8 @@
-// As-shot Q3 at zero user EV, using a caller-supplied standalone DCP.
+// As-shot SDR exports at zero user EV, using a caller-supplied standalone DCP.
 const std = @import("std");
 const dng = @import("dng_warp.zig");
+const gr3 = @import("gr3_dng.zig");
+const ricoh = @import("gr3_frame.zig");
 const q3 = @import("q3_render.zig");
 const matrix = @import("dcp_matrix.zig");
 const profiles = @import("dcp.zig");
@@ -75,8 +77,8 @@ const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    patch: headroom.PatchShoulder,
-    black: f64,
+    sensor: union(enum) { q3: headroom.PatchShoulder, gr3 },
+    black: f64 = 0,
     response: *const profile.Response,
 
     treatment: Treatment = .srgb,
@@ -87,8 +89,19 @@ const Render = struct {
 
     fn linearPixel(self: *const Render, i: usize) !RGB {
         const src = headroom.unpack(self.camera[i]);
-        const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
-        var linear = try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, self.patch, true);
+        var linear = switch (self.sensor) {
+            .q3 => |patch| blk: {
+                const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
+                break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
+            },
+            .gr3 => blk: {
+                // GR III uses linear exposure and sensor clipping. Defer its
+                // camera LookTable until after the gain, as in sg_profile_render.
+                var transform = self.transform;
+                transform.look = null;
+                break :blk profile.applyGain((try transform.stages(src)).mapped, self.ramp, self.transform.look);
+            },
+        };
         if (self.black > 0) linear = profile.adjustBlack(linear, self.black);
         return linear;
     }
@@ -127,7 +140,12 @@ const Render = struct {
         if (sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, (start - first) / w, 1) != 0)
             return error.InvalidSample;
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
-            const code = sharpenLightness(table, original, sharp);
+            // The Q3 control restores the original chroma after sharpening.
+            // GR III uses the complete unit-BaselineSharpness RGB result.
+            const code = switch (self.sensor) {
+                .q3 => sharpenLightness(table, original, sharp),
+                .gr3 => sharp,
+            };
             dst.* = .{ code[0], code[1], code[2], 65535 };
         }
     }
@@ -136,7 +154,7 @@ const Render = struct {
     fn run(self: *const Render, index: usize, ok: *bool) void {
         const strip = self.width * @as(usize, if (self.treatment == .imported) 64 else 32);
         const allocator = std.heap.page_allocator;
-        const workspace = allocator.alloc(RGB, if (self.treatment == .prophoto) 2 * strip + 2 * self.width else 0) catch return;
+        const workspace = allocator.alloc(RGB, if (self.treatment == .prophoto and self.decode != null) 2 * strip + 2 * self.width else 0) catch return;
         defer allocator.free(workspace);
         var start = index * strip;
         while (start < self.camera.len) : (start += workers * strip) {
@@ -168,7 +186,16 @@ const Render = struct {
             } else {
                 for (self.rgba[start..end], start..) |*out, i| {
                     const linear = self.develop(i) catch return;
-                    const rgb = if (self.treatment == .monochrome) @as(Camera, @splat(proPhoto(scene.luminance(linear)))) else encode(linear);
+                    const rgb: Camera = switch (self.treatment) {
+                        .srgb => encode(linear),
+                        .monochrome => @splat(proPhoto(scene.luminance(linear))),
+                        .prophoto => .{
+                            proPhoto(@as(f32, @floatCast(linear[0]))),
+                            proPhoto(@as(f32, @floatCast(linear[1]))),
+                            proPhoto(@as(f32, @floatCast(linear[2]))),
+                        },
+                        .imported => unreachable,
+                    };
                     out.* = .{ rgb[0], rgb[1], rgb[2], 65535 };
                 }
             }
@@ -197,15 +224,58 @@ pub export fn sg_q3_profile(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, w, h, .srgb, null);
 }
 
+fn readLook(table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool) !?enhanced.Look {
+    if (table_len == 0 and points_len == 0 and !mono) return null;
+    if (table == null or points == null) return error.MissingLook;
+    return try enhanced.init(table.?[0..table_len], points.?[0..points_len]);
+}
+
 pub export fn sg_q3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
     if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
-    const look = if (table_len == 0 and points_len == 0 and !mono) null else blk: {
-        if (table == null or points == null) return 8;
-        break :blk enhanced.init(table.?[0..table_len], points.?[0..points_len]) catch return 8;
-    };
+    const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const treatment: Treatment = if (imported) .imported else if (mono) .monochrome else .prophoto;
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, w, h, treatment, look);
+}
+
+pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
+    if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
+    if (w != gr3.width or h != gr3.height) return 2;
+    const look = readLook(table, table_len, points, points_len, mono) catch return 8;
+    defer if (look) |l| l.deinit();
+    const input = gr3.parse(bytes[0..len]) catch return 1;
+    const iso = if (imported) gr3.importIso(bytes[0..len]) catch return 9 else 0;
+    const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
+    if (look != null and !std.mem.eql(u8, p.name, "Adobe Standard") and !std.mem.eql(u8, p.name, "Adobe Standard v2")) return 8;
+    const ev = input.baseline + p.exposure_offset;
+    if (p.curve != null or p.disable_black or !std.math.isFinite(ev) or @abs(ev) > 32) return 4;
+    const transform = Transform.init(p, "RICOH GR III", 0, input.neutral) catch return 4;
+    const allocator = std.heap.page_allocator;
+    const frame = ricoh.cameraFrame(allocator, input) catch return 5;
+    defer allocator.free(frame);
+    var response: profile.Response = undefined;
+    profile.sg_fitted_response(&response);
+    return runProfile(.{
+        .response = &response,
+        .sensor = .gr3,
+        .import_iso = iso,
+        .look = look,
+        .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
+        .camera = frame[0 .. w * h],
+        .rgba = rgba[0 .. w * h],
+        .width = w,
+        .transform = transform,
+        .ramp = @exp2(ev),
+    });
+}
+
+test "GR III SDR rejects wrong dimensions, invalid inputs and missing Looks before writing" {
+    var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
+    try std.testing.expectEqual(@as(c_int, 2), sg_gr3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, true));
+    try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
 fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look) c_int {
@@ -225,27 +295,33 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h
     const allocator = std.heap.page_allocator;
     const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb) catch return 5;
     defer allocator.free(camera);
-    const black = estimateBlack(allocator, camera, w, calibration.neutral) catch return 6;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    const filter = treatment == .prophoto or treatment == .imported;
-    const decode = if (filter) allocator.create([65536]f64) catch return 7 else null;
-    defer if (decode) |table| allocator.destroy(table);
-    if (decode) |table| decodeTable(table);
-    const job = Render{
+    return runProfile(.{
+        .sensor = .{ .q3 = patch },
         .import_iso = iso,
         .look = look,
         .treatment = treatment,
-        .decode = decode,
         .camera = camera,
         .rgba = rgba[0 .. w * h],
         .width = w,
         .transform = transform,
         .ramp = ramp,
-        .patch = patch,
-        .black = @min(1.0 / 256.0, ramp * black),
         .response = &response,
-    };
+    });
+}
+
+fn runProfile(settings: Render) c_int {
+    const allocator = std.heap.page_allocator;
+    var job = settings;
+    const black = estimateBlack(allocator, job.camera, job.width, job.transform.neutral) catch return 6;
+    job.black = @min(1.0 / 256.0, job.ramp * black);
+    if (job.treatment == .imported or (job.sensor == .q3 and job.treatment == .prophoto)) {
+        const table = allocator.create([65536]f64) catch return 7;
+        decodeTable(table);
+        job.decode = table;
+    }
+    defer if (job.decode) |table| allocator.destroy(table);
     job.render() catch return 7;
     return 0;
 }
@@ -396,7 +472,7 @@ test "green recovery sees adjacent rows across strips and writes the last partia
         .width = w,
         .transform = transform,
         .ramp = 1,
-        .patch = try headroom.PatchShoulder.init(transform.neutral, 1),
+        .sensor = .{ .q3 = try headroom.PatchShoulder.init(transform.neutral, 1) },
         .black = 0,
         .response = &response,
     };
@@ -438,7 +514,7 @@ test "green recovery sees adjacent rows across strips and writes the last partia
     try std.testing.expectEqual([4]u16{ 53202, 40612, 41500, 65535 }, rgba[32 * w + 1]);
 }
 
-test "Q3 import matches one continuous pass across every worker boundary" {
+test "Q3 and GR III imports match one continuous pass across every worker boundary" {
     const alloc = std.testing.allocator;
     const forward = [9]f64{ 0.7977, 0.1352, 0.0313, 0.2880, 0.7119, 0.0001, 0, 0, 0.8249 };
     const p = profiles.Profile{ .model = "Test", .matrix1 = forward, .forward1 = forward };
@@ -476,7 +552,7 @@ test "Q3 import matches one continuous pass across every worker boundary" {
         .width = width,
         .transform = transform,
         .ramp = 1,
-        .patch = try headroom.PatchShoulder.init(transform.neutral, 1),
+        .sensor = .{ .q3 = try headroom.PatchShoulder.init(transform.neutral, 1) },
         .black = 0,
         .response = &response,
         .treatment = .imported,
@@ -487,13 +563,21 @@ test "Q3 import matches one continuous pass across every worker boundary" {
         .decode = table,
         .import_iso = 100,
     };
-    try job.importStrip(alloc, 0, count);
-    job.rgba = &actual;
-    try job.render();
-    try std.testing.expectEqualSlices([4]u16, &expected, &actual);
-    job.import_iso = 500;
-    try job.render();
-    try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&actual), std.mem.asBytes(&expected)));
+    for (0..2) |i| {
+        if (i == 1) {
+            job.sensor = .gr3;
+            job.ramp = @exp2(-0.5);
+        }
+        job.import_iso = 100;
+        job.rgba = &expected;
+        try job.importStrip(alloc, 0, count);
+        job.rgba = &actual;
+        try job.render();
+        try std.testing.expectEqualSlices([4]u16, &expected, &actual);
+        job.import_iso = 500;
+        try job.render();
+        try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&actual), std.mem.asBytes(&expected)));
+    }
 }
 
 test "ProPhoto codes round trip across the entire transfer and clamp at both ends" {

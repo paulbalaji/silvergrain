@@ -48,11 +48,11 @@ import Grain
     }
 
     static func main() async throws {
-        if let arg = CommandLine.arguments.dropFirst().first, let mode = Q3Export.Mode(rawValue: arg) {
+        if let arg = CommandLine.arguments.dropFirst().first, let mode = NativeExport.Mode(rawValue: arg) {
             do {
-                try await Q3Export.run(Array(CommandLine.arguments.dropFirst(2)), mode: mode)
+                try await NativeExport.run(Array(CommandLine.arguments.dropFirst(2)), mode: mode)
             } catch {
-                FileHandle.standardError.write(Data("Q3 export failed: \(error.localizedDescription)\n".utf8))
+                FileHandle.standardError.write(Data("\(mode.camera) export failed: \(error.localizedDescription)\n".utf8))
                 exit(1)
             }
             return

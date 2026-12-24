@@ -157,6 +157,14 @@ const Tone = struct {
     }
 };
 
+// The SDR exposure gain follows the interpolated HueSat map and precedes
+// the camera LookTable. Negative exposure uses this path for linear gain.
+pub fn applyGain(mapped: RGB, ramp: f64, look: ?dcp.Table) RGB {
+    var rgb = mapped;
+    for (&rgb) |*v| v.* = @min(1, v.* * ramp);
+    return if (look) |table| maps.apply(table, rgb) else rgb;
+}
+
 // Fade the estimated black point to zero at quarter scale. Blend a common
 // offset with one quarter proportional correction to limit shadow saturation.
 pub fn adjustBlack(rgb: RGB, black: f64) RGB {
@@ -280,12 +288,8 @@ export fn sg_profile_render(
         var rgb = if (preserve)
             headroom.develop(transform, camera, ramp, profile.look, patch, early) catch return 4
         else blk: {
-            var mapped = (transform.stages(camera) catch return 4).mapped;
-            if (stage == .look or stage == .tone) {
-                for (&mapped) |*v| v.* = @min(1, v.* * ramp);
-                if (profile.look) |table| mapped = maps.apply(table, mapped);
-            }
-            break :blk mapped;
+            const mapped = (transform.stages(camera) catch return 4).mapped;
+            break :blk if (stage == .look or stage == .tone) applyGain(mapped, ramp, profile.look) else mapped;
         };
         if (sensor_white) |cast| rgb = headroom.neutralizeWhite(src, rgb, cast);
         if (black > 0) rgb = adjustBlack(rgb, black);

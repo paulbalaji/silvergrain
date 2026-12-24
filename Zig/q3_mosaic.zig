@@ -1,21 +1,21 @@
-// Offline Q3 sensor probe. Decode only the two-component, 14-bit lossless
-// JPEG layout observed in the full-resolution RGGB DNGs (T.81 Annex H).
+// Offline Q3 sensor probe. The GR III uses the same two-component, 14-bit
+// lossless JPEG predictor (T.81 Annex H) with a different header and table.
 const std = @import("std");
 const dng = @import("dng_warp.zig");
 
 const Code = struct { bits: u4 = 0, category: u4 = 0 };
 
 // One DC table with a code for every possible difference category. Reject
-// longer codes. These cameras use the full tree including the 0xff code.
-fn table(data: *const [31]u8) ![256]Code {
-    var lut: [256]Code = @splat(.{});
+// longer codes than observed on the selected camera.
+fn table(comptime max_bits: u4, data: *const [31]u8) ![1 << max_bits]Code {
+    var lut: [1 << max_bits]Code = @splat(.{});
     var cursor: usize = 0;
     var symbol: usize = 16;
     var seen: [15]bool = @splat(false);
     for (data[0..16], 1..) |count, bits| {
         if (count == 0) continue;
-        if (bits > 8) return error.UnsupportedTable;
-        const size = @as(usize, 256) >> @intCast(bits);
+        if (bits > max_bits) return error.UnsupportedTable;
+        const size = @as(usize, lut.len) >> @intCast(bits);
         for (0..count) |_| {
             if (symbol == data.len or cursor + size > lut.len) return error.InvalidTable;
             const k = data[symbol];
@@ -48,14 +48,14 @@ const Scan = struct {
         }
     }
 
-    fn sample(self: *Scan, lut: *const [256]Code, prediction: u16) !u16 {
-        try self.fill(8);
-        // A short final code may have fewer than eight bits left to peek.
-        const prefix: u8 = @truncate(if (self.available >= 8)
-            self.buffer >> (self.available - 8)
+    fn sample(self: *Scan, comptime max_bits: u4, lut: *const [1 << max_bits]Code, prediction: u16) !u16 {
+        try self.fill(max_bits);
+        // A short final code may have fewer than max_bits left to peek.
+        const prefix = if (self.available >= max_bits)
+            self.buffer >> (self.available - max_bits)
         else
-            self.buffer << (8 - self.available));
-        const code = lut[prefix];
+            self.buffer << (max_bits - self.available);
+        const code = lut[prefix & (lut.len - 1)];
         if (code.bits == 0 or code.bits > self.available) return error.InvalidCode;
         self.available -= code.bits;
         const n = code.category;
@@ -76,9 +76,20 @@ const Scan = struct {
 // prediction, no point transform, restart markers or additional scans.
 const start = "\xff\xd8\xff\xc3\x00\x0e\x0e";
 const frame = "\x02\x00\x11\x00\x01\x11\x00\xff\xc4\x00\x22\x00";
-const scan = "\xff\xda\x00\x0a\x02\x00\x00\x01\x00\x01\x00\x00";
 
 fn unpack(jpeg: []const u8, width: usize, height: usize, pixels: []u16) !void {
+    return unpackHorizontal14(8, "", jpeg, width, height, pixels);
+}
+
+pub fn unpackHorizontal14(
+    comptime max_bits: u4,
+    comptime before_scan: []const u8,
+    jpeg: []const u8,
+    width: usize,
+    height: usize,
+    pixels: []u16,
+) !void {
+    const scan = before_scan ++ "\xff\xda\x00\x0a\x02\x00\x00\x01\x00\x01\x00\x00";
     const offset = start.len + 4 + frame.len;
     const payload = offset + 31 + scan.len;
     if (jpeg.len < payload + 2 or !std.mem.startsWith(u8, jpeg, start) or
@@ -90,7 +101,7 @@ fn unpack(jpeg: []const u8, width: usize, height: usize, pixels: []u16) !void {
     if (rows == 0 or pairs == 0 or height != rows or width != @as(usize, pairs) * 2 or
         pixels.len % width != 0 or pixels.len / width != height) return error.InvalidDimensions;
 
-    const lut = try table(jpeg[offset..][0..31]);
+    const lut = try table(max_bits, jpeg[offset..][0..31]);
     var reader = Scan{ .rest = jpeg[payload .. jpeg.len - 2] };
     for (0..height) |y| {
         const base = y * width;
@@ -99,7 +110,7 @@ fn unpack(jpeg: []const u8, width: usize, height: usize, pixels: []u16) !void {
         for (0..width) |x| {
             const i = base + x;
             const prior = if (x >= 2) pixels[i - 2] else if (y != 0) pixels[i - width] else 8192;
-            pixels[i] = try reader.sample(&lut, prior);
+            pixels[i] = try reader.sample(max_bits, &lut, prior);
         }
     }
     const mask = (@as(u32, 1) << reader.available) - 1;

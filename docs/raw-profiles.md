@@ -1156,6 +1156,63 @@ The previous arm uses DHT/DCB with cross chroma and green detail. The directiona
 
 With the filters retained, directional interpolation also passed neutral using the fitted response at 0.866 mean and 2.603 p95. With the filters off, both tone choices repeated exactly in RGB16 for each treatment. Black endpoint disagreements increased by 1,092 pixels on neutral and 1,215 on import with the measured response. White disagreements stayed at one and two respectively. Test independent scenes, especially deep shadows, before drawing camera-wide conclusions.
 
+### Render a GR III SDR comparison
+
+RenderPairs can decode the [upright GR III layout](#directional-interpolation-on-the-ricoh-gr-iii)
+directly in Zig. Supply an original 14-bit, single-strip lossless DNG,
+the matching local Adobe Standard DCP and, for the Looks, the local
+Adobe Color and Adobe Monochrome XMP files. Use a new destination for
+each 6000 × 4000 ProPhoto RGB16 TIFF. Embedded XMP, rotations and
+other sensor layouts are outside this test.
+
+```sh
+Scripts/zig.sh render -- --gr3-sdr "$raw" "$dcp" .build/gr3-neutral.tif
+Scripts/zig.sh render -- --gr3-sdr "$raw" "$dcp" .build/gr3-color.tif "$color_xmp"
+Scripts/zig.sh render -- --gr3-sdr "$raw" "$dcp" .build/gr3-mono.tif "$mono_xmp"
+Scripts/zig.sh render -- --gr3-import "$raw" "$dcp" .build/gr3-import.tif "$color_xmp"
+```
+
+The comparison uses As Shot white balance, the DNG baseline plus the
+profile exposure offset, automatic black estimation and the fitted
+SDR response. Controlled Monochrome keeps B&W Mix at zero and omits
+the Look’s +8 Clarity. Import requires a valid EXIF ISO, filters colour
+noise before Adobe Color and sharpens all three channels at unit
+BaselineSharpness. The Q3 import restores the original chroma after
+sharpening. The desktop app still uses Apple RAW.
+
+On one public ISO 100 scene, all 24,839,168 decoded sensor samples
+matched an independent lossless decoder. The cropped camera RGB16
+values matched the directional LibRaw probe. Each treatment repeated
+exactly and matched the fitted offline renderer on all 72,000,000
+channel values. Against the corresponding full-size Lightroom Classic
+16.1 exports, all nine registration tiles and all 77 additional tiles
+aligned in each comparison.
+
+| Treatment | Mean ΔE00 | p95 ΔE00 | Linear Y RMSE | Linear Y SSIM | Passed |
+|---|---:|---:|---:|---:|---:|
+| Controlled neutral | 0.74133 | 2.35886 | 0.002445 | 0.998588 | 1/1 |
+| Controlled Adobe Color | 0.86602 | 2.73668 | 0.002540 | 0.998560 | 1/1 |
+| Controlled Adobe Monochrome | 0.40607 | 1.11036 | 0.004421 | 0.996357 | 1/1 |
+| Untouched import | 0.90185 | 2.44142 | 0.005709 | 0.993239 | 1/1 |
+
+In a separate offline trial we increased the estimated shadow offset
+by 25% before applying the cap. This reduced Adobe Color black endpoint
+disagreements from 41,484 to 32,109 pixels and Monochrome mean ΔE00
+from 0.40607 to 0.35842. We kept the original estimate. Untouched
+import p95 rose from 2.44142 to 2.45448, and the number of pixels with
+ΔE00 ≥ 3 rose from 626,218 to 634,827. Across 47,990,000 adjacent pairs,
+spurious colour changes on import rose from 296,698 to 308,433.
+
+All four Q3 treatments on landscape frame B retained their previous
+RGB16 hashes after sharing the SDR renderer. Changing only the GR III
+EXIF ISO to 3200 on a test copy gave the same import as the offline
+pipeline. This checks the ISO input and noise filter on the same data.
+
+These checks reuse one scene. More originals at other ISO settings
+are needed to judge the camera as a whole. For the optional native
+tests in `Scripts.test_reference_render`, set `RENDER_PAIRS`, `GR3_DNG`,
+`GR3_DCP`, `GR3_COLOR_XMP` and `GR3_MONO_XMP` to local absolute paths.
+
 ### Six-camera offline comparison
 
 This comparison starts with the same 48 eligible pairs and the [earlier sensor paths](https://github.com/paulbalaji/silvergrain/tree/cca831c). It includes the new directional ZR and GR III paths, the edge changes on Q3 and ZR and the highlight guard. Both arms use the measured response. The averages weight each full-resolution frame equally.

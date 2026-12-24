@@ -4,22 +4,28 @@ import Grain
 import GrainZig
 
 // Explicit as-shot diagnostic, independent of the catalogue and Apple RAW.
-enum Q3Export {
+enum NativeExport {
     enum Mode: String {
-        case profile = "--q3-profile"
-        case sdr = "--q3-sdr"
-        case imported = "--q3-import"
+        case q3Profile = "--q3-profile"
+        case q3SDR = "--q3-sdr"
+        case q3Import = "--q3-import"
+        case gr3SDR = "--gr3-sdr"
+        case gr3Import = "--gr3-import"
+
+        var isGR3: Bool { self == .gr3SDR || self == .gr3Import }
+        var isImport: Bool { self == .q3Import || self == .gr3Import }
+        var camera: String { isGR3 ? "GR III" : "Q3" }
     }
 
     static func run(_ arguments: [String], mode: Mode) async throws {
-        let sdr = mode != .profile
-        if mode == .imported {
+        let sdr = mode != .q3Profile
+        if mode.isImport {
             guard arguments.count == 4 else {
-                throw Failure("Expected --q3-import ORIGINAL.dng PROFILE.dcp NEW.tif COLOR.xmp")
+                throw Failure("Expected \(mode.rawValue) ORIGINAL.dng PROFILE.dcp NEW.tif COLOR.xmp")
             }
         } else if sdr {
             guard (3...4).contains(arguments.count) else {
-                throw Failure("Expected --q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif [LOOK.xmp]")
+                throw Failure("Expected \(mode.rawValue) ORIGINAL.dng PROFILE.dcp NEW.tif [LOOK.xmp]")
             }
         } else if arguments.count != 3 {
             throw Failure("Expected --q3-profile ORIGINAL.dng PROFILE.dcp NEW.tif|NEW.jpg")
@@ -38,9 +44,9 @@ enum Q3Export {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             throw Failure("Destination already exists.")
         }
-        let look = arguments.count == 4 ? try Q3Look(read(arguments[3], limit: 1 << 20)) : nil
-        if mode == .imported && look?.name != "Adobe Color" {
-            throw Failure("Q3 import requires Adobe Color.")
+        let look = arguments.count == 4 ? try SDRLook(read(arguments[3], limit: 1 << 20)) : nil
+        if mode.isImport && look?.name != "Adobe Color" {
+            throw Failure("\(mode.camera) import requires Adobe Color.")
         }
         let image = try render(original: arguments[0], profile: arguments[1], mode: mode, look: look)
         let engine = Imaging(previews: destination.deletingLastPathComponent())
@@ -49,9 +55,10 @@ enum Q3Export {
         } else {
             try await engine.writeRenderedTIFF(image, to: destination)
         }
-        let treatment = sdr ? "relative · fitted SDR · ProPhoto RGB · " + (look?.name ?? "neutral") : "directional · fitted SDR · sRGB"
-        let note = mode == .imported ? " · untouched import" : look?.monochrome == true ? " · omits +8 Clarity" : ""
-        print("Q3 \(treatment)\(note) · \(image.width) × \(image.height)")
+        let interpolation = mode.isGR3 || mode == .q3Profile ? "directional" : "relative"
+        let treatment = sdr ? "ProPhoto RGB · " + (look?.name ?? "neutral") : "sRGB"
+        let note = mode.isImport ? " · untouched import" : look?.monochrome == true ? " · omits +8 Clarity" : ""
+        print("\(mode.camera) \(interpolation) · fitted SDR · \(treatment)\(note) · \(image.width) × \(image.height)")
     }
 
     private static func read(_ path: String, limit: Int) throws -> Data {
@@ -77,17 +84,23 @@ enum Q3Export {
                               0.031341576, 0.000085633, 0.8249])
     }
 
-    private static func render(original: String, profile: String, mode: Mode, look: Q3Look?) throws -> CGImage {
-        let sdr = mode != .profile
+    private static func render(original: String, profile: String, mode: Mode, look: SDRLook?) throws -> CGImage {
+        let sdr = mode != .q3Profile
         let raw = try read(original, limit: 256 << 20)
         let dcp = try read(profile, limit: 64 << 20)
-        var geometry = [Double](repeating: 0, count: 17)
         return try raw.withUnsafeBytes { bytes in
-            guard let source = bytes.bindMemory(to: UInt8.self).baseAddress,
-                  sg_q3_geometry(source, bytes.count, &geometry) else {
-                throw Failure("Expected a supported full-size Q3 DNG.")
+            guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
+            let width: Int, height: Int
+            if mode.isGR3 {
+                // Zig accepts only the upright, full-size GR III crop.
+                (width, height) = (6000, 4000)
+            } else {
+                var geometry = [Double](repeating: 0, count: 17)
+                guard sg_q3_geometry(source, bytes.count, &geometry) else {
+                    throw Failure("Expected a supported full-size Q3 DNG.")
+                }
+                (width, height) = (Int(geometry[0]), Int(geometry[1]))
             }
-            let width = Int(geometry[0]), height = Int(geometry[1])
             var pixels = Data(count: width * height * 8)
             try Task.checkCancellation()
             let status = pixels.withUnsafeMutableBytes { output in
@@ -97,20 +110,22 @@ enum Q3Export {
                     guard sdr else {
                         return sg_q3_profile(source, bytes.count, profile, input.count, rgba, width, height)
                     }
+                    let renderSDR = mode.isGR3 ? sg_gr3_sdr : sg_q3_sdr
                     return (look?.table ?? []).withUnsafeBufferPointer { table in
                         (look?.points ?? []).withUnsafeBytes { curve in
-                            sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                            renderSDR(source, bytes.count, profile, input.count, rgba, width, height,
                                       table.baseAddress, table.count, curve.bindMemory(to: UInt8.self).baseAddress,
-                                      curve.count, look?.monochrome ?? false, mode == .imported)
+                                      curve.count, look?.monochrome ?? false, mode.isImport)
                         }
                     }
                 }
             }
             guard status == 0 else {
-                if status == 9 { throw Failure("Q3 import requires a valid EXIF ISO.") }
+                if status == 9 { throw Failure("\(mode.camera) import requires a valid EXIF ISO.") }
                 if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
-                if status == 4 { throw Failure("Unsupported or mismatched Q3 camera profile.") }
-                throw Failure("Unsupported Q3 input or rendering failure (\(status)).")
+                if status == 4 { throw Failure("Unsupported or mismatched \(mode.camera) camera profile.") }
+                if status == 1 && mode.isGR3 { throw Failure("Expected a supported upright full-size GR III DNG.") }
+                throw Failure("Unsupported \(mode.camera) input or rendering failure (\(status)).")
             }
             // The buffer is already encoded. A second Core Image render
             // would introduce another colour transform and lose 16-bit precision.
@@ -120,7 +135,7 @@ enum Q3Export {
                   let image = CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64,
                                       bytesPerRow: width * 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: layout),
                                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-            else { throw Failure("Cannot wrap rendered Q3 pixels.") }
+            else { throw Failure("Cannot wrap rendered \(mode.camera) pixels.") }
             return image
         }
     }

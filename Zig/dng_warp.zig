@@ -5,15 +5,15 @@ const zr_lens = @import("zr_lens.zig");
 const dcp = @import("dcp.zig");
 const Endian = std.lang.Endian;
 
-fn word(bytes: []const u8, order: Endian) u32 {
+pub fn word(bytes: []const u8, order: Endian) u32 {
     return std.mem.readInt(u32, bytes[0..4], order);
 }
 
-fn short(bytes: []const u8, order: Endian) u16 {
+pub fn short(bytes: []const u8, order: Endian) u16 {
     return std.mem.readInt(u16, bytes[0..2], order);
 }
 
-fn region(data: []const u8, offset: usize, size: usize) ![]const u8 {
+pub fn region(data: []const u8, offset: usize, size: usize) ![]const u8 {
     if (offset < 8 or offset > data.len or size > data.len - offset) return error.InvalidOffset;
     return data[offset..][0..size];
 }
@@ -178,12 +178,12 @@ pub export fn sg_nef_requires_warp(bytes: [*]const u8, len: usize) bool {
 }
 
 // The renderer accepts a narrower range of layouts than the preset conflict check.
-const Ifd = struct {
+pub const Ifd = struct {
     data: []const u8,
     order: Endian,
     rows: []const [12]u8,
 
-    fn init(data: []const u8, order: Endian, offset: usize) !Ifd {
+    pub fn init(data: []const u8, order: Endian, offset: usize) !Ifd {
         const rows = try entries(data, order, offset);
         var previous: u16 = 0;
         for (rows) |*row| {
@@ -201,7 +201,7 @@ const Ifd = struct {
         return null;
     }
 
-    fn read(self: Ifd, tag: u16, comptime kind: u16, comptime count: u32) ![]const u8 {
+    pub fn read(self: Ifd, tag: u16, comptime kind: u16, comptime count: u32) ![]const u8 {
         const row = self.find(tag) orelse return error.MissingTag;
         if (short(row[2..], self.order) != kind or word(row[4..], self.order) != count)
             return error.InvalidDirectory;
@@ -215,13 +215,13 @@ const Ifd = struct {
         return if (size <= 4) row[8..][0..size] else region(self.data, word(row[8..], self.order), size);
     }
 
-    fn matches(self: Ifd, tag: u16, comptime expected: []const u16) !bool {
+    pub fn matches(self: Ifd, tag: u16, comptime expected: []const u16) !bool {
         const bytes = try self.read(tag, 3, expected.len);
         for (expected, 0..) |value, i| if (short(bytes[i * 2 ..], self.order) != value) return false;
         return true;
     }
 
-    fn unit(self: Ifd, tag: u16, comptime expected: []const u32) !bool {
+    pub fn unit(self: Ifd, tag: u16, comptime expected: []const u32) !bool {
         if (self.find(tag) == null) return true;
         const bytes = try self.read(tag, 5, expected.len);
         for (expected, 0..) |value, i| {
@@ -286,9 +286,12 @@ pub fn q3Strip(data: []const u8) ![]const u8 {
 // Only the untouched import comparison uses exposure-dependent noise reduction.
 // Keep the neutral and Look controls independent of EXIF.
 pub fn q3ImportIso(data: []const u8) !u16 {
-    const root = (try q3Layout(data)).root;
+    return importIso((try q3Layout(data)).root);
+}
+
+pub fn importIso(root: Ifd) !u16 {
     const offset = word(try root.read(34665, 4, 1), root.order);
-    const exif = try Ifd.init(data, root.order, offset);
+    const exif = try Ifd.init(root.data, root.order, offset);
     const iso = short(try exif.read(34855, 3, 1), root.order);
     if (iso == 0 or iso == 65535) return error.UnsupportedDng;
     return iso;
@@ -608,7 +611,7 @@ fn put(data: []u8, offset: usize, value: u32, order: Endian) void {
     std.mem.writeInt(u32, data[offset..][0..4], value, order);
 }
 
-fn field(data: []u8, offset: usize, order: Endian, tag: u16, kind: u16, count: u32, value: u32) void {
+pub fn field(data: []u8, offset: usize, order: Endian, tag: u16, kind: u16, count: u32, value: u32) void {
     std.mem.writeInt(u16, data[offset..][0..2], tag, order);
     std.mem.writeInt(u16, data[offset + 2 ..][0..2], kind, order);
     put(data, offset + 4, count, order);
