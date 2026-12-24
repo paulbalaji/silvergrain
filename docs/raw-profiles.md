@@ -1614,7 +1614,8 @@ subtract the average of the four axial neighbours to get h. Add
 `h / (8 × (1 + (h / 2048)²))`, round to the nearest code and fade the
 change to zero over the top quarter of the range. Reject changes that create or
 remove an endpoint. This last step recovered missed edges
-without the extra spurious edges measured near white on 06.
+without the extra spurious edges in the brightest measured band
+(linear Y ≥ 0.125) on 06.
 
 Compare the same Lightroom pairs as above. These frames informed the
 experiment. On 54, (672, 3360) remained ambiguous. On the five scored
@@ -1627,7 +1628,7 @@ tiles. The same four dense tiles stayed ambiguous.
 | 28 Dual Pixel | 0.88113 | 0.75160 | 2.07331 | 1.85519 | 0.981883 | 0.986029 |
 | 96 Dual Pixel | 0.86755 | 0.65454 | 2.02603 | 1.57912 | 0.986570 | 0.991051 |
 | 97 Dual Pixel | 1.09668 | 0.87256 | 2.41370 | 1.90841 | 0.978151 | 0.986337 |
-| 99 Dual Pixel | 0.81324 | 0.61531 | 1.82550 | 1.33764 | 0.986765 | 0.993229 |
+| 99 Dual Pixel | 0.81323 | 0.61531 | 1.82550 | 1.33764 | 0.986765 | 0.993229 |
 
 The standard RAW kept its pass. Dual Pixel passes rose from zero to
 two of four. Only Y SSIM missed on 28 and 97. Across the five frames,
