@@ -204,6 +204,37 @@ extension Checks {
         raw.edits = both
         raw.edits.finishing?.chroma = 0
         try expect(raw.edits == disabled, "manual chroma reset preserves RAW sharpening")
+        let noLuma = try read(#"c:LuminanceSmoothing="0""#)
+        raw = offline
+        noLuma.apply(to: &raw)
+        let lumaOnly = raw.edits
+        try expect(lumaOnly.modifiedGroups == [.luminanceNoise], "explicit zero luminance noise is a separate RAW edit")
+        noLuma.apply(to: &jpegFrame)
+        try expect(jpegFrame.edits == Edits(), "explicit zero luminance noise leaves JPEG unedited")
+        raw.edits = both
+        noLuma.apply(to: &raw)
+        let allDetail = raw.edits
+        let savedDetail = try JSONEncoder().encode(allDetail)
+        try expect(try JSONDecoder().decode(Edits.self, from: savedDetail) == allDetail &&
+                   allDetail.modifiedGroups == [.sharpening, .luminanceNoise, .colorNoise],
+                   "all three RAW detail overrides persist together")
+        jpegFrame.edits = allDetail
+        try expect(jpegFrame.edits == Edits(), "pasting RAW detail overrides skips JPEG")
+        copied = both
+        copied.apply(lumaOnly, groups: [.luminanceNoise])
+        try expect(copied == allDetail, "copy luminance noise preserves other decoder choices")
+        copied.apply(Edits(), groups: [.luminanceNoise])
+        try expect(copied == both, "older zero luminance amounts retain decoder defaults")
+        try read(#"c:LuminanceSmoothing="25""#).apply(to: &raw)
+        try expect(raw.edits.finishing?.luminance == 25, "positive XMP restores manual luminance noise reduction")
+        copied = raw.edits
+        copied.sync(from: both, to: allDetail)
+        try expect(copied == allDetail, "auto sync replaces a positive sibling amount on explicit zero")
+        copied.sync(from: allDetail, to: both)
+        try expect(copied == both, "auto sync restores only decoder luminance noise")
+        raw.edits = allDetail
+        raw.edits.finishing?.luminance = 0
+        try expect(raw.edits == both, "manual luminance reset keeps sharpening and color noise overrides")
         for prior in [true, false] {
             offline.edits.lens = prior
             off.apply(to: &offline)

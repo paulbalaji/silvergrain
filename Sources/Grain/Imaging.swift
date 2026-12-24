@@ -66,10 +66,12 @@ package actor Imaging {
 
     struct RawDetail: Equatable {
         let disableSharpening: Bool
+        let disableLuminanceNoiseReduction: Bool
         let disableColorNoiseReduction: Bool
 
         init(_ edits: FinishingEdits? = nil) {
             disableSharpening = edits?.disableRawSharpening == true
+            disableLuminanceNoiseReduction = edits?.disableRawLuminanceNoiseReduction == true
             disableColorNoiseReduction = edits?.disableRawColorNoiseReduction == true
         }
     }
@@ -144,6 +146,9 @@ package actor Imaging {
         let longest = max(size.width, size.height)
         guard longest > 0 else { return nil }
         if detail.disableSharpening, filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
+        if detail.disableLuminanceNoiseReduction, filter.isLuminanceNoiseReductionSupported {
+            filter.luminanceNoiseReductionAmount = 0
+        }
         if detail.disableColorNoiseReduction, filter.isColorNoiseReductionSupported { filter.colorNoiseReductionAmount = 0 }
         if edge > 0 { filter.scaleFactor = Float(min(1, CGFloat(edge) / longest)) }
         if filter.isLensCorrectionSupported {

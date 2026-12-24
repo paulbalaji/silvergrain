@@ -25,13 +25,13 @@ All seven bodies passed the delivery check on at least one sample. The iPhone 18
 
 In a separate exposure test, RenderPairs exported full-size 16-bit sRGB TIFFs at 0, −1, +1 and 0 EV in that order. Sixteen originals covering all seven bodies and two [rescue DNGs](raw-profiles.md#recover-an-unsupported-mosaic) passed. This includes Dual Pixel, mRAW and sRAW on the 5D Mark IV. For each input, mean encoded luma sampled every 31 pixels on both axes increased from −1 through 0 to +1 EV. All 18 repeats at 0 EV matched pixel for pixel. On the initial 11 inputs, applying a 0 EV preset also matched untouched Silvergrain output pixel for pixel in both JPEG and TIFF. Every input retained its original bytes. This checks the direction and repeatability of the edit. Comparing the amount of the change to Lightroom requires separate Develop exports.
 
-Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row uses one original and the app renderer at full size. Neutral uses Adobe Standard in Lightroom with As Shot white balance. Silvergrain uses the Apple camera profile and applies the supported controls, including zero decoder sharpening and colour noise reduction. [Public samples](https://raw.pixls.us/) 983, 3115 and 6932 are the standard 5D IV CR2, GR III DNG and α7 IV ARW respectively. The ZR lossless NEF came from [dkamera](https://www.dkamera.de/testbericht/nikon-zr/beispielaufnahmen.html).
+Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row uses one original and the app renderer at full size. Neutral uses Adobe Standard in Lightroom with As Shot white balance. Silvergrain uses the Apple camera profile and applies the supported controls, including zero decoder sharpening, luminance noise reduction and colour noise reduction. [Public samples](https://raw.pixls.us/) 983, 3115 and 6932 are the standard 5D IV CR2, GR III DNG and α7 IV ARW respectively. The ZR lossless NEF came from [dkamera](https://www.dkamera.de/testbericht/nikon-zr/beispielaufnahmen.html).
 
 | Camera | Pixels | Import mean ΔE00 | Neutral mean ΔE00 | Result |
 |---|---:|---:|---:|---|
 | EOS 5D Mark IV | 6720 × 4480 | 2.873 | 2.868 | Miss |
 | GR III | 6000 × 4000 | 3.610 | 3.631 | Miss |
-| α7 IV | 7008 × 4672 | 3.934 | 3.429 | Miss |
+| α7 IV | 7008 × 4672 | 3.934 | 3.428 | Miss |
 | ZR | 6048 × 4032 | 3.092 | 2.959 | Miss |
 
 ### Explicit zero sharpening in the app
@@ -61,6 +61,19 @@ The same neutral recipe also asks for `ColorNoiseReduction=0`. At `a1ed55c` the 
 | EOS R6 Mark III B | 2.393 | 2.251 | 5.302 | 5.177 | 0.99419 | 0.99446 |
 
 All five improved again and still missed. The GR III linear Y RMSE rose from 0.018285 to 0.018292. Sony white endpoint disagreements rose from 0.06615% to 0.06749%. Black disagreements rose slightly on the 5D IV, GR III and R6 Mark III A. At this stage all four Q3 frames and the ZR were excluded. Q3 B fell from six to five aligned registration tiles out of nine. The three scored untouched imports kept their previous results.
+
+### Explicit zero luminance noise reduction in the app
+
+At `e9bcd22`, `LuminanceSmoothing=0` disabled the finishing filter but left the RAW decoder at its default. On the ten neutral controls, only the α7 IV had a nonzero default (0.37676). The new preset mapping sets that amount to zero independently of sharpening and colour noise reduction. Older edits and omitted controls preserve the previous choice.
+
+| α7 IV neutral | Before | After |
+|---|---:|---:|
+| Mean ΔE00 | 3.42862 | 3.42835 |
+| p95 ΔE00 | 7.25957 | 7.25956 |
+| Y SSIM | 0.99422 | 0.99431 |
+| Linear Y RMSE | 0.011240 | 0.011231 |
+
+All 77 dense tiles registered on the Sony frame. Endpoint disagreement counts stayed identical. The other nine neutral and all eight untouched comparisons retained their full-size scores. No additional frame passed.
 
 ### Embedded lens correction in the app
 

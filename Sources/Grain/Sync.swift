@@ -142,6 +142,7 @@ extension Edits {
                 adjustments.masking = sourceFinish.masking
             case .luminanceNoise:
                 adjustments.luminance = sourceFinish.luminance
+                adjustments.disableRawLuminanceNoiseReduction = sourceFinish.disableRawLuminanceNoiseReduction
                 adjustments.lumaDetail = sourceFinish.lumaDetail
                 adjustments.lumaContrast = sourceFinish.lumaContrast
             case .colorNoise:
@@ -240,12 +241,16 @@ extension Edits {
                 target.sharpen = new.sharpen
                 target.disableRawSharpening = new.disableRawSharpening
             }
+            if old.luminance != new.luminance || old.disableRawLuminanceNoiseReduction != new.disableRawLuminanceNoiseReduction {
+                target.luminance = new.luminance
+                target.disableRawLuminanceNoiseReduction = new.disableRawLuminanceNoiseReduction
+            }
             if old.chroma != new.chroma || old.disableRawColorNoiseReduction != new.disableRawColorNoiseReduction {
                 target.chroma = new.chroma
                 target.disableRawColorNoiseReduction = new.disableRawColorNoiseReduction
             }
             copyChanges(&target, old, new, [
-                \.radius, \.detail, \.masking, \.luminance, \.lumaDetail, \.lumaContrast,
+                \.radius, \.detail, \.masking, \.lumaDetail, \.lumaContrast,
                 \.chromaDetail, \.smoothness, \.distortion, \.lensAmount, \.lensMidpoint,
                 \.vertical, \.horizontal, \.rotation, \.aspect, \.scale, \.offsetX, \.offsetY,
                 \.amount, \.midpoint, \.roundness, \.feather, \.highlights, \.grain, \.size, \.roughness

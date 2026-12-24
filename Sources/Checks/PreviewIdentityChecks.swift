@@ -177,6 +177,22 @@ extension Checks {
                 try expect(try matches(preview, fresh), "zero RAW color noise at edge \(edge), zero sharpening \(sharp)")
             }
         }
+        let lumaXML = xml.replacingOccurrences(of: "Sharpness", with: "LuminanceSmoothing")
+        try Data(lumaXML.utf8).write(to: xmp)
+        guard let luma = Preset.discover(in: [xmp]).presets.first else { throw Failure("Missing luminance preset.") }
+        var allDetail = both
+        luma.apply(to: &allDetail)
+        for edge in [2048, 512] {
+            try expect(engine.cachedPreview(allDetail, edge: edge) == nil, "luminance override invalidates display cache")
+            let reference = try await rawReference(engine: engine, photo: allDetail, edge: edge,
+                                                   disableSharpening: true, disableColorNoiseReduction: true,
+                                                   disableLuminanceNoiseReduction: true)
+            let preview = try await engine.preview(allDetail, edge: edge)
+            let before = try await engine.preview(allDetail, edge: edge, original: true)
+            let untouched = try await baseline.preview(neutral, edge: edge)
+            try expect(try matches(preview, reference) && pixels(before) == pixels(untouched),
+                       "RAW detail overrides preserve Before at edge \(edge)")
+        }
         both.edits.exposure = 1
         let fresh = try await rawReference(engine: engine, photo: both, edge: 2048,
                                            disableSharpening: true, disableColorNoiseReduction: true)
@@ -260,11 +276,15 @@ extension Checks {
     }
 
     private static func rawReference(engine: isolated Imaging, photo: Photo, edge: Int,
-                                     disableSharpening: Bool = false, disableColorNoiseReduction: Bool = false) throws -> CGImage {
+                                     disableSharpening: Bool = false, disableColorNoiseReduction: Bool = false,
+                                     disableLuminanceNoiseReduction: Bool = false) throws -> CGImage {
         guard let filter = CIRAWFilter(imageURL: photo.url) else { throw Failure("Cannot open test DNG.") }
         filter.exposure += Float(photo.edits.exposure)
         if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = photo.edits.lens }
         if disableSharpening, filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
+        if disableLuminanceNoiseReduction, filter.isLuminanceNoiseReductionSupported {
+            filter.luminanceNoiseReductionAmount = 0
+        }
         if disableColorNoiseReduction, filter.isColorNoiseReductionSupported { filter.colorNoiseReductionAmount = 0 }
         guard let output = filter.outputImage else { throw Failure("Cannot develop test DNG.") }
         // Scale only after decoding, as in a full-size export.
