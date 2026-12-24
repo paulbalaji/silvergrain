@@ -978,3 +978,50 @@ p95 limit on the GR III and ZR. The α7 IV missed all three limits with
 sharpening alone. With both filters, it missed mean ΔE00 and Y SSIM.
 The 5D Mark IV still uses its same-frame exposure estimate. These
 diagnostics reuse existing scenes and do not change the 38/52 count.
+
+#### Test the raised DNG sharpening baseline
+
+For a separate untouched SDR comparison, add `--import-detail` to the
+[converted α7 IV optics](#separate-optional-sony-optics-from-lateral-ca)
+command with the Adobe Color Look, measured or fitted tone and a full-size
+ProPhoto TIFF reference. The command runs both import filters. Do not
+apply `import_detail.py` again. Keep this switch off for neutral and
+controlled Look comparisons.
+
+This offline experiment reads BaselineSharpness (50732) from the matched
+DNG. A missing tag or unity uses the original filters. For values above
+one through 4/3, the experiment changes how it sharpens fine detail and
+scales the lift by the tag. Other values are unsupported. The empirical
+filter switch is specific to this experiment. The DNG tag alone cannot
+identify Lightroom's filter.
+
+With B the separable binomial blur [1, 2, 1]/4, replace the original
+0.4(B−B²) term with 2B(I−B)² alongside I−B² in square-root luminance. Remove the axial
+response (I−Bx)⁴By² and its transpose so alternating rows or columns
+receive no extra contrast. Retain the 5×5 variance and halo guards.
+Apply only the resulting L* change to the colour-filtered D50 Lab
+pixels, keeping a* and b* and restoring the original at gamut limits.
+
+| α7 IV, measured response | Two-pass optics | Raised baseline with Lab chroma |
+|---|---:|---:|
+| Mean ΔE00 | 1.09401 | 0.98573 |
+| p95 ΔE00 | 2.55259 | 2.34033 |
+| Y SSIM | 0.991048 | 0.994176 |
+| Linear Y RMSE | 0.011402 | 0.009383 |
+| Missed changes per 59,378,228 pairs | 668,818 | 661,318 |
+| Reversed changes per 59,378,228 pairs | 2,366,136 | 2,065,206 |
+| Spurious changes per 1,922,044 pairs | 499,088 | 489,745 |
+
+Reversals count opposite signs when both changes exceed 0.001 in
+magnitude. Both columns had 1,396 black and 44,849 white disagreements
+per 32,741,376 pixels. The earlier DHT/DCB control had 20 fewer black
+disagreements. All 9 registration and 77 dense tiles aligned. Replaying
+the same output against three other Lightroom batches of this exposure
+gave mean ΔE00 from 0.98479 to 0.98573. These are repeat checks on one
+scene. The lens-off 40/25 diagnostic still missed at 1.02437. Keep the
+experiment opt-in pending independent scenes and separate app checks.
+
+The fitted tone replay of the same import also passed (mean ΔE00
+0.98578). Substituting this one Sony import in the 38/52 comparison
+above gives 10/16 untouched passes and 39/52 overall. All other entries
+are carried forward. This count covers the offline experiments only.

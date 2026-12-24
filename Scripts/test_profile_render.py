@@ -108,7 +108,7 @@ class ProfileRenderTests(unittest.TestCase):
                 # A single forward matrix cancels the diagonal after white balance.
                 np.testing.assert_array_equal(np.load(output), np.load(self.root / "plain.npy"))
 
-    def warp_fixture(self, orientation=1, *, origin=1, bottom=6, factor=.5, margins=False):
+    def warp_fixture(self, orientation=1, *, origin=1, bottom=6, factor=.5, margins=False, sharpness=None):
         meta = dict(self.meta, width=132, height=6, rawWidth=132, rawHeight=6, left=0, top=0,
                     black=[0]*4, white=65535, crop=[1, 1, 130, 4], orientation=orientation)
         if margins:
@@ -132,6 +132,8 @@ class ProfileRenderTests(unittest.TestCase):
             (50720, "H", 2, (130, 4), False), (50728, "2I", 3, (1, 3, 1, 1, 2, 3), False),
             (50829, "I", 4, (0, 0, bottom, 132), False), (51022, 7, len(op), op, False),
         ]
+        if sharpness is not None:
+            tags.append((50732, "2I", 1, sharpness, False))
         path = self.root / "camera.dng"
         if margins:
             tags = [t for t in tags if t[0] not in (50719, 50829)]
@@ -158,7 +160,7 @@ class ProfileRenderTests(unittest.TestCase):
 
     def test_experiment_dependencies(self):
         output = self.root / "bad.npy"
-        for change in (dict(bicubic=True), dict(cross_chroma=True, smooth_chroma=True),
+        for change in (dict(import_detail=True), dict(bicubic=True), dict(cross_chroma=True, smooth_chroma=True),
                        dict(early_shoulder=True), dict(recover_green=True), dict(green_detail=True),
                        dict(sony_distortion=True), dict(sony_distortion=True, lens_source=self.profile),
                        dict(sony_vignette=self.profile), dict(nikon_vignette=True),
@@ -420,6 +422,34 @@ class ProfileRenderTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     render(self.root, self.profile, output)
                 self.assertFalse(output.exists())
+
+    def test_import_uses_validated_dng_sharpness_and_prophoto_intermediate(self):
+        if __package__:
+            from . import import_detail, test_enhanced_profile as fixture
+        else:
+            import import_detail
+            import test_enhanced_profile as fixture
+        dng = self.warp_fixture(sharpness=(133, 100))
+        path = self.root / "local.xmp"
+        path.write_text(fixture.XML.replace('crs:Clarity2012="+3"', ''))
+        self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)]
+                           + [(50936, "s", 0, "Synthetic", False)])
+        buf = np.random.default_rng(1).integers(5000, 23000, (6, 132, 3), dtype="<u2")
+        buf.tofile(self.root / "camera.bin")
+        ref = self.root / "ref.tif"
+        tifffile.imwrite(ref, buf[1:-1, 1:-1], photometric="rgb", iccprofile=profile())
+        args = dict(reference_dng=dng, prophoto_reference=ref, measured_tone=self.root, enhanced_profile=path)
+        plain, expected, result, unity = (self.root / (k + ".tif") for k in ("plain", "expected", "result", "unity"))
+        with patch.object(baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097)):
+            render(self.root, self.profile, plain, **args)
+            info = render(self.root, self.profile, result, import_detail=True, **args)
+            self.assertEqual(info["baselineSharpness"], 1.33)
+            with self.assertRaises(FileExistsError):
+                render(self.root, self.profile, result, import_detail=True, **args)
+        import_detail.render(plain, expected, baseline_sharpness=1.33)
+        import_detail.render(plain, unity)
+        np.testing.assert_array_equal(prophoto.read_tiff(result), prophoto.read_tiff(expected))
+        self.assertFalse(np.array_equal(prophoto.read_tiff(result), prophoto.read_tiff(unity)))
 
     def test_enhanced_look_and_shoulder_are_explicit_experiments(self):
         if __package__:

@@ -188,7 +188,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
-           fitted_tone=False):
+           fitted_tone=False, import_detail=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if not 0 < profile.stat().st_size <= 64 << 20:
         raise ValueError("Invalid DCP size")
@@ -210,6 +210,9 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         raise ValueError("--green-detail requires --cross-chroma")
     if smooth_chroma and cross_chroma:
         raise ValueError("Choose one chroma filter")
+    if import_detail and (reference_dng is None or stage != "tone" or prophoto_reference is None
+                          or enhanced_profile is None or output.suffix.lower() not in (".tif", ".tiff")):
+        raise ValueError("Import detail requires a matched DNG, enhanced Look and a ProPhoto TIFF")
     if camera_warp and reference_dng is None:
         raise ValueError("Camera warp requires a reference DNG")
     if reference_dng is not None:
@@ -219,7 +222,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             from dng_reference import read_reference
         if baseline:
             raise ValueError("Do not combine a reference DNG with an explicit baseline")
-        ref = read_reference(reference_dng, meta)
+        ref = read_reference(reference_dng, meta, import_detail=import_detail)
         if (camera_warp or lens_source is not None) and ref["crop"] != meta["crop"]:
             raise ValueError("Camera warp requires matching crop origin and size")
         meta["crop"], baseline, scale = ref["crop"], ref["baseline"], ref["scale"]
@@ -350,20 +353,34 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             else:
                 yield _srgb(dst)
 
-    with output.open("xb") as f:
-        try:
-            if linear:
-                np.lib.format.write_array_header_1_0(f, dict(descr="<f4", fortran_order=False, shape=rgb.shape))
-                for strip in strips():
-                    f.write(strip)
-            else:
-                if icc is None:
-                    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
-                tifffile.imwrite(f, (strip.tobytes() for strip in strips()), shape=rgb.shape, dtype=np.uint16,
-                                 rowsperstrip=128, photometric="rgb", iccprofile=icc, metadata=None)
-        except BaseException:
-            output.unlink(missing_ok=True)
-            raise
+    def write(path, icc):
+        with path.open("xb") as f:
+            try:
+                if linear:
+                    np.lib.format.write_array_header_1_0(f, dict(descr="<f4", fortran_order=False, shape=rgb.shape))
+                    for strip in strips():
+                        f.write(strip)
+                else:
+                    if icc is None:
+                        icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+                    tifffile.imwrite(f, (strip.tobytes() for strip in strips()), shape=rgb.shape, dtype=np.uint16,
+                                     rowsperstrip=128, photometric="rgb", iccprofile=icc, metadata=None)
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
+
+    if import_detail:
+        if __package__:
+            from .import_detail import render as apply_detail
+        else:
+            from import_detail import render as apply_detail
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "profile.tif"
+            write(source, icc)
+            apply_detail(source, output, baseline_sharpness=ref["baselineSharpness"])
+        lens["baselineSharpness"] = ref["baselineSharpness"]
+    else:
+        write(output, icc)
     return dict(stage=stage, width=rgb.shape[1], height=rgb.shape[0], kelvin=float(info[0]),
                 firstWeight=float(info[1]), baselineEV=baseline, profileOffsetEV=float(info[2]),
                 referenceScale=scale, calibrationApplied=bool(info[6]),
@@ -395,6 +412,8 @@ if __name__ == "__main__":
     highlights.add_argument("--patch-shoulder", action="store_true", help="Test the gain-dependent synthetic patch fit")
     parser.add_argument("--auto-black", action="store_true", help="Estimate a shadow offset before tone mapping")
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
+    parser.add_argument("--import-detail", action="store_true",
+                        help="Apply import colour NR and sharpening with the matched DNG BaselineSharpness")
     parser.add_argument("--sony-distortion", action="store_true",
                         help="Add α7 IV radial distortion from the ARW or the matching bicubic DNG warp")
     parser.add_argument("--nikon-vignette", action="store_true",

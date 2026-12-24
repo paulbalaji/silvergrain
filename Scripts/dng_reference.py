@@ -20,7 +20,7 @@ def _numbers(page, code, default=None):
     return v if isinstance(v, tuple) else (v,)
 
 
-def read_reference(path: Path, meta: dict) -> dict:
+def read_reference(path: Path, meta: dict, *, import_detail=False) -> dict:
     """Check consistency with the probe export. Tags alone cannot prove capture identity."""
     with tifffile.TiffFile(path) as dng:
         main = dng.pages[0]
@@ -72,5 +72,14 @@ def read_reference(path: Path, meta: dict) -> dict:
                 or 52530 in main.tags):
             raise ValueError("Unsupported DNG camera calibration")
         baseline, = _numbers(main, 50730, (0.0,))
-        return dict(crop=list(map(int, (x, y, w, h))), scale=(meta["white"] - black) / (white - black),
-                    baseline=float(baseline), signature=signature, diagonal=list(matrix[::4]))
+        reference = dict(crop=list(map(int, (x, y, w, h))), scale=(meta["white"] - black) / (white - black),
+                         baseline=float(baseline), signature=signature, diagonal=list(matrix[::4]))
+        if import_detail:
+            tag = main.tags.get(50732)
+            if tag is not None and (tag.dtype != 5 or tag.count != 1):
+                raise ValueError("Expected one rational DNG BaselineSharpness")
+            sharpness, = _numbers(main, 50732, (1.0,))
+            if not 1 <= sharpness <= 4 / 3:
+                raise ValueError("Unsupported DNG BaselineSharpness")
+            reference["baselineSharpness"] = sharpness
+        return reference
