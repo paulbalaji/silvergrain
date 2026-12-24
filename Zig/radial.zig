@@ -38,3 +38,16 @@ pub fn weights(comptime n: usize) [n]Polynomial {
     }
     return result;
 }
+
+// Sony uses the same uniform grid for lateral and common-plane
+// displacements. Only their fixed-point units differ.
+pub fn fromKnots(table: [16]i16, comptime divisor: f64) Polynomial {
+    const projection = comptime weights(15);
+    var scale: Polynomial = @splat(0);
+    for (projection, table[1..]) |row, sample| {
+        const delta = @as(f64, @floatFromInt(sample)) / divisor;
+        for (&scale, row) |*v, weight| v.* += delta * weight;
+    }
+    scale[0] += 1;
+    return scale;
+}

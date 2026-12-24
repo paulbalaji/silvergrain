@@ -2345,6 +2345,62 @@ worsened on all three measures. The signed option remains explicit.
 All 22 projected outputs aligned on all 9 required and 77 additional
 tiles and repeated with identical RGB16 pixels. Count the two Monochrome methods as one exposure.
 
+#### Compare a Sony import directly from the original
+
+Use the offline RenderPairs command with the upright, full-size α7 IV
+ARW, Sony ILCE-7M4 Adobe Standard DCP, Adobe Color XMP and matching RAW
+lens profile. Supply a new destination for the 7008 × 4672 ProPhoto RGB16
+TIFF. All three profiles are local inputs. This comparison leaves the
+desktop renderer and the controlled SDR commands unchanged.
+
+```sh
+Scripts/zig.sh render -- --a7iv-import "$raw" "$dcp" "$out" "$color" "$lcp"
+```
+
+The measured combinations are compressed ARW with the FE 50mm F2.5 G
+and lossless ARW with the FE 24–105mm F4 G OSS. The command rejects
+mismatched lenses and requires a valid ISO. A prime needs an exact
+aperture calibration. For the zoom, interpolate first in APEX aperture
+and then in focal length in mm, without extrapolation.
+
+The [distortion fit](../Zig/sony_distortion.zig) projects the signed
+ARW 0x7037 samples on the same grid as lateral correction, with a divisor
+of 16,384. Fit the frame boundary before the crop. The largest scale
+can occur between a side and a corner on the 50mm prime. Round to the
+conversion’s coefficient precision and apply the [second crop fit](#correct-sony-zoom-geometry-on-import)
+on the zoom. The first camera warp retains two real pixels around the
+crop for the second pass. Apply shading after distortion using the
+measured square sensor pitch of 64,449,339/32,768 pixels/cm.
+
+Both layouts measured 1.33 BaselineSharpness. Filter scene colour at
+the original ISO, apply the Look and tone, then sharpen lightness while
+retaining D50 chroma and protecting channel endpoints. The wider kernel
+needs four rows of context outside each output strip, in addition to
+the seven rows for scene colour.
+
+The original ARW and LCP reproduced all 28 shading values exactly and
+the 28 distortion coefficients within 2 × 10⁻¹⁸ after crop scaling.
+The native renderer uses the original’s as-shot neutral directly and
+omits the per-body diagonal found in the conversions. The comparison
+below holds the seven public exposures and their paired Lightroom
+Classic 16.1, process 15.4 exports fixed. The control is the offline
+recipe using a converted DNG. Each frame covers 32,741,376 pixels.
+The first row averages six per-frame results, including the compressed
+ISO 250 prime and five lossless ISO 100 zoom exposures.
+
+| Untouched import | Mean ΔE00 control | Mean ΔE00 native | Mean p95 ΔE00 control | Mean p95 ΔE00 native | Mean Y SSIM control | Mean Y SSIM native |
+|---|---:|---:|---:|---:|---:|---:|
+| ISO 100–250 | 0.76619 | 0.76474 | 2.18285 | 2.18247 | 0.995179 | 0.995183 |
+| ISO 12800 | 7.55672 | 7.55459 | 18.22711 | 18.22585 | 0.950693 | 0.950443 |
+
+Both paths passed the same six exposures. All seven native outputs
+repeated exactly and aligned on all 9 required and 77 additional tiles.
+Over the six passes, pixels with ΔE00 ≥ 3 fell from 4,731,310 to
+4,727,765 out of 196,448,256. Three frames gained pixels in this tail
+and some gradient counts worsened on every frame. The ISO 12800 import
+still missed all three thresholds and lost Y SSIM. Keep this command
+separate from the existing comparisons.
+
 #### Check the converted α7 IV warp
 
 For a second neutral measurement, replace `--lens-source "$raw"` above with `--camera-warp --bicubic`. Use the same directional probe and conversion. The DNG declares all 7040 columns active. Its optical centre is (3520, 2344) and its radius is half the stored diagonal. The decoder supplies only 7028 columns. Silvergrain keeps the DNG coordinates and rejects a sample if its filter needs any missing column.

@@ -115,12 +115,13 @@ const Render = struct {
     }
 
     fn importStrip(self: *const Render, allocator: std.mem.Allocator, start: usize, end: usize) !void {
-        // Unit BaselineSharpness needs two rows of rendered colour. Each
-        // of those needs seven rows of scene colour. Green recovery reads
-        // directly from the immutable full camera crop, even at strip ends.
+        // Both Sony layouts measured 1.33 BaselineSharpness. Its wider
+        // kernel needs four rows before the seven-row scene colour halo.
         const w = self.width;
-        const first = start -| 2 * w;
-        const last = @min(self.camera.len, end + 2 * w);
+        const sharpness: f64 = if (self.sensor == .a7iv) 1.33 else 1;
+        const halo = w * @as(usize, if (sharpness > 1) 4 else 2);
+        const first = start -| halo;
+        const last = @min(self.camera.len, end + halo);
         const low = first -| 7 * w;
         const high = @min(self.camera.len, last + 7 * w);
         const linear = try allocator.alloc(RGB, high - low);
@@ -139,15 +140,14 @@ const Render = struct {
         }
         const output = try allocator.alloc(Camera, end - start);
         defer allocator.free(output);
-        if (sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, (start - first) / w, 1) != 0)
+        if (sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, (start - first) / w, sharpness) != 0)
             return error.InvalidSample;
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
-            // The Q3 control restores the original chroma after sharpening.
+            // The Q3 and Sony controls restore the original chroma after sharpening.
             // GR III uses the complete unit-BaselineSharpness RGB result.
             const code = switch (self.sensor) {
-                .q3 => sharpenLightness(table, original, sharp),
+                .q3, .a7iv => sharpenLightness(table, original, sharp),
                 .gr3 => sharp,
-                .a7iv => return error.UnsupportedTreatment,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
         }
@@ -242,16 +242,21 @@ pub export fn sg_q3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, w, h, treatment, look);
 }
 
-// Controlled renders only. Sony import needs a separate lens profile,
-// shading and detail treatment. Neither calibration nor Look data is bundled.
-pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mono_noise: bool) c_int {
+const sony_shading = @import("sony_shading.zig");
+
+// The optional lens calibration selects the untouched import
+// comparison. Both the Look and the calibration come from local files.
+pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mono_noise: bool, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool) c_int {
     const sony = @import("sony_frame.zig");
     if (w != sony.width or h != sony.height) return 2;
+    const imported = rows != null;
+    if (imported != (row_count != 0) or row_count > 512 or (!imported and zoom)) return 10;
+    if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
     if (mono_noise and !mono) return 8;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const input = @import("arw2_input.zig").parse(bytes[0..len]) catch |err| {
-        return if (mono_noise and err == error.InvalidIso) 9 else 1;
+        return if ((imported or mono_noise) and err == error.InvalidIso) 9 else 1;
     };
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     if (!std.ascii.eqlIgnoreCase(p.model, "Sony ILCE-7M4")) return 4;
@@ -262,7 +267,12 @@ pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_
     const ev = 0.35 + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const allocator = std.heap.page_allocator;
-    const camera = sony.corrected(allocator, &input, mono_noise) catch |err| {
+    const shading = if (rows) |samples| blk: {
+        if (zoom != (input.layout == .lossless)) return 10;
+        const focal, const aperture = input.lensSettings() catch return 1;
+        break :blk sony_shading.interpolate(focal, aperture, zoom, samples[0..row_count]) catch return 10;
+    } else null;
+    const camera = sony.corrected(allocator, &input, mono_noise, if (shading) |*values| values else null) catch |err| {
         return switch (err) {
             error.ExpectedLosslessIso12800 => 9,
             error.OutOfMemory => 5,
@@ -278,7 +288,8 @@ pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_
     return runProfile(.{
         .sensor = .{ .a7iv = patch },
         .look = look,
-        .treatment = if (mono_noise) .sony_mono_noise else if (mono) .monochrome else .prophoto,
+        .import_iso = if (imported) input.iso else 0,
+        .treatment = if (imported) .imported else if (mono_noise) .sony_mono_noise else if (mono) .monochrome else .prophoto,
         .camera = camera,
         .rgba = rgba[0 .. w * h],
         .width = w,
@@ -307,10 +318,13 @@ test "Sony noise contrast preserves endpoints, symmetry and gray order" {
 
 test "Sony rejects mismatched dimensions, treatments and malformed originals before writing" {
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
-    try std.testing.expectEqual(@as(c_int, 2), sg_a7iv_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true));
-    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, false));
-    try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 2), sg_a7iv_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false, false, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, false, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, null, 0, false));
+    const lens = [_]sony_shading.Row{.{ 50, 4, -1, 0, 0 }};
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, &lens, 1, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, true, &lens, 1, false));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 

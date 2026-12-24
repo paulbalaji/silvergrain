@@ -1,5 +1,5 @@
 //! Upright, full-frame ILCE-7M4 compressed and lossless ARW. Only the preview IFD, its single
-//! mosaic SubIFD and the EXIF ISO are needed. The strip is borrowed.
+//! mosaic SubIFD and its EXIF metadata are needed. The strip is borrowed.
 const std = @import("std");
 const tiff = @import("dng_warp.zig");
 const Ifd = tiff.Ifd;
@@ -18,7 +18,10 @@ const Layout = union(enum) {
     lossless: [140]u32,
 };
 
+pub const Optics = struct { cx: f64, cy: f64, radius: f64 };
+
 pub const Input = struct {
+    root: Ifd,
     raw: Ifd,
     payload: []const u8,
     layout: Layout,
@@ -30,6 +33,14 @@ pub const Input = struct {
             .compressed => .{ sensor_width, sensor_height },
             .lossless => .{ lossless.width, lossless.height },
         };
+    }
+
+    // The optical centre includes columns outside the visible area.
+    // The lossless conversion omits two columns and the last two rows.
+    pub fn optics(self: *const Input) Optics {
+        const cx: f64 = if (self.layout == .lossless) 3519 else 3520;
+        const cy: f64 = if (self.layout == .lossless) 2343 else 2344;
+        return .{ .cx = cx, .cy = cy, .radius = @sqrt(cx * cx + cy * cy) };
     }
 
     // Only the corrected export requires lens metadata. The standalone
@@ -47,7 +58,43 @@ pub const Input = struct {
         }
         return tables;
     }
+
+    pub fn lensSettings(self: *const Input) ![2]f64 {
+        const exif = try Ifd.init(self.root.data, .little, try long(self.root, 34665));
+        const focal = try rational(exif, 37386);
+        const equivalent = tiff.short(try exif.read(41989, 3, 1), .little);
+        if (focal != @as(f64, @floatFromInt(equivalent))) return error.UnsupportedArw;
+        return .{ focal, try rational(exif, 33437) };
+    }
+
+    // The two verified combinations use different crop scaling. Keep
+    // this lens requirement local to optional import corrections.
+    pub fn distortion(self: *const Input) ![16]i16 {
+        const exif = try Ifd.init(self.root.data, .little, try long(self.root, 34665));
+        const matched = switch (self.layout) {
+            .compressed => try lensMatches(exif, "FE 50mm F2.5 G\x00"),
+            .lossless => try lensMatches(exif, "FE 24-105mm F4 G OSS\x00"),
+        };
+        if (!matched or !try self.raw.matches(0x7036, &.{17})) return error.UnsupportedArw;
+        const words = try self.raw.read(0x7037, 8, 17);
+        if (tiff.short(words, .little) != 16) return error.UnsupportedArw;
+        var knots: [16]i16 = undefined;
+        for (&knots, 1..) |*knot, i| knot.* = std.mem.readInt(i16, words[2 * i ..][0..2], .little);
+        return knots;
+    }
 };
+
+fn rational(exif: Ifd, tag: u16) !f64 {
+    const pair = try exif.read(tag, 5, 1);
+    const n = tiff.word(pair[0..4], .little);
+    const d = tiff.word(pair[4..8], .little);
+    if (n == 0 or d == 0) return error.UnsupportedArw;
+    return @as(f64, @floatFromInt(n)) / @as(f64, @floatFromInt(d));
+}
+
+fn lensMatches(exif: Ifd, comptime model: []const u8) !bool {
+    return std.mem.eql(u8, try exif.read(42036, 2, model.len), model);
+}
 
 fn long(ifd: Ifd, tag: u16) !u32 {
     return tiff.word(try ifd.read(tag, 4, 1), .little);
@@ -162,7 +209,7 @@ pub fn parse(bytes: []const u8) !Input {
         for (&curve, 0..) |*v, i| v.* = tiff.short(words[i * 2 ..], .little);
         break :blk .{ .compressed = curve };
     };
-    return .{ .raw = raw, .payload = payload, .layout = layout, .neutral = try asShot(raw), .iso = tiff.importIso(root) catch return error.InvalidIso };
+    return .{ .root = root, .raw = raw, .payload = payload, .layout = layout, .neutral = try asShot(raw), .iso = tiff.importIso(root) catch return error.InvalidIso };
 }
 
 fn fixture() [416]u8 {
@@ -297,6 +344,7 @@ test "Sony lateral CA reads signed red then blue knots inside the metadata prefi
     for (0..32) |i|
         std.mem.writeInt(i16, bytes[40 + 2 * i ..][0..2], @as(i16, @intCast(i)) - 16, .little);
     const input = Input{
+        .root = .{ .data = &.{}, .order = .little, .rows = &.{} },
         .raw = try mosaic(&bytes, 8),
         .payload = &.{},
         .layout = .{ .compressed = @splat(0) },
@@ -320,4 +368,47 @@ test "Sony lateral CA reads signed red then blue knots inside the metadata prefi
     }
     bytes[30] += 1;
     try std.testing.expectError(error.InvalidOffset, input.lateralCA());
+}
+
+test "Sony distortion is optional and requires the matching lens, layout and signed packet" {
+    var bytes: [132]u8 = @splat(0);
+    bytes[8] = 1;
+    tiff.field(&bytes, 10, .little, 34665, 4, 1, 26);
+    bytes[26] = 1;
+    tiff.field(&bytes, 28, .little, 42036, 2, 15, 76);
+    @memcpy(bytes[76..91], "FE 50mm F2.5 G\x00");
+    bytes[44] = 2;
+    tiff.field(&bytes, 46, .little, 0x7036, 3, 1, 17);
+    tiff.field(&bytes, 58, .little, 0x7037, 8, 17, 98);
+    bytes[98] = 16;
+    for (0..16) |i|
+        std.mem.writeInt(i16, bytes[100 + i * 2 ..][0..2], @as(i16, @intCast(i)) - 7, .little);
+    var input = Input{
+        .root = try Ifd.init(&bytes, .little, 8),
+        .raw = try mosaic(&bytes, 44),
+        .payload = &.{},
+        .layout = .{ .compressed = @splat(0) },
+        .neutral = .{ 1, 1, 1 },
+        .iso = 100,
+    };
+    try std.testing.expectEqual(-7, (try input.distortion())[0]);
+    try std.testing.expectEqual(3520, input.optics().cx);
+    input.layout = .{ .lossless = @splat(0) };
+    try std.testing.expectError(error.InvalidDirectory, input.distortion());
+    tiff.field(&bytes, 28, .little, 42036, 2, 21, 76);
+    @memcpy(bytes[76..97], "FE 24-105mm F4 G OSS\x00");
+    try std.testing.expectEqual(8, (try input.distortion())[15]);
+    try std.testing.expectEqual(2343, input.optics().cy);
+    for ([_]usize{ 54, 76, 98 }) |i| {
+        bytes[i] ^= 1;
+        try std.testing.expectError(error.UnsupportedArw, input.distortion());
+        bytes[i] ^= 1;
+    }
+    for ([_]usize{ 30, 48, 50, 60, 62 }) |i| {
+        bytes[i] ^= 1;
+        try std.testing.expectError(error.InvalidDirectory, input.distortion());
+        bytes[i] ^= 1;
+    }
+    bytes[66] += 1;
+    try std.testing.expectError(error.InvalidOffset, input.distortion());
 }

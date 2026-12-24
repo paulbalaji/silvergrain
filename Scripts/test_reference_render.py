@@ -134,6 +134,29 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-import"
         self.check_import_inputs(b"Expected a supported upright full-size GR III DNG")
 
+    def test_a7iv_import_requires_color_lens_and_a_new_tiff(self):
+        self.command[-1] = "--a7iv-import"
+        raw, dcp, look, lens = (self.root / n for n in ("bad.ARW", "bad.dcp", "look.xmp", "lens.lcp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, self.output, look]
+        usage = b"--a7iv-import ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp"
+        self.assertIn(usage, self.reject(*args))
+        self.assertIn(usage, self.reject(*args, lens, lens))
+        look.write_text(MONO)
+        self.assertIn(b"requires Adobe Color", self.reject(*args, lens))
+        look.write_text(XML)
+        self.assertIn(b"Look", self.reject(*args, lens))
+        look.write_text(COLOR)
+        lens.write_bytes(b"")
+        self.assertIn(b"Empty or oversized input", self.reject(*args, lens))
+        lens.write_bytes(b"<invalid/>")
+        self.assertIn(b"lens profile", self.reject(*args, lens))
+        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look, lens))
+        self.output.write_bytes(b"keep")
+        self.assertIn(b"already exists", self.reject(*args, lens))
+        self.assertEqual(self.output.read_bytes(), b"keep")
+
     def check_import_inputs(self, geometry):
         raw, dcp, look = (self.root / n for n in ("bad.dng", "bad.dcp", "look.xmp"))
         raw.write_bytes(b"invalid")
@@ -305,6 +328,31 @@ class SDRTests(unittest.TestCase):
     def test_a7iv_sdr_prophoto_and_optional_looks(self):
         self.command[-1] = "--a7iv-sdr"
         self.check_sdr_looks("A7IV")
+
+    @unittest.skipUnless(all(os.getenv(key) for key in (
+        "A7IV_ARW", "A7IV_DCP", "A7IV_COLOR_XMP", "A7IV_LCP", "A7IV_ZOOM_ARW", "A7IV_ZOOM_LCP")),
+        "requires α7 IV prime and 42mm zoom ARWs, matching camera and lens profiles and Adobe Color")
+    def test_a7iv_import_requires_matching_lens_and_renders_prophoto(self):
+        self.command[-1] = "--a7iv-import"
+        dcp, color = os.environ["A7IV_DCP"], os.environ["A7IV_COLOR_XMP"]
+        prime, zoom = os.environ["A7IV_LCP"], os.environ["A7IV_ZOOM_LCP"]
+        for key, lens, other in (("A7IV_ARW", prime, zoom), ("A7IV_ZOOM_ARW", zoom, prime)):
+            with self.subTest(raw=key):
+                output = self.root / f"{key}.tif"
+                args = [os.environ[key], dcp, output, color]
+                self.assertIn(b"lens profile", self.reject(*args, other))
+                malformed = self.root / "invalid.lcp"
+                profile = Path(lens).read_bytes()
+                self.assertIn(b"VignetteModelParam1", profile)
+                malformed.write_bytes(profile.replace(b"VignetteModelParam1", b"UnknownParam", 1))
+                self.assertIn(b"lens profile", self.reject(*args, malformed))
+                result = subprocess.run([*self.command, *args, lens], check=True, capture_output=True, timeout=300)
+                self.assertIn(b"untouched import", result.stdout)
+                self.assertIn(b"Adobe Color", result.stdout)
+                rgb = prophoto.read_tiff(output, mmap=True)
+                self.assertEqual(rgb.shape, (4672, 7008, 3))
+                self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
+                self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
 
     @unittest.skipUnless(all(os.getenv(key) for key in ("A7IV_MONO_NOISE_ARW", "A7IV_DCP", "A7IV_MONO_XMP")),
                          "requires a lossless ISO 12800 α7 IV ARW, matching profile and Adobe Monochrome")

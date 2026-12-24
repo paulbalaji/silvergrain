@@ -54,7 +54,7 @@ fn piecewise(points: []const Point, r: f64) f64 {
 /// Optional common-plane lens profile. The camera buffer contains
 /// the already CA-corrected crop with two real samples on each side.
 /// Unlike WarpRectilinear, this pass measures radii at pixel centres.
-export fn sg_lens_profile(
+pub export fn sg_lens_profile(
     camera: [*]const Pixel,
     w: usize,
     h: usize,

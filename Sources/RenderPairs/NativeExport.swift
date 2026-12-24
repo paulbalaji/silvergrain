@@ -11,18 +11,23 @@ enum NativeExport {
         case q3Import = "--q3-import"
         case gr3SDR = "--gr3-sdr"
         case gr3Import = "--gr3-import"
+        case a7ivImport = "--a7iv-import"
         case a7ivSDR = "--a7iv-sdr"
         case a7ivMonoNoise = "--a7iv-mono-noise"
 
         var isGR3: Bool { self == .gr3SDR || self == .gr3Import }
-        var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise }
-        var isImport: Bool { self == .q3Import || self == .gr3Import }
+        var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise || self == .a7ivImport }
+        var isImport: Bool { self == .q3Import || self == .gr3Import || self == .a7ivImport }
         var camera: String { isA7IV ? "α7 IV" : isGR3 ? "GR III" : "Q3" }
     }
 
     static func run(_ arguments: [String], mode: Mode) async throws {
         let sdr = mode != .q3Profile
-        if mode == .a7ivMonoNoise {
+        if mode == .a7ivImport {
+            guard arguments.count == 5 else {
+                throw Failure("Expected --a7iv-import ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp")
+            }
+        } else if mode == .a7ivMonoNoise {
             guard arguments.count == 4 else {
                 throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp")
             }
@@ -52,14 +57,15 @@ enum NativeExport {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             throw Failure("Destination already exists.")
         }
-        let look = arguments.count == 4 ? try SDRLook(read(arguments[3], limit: 1 << 20)) : nil
+        let look = arguments.count >= 4 ? try SDRLook(read(arguments[3], limit: 1 << 20)) : nil
         if mode.isImport && look?.name != "Adobe Color" {
             throw Failure("\(mode.camera) import requires Adobe Color.")
         }
         if mode == .a7ivMonoNoise && look?.monochrome != true {
             throw Failure("\(mode.rawValue) requires Adobe Monochrome.")
         }
-        let image = try render(original: arguments[0], profile: arguments[1], mode: mode, look: look)
+        let lens = mode == .a7ivImport ? try read(arguments[4], limit: 1 << 20) : nil
+        let image = try render(original: arguments[0], profile: arguments[1], mode: mode, look: look, lens: lens)
         let engine = Imaging(previews: destination.deletingLastPathComponent())
         if jpeg {
             try await engine.writeRenderedJPEG(image, to: destination, options: ExportOptions())
@@ -69,7 +75,7 @@ enum NativeExport {
         let interpolation = switch mode {
         case .q3SDR, .q3Import: "relative"
         case .a7ivMonoNoise: "signed reconstruction"
-        case .q3Profile, .gr3SDR, .gr3Import, .a7ivSDR: "directional"
+        case .q3Profile, .gr3SDR, .gr3Import, .a7ivSDR, .a7ivImport: "directional"
         }
         let treatment = sdr ? "ProPhoto RGB · " + (look?.name ?? "neutral") : "sRGB"
         let note = mode.isImport ? " · untouched import" : look?.monochrome == true ? " · omits +8 Clarity" : ""
@@ -99,10 +105,11 @@ enum NativeExport {
                               0.031341576, 0.000085633, 0.8249])
     }
 
-    private static func render(original: String, profile: String, mode: Mode, look: SDRLook?) throws -> CGImage {
+    private static func render(original: String, profile: String, mode: Mode, look: SDRLook?, lens: Data?) throws -> CGImage {
         let sdr = mode != .q3Profile
         let raw = try read(original, limit: 256 << 20)
         let dcp = try read(profile, limit: 64 << 20)
+        let shading = try lens.map(SonyShading.init)
         return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
             let width: Int, height: Int
@@ -127,21 +134,25 @@ enum NativeExport {
                     guard sdr else {
                         return sg_q3_profile(source, bytes.count, profile, input.count, rgba, width, height)
                     }
-                    let renderSDR = switch mode {
-                    case .a7ivSDR, .a7ivMonoNoise: sg_a7iv_sdr
-                    case .gr3SDR, .gr3Import: sg_gr3_sdr
-                    case .q3SDR, .q3Import, .q3Profile: sg_q3_sdr
-                    }
                     return (look?.table ?? []).withUnsafeBufferPointer { table in
                         (look?.points ?? []).withUnsafeBytes { curve in
-                            renderSDR(source, bytes.count, profile, input.count, rgba, width, height,
-                                      table.baseAddress, table.count, curve.bindMemory(to: UInt8.self).baseAddress,
-                                      curve.count, look?.monochrome ?? false, mode.isImport || mode == .a7ivMonoNoise)
+                            let points = curve.bindMemory(to: UInt8.self).baseAddress
+                            let mono = look?.monochrome ?? false
+                            if mode.isA7IV {
+                                return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                   table.baseAddress, table.count, points, curve.count, mono,
+                                                   mode == .a7ivMonoNoise, shading?.samples,
+                                                   (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false)
+                            }
+                            let renderSDR = mode.isGR3 ? sg_gr3_sdr : sg_q3_sdr
+                            return renderSDR(source, bytes.count, profile, input.count, rgba, width, height,
+                                             table.baseAddress, table.count, points, curve.count, mono, mode.isImport)
                         }
                     }
                 }
             }
             guard status == 0 else {
+                if status == 10 { throw Failure("Invalid or mismatched Sony RAW lens profile.") }
                 if status == 9 && mode == .a7ivMonoNoise {
                     throw Failure("\(mode.rawValue) requires a lossless α7 IV ARW at ISO 12800.")
                 }

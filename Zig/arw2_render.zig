@@ -161,6 +161,7 @@ test "Sony Monochrome halves the white balance in stops and subtracts black befo
 
 test "Sony Monochrome noise reconstruction requires lossless ISO 12800 before allocation" {
     var input = arw.Input{
+        .root = .{ .data = &.{}, .order = .little, .rows = &.{} },
         .raw = .{ .data = &.{}, .order = .little, .rows = &.{} },
         .payload = &.{},
         .layout = .{ .compressed = @splat(0) },
