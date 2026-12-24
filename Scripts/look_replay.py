@@ -10,10 +10,9 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import baseline_metrics, enhanced_profile, profile_render, prophoto, reference_run, reference_score
+    from . import baseline_metrics, profile_render, prophoto, reference_run, reference_score
 else:
     import baseline_metrics
-    import enhanced_profile
     import profile_render
     import prophoto
     import reference_run
@@ -72,15 +71,12 @@ def _check_neutral_inputs(root, manifest, paths):
 
 def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, gradients=False):
     manifest, build = reference_run.validate(root)
+    look, args = profile_render._look(profile, monochrome=monochrome)
     if monochrome:
-        look, blob = enhanced_profile.read_monochrome(profile)
         if manifest.get("monochrome") != look["sha256"]:
             raise ValueError("Capture requires the same Monochrome profile")
-        points = (np.array(look["tone_curve"], dtype=np.float32) / 255).tobytes()
-        args = (blob, len(blob), points, len(points))
         stage = "mono"
     else:
-        look, args = profile_render._look(profile)
         if manifest.get("look_pair") != look["name"]:
             raise ValueError("Capture requires the same named Look")
         stage = "look"

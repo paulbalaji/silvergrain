@@ -415,6 +415,61 @@ Compare without `--enhanced-profile` against both the same Look target and the n
 
 **Synthetic controls.** Run `Scripts/profile_ramps.py prepare .build/scales --lightroom 16.1 --process 15.4 --reuse-catalogue "$base"` with the same Python environment. After capture, run `Scripts/profile_ramps.py compare .build/scales`. Compare four constant-hue bands at three map strengths and two baseline exposures. The Zig control starts from the analytic signal, bypassing demosaic and mosaic quantisation. Check ceiling columns, distinct late codes and late slope alongside linear peak error. Keep negative baseline results separate from Develop exposure.
 
+### Render Monochrome from camera samples
+
+The offline renderer accepts a local Adobe Monochrome XMP with a
+matching Adobe Standard or Adobe Standard v2 DCP. The Zig renderer
+applies the Look table before the tone response and the Look point
+curve afterwards. Project the result onto linear ProPhoto Y, then
+encode one value for all three channels. This avoids rounding a
+neutral TIFF and inverting its tone response in the replay test.
+
+For the public GR III control, supply the original DNG, a matching
+DCP, the local XMP and fresh output paths. With the fitted curve this
+writes an upright sRGB16 TIFF without a Lightroom capture.
+
+```sh
+py=.build/metrics-env/bin/python
+LIBRAW_ROOT="$libraw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output "$frame" --gr3-directional
+"$py" Scripts/profile_render.py "$frame" "$dcp" "$output" --reference-dng "$raw" \
+  --linear-gain --auto-black --fitted-tone --monochrome-profile "$mono_xmp"
+```
+
+For wide-gamut scoring add `--prophoto-reference "$reference"` with
+the matching dimensions. Use `--measured-tone "$ramp"` in place of
+`--fitted-tone` to compare with the chart response. For other cameras
+retain the tested neutral settings, replacing any `--enhanced-profile`
+argument with `--monochrome-profile`. The two options are exclusive.
+A Monochrome request rejects import detail and ISO filtering. The
+report records the local Look digest and the omitted Clarity +8.
+B&W Mix stays at zero. This experiment leaves the app unchanged.
+
+**Direct fitted response.** We scored the full-size ProPhoto RGB16
+outputs against Lightroom Classic 16.1, process 15.4. These are seven
+exposures from six bodies. Six are from the [Monochrome replay
+study](reference-rendering.md#controlled-monochrome-measurements).
+The additional Dual Pixel exposure uses the +0.35 EV estimate from
+the standard CR2 on the same shoot. These results test direct export
+on existing controls. They do not expand the 18-scene benchmark.
+
+| Original | Pixels | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
+| --- | ---: | ---: | ---: | ---: |
+| GR III | 24,000,000 | 0.40607 | 1.11036 | 0.996357 |
+| ZR 5 | 24,385,536 | 0.68586 | 2.02212 | 0.993188 |
+| Q3 B | 60,318,720 | 0.59692 | 2.11322 | 0.995026 |
+| 5D Mark IV | 30,105,600 | 0.64828 | 1.78938 | 0.994965 |
+| 5D Mark IV Dual Pixel | 30,105,600 | 0.47130 | 1.13254 | 0.996054 |
+| α7 IV | 32,741,376 | 0.55549 | 1.34454 | 0.996047 |
+| R6 Mark III A | 32,294,400 | 0.40546 | 1.45503 | 0.997371 |
+
+Each Lightroom reference repeated exactly. All nine required and 77
+supplementary tiles per exposure aligned. We also exported all seven
+as sRGB16 with the fitted response and no reference TIFF. All channels
+were equal at every pixel in both formats. On the GR III and both CR2s
+the sRGB pixels repeated exactly. The ICC creation timestamps changed.
+The sRGB checks verify delivery only. No iPhone Lightroom pair was
+available.
+
 ## Test sensor levels and highlight compression
 
 These switches affect only the offline probe. Keep the isolated Adobe Color replay unchanged and score controlled neutral first. Use the same Lightroom build, process and ramp. Compare the combined Look separately. Neither test measures untouched import.

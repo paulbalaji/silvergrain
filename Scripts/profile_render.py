@@ -60,15 +60,18 @@ def _kernel():
     return kernel, smooth, replay
 
 
-def _look(path):
+def _look(path, *, monochrome=False):
     if __package__:
-        from .enhanced_profile import read_profile
+        from .enhanced_profile import read_monochrome, read_profile
     else:
-        from enhanced_profile import read_profile
-    meta, blob = read_profile(path)
-    if (not meta["compatible"] or meta["adjustments"] or meta["grayscale"] or meta["supports_amount"]
-            or not meta["tone_curve"] or "\0" in meta["camera_profile"]):
-        raise ValueError("Expected a fixed colour Look with a point curve and no slider edits")
+        from enhanced_profile import read_monochrome, read_profile
+    if monochrome:
+        meta, blob = read_monochrome(path)
+    else:
+        meta, blob = read_profile(path)
+        if (not meta["compatible"] or meta["adjustments"] or meta["grayscale"] or meta["supports_amount"]
+                or not meta["tone_curve"] or "\0" in meta["camera_profile"]):
+            raise ValueError("Expected a fixed colour Look with a point curve and no slider edits")
     points = (np.array(meta["tone_curve"], dtype=np.float32) / 255).tobytes()
     return meta, (blob, len(blob), points, len(points))
 
@@ -122,6 +125,10 @@ _TO_SRGB = np.linalg.solve(
 
 def _srgb(linear):
     rgb = np.clip(np.einsum("...i,ji->...j", linear, _TO_SRGB), 0, 1)
+    return _srgb_encode(rgb)
+
+
+def _srgb_encode(rgb):
     encoded = np.where(rgb <= .0031308, 12.92 * rgb, 1.055 * rgb ** (1 / 2.4) - .055)
     return np.rint(encoded * 65535).astype(np.uint16)
 
@@ -215,8 +222,10 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
            fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False,
-           zr_detail=False):
+           zr_detail=False, monochrome_profile=None):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
+    if monochrome_profile is not None and (enhanced_profile is not None or import_iso is not None or import_detail):
+        raise ValueError("Monochrome requires a controlled render without a colour Look or import filters")
     if import_iso is not None:
         if type(import_iso) is not int or not 1 <= import_iso < 65535:
             raise ValueError("Expected an integer import ISO between 1 and 65534")
@@ -309,8 +318,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             raise ValueError("Expected a 4097-entry transfer curve")
         response = samples.ctypes.data_as(ct.POINTER(ct.c_double))
     look, base, args = None, None, (None, 0, None, 0)
-    if enhanced_profile:
-        look, args = _look(enhanced_profile)
+    if enhanced_profile or monochrome_profile:
+        look, args = _look(monochrome_profile or enhanced_profile, monochrome=monochrome_profile is not None)
         base = look["camera_profile"].encode()
     kernel, smooth, _ = _kernel()
     linear = output.suffix.lower() == ".npy"
@@ -322,6 +331,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             raise ValueError("ProPhoto reference requires TIFF output")
         icc = prophoto.reference_icc(prophoto_reference, rgb.shape)
     lens = {}
+    if monochrome_profile is not None:
+        lens["omittedAdjustments"] = look["adjustments"]
     if dng_gain_map:
         lens["vignetteCorrection"] = "dng-gain-map"
     if lens_source is not None:
@@ -408,7 +419,17 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 src = filtered
             context = slice(begin - first, finish - first)
             dst = develop(src)[context]
-            if linear:
+            if monochrome_profile is not None:
+                # Project once after the Look and both curves, before quantisation.
+                gray = np.einsum("...c,c->...", dst, prophoto._XYZ[1])
+                if linear:
+                    gray = gray.astype("<f4")
+                elif prophoto_reference is not None:
+                    gray = prophoto.encode(gray)
+                else:
+                    gray = _srgb_encode(np.clip(gray, 0, 1))
+                yield np.repeat(gray[..., None], 3, axis=-1)
+            elif linear:
                 yield dst.astype("<f4")
             elif prophoto_reference is not None:
                 # Match the float32 stage dump before quantisation.
@@ -478,7 +499,10 @@ if __name__ == "__main__":
     tone.add_argument("--fitted-tone", action="store_true", help="Use the built-in synthetic neutral ramp fit for a missing curve")
     tone.add_argument("--measured-tone", type=Path, help="Paired baseline chart TIFF directory for missing curves")
     parser.add_argument("--prophoto-reference", type=Path, help="Use the matched Lightroom RGB16 TIFF's ProPhoto profile")
-    parser.add_argument("--enhanced-profile", type=Path, help="Local SDR Look XMP with HSV table and point curve")
+    looks = parser.add_mutually_exclusive_group()
+    looks.add_argument("--monochrome-profile", type=Path,
+                       help="Local Adobe Monochrome XMP for an SDR comparison with zero B&W Mix, omitting Clarity +8")
+    looks.add_argument("--enhanced-profile", type=Path, help="Local SDR Look XMP with HSV table and point curve")
     highlights = parser.add_mutually_exclusive_group()
     highlights.add_argument("--preserve-highlights", action="store_true", help="Test extended peaks and a fixed shoulder")
     highlights.add_argument("--patch-shoulder", action="store_true", help="Test the gain-dependent synthetic patch fit")

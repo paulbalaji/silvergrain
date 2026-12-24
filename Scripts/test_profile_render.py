@@ -735,6 +735,57 @@ class ProfileRenderTests(unittest.TestCase):
         np.testing.assert_array_equal(prophoto.read_tiff(result), prophoto.read_tiff(expected))
         self.assertFalse(np.array_equal(prophoto.read_tiff(result), prophoto.read_tiff(double)))
 
+    def test_monochrome_projects_after_the_look_before_encoding(self):
+        if __package__:
+            from .test_reference_capture import MONO
+        else:
+            from test_reference_capture import MONO
+        xmp = self.root / "mono.xmp"
+        table = bytearray(fixture.RAW)
+        for offset in range(20, len(table) - 4, 12):
+            struct.pack_into("<f", table, offset, 120)
+        rotated = fixture.encode(fixture.PACKED[:4] + zlib.compress(table))
+        xmp.write_text(MONO.replace(fixture.encode(fixture.PACKED), rotated))
+        args = dict(monochrome_profile=xmp, fitted_tone=True)
+        output = self.root / "gray.tif"
+        self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)]
+                           + [(50936, "s", 0, "Adobe Standard", False)])
+
+        # A colour twin with the same table and point curve reveals the
+        # three linear channels immediately before grayscale conversion.
+        colour = self.root / "colour.xmp"
+        colour.write_text(xmp.read_text().replace("Adobe Monochrome", "Fixture")
+                          .replace('Grayscale="True"', 'Grayscale="False"').replace('crs:Clarity2012="+8"', ''))
+        rgb = self.root / "rgb.npy"
+        render(self.root, self.profile, rgb, enhanced_profile=colour, fitted_tone=True)
+        y = np.einsum("...c,c->...", np.load(rgb), prophoto._XYZ[1])
+        gray = self.root / "gray.npy"
+        result = render(self.root, self.profile, gray, **args)
+        self.assertEqual(result["enhancedProfile"], "Adobe Monochrome")
+        self.assertEqual(result["omittedAdjustments"], {"Clarity2012": 8})
+        expected = np.repeat(y[..., None], 3, axis=-1)
+        np.testing.assert_allclose(np.load(gray), expected, atol=1e-7)
+        render(self.root, self.profile, output, **args)
+        pixels = tifffile.imread(output)
+        np.testing.assert_array_equal(pixels[..., :2], pixels[..., 1:])
+        srgb = np.where(expected <= .0031308, 12.92 * expected, 1.055 * expected ** (1 / 2.4) - .055)
+        np.testing.assert_allclose(pixels, np.rint(srgb * 65535), atol=1)
+        ref = self.root / "ref.tif"
+        tifffile.imwrite(ref, np.zeros(expected.shape, np.uint16), photometric="rgb", iccprofile=profile())
+        wide = self.root / "wide.tif"
+        render(self.root, self.profile, wide, prophoto_reference=ref, **args)
+        pixels = prophoto.read_tiff(wide)
+        np.testing.assert_array_equal(pixels[..., :2], pixels[..., 1:])
+        np.testing.assert_allclose(pixels, prophoto.encode(expected), atol=1)
+
+        for overrides in (dict(enhanced_profile=colour), dict(import_iso=100), dict(import_detail=True),
+                          dict(monochrome_profile=colour), dict(fitted_tone=False), dict(zr_detail=True)):
+            with self.subTest(overrides=overrides):
+                dest = self.root / "invalid.tif"
+                with self.assertRaises(ValueError):
+                    render(self.root, self.profile, dest, **(args | overrides))
+                self.assertFalse(dest.exists())
+
     def test_enhanced_look_and_shoulder_are_explicit_experiments(self):
         if __package__:
             from . import look_replay, profile_render
