@@ -396,6 +396,55 @@ full render exactly before the change. The candidate reduced mean
 ΔE00 on all four samples, but p95 rose on three. H4 also lost 71
 more individual colour transitions. We kept the renderer unchanged.
 
+#### Test an alternative default tone response
+
+For a controlled neutral or Adobe Color comparison, try `--stage colour-tone`
+with `--fitted-tone` or `--measured-tone`. Keep the input and all other
+settings fixed. This optional [Zig stage](../Zig/colour_tone.zig) runs
+in the offline camera-space probe. It leaves the default `tone` stage,
+import, Monochrome, RenderPairs and desktop rendering unchanged.
+
+The grey ramp already includes automatic black. Apply the fitted black
+response above to the input channels, then sort them as `l ≤ m ≤ h`.
+For grey, use the original combined response directly. Otherwise let
+`t = (m − l)/(h − l)` and `w = t(1 − t)/2`. Sample at
+`l + w(h − m)` and `h − w(m − l)`. Undo the fitted black response at
+each sample before looking it up on the combined ramp. Extend the line
+between the two results back to `l` and `h`. Clip those outputs to the
+unit interval, then restore the middle channel at fraction `t`.
+This construction estimates the output range from the input colour.
+It uses no Lightroom output channels at render time.
+
+Run `"$py" Scripts/tone_order.py measure "$run" --render` on the same
+capture. The `camera_patches` comparison uses all 1,152 patches, including
+the 440 outside the measured range above. It takes an RGGB cell at each
+patch centre, removes the pedestal and sends the scaled camera RGB16
+samples through the embedded profile and the built-in fitted ramp. Each
+patch counts once per endpoint if the renders disagree on whether any
+channel reaches that endpoint.
+
+| Metric across all 1,152 synthetic patches | `tone` | `colour-tone` |
+|---|---:|---:|
+| Mean ΔE00 | 0.29810 | 0.14981 |
+| p95 ΔE00 | 1.11784 | 0.45954 |
+| Maximum RGB16 error (codes) | 7,717 | 2,392 |
+| Black disagreements (patches) | 67 | 59 |
+| White disagreements (patches) | 9 | 0 |
+
+These patches informed the model. An experimental application of the
+same rule in the Q3 Adobe Color path improved sampled mean ΔE00 and
+linear Y SSIM on Q6, H1, H4 and H5. Each sample covered 768 interiors
+of 32×32 pixels. Three p95 values rose and all four samples missed
+more individual colour transitions.
+
+Two low ISO Q3 Adobe Color comparisons passed with either response.
+At full resolution, mean ΔE00 rose from 0.66982 to 0.69841 on Q1
+and from 0.96580 to 0.96581 on Q4. Black disagreements increased
+from 38,710 to 49,310 and from 3,643 to 4,129 respectively.
+Both comparisons used the experimental Q3 sensor path, with 9 primary
+and 77 additional tiles aligned per frame. Keep the alternative separate
+from the default renderer.
+
 ### Separate Q3 camera calibration from the profile look
 
 We froze the Q3 sensor method after four development scenes and added three [public DNGs](https://www.photographyblog.com/reviews/leica_q3_review). Two of the three passed neutral, Adobe Color and untouched import. The other missed neutral p95 at 3.200. Of its pixels at or above ΔE00 3, 93.36% touched a luminance step of at least 5 L* in one of four axial directions. One extra registration tile was ambiguous. All nine required tiles aligned on each frame.
@@ -452,6 +501,7 @@ The stages are cumulative. The [DNG SDK rendering sequence](https://android.goog
 | `map` | Interpolate and apply the illuminant-dependent profile HueSat maps. |
 | `look` | Apply positive combined baseline and profile exposure gain, then the profile LookTable. |
 | `tone` | Apply negative exposure compensation and the profile tone curve while preserving hue. Missing curves use identity. |
+| `colour-tone` | [Compare a colour-dependent response](#test-an-alternative-default-tone-response) in place of the standard tone stage. Requires a fitted or measured ramp, no profile curve and default black rendering. |
 
 The renderer crops and orients the image. A `.npy` file stores linear ProPhoto float32 values. A `.tif` file defaults to 16-bit sRGB with an embedded ICC profile. Use `--prophoto-reference` for the same-size, upright ProPhoto RGB16 target. The renderer checks its dimensions and ICC profile and uses the profile for encoding. The JSON summary records the selected calibration and profile features. The app does not load this renderer or bundle camera profiles.
 

@@ -9,7 +9,7 @@ const enhanced = @import("enhanced_profile.zig");
 const headroom = @import("profile_headroom.zig");
 const scene = @import("import_scene.zig");
 const wb = @import("dcp_neutral.zig");
-const Stage = enum(u8) { matrix, map, look, tone };
+const Stage = enum(u8) { matrix, map, look, tone, colour_tone };
 const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover, early_white };
 
 pub const Response = [4097]f64;
@@ -218,8 +218,10 @@ export fn sg_profile_render(
     size: usize,
     import_iso: u16,
 ) c_int {
-    if (width == 0 or count == 0 or count % width != 0 or count > std.math.maxInt(usize) / @sizeOf(RGB) or stage_id > @backingInt(Stage.tone)) return 4;
-    const stage: Stage = @fromBackingInt(@intCast(stage_id));
+    if (width == 0 or count == 0 or count % width != 0 or count > std.math.maxInt(usize) / @sizeOf(RGB) or stage_id > @backingInt(Stage.colour_tone)) return 4;
+    const colour_tone = stage_id == @backingInt(Stage.colour_tone);
+    if (colour_tone and (response == null or import_iso != 0)) return 4;
+    const stage: Stage = if (colour_tone) .tone else @fromBackingInt(@intCast(stage_id));
     const profile = dcp.parse(bytes[0..len]) catch return 1;
     // With unity AnalogBalance and a constant diagonal CameraCalibration,
     // remove that diagonal before solving for the reference illuminant.
@@ -315,7 +317,12 @@ export fn sg_profile_render(
         if (look) |l| rgb = maps.apply(l.table, rgb);
         if (stage == .tone) {
             if (curve != null or (ev < 0 and !linear_gain)) rgb = curves.applyTone(rgb, tone, Tone.evaluate);
-            if (response) |samples| rgb = curves.applyTone(rgb, samples, lookup);
+            if (response) |samples| {
+                rgb = if (colour_tone)
+                    @import("colour_tone.zig").apply(rgb, samples, lookup)
+                else
+                    curves.applyTone(rgb, samples, lookup);
+            }
         }
         if (look) |l| rgb = l.finish(rgb);
         for (rgb) |v| if (!std.math.isFinite(v)) return 4;

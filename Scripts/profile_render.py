@@ -19,7 +19,7 @@ else:
     import r6_lens as canon
 
 ROOT = Path(__file__).resolve().parents[1]
-STAGES = ("matrix", "map", "look", "tone")
+STAGES = ("matrix", "map", "look", "tone", "colour-tone")
 
 
 @lru_cache(maxsize=2)
@@ -243,6 +243,11 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            zr_detail=False, monochrome_profile=None, r6_lens=False, canon_color_detail=False,
            r6_detail=False, _r6_source=None, _r6_wide=False, perturbed=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
+    if stage == "colour-tone":
+        if not fitted_tone and measured_tone is None:
+            raise ValueError("Colour tone requires a fitted or measured tone response")
+        if import_detail or import_iso is not None or monochrome_profile is not None:
+            raise ValueError("Colour tone requires a controlled neutral or colour render")
     if monochrome_profile is not None and (enhanced_profile is not None or import_iso is not None or import_detail):
         raise ValueError("Monochrome requires a controlled render without a colour Look or import filters")
     if import_iso is not None:
@@ -362,7 +367,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     rgb, model, neutral = _frame(folder, meta, ref["gain_map"] if dng_gain_map else None)
     info = np.empty(8)
     index = STAGES.index(stage)
-    if linear_gain and stage not in ("look", "tone"):
+    if linear_gain and stage not in ("look", "tone", "colour-tone"):
         raise ValueError("Gain only applies at the look and tone stages")
     if fitted_tone and measured_tone is not None:
         raise ValueError("Choose one tone response")
@@ -370,8 +375,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         raise ValueError("Automatic black requires a tone response")
     response = None
     if not native_r6 and (fitted_tone or measured_tone is not None):
-        if stage != "tone":
-            raise ValueError("A tone response requires the tone stage")
+        if stage not in ("tone", "colour-tone"):
+            raise ValueError("A tone response requires the tone stage or colour-tone")
         if fitted_tone:
             samples = np.empty(4097, dtype=np.float64)
             fit = _library("profile_render.zig").sg_fitted_response

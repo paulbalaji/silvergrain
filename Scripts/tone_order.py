@@ -10,9 +10,9 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import baseline_controls, metrics, prophoto, reference_capture, reference_run, synthetic_dng
+    from . import baseline_controls, metrics, profile_render, prophoto, reference_capture, reference_run, synthetic_dng
 else:
-    import baseline_controls, metrics, prophoto, reference_capture, reference_run, synthetic_dng
+    import baseline_controls, metrics, profile_render, prophoto, reference_capture, reference_run, synthetic_dng
 
 
 def charts(folder):
@@ -76,7 +76,36 @@ def _error(candidate, target):
                 max_code_error=int(np.abs(a.astype(int) - b).max()))
 
 
-def measure(root):
+def _render(path, target):
+    # Constant patch interiors supply one measured sample per channel. This
+    # exercises camera calibration and tone without a demosaicer or a Look.
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        dcp = folder / "Both.dcp"
+        with tifffile.TiffFile(path) as image:
+            page = image.pages[0]
+            baseline_controls._dcp(dcp, page, {50708, 50721, 50778, 50936, 50964})
+            cells = page.asarray()[322:-66, 66:-66].reshape(24, 32, 48, 32)
+            rgb = cells[:, [16, 16, 17], :, [16, 17, 17]].transpose(1, 2, 0)
+        span = synthetic_dng.WHITE - synthetic_dng.BLACK
+        camera = np.rint((rgb.astype(float) - synthetic_dng.BLACK) * 65535 / span)
+        camera.astype("<u2").tofile(folder / "camera.bin")
+        meta = dict(width=48, height=24, crop=[0, 0, 48, 24], orientation=1,
+                    neutral=[1, 1, 1], model=synthetic_dng.MODEL)
+        (folder / "meta.json").write_text(json.dumps(meta))
+        scores = {}
+        for stage in ("tone", "colour-tone"):
+            output = folder / (stage + ".npy")
+            profile_render.render(folder, dcp, output, stage=stage, fitted_tone=True)
+            candidate = np.load(output).reshape(-1, 3)
+            scores[stage] = _error(candidate, target)
+            for name, code in (("black", 0), ("white", 65535)):
+                a, b = ((prophoto.encode(v) == code).any(axis=1) for v in (candidate, target))
+                scores[stage][name + "_disagreements"] = int(np.count_nonzero(a != b))
+        return scores
+
+
+def measure(root, *, render=False):
     manifest, build = reference_run.validate(root)
     frames = manifest["frames"]
     if len(frames) != 4:
@@ -115,7 +144,7 @@ def measure(root):
     def compare(extremes, sources):
         return {name: _error(_fraction(p, extremes), target) for name, p in sources.items()}
 
-    return dict(
+    result = dict(
         lightroom=manifest["lightroom"], build=build, process=manifest["process"],
         total=len(mask), measured=int(mask.sum()),
         black_only=dict(per_channel=_error(predicted, k), fitted=_error(fitted, k),
@@ -130,6 +159,9 @@ def measure(root):
         ),
     )
 
+    if render:
+        result["camera_patches"] = _render(root / "inputs" / frames[0]["file"], both)
+    return result
 
 
 if __name__ == "__main__":
@@ -140,11 +172,13 @@ if __name__ == "__main__":
     prepare.add_argument("--reuse-catalogue", type=Path, required=True)
     prepare.add_argument("--lightroom", required=True)
     prepare.add_argument("--process", required=True)
-    commands.add_parser("measure").add_argument("root", type=Path)
+    score = commands.add_parser("measure")
+    score.add_argument("root", type=Path)
+    score.add_argument("--render", action="store_true", help="Compare both Zig stages on all 1,152 camera patches")
     args = parser.parse_args()
     if args.command == "prepare":
         with tempfile.TemporaryDirectory() as tmp:
             reference_capture.prepare(args.root, list(charts(Path(tmp))), args.lightroom, args.process,
                                       reuse_catalogue=args.reuse_catalogue)
     else:
-        print(json.dumps(measure(args.root), indent=2))
+        print(json.dumps(measure(args.root, render=args.render), indent=2))

@@ -468,6 +468,33 @@ class ProfileRenderTests(unittest.TestCase):
         np.testing.assert_allclose(result[2], 0.80298, atol=5e-5)
         self.assertTrue(np.all((result[1] > 0.18) & (result[1] < 0.20)))
 
+    def test_colour_tone_stage(self):
+        output = self.root / "colour.npy"
+        args = dict(stage="colour-tone", baseline=.5)
+        with self.assertRaisesRegex(ValueError, "fitted or measured"):
+            render(self.root, self.profile, output, **args)
+        args["fitted_tone"] = True
+        for option in (dict(import_iso=800), dict(import_detail=True), dict(monochrome_profile=self.profile)):
+            with self.assertRaisesRegex(ValueError, "controlled"):
+                render(self.root, self.profile, output, **args, **option)
+        with self.assertRaisesRegex(ValueError, "missing curve"):
+            render(self.root, self.profile, output, **args)
+        self.assertFalse(output.exists())
+
+        self.write_profile([tag for tag in self.tags if tag[0] != 50940])
+        camera = np.memmap(self.root / "camera.bin", mode="r+", dtype="<u2", shape=(4, 5, 3))
+        camera[1, 1] = [4369, 32768, 39321]
+        camera.flush()
+        del camera
+        plain = self.root / "plain.npy"
+        render(self.root, self.profile, plain, fitted_tone=True, baseline=.5)
+        info = render(self.root, self.profile, output, **args)
+        self.assertEqual(info["stage"], "colour-tone")
+        old, new = np.load(plain), np.load(output)
+        np.testing.assert_allclose(old[:, 0], new[:, 0], atol=2e-6)
+        self.assertGreater(np.max(np.abs(new[0, 1] - old[0, 1])), .01)
+        self.assertTrue(np.all((0 <= new) & (new <= 1)))
+
     def test_measured_tone_requires_missing_curve_and_default_black(self):
         output = self.root / "measured.npy"
         plain = [t for t in self.tags if t[0] != 50940]
