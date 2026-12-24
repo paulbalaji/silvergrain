@@ -46,7 +46,8 @@ enum NativeExport {
     }
 
     static func run(_ arguments: [String], mode: Mode) async throws {
-        let perturbed = mode == .iphoneSDR && arguments.last == "--perturbed"
+        let supportsPerturbed = mode == .iphoneSDR || mode == .eos5d4SDR
+        let perturbed = supportsPerturbed && arguments.last == "--perturbed"
         let arguments = arguments.dropLast(perturbed ? 1 : 0)
         let sdr = mode != .q3Profile
         if mode.isA7IVImport {
@@ -58,13 +59,13 @@ enum NativeExport {
                 throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp")
             }
         } else if mode.isImport {
-            guard arguments.count == 4 else {
+            guard arguments.count == 4 && !(mode == .eos5d4Import && arguments.contains("--perturbed")) else {
                 let output = mode == .q3ImportPair ? "NEW_FOLDER" : "NEW.tif"
                 throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp \(output) COLOR.xmp")
             }
         } else if sdr {
-            guard (3...4).contains(arguments.count) && !(mode == .iphoneSDR && arguments.contains("--perturbed")) else {
-                let extra = mode == .iphoneSDR ? " [--perturbed]" : ""
+            guard (3...4).contains(arguments.count) && !(supportsPerturbed && arguments.contains("--perturbed")) else {
+                let extra = supportsPerturbed ? " [--perturbed]" : ""
                 throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp NEW.tif [LOOK.xmp]\(extra)")
             }
         } else if arguments.count != 3 {
@@ -110,16 +111,17 @@ enum NativeExport {
             }
         }
         let interpolation = switch mode {
-        case .iphoneSDR: perturbed ? "linear DNG · +1 EV" : "linear DNG"
+        case .iphoneSDR: "linear DNG"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .q3SDR, .q3Import, .q3ImportPair: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
         case .q3Profile, .gr3SDR, .gr3Import, .eos5d4SDR, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
         }
+        let exposure = perturbed ? " · +1 EV" : ""
         let treatment = sdr ? "ProPhoto RGB · " + (look?.name ?? "neutral") : "sRGB"
         let note = mode.isImport ? " · untouched import" : look?.monochrome == true ? " · omits +8 Clarity" : ""
-        print("\(mode.camera) \(interpolation) · fitted SDR · \(treatment)\(note) · \(image.width) × \(image.height)")
+        print("\(mode.camera) \(interpolation)\(exposure) · fitted SDR · \(treatment)\(note) · \(image.width) × \(image.height)")
     }
 
     private static func read(_ path: String, limit: Int) throws -> Data {
@@ -211,13 +213,12 @@ enum NativeExport {
                                                   table.baseAddress, table.count, points, curve.count, mono,
                                                   mode.isImport, mode == .gr3ImportDetail)
                             }
-                            let renderSDR = if mode.is5D4 {
-                                sg_5d4_sdr
-                            } else if mode.isZR {
-                                sg_zr_sdr
-                            } else {
-                                sg_q3_sdr
+                            if mode.is5D4 {
+                                return sg_5d4_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                  table.baseAddress, table.count, points, curve.count, mono,
+                                                  mode.isImport, perturbed)
                             }
+                            let renderSDR = mode.isZR ? sg_zr_sdr : sg_q3_sdr
                             return renderSDR(source, bytes.count, profile, input.count, rgba, width, height,
                                              table.baseAddress, table.count, points, curve.count, mono, mode.isImport)
                         }

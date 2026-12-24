@@ -66,10 +66,11 @@ int32_t sg_gr3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
 
 // Same SDR layout and Look inputs. Query the oriented 5D Mark IV crop first.
 bool sg_5d4_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);
+// Perturbed applies +1 EV to controlled renders only. Import must leave it off.
 int32_t sg_5d4_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                    size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                    const uint8_t *table, size_t table_len, const uint8_t *points,
-                   size_t points_len, bool monochrome, bool imported);
+                   size_t points_len, bool monochrome, bool imported, bool perturbed);
 
 // Same SDR layout and Look inputs. Upright lossless Nikon ZR, 6048 × 4032 crop.
 int32_t sg_zr_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,

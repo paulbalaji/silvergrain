@@ -1849,6 +1849,25 @@ For the native smoke tests, set `RENDER_PAIRS`, `CANON_CR2`,
 `Q3_DCP` (the wrong-camera control). Run
 `"$py" -m unittest -v -k 5d4 Scripts.test_reference_render`.
 
+#### Compare 5D Mark IV profiles at +1 EV
+
+Append `--perturbed` after the output or the optional Look. This doubles
+the scene gain before the fitted tone response. The As Shot balance and
+the sensor gain used to select the highlight curve stay fixed. The extra
+stop also reaches the high-ISO Monochrome pass. The untouched import
+command rejects the flag.
+
+```sh
+Scripts/zig.sh render -- --5d4-sdr "$raw" "$dcp" .build/5d4-plus.tif --perturbed
+Scripts/zig.sh render -- --5d4-sdr "$raw" "$dcp" .build/5d4-plus-color.tif "$color_xmp" --perturbed
+Scripts/zig.sh render -- --5d4-sdr "$raw" "$dcp" .build/5d4-plus-mono.tif "$mono_xmp" --perturbed
+```
+
+Use [paired Adobe Color and Monochrome captures](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
+with `--look-plus-one`. Compare the neutral result against `perturbed`
+from two independent runs. Each run exports that stage once. Use the
+corresponding `look` and `mono` repeats for the two profiles.
+
 #### Protect 5D Mark IV Monochrome highlights at ISO 100
 
 The native `--5d4-sdr` Adobe Monochrome comparison checks for broad

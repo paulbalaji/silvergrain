@@ -112,6 +112,8 @@ class ReferenceRenderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RENDER_PAIRS"), "requires a local RenderPairs build")
 class SDRTests(unittest.TestCase):
+    perturbed_modes = ("--iphone-sdr", "--5d4-sdr")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -196,6 +198,10 @@ class SDRTests(unittest.TestCase):
 
     def test_5d4_import_requires_color_and_a_new_tiff(self):
         self.command[-1] = "--5d4-import"
+        args = ["original.CR2", "local.dcp", self.output]
+        usage = b"--5d4-import ORIGINAL.CR2 PROFILE.dcp NEW.tif COLOR.xmp"
+        self.assertIn(usage, self.reject(*args, "--perturbed"))
+        self.assertIn(usage, self.reject(*args, "color.xmp", "--perturbed"))
         self.check_import_inputs(b"Expected a supported full-size 5D Mark IV CR2", "bad.CR2")
 
     def test_a7iv_import_requires_color_lens_and_a_new_tiff(self):
@@ -301,10 +307,6 @@ class SDRTests(unittest.TestCase):
     def test_iphone_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--iphone-sdr"
         self.check_sdr_inputs(b"Expected a supported linear iPhone 18 Pro DNG")
-        args = ["original.dng", "local.dcp", self.output, "--perturbed"]
-        for extra in ("--perturbed", "look.xmp"):
-            with self.subTest(extra=extra):
-                self.assertIn(b"[LOOK.xmp] [--perturbed]", self.reject(*args, extra))
 
     @unittest.skipUnless(os.getenv("IPHONE_DNG") and os.getenv("IPHONE_DCP"),
                          "requires a rear iPhone 18 Pro linear DNG and matching local profile")
@@ -361,12 +363,20 @@ class SDRTests(unittest.TestCase):
         self.assertIn(usage, self.reject(raw, dcp))
         self.assertIn(usage, self.reject(raw, dcp, self.output, "one.xmp", "two.xmp"))
         self.assertIn(geometry, self.reject(raw, dcp, self.output))
+        if self.command[-1] in self.perturbed_modes:
+            args = [raw, dcp, self.output, "--perturbed"]
+            self.assertIn(geometry, self.reject(*args))
+            for extra in ("--perturbed", "look.xmp"):
+                with self.subTest(extra=extra):
+                    self.assertIn(usage + b" [--perturbed]", self.reject(*args, extra))
         look = self.root / "look.xmp"
         for label, xml, message in (("invalid", XML, b"Invalid or unsupported fixed SDR Look"),
                                     ("color", COLOR, geometry), ("mono", MONO, geometry)):
             with self.subTest(look=label):
                 look.write_text(xml, encoding="utf-8")
                 self.assertIn(message, self.reject(raw, dcp, self.output, look))
+                if self.command[-1] in self.perturbed_modes:
+                    self.assertIn(message, self.reject(raw, dcp, self.output, look, "--perturbed"))
         for suffix in (".jpg", ".png"):
             with self.subTest(suffix=suffix):
                 self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(suffix)))
@@ -552,6 +562,7 @@ class SDRTests(unittest.TestCase):
             result = subprocess.run([self.command[0], mode, raw, dcp, output, *look],
                                     check=True, capture_output=True, timeout=300 if imported else 180)
             self.assertEqual(b"untouched import" in result.stdout, imported)
+            self.assertEqual(b"+1 EV" in result.stdout, "--perturbed" in look)
             rgb = prophoto.read_tiff(output, mmap=True)
             if camera == "GR3":
                 with tifffile.TiffFile(raw) as original:
@@ -564,7 +575,6 @@ class SDRTests(unittest.TestCase):
                 self.assertEqual(rgb.shape, {1: (4480, 6720, 3), 8: (6720, 4480, 3)}[orientation])
             elif camera == "IPHONE":
                 self.assertIn(b"iPhone 18 Pro linear DNG", result.stdout)
-                self.assertEqual(b"+1 EV" in result.stdout, "--perturbed" in look)
                 self.assertEqual(rgb.shape, (8064, 6048, 3))
             elif camera == "ZR":
                 self.assertIn(b"Nikon ZR directional + relative", result.stdout)
@@ -584,7 +594,7 @@ class SDRTests(unittest.TestCase):
 
         neutral = render(self.output)
         self.assertFalse(identical(neutral[..., 0], neutral[..., 1]))
-        if camera == "IPHONE":
+        if self.command[-1] in self.perturbed_modes:
             check_exposure(neutral)
         for variable in (f"{camera}_COLOR_XMP", f"{camera}_MONO_XMP"):
             with self.subTest(look=variable):
@@ -599,7 +609,7 @@ class SDRTests(unittest.TestCase):
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
-                if camera == "IPHONE":
+                if self.command[-1] in self.perturbed_modes:
                     check_exposure(rgb, os.environ[variable])
                 if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "IPHONE"):
                     full = render(self.root / "import.tif", os.environ[variable], imported=True)

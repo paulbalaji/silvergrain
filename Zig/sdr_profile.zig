@@ -533,8 +533,8 @@ pub export fn sg_5d4_dimensions(bytes: [*]const u8, len: usize, width: *usize, h
     return true;
 }
 
-pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
-    if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
+pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, perturbed: bool) c_int {
+    if (imported and (perturbed or mono or table_len == 0 or points_len == 0)) return 8;
     const input = cr2.parse(bytes[0..len]) catch return 1;
     const width, const height = canon.dimensions(input.orientation);
     if (w != width or h != height) return 2;
@@ -556,6 +556,9 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         headroom.PatchShoulder.init(transform.neutral, @exp2(ev)) catch null
     else
         null;
+    // The shoulder is calibrated at the sensor baseline. Apply the
+    // Develop stop to scene gain without changing that calibration.
+    const exposure: f64 = if (perturbed) 1 else 0;
     var job = Render{
         .response = &response,
         .sensor = .{ .canon5d4 = patch },
@@ -566,7 +569,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         .rgba = rgba[0 .. w * h],
         .width = w,
         .transform = transform,
-        .ramp = @exp2(ev),
+        .ramp = @exp2(ev + exposure),
     };
     const result = runProfile(job);
     allocator.free(camera);
@@ -615,9 +618,11 @@ test "5D IV invalid source or import treatment leaves dimensions and pixels alon
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
     try std.testing.expect(!sg_5d4_dimensions("", 0, &w, &h));
     try std.testing.expectEqual([2]usize{ 1, 2 }, [2]usize{ w, h });
-    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, true));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, true, true));
+    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, true, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, true, true, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, false, true, true));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
