@@ -53,11 +53,36 @@ class ColourEdgeTests(unittest.TestCase):
         grey = np.zeros((65, 13, 3), np.uint16)
         grey[::2] = 65535
         report = colour_edges._measure(grey, grey)
-        for row in report.values():
+        for row in (report["pixel"], report["blocks"]):
             self.assertEqual(row["flat"], row["pairs"])
             self.assertEqual((row["coherent"], row["spurious"]), (0, 0))
             self.assertIsNone(row["gain"])
             self.assertIsNone(row["mae"])
+
+    def test_residuals_match_direct_block_means_across_strips(self):
+        rng = np.random.default_rng(19)
+        for h, w in ((131, 39), (68, 17), (5, 3), (1, 1)):
+            a, b = rng.integers(0, 65536, (2, h, w, 3), dtype=np.uint16)
+            rows = colour_edges._measure(a, b)["residual_rms"]
+            sides = [s for s in (1, 2, 4, 8, 16) if s <= min(h, w)]
+            self.assertEqual([r["side"] for r in rows], sides)
+            delta = colour_edges.prophoto.lab(a) - colour_edges.prophoto.lab(b)
+            for side, row in zip(sides, rows):
+                means = np.array([delta[y:y+side, x:x+side].mean(axis=(0, 1))
+                                  for y in range(0, h-side+1, side)
+                                  for x in range(0, w-side+1, side)])
+                self.assertEqual(row["count"], len(means))
+                self.assertAlmostEqual(row["lightness"], np.sqrt(np.mean(means[:, 0]**2)))
+                self.assertAlmostEqual(row["colour"], np.sqrt(np.mean(np.sum(means[:, 1:]**2, axis=1))))
+
+    def test_opposite_errors_cancel_in_block_means(self):
+        a = np.zeros((16, 16, 3), dtype=np.uint16)
+        a[:, ::2, 0] = 65535
+        rows = colour_edges._measure(a, a[:, ::-1])["residual_rms"]
+        for key in ("lightness", "colour"):
+            self.assertGreater(rows[0][key], 1)
+            for row in rows[1:]:
+                self.assertEqual(row[key], 0)
 
     def test_cli_requires_exact_repeat_and_registration(self):
         frame = np.random.default_rng(21).integers(4096, 45000, (219, 235, 3), dtype=np.uint16)
@@ -72,6 +97,7 @@ class ColourEdgeTests(unittest.TestCase):
                 self.assertEqual(report["eligible"], expected == 0)
                 self.assertNotIn("passed", report)
                 if expected:
+                    self.assertNotIn("residual_rms", report)
                     self.assertNotIn("pixel", report)
                     self.assertNotIn("blocks", report)
                 return report
@@ -79,6 +105,8 @@ class ColourEdgeTests(unittest.TestCase):
             for path in paths:
                 tifffile.imwrite(path, frame, photometric="rgb", iccprofile=profile())
             exact = check(0)
+            self.assertEqual(exact["residual_rms"][-1],
+                             dict(side=16, count=13*14, lightness=0, colour=0))
             for scale in ("pixel", "blocks"):
                 self.assertEqual(exact[scale]["gain"], 1)
                 self.assertEqual(exact[scale]["mae"], 0)

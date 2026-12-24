@@ -740,6 +740,90 @@ dot products by the sum of squared reference lengths. A value near
 one can hide large errors. Check `mae`, the mean length of the vector
 difference in Lab units, as well. Both are null without coherent pairs.
 
+#### Separate fine detail from broad colour error
+
+The same command returns `residual_rms` on eligible pairs. Each row
+reports the square block `side` in pixels and the `count` of complete
+blocks at that scale. Start at the top left and omit incomplete blocks
+on the right and bottom. Average signed D50 Lab differences within
+each block **before** squaring. The `lightness` result is the RMS of
+the mean L* differences. The `colour` result is the square root of
+the mean squared length of the a*, b* differences. Opposite errors
+can cancel at a larger scale. Compare all five sides (1, 2, 4, 8 and 16)
+alongside the edge counts. These diagnostics do not change the pass
+thresholds.
+
+On two [ISO 8000 Q3 imports](#isolate-the-q3-high-iso-colour-noise-estimate),
+we compared two experimental camera filters. Both fitted a line per
+camera channel against white-balanced brightness inside each window,
+then averaged predictions from all windows containing the pixel.
+Only the window size changed. Each image supplied 235,620 complete
+16×16 blocks. Edge misses use the separate 4×4 test above.
+
+| Frame | 16×16 colour RMS, 9×9 filter | 16×16 colour RMS, 25×25 filter | Coherent 4×4 changes | Missed, 9×9 | Missed, 25×25 |
+|---|---:|---:|---:|---:|---:|
+| Q6 | 2.6672 | 2.2675 | 240,725 | 3,606 | 5,943 |
+| H1 | 2.4414 | 1.7468 | 77,401 | 1,714 | 4,555 |
+
+The larger filter reduced broad colour error on both frames but
+missed more edges. Neither version passed either import.
+
+#### Test the Q3 brightness estimate
+
+We kept the 9×9 filter fixed for this test. It used signed samples
+after lens correction, before the camera profile. For each window
+let Y be the 1:2:1 weighted mean of camera channels divided by their
+as-shot neutral values. For channel C, use the slope
+
+`(cov(C,Y) + k × prior) / (var(Y) + k)`
+
+with population moments and
+`k = (128 + 0.25 × max(0, mean(Y)))²` in 16-bit camera units. Form a
+prior RGB vector by clamping the channel means to zero from below,
+adding 32 times the neutral vector and dividing by the resulting
+vector’s brightness. Use the corresponding channel for each slope.
+Pass each line through the local means. Average predictions before
+rounding. Both runs used the recorded ISO and retained the scene
+colour fade near white and hard endpoint guards at both ends.
+
+We estimated brightness weights on Q6 and H1. With NumPy’s
+`default_rng(4771)`, sample 90,000 non-overlapping 8×8 blocks without
+replacement per frame, in that order. Subtract each block’s channel
+means and divide by its mean 1:2:1 brightness. Do the same for
+Lightroom linear Y using its own mean. Require camera mean above 128,
+Y mean between 0.002 and 0.8, peak Y below 0.99 and standard deviation
+of normalized camera brightness below 0.15. This retained 8,283 and
+12,139 blocks respectively. A least-squares fit
+weighted equally by frame gave RGB fractions 0.241, 0.627 and 0.132.
+The simpler 2:5:1 weights gave a correlation of 0.9163 against 0.8843
+for 1:2:1. This fit includes Lightroom sharpening and tone processing.
+
+To isolate the change, let e be the difference between the source and
+filtered RGB, both white-balanced. Add `(eG − eB) / 8` equally to the
+three white-balanced channels of the filtered output. Convert the
+shift back to camera units before rounding. This changes brightness
+without altering the channel differences before rounding and clipping.
+
+We fixed this formula before testing H2 through H5. All six frames
+were already used for noise tests. Each column below covers 361,912,320
+pixels. Means, p95 and SSIM average six frame scores. We checked
+27,236,366 coherent reference changes at pixel scale across both axes.
+
+| Measure | 1:2:1 | 2:5:1 correction |
+|---|---:|---:|
+| Mean ΔE00 | 2.64349 | 2.60185 |
+| Mean frame p95 ΔE00 | 6.09321 | 5.99145 |
+| Linear Y SSIM | 0.977829 | 0.980550 |
+| Pixels disagreeing at black (%) | 2.7280 | 2.3421 |
+| Missed colour changes | 927,612 | 865,421 |
+| Passing imports out of six | 0 | 0 |
+
+Mean and p95 ΔE00 fell on each frame. SSIM improved on five. On H5
+it fell from 0.969563 to 0.967935 and the number of pixels at ΔE00 ≥ 3
+rose from 19,754,184 to 19,887,434. The two ISO 8000 frames also had
+slightly higher 16×16 colour RMS after correction. Keep the correction
+experimental. No desktop or offline rendering default changed.
+
 ### Check clipped edges and automatic black
 
 Repeat the combined neutral and Adobe Color commands above with `--auto-black` and new outputs. Compare each treatment with its own Lightroom pair. This option requires `--measured-tone` and reports the applied linear offset in `shadowBlack`. It samples every 17th pixel in each direction from (8, 8) after warp and before chroma filtering. Use the lowest white-balanced channel at each site. Limit the offset to the smaller of the 0.05th percentile and the gap to the first percentile. Apply exposure, cap at 1/256 and fade the correction to zero by a linear peak of 0.25 before the enhanced Look and measured curve. This is a scene estimate separate from sensor black subtraction.
