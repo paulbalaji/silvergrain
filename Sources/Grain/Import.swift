@@ -1,5 +1,6 @@
 import CoreImage
 import CryptoKit
+import Darwin
 import GrainZig
 import ImageIO
 import Vision
@@ -87,21 +88,32 @@ extension Imaging {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    // Copy beside the final path so the verified file can be renamed on the same volume.
+    // Publish only complete files. A concurrent writer can win the name even
+    // after the export plan has checked it, so never replace the destination.
+    static func publish(to destination: URL, write: (URL) throws -> Void) throws {
+        try Task.checkCancellation()
+        let temporary = destination.deletingLastPathComponent().appending(path: ".\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try write(temporary)
+        try Task.checkCancellation()
+        guard renamex_np(temporary.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            let code = errno
+            if code == ENOTSUP {
+                throw Failure("This volume cannot publish files without replacing existing ones. Choose another destination.")
+            }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+    }
+
     package static func copyVerified(_ source: URL, to destination: URL, expected: String,
                                      copy: (URL, URL) throws -> Void = FileManager.default.copyItem(at:to:)) throws {
-        try Task.checkCancellation()
-        let manager = FileManager.default
-        let temporary = destination.deletingLastPathComponent().appending(path: ".\(UUID().uuidString)")
-        guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-            throw Failure("Expected a regular file.")
+        try publish(to: destination) { temporary in
+            guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw Failure("Expected a regular file.")
+            }
+            try copy(source, temporary)
+            guard try digest(temporary) == expected else { throw Failure("Source changed. Copy discarded.") }
         }
-        // A failed copy (full disk or ejected card) can leave a partial file behind.
-        defer { try? manager.removeItem(at: temporary) }
-        try copy(source, temporary)
-        guard try digest(temporary) == expected else { throw Failure("Source changed. Copy discarded.") }
-        try Task.checkCancellation()
-        try manager.moveItem(at: temporary, to: destination)
     }
 
     package func ingest(_ input: URL, copyTo folder: URL? = nil, photographer: String = "") throws -> Photo {
@@ -230,7 +242,7 @@ package actor ImportBatch {
     var known = [String: String]()
     var byDigest = [String: [URL]]()
     var candidates = [Int: [URL]]()
-    var verified = Set<String>()
+    var verified = [String: [(url: URL, stamp: FileStamp)]]()
 
     package init(engine: Imaging, destination: URL?, photographer: String, library: [Photo]) async throws {
         self.engine = engine
@@ -256,6 +268,7 @@ package actor ImportBatch {
             }
             if destination == nil { return nil }
         }
+        var recovery: (url: URL, stamp: FileStamp)?
         if let destination {
             // A catalogue match may refer to an offline file, replaced bytes, or this
             // very card. Only another readable copy is grounds to skip a transfer.
@@ -267,17 +280,34 @@ package actor ImportBatch {
             }
             let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
             if let files = candidates[size] {
-                for file in files { verified.insert(try Imaging.digest(file)) }
+                for file in files {
+                    guard let stamp = try FileStamp(file) else { continue }
+                    let hash = try stamp.verifiedDigest(file)
+                    verified[hash, default: []].append((file, stamp))
+                }
                 candidates[size] = nil
             }
-            if verified.contains(digest) { return nil }
-            if known[destination.appending(path: url.lastPathComponent).path] != nil {
+            let target = destination.appending(path: url.lastPathComponent)
+            // A prior lookup may have hashed this file for another same-size original.
+            // Stale matches cannot justify skipping a transfer.
+            let matches = try verified[digest]?.filter { try FileStamp($0.url) == $0.stamp } ?? []
+            if !matches.isEmpty {
+                // A completed copy can outlive a cancelled catalogue save. Recover
+                // only the exact destination, leaving renamed duplicates alone.
+                guard known[target.path] == nil, let match = matches.first(where: { $0.url.path == target.path }),
+                      let source = try FileStamp(url), match.stamp.identity != source.identity else { return nil }
+                recovery = match
+            } else if known[target.path] != nil {
                 throw Failure("Another catalogue entry already uses this destination.")
             }
         }
-        let photo = try await engine.read(url, digest: digest, copyTo: destination, photographer: photographer)
-        known[photo.id] = photo.digest
-        verified.insert(digest)
+        let photo = try await engine.read(recovery?.url ?? url, digest: digest,
+                                          copyTo: recovery == nil ? destination : nil, photographer: photographer)
+        if let recovery, try FileStamp(recovery.url) != recovery.stamp {
+            throw Failure("The destination changed during import.")
+        }
+        known[photo.id] = digest
+        if destination != nil { byDigest[digest, default: []].append(photo.url) }
         return photo
     }
 }

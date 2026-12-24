@@ -62,6 +62,45 @@ extension Checks {
         let retry = try await ImportBatch(engine: engine, destination: again, photographer: "Alex", library: [photo, other])
         try expect(try await retry.add(a) == nil, "reconnected card skips completed transfer")
 
+        // The verified copy can survive a cancellation or a failed catalogue save.
+        let recovered = try Catalogue(at: root.appending(path: "Retry"))
+        let renamed = first.appending(path: "renamed.jpg")
+        try manager.copyItem(at: a, to: renamed)
+        try manager.copyItem(at: a, to: again.appending(path: renamed.lastPathComponent))
+        let resume = try await ImportBatch(engine: engine, destination: again, photographer: "Alex", library: recovered.load())
+        guard let missing = try await resume.add(a) else { throw Failure("Retry skipped an uncatalogued card copy.") }
+        try expect(try missing.url == photo.url && missing.digest == photo.digest && missing.photographer == "Alex" &&
+                   Data(contentsOf: a) == bytesA && Data(contentsOf: missing.url) == bytesA,
+                   "retry recovers the matching copy in place with photographer credit")
+        try expect(try await resume.add(renamed) == nil, "recover only one record for identical copies in a batch")
+        try recovered.save([missing])
+        let saved = try Catalogue(at: root.appending(path: "Retry")).load()
+        let repeatBatch = try await ImportBatch(engine: engine, destination: again, photographer: "Alex", library: saved)
+        let duplicate = try await repeatBatch.add(a)
+        try expect(saved.count == 1 && saved.first?.id == photo.id && duplicate == nil,
+                   "a recovered transfer stays unique after reopening")
+
+        // The first lookup also indexes every other destination of this size.
+        let changed = first.appending(path: "changed.jpg")
+        var altered = bytesA
+        guard let tag = altered.range(of: Data("Test Camera".utf8)) else { throw Failure("Missing camera tag.") }
+        altered[tag.lowerBound] ^= 1
+        try altered.write(to: changed)
+        let removed = again.appending(path: changed.lastPathComponent)
+        try manager.copyItem(at: changed, to: removed)
+        let stale = try await ImportBatch(engine: engine, destination: again, photographer: "Alex", library: [])
+        _ = try await stale.add(a)
+        try manager.removeItem(at: removed)
+        let recopied = try await stale.add(changed)
+        try expect(try recopied?.url == removed && Data(contentsOf: removed) == altered,
+                   "a removed same-size destination cannot suppress the next transfer")
+
+        let linked = shoot.appending(path: "Linked")
+        try manager.createDirectory(at: linked, withIntermediateDirectories: false)
+        try manager.linkItem(at: a, to: linked.appending(path: a.lastPathComponent))
+        let alias = try await ImportBatch(engine: engine, destination: linked, photographer: "Alex", library: [])
+        try expect(try await alias.add(a) == nil, "a hard link to the card is not a recovered copy")
+
         let failed = shoot.appending(path: "Failed.jpg")
         let previous = Set(try manager.contentsOfDirectory(atPath: shoot.path))
         do {
@@ -86,5 +125,15 @@ extension Checks {
         try expect(try Set(manager.contentsOfDirectory(atPath: shoot.path)) == previous &&
                    Data(contentsOf: a) == bytesA && Data(contentsOf: b) == bytesB,
                    "cancelled transfer cleans up staging and leaves cards intact")
+
+        try await expectError("another writer can claim the destination while a copy is staged") {
+            try Imaging.copyVerified(a, to: failed, expected: photo.digest) { source, temporary in
+                try manager.copyItem(at: source, to: temporary)
+                try bytesB.write(to: failed, options: .withoutOverwriting)
+            }
+        }
+        try expect(try Data(contentsOf: failed) == bytesB &&
+                   Set(manager.contentsOfDirectory(atPath: shoot.path)) == previous.union([failed.lastPathComponent]),
+                   "exclusive publication preserves the competing file and cleans up staging")
     }
 }

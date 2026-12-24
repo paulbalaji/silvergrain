@@ -380,8 +380,7 @@ package actor Imaging {
                                          outputSpace: space)
             try Task.checkCancellation()
             let data = try encode(result, type: .tiff, properties: nil)
-            try Task.checkCancellation()
-            try data.write(to: destination, options: .withoutOverwriting)
+            try Self.publish(to: destination) { try data.write(to: $0, options: .withoutOverwriting) }
         }
     }
 
@@ -390,8 +389,7 @@ package actor Imaging {
             let result = try exportFrame(photo, edge: options.longEdge, format: .RGBA8, decoderExposure: photo.isRaw)
             try Task.checkCancellation()
             let data = try exportJPEG(result, options: options)
-            try Task.checkCancellation()
-            try data.write(to: destination, options: .withoutOverwriting)
+            try Self.publish(to: destination) { try data.write(to: $0, options: .withoutOverwriting) }
         }
     }
 }
