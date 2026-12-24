@@ -179,6 +179,8 @@ LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh Frame.ARW Camera.dcp a
 
 The adapter writes demosaiced, unbalanced RGB16 little-endian triples to `camera.bin` and frame metadata to `meta.json`. It requires a rectangular Bayer mosaic and a common post-black scale. For a standard EOS 5D Mark IV lossless CR2 it subtracts each RGBG site’s own black level. Other paths require a common level. It checks the measured channel of each sample against the unpacked mosaic. Allow six bytes per active pixel plus space for outputs.
 
+For a mosaic DNG with a single full-area RGB GainMap in OpcodeList3, add `--dng-gain-map --reference-dng Frame.dng` using the original DNG passed to the probe. The offline renderer interpolates the shading correction at sensor pixel centres before crop, rotation and colour processing. It leaves `camera.bin` unchanged. Use the same command without `--dng-gain-map` as a control. This experiment requires unit pixel strides and matching active bounds, crop and white level. It excludes other opcodes, lens corrections and linear RGB DNGs. It does not change the app renderer.
+
 The stages are cumulative. The [DNG SDK rendering sequence](https://android.googlesource.com/platform/external/dng_sdk/+/de700ad461e35af50b28b861943a0b0753b10929/source/dng_render.cpp) provides a reference for ordering. Use the same crop and calibration options for all stages in a comparison.
 
 | Stage | Operation |
