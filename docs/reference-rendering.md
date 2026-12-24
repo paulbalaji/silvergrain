@@ -617,6 +617,59 @@ After `complete`, measure the two profiles separately. The normal `reference_run
 
 The first two commands take Lightroom neutral pixels to isolate the Look. The third takes a separately rendered neutral ProPhoto RGB16 TIFF. Repeat `--neutral` once per frame in capture order. Replay rejects reused files and links to exports from the wrong frame or stage. Verify source, profile and geometry independently, including for copied files. The scorer checks the local Monochrome profile digest against the capture. It compares plain linear ProPhoto Y with Y after the HSV table, measured base tone and composite curve. Each output is quantised once at RGB16. This offline approximation omits the profile’s local Clarity adjustment. It does not enable these profiles in the app.
 
+### Measure the change from neutral
+
+A small absolute error can hide a missing Look. For example, on the
+three [public iPhone frames](#compare-iphone-18-pro-linear-dngs),
+Lightroom neutral itself passed all three Adobe Color comparisons.
+Keep the absolute scores and measure how each renderer changed its
+own neutral image.
+
+Set `neutral`, `color` and `mono` to the candidate ProPhoto RGB16 exports
+for the same controlled exposure. Use separate files for both runs of
+each Lightroom reference. The three comparisons used for registration
+are neutral against neutral, Look against Look and the two Lightroom
+states against each other. Each needs nine reliable tiles at zero offset.
+
+```sh
+f=Frame001.tif
+"$py" Scripts/look_effect.py \
+  --neutral "$neutral" "$pair/neutral/$f" "$pair/repeat/$f" \
+  --look "$color" "$pair/look/$f" "$pair/look_repeat/$f"
+"$py" Scripts/look_effect.py --monochrome \
+  --neutral "$neutral" "$pair/neutral/$f" "$pair/repeat/$f" \
+  --look "$mono" "$pair/mono/$f" "$pair/mono_repeat/$f"
+```
+
+For Color, subtract the neutral D50 Lab vector from the rendered
+vector at each pixel. For Monochrome, compare only L* changes and
+require equal RGB channels in both Look outputs. The RMS error of
+doing nothing is `unchanged_rms`. Compare it with `residual_rms`, the
+RMS length of the difference between candidate and reference changes.
+These are diagnostics in Lab or L* units. Run `reference_score.py`
+separately for the absolute ΔE00 and SSIM thresholds.
+
+The projection of the candidate change onto the reference, divided
+by the squared reference length, gives `gain`. The cosine measures
+direction across the full frame. Both use all pixels and return null
+when their denominator is zero. For reference changes larger than
+one unit, count negative dot products as reversed and candidate
+changes below 0.25 units as missed. These counts can overlap.
+
+| Rear camera | Color unchanged RMS | Color rendered RMS | Mono unchanged RMS | Mono rendered RMS |
+| --- | ---: | ---: | ---: | ---: |
+| Main | 1.8155 | 0.2297 | 3.3206 | 1.0904 |
+| Ultra wide | 1.8025 | 0.3522 | 4.2759 | 0.7167 |
+| Telephoto | 1.6809 | 0.2293 | 4.3386 | 0.9146 |
+
+These are the [offline linear DNG renders](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison)
+at zero exposure adjustment. Each comparison used 48,771,072 pixels.
+On Main, 664,031 of 38,367,485 strong Monochrome changes reversed
+direction. The renderer omits the profile's +8 Clarity. Adding local
+contrast with a 33 × 33 mean lowered RMS on all three frames, but
+36 of 72 luminance gradient checks worsened. The renderer keeps
+the original treatment.
+
 ### Controlled Monochrome measurements
 
 On 18 public exposures from six required bodies, plain luminance passed 0/18 and Monochrome replay passed 18/18. These are offline profile measurements. Keep them separate from app, import and Adobe Color scores. No public iPhone 18 Pro pair was available.

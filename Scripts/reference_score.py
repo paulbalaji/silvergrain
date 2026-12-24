@@ -141,6 +141,11 @@ def _gradients(candidate, reference):
     return result
 
 
+def aligned(tiles):
+    return len(tiles) == 9 and all(
+        t["status"] == "ok" and t["dx"] == t["dy"] == 0 for t in tiles)
+
+
 def registered_pair(candidate, reference, repeat):
     """Paths must identify separate files. No resampling or alignment correction."""
     if candidate.samefile(reference) or candidate.samefile(repeat) or reference.samefile(repeat):
@@ -151,8 +156,7 @@ def registered_pair(candidate, reference, repeat):
     if not identical(b, c):
         raise ValueError("Reference repeat pixels differ")
     tiles = registration.tiles(a, b)
-    eligible = len(tiles) == 9 and all(
-        t["status"] == "ok" and t["dx"] == t["dy"] == 0 for t in tiles)
+    eligible = aligned(tiles)
     h, w = a.shape[:2]
     report = dict(height=h, width=w, pixels=h * w, eligible=eligible, passed=False, tiles=tiles)
     if not eligible:
