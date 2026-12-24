@@ -2413,3 +2413,95 @@ Frame D is sensitive to which pixels enter the score. Divide its full
 render into 12 rows and 17 columns of equal blocks. Omitting a single
 block raised the fraction at ΔE00 3 or higher from 4.984% to at least
 5% in 104 of the 204 trials. This check reused the same rendered pixels.
+
+### Test the frozen Q3 replay on eight new frames
+
+The native and calibrated imports both passed 6/8. Neither passed Q4
+or Q6. Keep these frames separate from A through G and from the earlier
+six-camera totals. We froze the five-image MLX fit before capture.
+No new frame supplied training or model selection pixels. Q6 then
+exposed a decoding failure, so both paths needed the same repair.
+
+Q1 through Q4 are frames from the same shoot as A through G in the
+[Photography Blog review](https://www.photographyblog.com/reviews/leica_q3_review)
+(DNG numbers 07, 13, 19 and 25). Q5 through Q8 are
+from a different [Fotopolis shoot](https://www.fotopolis.pl/testy/aparaty/36832-leica-q3-pierwsze-wrazenia-i-zdjecia-przykladowe-raw),
+DNG suffixes 0108, 0183, 0246 and 0291. Use orientation 8 for Q7 and
+1 for the others. All eight originals had distinct hashes from the
+earlier seven. Each path passed 3/4 in each group. The
+[zero marker repair](#render-a-q3-from-the-sensor-mosaic) left the
+other seven native imports pixel-identical.
+
+Lightroom Classic 16.1 build 202612111216, process 15.4, imported all
+eight with Adobe Standard v2, Adobe Color, As Shot white balance,
+sharpening 40 and colour noise reduction 25. Every repeat matched.
+Each comparison covers 60,318,720 pixels with all nine required tiles
+aligned. Both imports aligned on all 614 reliable additional tiles.
+Two on Q5 were ambiguous. Passing requires mean ΔE00 below 1, p95
+below 3 and Y SSIM above 0.99.
+
+| Q3 | ISO | Native mean ΔE00 | Replay mean ΔE00 | Native p95 ΔE00 | Replay p95 ΔE00 | Native Y SSIM | Replay Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Q1 | 100 | 0.806744 | 0.722477 | 2.383088 | 2.095424 | 0.996246 | 0.998622 |
+| Q2 | 100 | 0.499890 | 0.446013 | 1.403140 | 1.228434 | 0.995902 | 0.998834 |
+| Q3 | 100 | 0.901031 | 0.788451 | 2.621795 | 2.321530 | 0.996462 | 0.998311 |
+| Q4 | 250 | 1.196052 | 1.013404 | 3.084163 | 2.530776 | 0.995538 | 0.998066 |
+| Q5 | 200 | 0.570727 | 0.491430 | 1.265686 | 1.076511 | 0.995460 | 0.998021 |
+| Q6 | 8000 | 7.142532 | 7.150439 | 16.701672 | 16.781927 | 0.975029 | 0.976866 |
+| Q7 | 100 | 0.432133 | 0.383389 | 1.317017 | 1.121419 | 0.998283 | 0.999314 |
+| Q8 | 100 | 0.626809 | 0.584387 | 1.989203 | 1.815039 | 0.998245 | 0.999339 |
+
+Replay reduced mean and p95 ΔE00 on seven frames. Both errors grew
+at ISO 8000. Each frame contributed 120,621,584 adjacent pairs. Six
+improved on all eight whole-frame gradient measures. Q5 improved in
+luminance but added 23,809 missed, 473 reversed and 18,001 spurious
+colour transitions. Q6 added 2,017 spurious luminance transitions and
+212 missed colour transitions. Mean absolute colour gradient error
+increased on both frames. Clipped channel counts were unchanged.
+
+The separate zero-detail native comparisons passed 7/8 for neutral,
+7/8 for Adobe Color and 7/8 for Adobe Monochrome without the profile’s
++8 Clarity. Every control missed only Q6. The three respective mean
+ΔE00 scores on Q6 were 3.312, 3.175 and 0.774. Monochrome met both
+colour limits but missed Y SSIM at 0.98277. All 24 controlled pairs
+had identical repeats and aligned on all nine required tiles. Each
+treatment had one ambiguous additional tile on Q5. All +1 EV checks
+brightened the neutral reference. Those checks do not score Develop.
+
+### Isolate the Q3 high ISO colour noise estimate
+
+We kept Q6 and added five 60 MP DNGs from the same Fotopolis set.
+H1 through H5 have suffixes 0148, 0162, 0164, 0172 and 0178. H2 and
+H3 belong to the same ISO sequence. These six frames are a stress test,
+not six independent shoots. All Lightroom import pairs repeated exactly
+under the same settings as Q6. All nine required tiles aligned in each
+comparison. On each run 461 of 462 additional tiles aligned and one on
+H5 was ambiguous.
+
+In [the scene filter](../Zig/import_chroma.zig), change only
+`noiseVariance` for the untouched import. Compare the existing ISO 500
+ceiling with using the recorded ISO, then with positive infinite noise
+variance. The last case removes the attenuation of the wider filters.
+Keep the guided correction, endpoint protection and sharpening fixed.
+All values below are full-frame ΔE00.
+
+| Frame | ISO | Capped mean | Recorded mean | Limit mean | Capped p95 | Recorded p95 | Limit p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Q6 | 8000 | 7.1425 | 5.8614 | 5.5938 | 16.7017 | 15.7598 | 15.8590 |
+| H1 | 8000 | 8.4037 | 6.4133 | 6.0065 | 17.1966 | 16.5207 | 16.7508 |
+| H2 | 3200 | 3.3931 | 2.7221 | 2.5059 | 8.3198 | 6.6428 | 6.1075 |
+| H3 | 6400 | 5.4802 | 4.3405 | 4.1099 | 13.2247 | 11.4695 | 11.3845 |
+| H4 | 12500 | 8.7537 | 7.4095 | 7.2020 | 20.0460 | 19.4375 | 19.4942 |
+| H5 | 5000 | 6.0174 | 4.5201 | 4.1338 | 13.1711 | 11.0475 | 10.8522 |
+
+Across 723,729,504 adjacent pairs, using the recorded ISO reduced
+spurious colour transitions from 278,190,024 to 200,265,594 but
+increased missed colour transitions from 704,743 to 1,368,621.
+Both effects occurred on all six frames. At the smoothing limit the
+number missed reached 1,868,994. Channel clipping counts stayed fixed.
+No version passed any of the six frames. Y SSIM stayed below 0.98103.
+
+The six native neutral controls also missed without the import filter.
+On H4, 27.35% of Lightroom pixels had at least one zero channel,
+compared with 0.15% in the native neutral render. Check black subtraction
+and the timing of clipping before changing the noise estimate.
