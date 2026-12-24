@@ -39,11 +39,11 @@ fn develop(src: RGB, matrix: *const Matrix) RGB {
 }
 
 pub fn cameraFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64) ![]Camera {
-    return decodeFrame(allocator, data, rotated, neutral, false, 0);
+    return decodeFrame(allocator, data, rotated, neutral, false, .{});
 }
 
-pub fn relativeFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64, mono_iso: u16) ![]Camera {
-    return decodeFrame(allocator, data, rotated, neutral, true, mono_iso);
+pub fn relativeFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64, noise: bayer.Q3Noise) ![]Camera {
+    return decodeFrame(allocator, data, rotated, neutral, true, noise);
 }
 
 // Compute all replacements from the original sites before applying any.
@@ -80,7 +80,7 @@ fn repairDefects(allocator: std.mem.Allocator, raw: []u16, stride: usize) !void 
     for (patches.items) |patch| raw[patch.index] = patch.value;
 }
 
-fn decodeFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64, comptime relative: bool, mono_iso: u16) ![]Camera {
+fn decodeFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64, comptime relative: bool, noise: bayer.Q3Noise) ![]Camera {
     const frame = try allocator.alloc(Camera, width * height);
     errdefer allocator.free(frame);
     {
@@ -92,7 +92,7 @@ fn decodeFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, ne
             try repairDefects(allocator, raw, width);
         }
         if (relative)
-            try bayer.q3Relative(raw, width, height, frame, neutral, mono_iso)
+            try bayer.q3Relative(raw, width, height, frame, neutral, noise)
         else
             try bayer.demosaic(raw, width, height, frame, neutral);
     }
@@ -162,7 +162,7 @@ pub fn main(init: std.process.Init) !void {
     if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return error.UnsupportedDng;
     const calibration = try dng.q3Calibration(data);
     const pixels = if (relative)
-        try relativeFrame(std.heap.page_allocator, data, false, calibration.neutral, 0)
+        try relativeFrame(std.heap.page_allocator, data, false, calibration.neutral, .{})
     else
         try cameraFrame(std.heap.page_allocator, data, false, calibration.neutral);
     defer std.heap.page_allocator.free(pixels);

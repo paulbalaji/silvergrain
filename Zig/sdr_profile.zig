@@ -50,9 +50,9 @@ fn decodeTable(table: *[65536]f64) void {
 
 // Keep the full active area until bicubic correction has sampled the margins.
 // Only the upright crop and one strip of floating point codes are needed here.
-fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, neutral: RGB, w: usize, h: usize, relative: bool, mono_iso: u16) ![]Camera {
+fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, neutral: RGB, w: usize, h: usize, relative: bool, noise: bayer.Q3Noise) ![]Camera {
     const frame = if (relative)
-        try q3.relativeFrame(allocator, data, h > w, neutral, mono_iso)
+        try q3.relativeFrame(allocator, data, h > w, neutral, noise)
     else
         try q3.cameraFrame(allocator, data, h > w, neutral);
     defer allocator.free(frame);
@@ -288,11 +288,11 @@ fn monoLuminance(y: f64, noise: f64) f64 {
 }
 
 test "Q3 Monochrome sensor response fades in and leaves white fixed" {
-    try std.testing.expectEqual(0, bayer.monoStrength(0));
-    try std.testing.expectEqual(0, bayer.monoStrength(800));
-    try std.testing.expectEqual(1.0 / 3.0, bayer.monoStrength(1600));
-    try std.testing.expectEqual(1, bayer.monoStrength(3200));
-    try std.testing.expectEqual(1, bayer.monoStrength(12500));
+    try std.testing.expectEqual(0, bayer.isoStrength(0));
+    try std.testing.expectEqual(0, bayer.isoStrength(800));
+    try std.testing.expectEqual(1.0 / 3.0, bayer.isoStrength(1600));
+    try std.testing.expectEqual(1, bayer.isoStrength(3200));
+    try std.testing.expectEqual(1, bayer.isoStrength(12500));
     try std.testing.expectEqual(0.125, monoLuminance(0.125, 0));
     try std.testing.expectEqual(0, monoLuminance(0, 1));
     var previous: f64 = 0;
@@ -322,14 +322,18 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h
     const ramp = @exp2(p.exposure_offset);
     const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
     const allocator = std.heap.page_allocator;
-    const mono_iso: u16 = if (treatment == .monochrome) dng.q3ImportIso(data) catch 0 else 0;
-    const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb, mono_iso) catch return 5;
+    const colour = treatment == .prophoto and look != null;
+    const noise = bayer.Q3Noise{
+        .iso = if (treatment == .monochrome or colour) dng.q3ImportIso(data) catch 0 else 0,
+        .colour = colour,
+    };
+    const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb, noise) catch return 5;
     defer allocator.free(camera);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
     return runProfile(.{
         .sensor = .{ .q3 = patch },
-        .mono_noise = bayer.monoStrength(mono_iso),
+        .mono_noise = bayer.isoStrength(noise.iso),
         .import_iso = iso,
         .look = look,
         .treatment = treatment,

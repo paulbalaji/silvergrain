@@ -788,7 +788,8 @@ with Adobe Standard v2 and the corresponding local Look. Keep sharpening
 and noise reduction at zero. The Monochrome renderer omits +8 Clarity.
 
 The following measurements use the reconstruction in `68a9fd2`.
-See the [updated Monochrome measurements](#reconstruct-green-for-high-iso-q3-monochrome) below.
+See the later [Monochrome](#reconstruct-green-for-high-iso-q3-monochrome)
+and [Adobe Color](#reconstruct-high-iso-q3-adobe-color) results below.
 All twelve controlled Lightroom exports repeated exactly. All 108
 required tiles aligned. For each Look, 461 of 462 additional tiles
 aligned and one on H5 was ambiguous. All five new neutral exports matched
@@ -894,6 +895,59 @@ Across all six frames, false black pixels rose from 4,422 to 4,438
 while total black endpoint disagreements fell from 4,652,987 to
 4,639,451. Adobe Color still misses both colour limits on all six.
 The desktop app, untouched import and Develop scores are unchanged.
+
+#### Reconstruct high ISO Q3 Adobe Color
+
+Use the same controlled Lightroom pairs and `RenderPairs --q3-sdr`
+with Adobe Standard v2 and Adobe Color. This offline comparison leaves
+untouched import, neutral, Monochrome and the desktop renderer unchanged.
+The six exposures informed the fit and come from one public collection.
+
+At ISO 3200 and above, start with the Monochrome green interpolation
+above and use seven eighths of its curvature exponent. When a red or
+blue neighbour falls below black, keep its negative contribution until
+the missing channel has been interpolated. Leave measured sites alone.
+Average the two diagonal estimates equally so a large green difference
+caused by noise cannot select one diagonal. Fade these changes in from
+ISO 800 to 3200. Missing or unsupported ISO retains the original path.
+
+| Frame | ISO | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
+|---|---:|---:|---:|---:|
+| Q6 | 8000 | 2.167864 | 5.196003 | 0.995049 |
+| H1 | 8000 | 2.392101 | 5.544857 | 0.992516 |
+| H2 | 3200 | 1.636843 | 3.766591 | 0.996198 |
+| H3 | 6400 | 1.831516 | 4.225436 | 0.996085 |
+| H4 | 12500 | 2.549796 | 6.529179 | 0.993607 |
+| H5 | 5000 | 2.205975 | 4.962607 | 0.992875 |
+
+All six reached SSIM above 0.99. None met either colour threshold.
+Relative to `9a0e3ab`, mean frame ΔE00 fell from 3.181044 to 2.130682,
+mean frame p95 from 7.507388 to 5.037445 and mean frame linear Y SSIM
+rose from 0.987305 to 0.994388. All 54 required and 462 additional
+tiles aligned. Of 361,912,320 pixels, 71,309,979 still had ΔE00 ≥ 3,
+down from 152,796,550.
+
+On each exposure, absolute gradient error and counts of missed,
+reversed and spurious transitions fell for both luminance and colour.
+Of 723,729,504 adjacent pairs, Lightroom had 686,331,805 colour
+changes above the threshold. Silvergrain missed 1,074,268, down
+from 1,163,298. Ten of the 36 brightness bands had more misses,
+adding 2,847 in those bands.
+
+The [coherent edge check](raw-profiles.md#check-coherent-colour-edges)
+requires support from three of four parallel neighbours. Of
+300,765,902 such edges, misses fell from 195,309 to 157,530.
+Grouping these edges by the brighter reference pixel showed fewer
+misses in all 36 bands. On the separate 4×4 block test, misses fell
+from 35,634 to 13,410 across 35,097,379 reference edges.
+
+Shadow clipping remains a large error. Silvergrain missed 45,771,244
+pixels with at least one zero channel in Lightroom, down from
+45,981,757. False detections rose from 37 to 102. In a separate
+patch test using the Monochrome curvature exponent, we warped the
+below-black deficits separately and subtracted them from clipped
+camera RGB. This reduced clipping disagreement on H4 but increased
+mean ΔE00 on H1 and H5. We kept measured samples clipped.
 
 ## Diagnose lens repeatability
 

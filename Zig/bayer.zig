@@ -31,50 +31,59 @@ fn scale(comptime levels: Levels, value: i32) u16 {
 /// Raw and camera RGB must be disjoint and hold exactly width × height pixels.
 /// The decoder must resolve any defect markers before interpolation.
 pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
-    return interpolate(q3_levels, raw, width, height, output, neutral, 0);
+    return interpolate(q3_levels, raw, width, height, output, neutral, .{});
 }
 
 /// Relative interpolation for the Q3 and the optional ILCE-7M4 comparison.
 /// Both have black 512 and white 16383.
 pub fn q3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
-    return q3Relative(raw, width, height, output, neutral, 0);
+    return q3Relative(raw, width, height, output, neutral, .{});
 }
 
 // Leave low ISO and missing EXIF unchanged. Ramp over two stops to
 // avoid a discontinuity at the first measured high ISO exposure.
-pub fn monoStrength(iso: u16) f64 {
+pub fn isoStrength(iso: u16) f64 {
     return @min(1, @as(f64, @floatFromInt(iso -| 800)) / 2400);
 }
 
-pub fn q3Relative(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, mono_iso: u16) !void {
-    return interpolate(.{ .black = q3_levels.black, .relative = true }, raw, width, height, output, neutral, mono_iso);
+pub const Q3Noise = struct {
+    iso: u16 = 0,
+    colour: bool = false,
+
+    fn colourStrength(self: Q3Noise) f64 {
+        return if (self.colour) isoStrength(self.iso) else 0;
+    }
+};
+
+pub fn q3Relative(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, noise: Q3Noise) !void {
+    return interpolate(.{ .black = q3_levels.black, .relative = true }, raw, width, height, output, neutral, noise);
 }
 
 /// Lossless Sony retains the full 14-bit range, including clipped
 /// negative excursions below the 512 pedestal on high-ISO exposures.
 pub fn sonyLossless(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, relative: bool) !void {
-    if (relative) return interpolate(.{ .black = 512, .relative = true, .allow_zero = true }, raw, width, height, output, neutral, 0);
-    return interpolate(.{ .black = 512, .allow_zero = true }, raw, width, height, output, neutral, 0);
+    if (relative) return interpolate(.{ .black = 512, .relative = true, .allow_zero = true }, raw, width, height, output, neutral, .{});
+    return interpolate(.{ .black = 512, .allow_zero = true }, raw, width, height, output, neutral, .{});
 }
 
 pub fn zr(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
-    return interpolate(zr_levels, raw, width, height, output, neutral, 0);
+    return interpolate(zr_levels, raw, width, height, output, neutral, .{});
 }
 
 pub fn zrRelative(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
-    return interpolate(.{ .black = zr_levels.black, .relative = true }, raw, width, height, output, neutral, 0);
+    return interpolate(.{ .black = zr_levels.black, .relative = true }, raw, width, height, output, neutral, .{});
 }
 
 pub fn gr3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
-    return interpolate(gr3_levels, raw, width, height, output, neutral, 0);
+    return interpolate(gr3_levels, raw, width, height, output, neutral, .{});
 }
 
 /// The 5D IV probe subtracts plane differences before interpolation.
 pub fn canon5d4(comptime black: comptime_int, comptime relative: bool, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
-    return interpolate(.{ .black = black, .relative = relative }, raw, width, height, output, neutral, 0);
+    return interpolate(.{ .black = black, .relative = relative }, raw, width, height, output, neutral, .{});
 }
 
-fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, mono_iso: u16) !void {
+fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, noise: Q3Noise) !void {
     if (width < 2 or height < 2 or raw.len != output.len or
         raw.len % width != 0 or raw.len / width != height) return error.InvalidDimensions;
     // All supported layouts normalize camera neutral to green.
@@ -103,7 +112,7 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
                 const interior = x >= 2 and y >= 2 and x + 2 < width and y + 2 < height;
                 const n = if (y & 1 == 0) neutral[0] else neutral[2];
                 const green = if (levels.relative and interior and c != levels.white) green: {
-                    const code = relativeGreen(levels, c, n, mono_iso, rows, x, left, right, left2, right2);
+                    const code = relativeGreen(levels, c, n, noise, rows, x, left, right, left2, right2);
                     // Both fades can apply on a saturated coloured edge.
                     const shadow = if (code < 1024) blend(greenEstimate(levels, c, n, h, v, true), code, code) else code;
                     const headroom = 65535 - measured;
@@ -116,6 +125,8 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
             }
         }
     }
+
+    const chroma = Chroma{ .raw = raw, .strength = noise.colourStrength() };
 
     // Fill only missing red and blue. Keep the additive estimate at
     // the border and at clipped centres.
@@ -134,14 +145,14 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
                 if ((x ^ y) & 1 == 0) {
                     const indices = [4]usize{ above + l, above + r, below + l, below + r };
                     const headroom = 65535 - pixel[row];
-                    const relative = relativeDiagonal(levels, output, neutral, pixel[1], 2 - row, indices);
+                    const relative = relativeDiagonal(levels, chroma, output, neutral, pixel[1], 2 - row, indices);
                     pixel[2 - row] = if (headroom < 1024)
                         blend(quantize(average(levels, output, neutral, pixel[1], 2 - row, indices)), relative, headroom)
                     else
                         relative;
                 } else {
-                    pixel[row] = relativePair(levels, output, neutral, pixel[1], row, mid + l, mid + r);
-                    pixel[2 - row] = relativePair(levels, output, neutral, pixel[1], 2 - row, above + x, below + x);
+                    pixel[row] = relativePair(levels, chroma, output, neutral, pixel[1], row, mid + l, mid + r);
+                    pixel[2 - row] = relativePair(levels, chroma, output, neutral, pixel[1], 2 - row, above + x, below + x);
                 }
             } else if ((x ^ y) & 1 == 0) {
                 pixel[2 - row] = diagonal(levels, output, neutral, pixel.*, 2 - row, .{
@@ -164,7 +175,7 @@ const Estimate = struct {
     value: f64,
     cost: f64,
 
-    fn along(comptime levels: Levels, centre: f64, n: f64, mono_iso: u16, offset: f64, a: u16, b: u16, l: u16, r: u16) Estimate {
+    fn along(comptime levels: Levels, centre: f64, n: f64, noise: Q3Noise, offset: f64, a: u16, b: u16, l: u16, r: u16) Estimate {
         const gl = lifted(levels, a);
         const gr = lifted(levels, b);
         const cl = lifted(levels, l) + offset;
@@ -175,9 +186,12 @@ const Estimate = struct {
         // Trust the colour ratio more where green rises above the
         // estimated noise floor. Keep a third of the shift in shadows.
         const signal = green - 192;
-        const floor = @as(f64, @floatFromInt(mono_iso)) / 4;
-        const w = if (mono_iso != 0) signal * signal / (signal * signal + floor * floor) else 0;
-        const q = (n + monoStrength(mono_iso) * ((1 + 2 * w) / 3) * (1 - n)) / 2;
+        const floor = @as(f64, @floatFromInt(noise.iso)) / 4;
+        const w = if (noise.iso != 0) signal * signal / (signal * signal + floor * floor) else 0;
+        // A smaller curvature correction limits chroma errors where
+        // the same green estimate feeds the missing red or blue.
+        const exponent = (n + isoStrength(noise.iso) * ((1 + 2 * w) / 3) * (1 - n)) / 2;
+        const q = exponent * (1 - noise.colourStrength() / 8);
         // First-order rational approximation of (centre/colour)^q
         // about unity, matching its linear and quadratic terms.
         const gain = 1 + q * delta / (colour + 0.5 * (1 - q) * delta);
@@ -189,14 +203,14 @@ const Estimate = struct {
     }
 };
 
-fn relativeGreen(comptime levels: Levels, c: i32, n: f64, mono_iso: u16, rows: [5][]const u16, x: usize, l: usize, r: usize, l2: usize, r2: usize) u16 {
-    // In noisy Monochrome frames, match the colour pedestal to the
+fn relativeGreen(comptime levels: Levels, c: i32, n: f64, noise: Q3Noise, rows: [5][]const u16, x: usize, l: usize, r: usize, l2: usize, r2: usize) u16 {
+    // In noisy Q3 frames, match the colour pedestal to the
     // as-shot neutral and move the curvature exponent towards 1/2.
-    const mono_noise = monoStrength(mono_iso);
-    const offset = 192 * (n - 1) * mono_noise;
+    const strength = isoStrength(noise.iso);
+    const offset = 192 * (n - 1) * strength;
     const centre = lifted(levels, c) + offset;
-    const h = Estimate.along(levels, centre, n, mono_iso, offset, rows[2][l], rows[2][r], rows[2][l2], rows[2][r2]);
-    const v = Estimate.along(levels, centre, n, mono_iso, offset, rows[1][x], rows[3][x], rows[0][x], rows[4][x]);
+    const h = Estimate.along(levels, centre, n, noise, offset, rows[2][l], rows[2][r], rows[2][l2], rows[2][r2]);
+    const v = Estimate.along(levels, centre, n, noise, offset, rows[1][x], rows[3][x], rows[0][x], rows[4][x]);
     // Use a common floor when neither axis is resolved. On a sharp
     // stripe a flat axis should win without contamination from across it.
     const floor = @max(0, 0.375 - @max(h.cost, v.cost));
@@ -204,7 +218,7 @@ fn relativeGreen(comptime levels: Levels, c: i32, n: f64, mono_iso: u16, rows: [
     const wv = @max(floor, h.cost) * @max(floor, h.cost);
     const directional = (h.value * wh + v.value * wv) / (wh + wv);
     // Noise can make one direction look much stronger by chance.
-    const value = directional + (0.875 * mono_noise) * (0.5 * (h.value + v.value) - directional);
+    const value = directional + (0.875 * strength) * (0.5 * (h.value + v.value) - directional);
     return scale(levels, @intFromFloat(@round(std.math.clamp(16 * (value + levels.black - 192), 0, 16 * levels.white))));
 }
 
@@ -213,13 +227,26 @@ fn blend(base: u16, value: u16, distance: u16) u16 {
     return quantize(w * @as(f64, @floatFromInt(value)) + (1 - w) * @as(f64, @floatFromInt(base)));
 }
 
-fn relativePair(comptime levels: Levels, rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, i: usize, j: usize) u16 {
+const Chroma = struct {
+    raw: []const u16,
+    strength: f64,
+};
+
+fn relativePair(comptime levels: Levels, chroma: Chroma, rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, i: usize, j: usize) u16 {
     const a = rgb[i];
     const b = rgb[j];
     const s: f64 = @floatFromInt(@as(u32, a[1]) + b[1]);
     const m: f64 = @floatFromInt(@as(u32, a[c]) + b[c]);
     const d = @as(f64, @floatFromInt(g)) - s / 2;
     const base = average(levels, rgb, n, g, c, .{ i, j });
+    // Measured sites have already been clipped to unsigned RGB. Keep
+    // the negative contribution of a below-black neighbour in the
+    // additive estimate. Such a pair has no support for a ratio.
+    if (chroma.strength > 0 and (a[c] == 0 or b[c] == 0)) {
+        const deficit = (levels.black -| chroma.raw[i]) + (levels.black -| chroma.raw[j]);
+        const scale_pair = 65535.0 / (2.0 * (levels.white - levels.black));
+        return quantize(base - chroma.strength * @as(f64, @floatFromInt(deficit)) * scale_pair);
+    }
     // Fade back to the additive estimate across clipped or poorly supported edges.
     const floor: f64 = @floatFromInt(@min(a[1], b[1], a[c], b[c], g));
     if (floor == 0 or @abs(d) * 4 >= s) return quantize(base);
@@ -229,14 +256,19 @@ fn relativePair(comptime levels: Levels, rgb: []const [3]u16, n: [3]f64, g: u16,
     return quantize(base + support * (ratio - base));
 }
 
-fn relativeDiagonal(comptime levels: Levels, rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, indices: [4]usize) u16 {
+fn relativeDiagonal(comptime levels: Levels, chroma: Chroma, rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, indices: [4]usize) u16 {
     const nw, const ne, const sw, const se = indices;
-    const ac = relativePair(levels, rgb, n, g, c, nw, se);
-    const bc = relativePair(levels, rgb, n, g, c, ne, sw);
+    const ac = relativePair(levels, chroma, rgb, n, g, c, nw, se);
+    const bc = relativePair(levels, chroma, rgb, n, g, c, ne, sw);
+    const mean = @as(f64, @floatFromInt(@as(u32, ac) + bc)) / 2;
+    if (chroma.strength == 1) return quantize(mean);
     const ga: f64 = @floatFromInt(@abs(@as(i32, rgb[nw][1]) - rgb[se][1]));
     const gb: f64 = @floatFromInt(@abs(@as(i32, rgb[ne][1]) - rgb[sw][1]));
     const t = @as(f64, @floatFromInt(g)) / 8 + 256;
-    return quantize((@as(f64, @floatFromInt(ac)) * (gb + t) + @as(f64, @floatFromInt(bc)) * (ga + t)) / (ga + gb + 2 * t));
+    // In noise, a large green jump can give the wrong diagonal
+    // nearly all the weight. Average the two directions instead.
+    const weighted = (@as(f64, @floatFromInt(ac)) * (gb + t) + @as(f64, @floatFromInt(bc)) * (ga + t)) / (ga + gb + 2 * t);
+    return quantize(weighted + chroma.strength * (mean - weighted));
 }
 
 // Use the symmetric Malvar estimate near borders, at saturation and when
@@ -581,17 +613,32 @@ test "Q3 relative interpolation preserves RGGB measurements and transposes exact
     }
     try q3(&raw, side, side, &rgb, test_neutral);
     const original = rgb;
-    for ([_]u16{ 0, 800, 1600, 3200, 8000 }) |iso| {
-        try q3Relative(&raw, side, side, &rgb, test_neutral, iso);
-        try q3Relative(&transposed, side, side, &rotated, test_neutral, iso);
-        var changed = false;
-        for (rgb, 0..) |pixel, i| {
-            const c = (i / side) % 2 + (i % side) % 2;
-            try testing.expectEqual(scale(q3_levels, @as(i32, raw[i]) * 16), pixel[c]);
-            try testing.expectEqual(pixel, rotated[(i % side) * side + i / side]);
-            changed = changed or pixel[1] != original[i][1];
+    for ([_]bool{ false, true }) |colour| {
+        for ([_]u16{ 0, 800, 1600, 3200, 8000 }) |iso| {
+            const settings = Q3Noise{ .iso = iso, .colour = colour };
+            try q3Relative(&raw, side, side, &rgb, test_neutral, settings);
+            try q3Relative(&transposed, side, side, &rotated, test_neutral, settings);
+            var changed = false;
+            for (rgb, 0..) |pixel, i| {
+                const c = (i / side) % 2 + (i % side) % 2;
+                try testing.expectEqual(scale(q3_levels, @as(i32, raw[i]) * 16), pixel[c]);
+                try testing.expectEqual(pixel, rotated[(i % side) * side + i / side]);
+                changed = changed or pixel[1] != original[i][1];
+            }
+            try testing.expectEqual(iso > 800, changed);
         }
-        try testing.expectEqual(iso > 800, changed);
+    }
+}
+
+test "Q3 Colour retains negative red contributions only at missing sites" {
+    const raw = [_]u16{ 384, 768 };
+    const rgb = [_][3]u16{ .{ 0, 512, 0 }, .{ 1057, 512, 0 } };
+    const levels = Levels{ .black = q3_levels.black, .relative = true };
+    // Both green neighbours equal the centre. ISO therefore changes
+    // only the contribution of the red sample 128 codes below black.
+    for ([_]f64{ 0, 0.5, 1 }, [_]u16{ 529, 396, 264 }) |strength, expected| {
+        const pair = Chroma{ .raw = &raw, .strength = strength };
+        try testing.expectEqual(expected, relativePair(levels, pair, &rgb, test_neutral, 512, 0, 0, 1));
     }
 }
 
