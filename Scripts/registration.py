@@ -56,6 +56,14 @@ def _offset(a, b, window):
     return dict(status=status, dx=dx, dy=dy, peak=peak, unshifted=unshifted, runner_up=runner_up)
 
 
+def _dimensions(a, b):
+    if a.shape != b.shape or a.ndim != 3 or a.shape[2] != 3:
+        raise ValueError("Expected matching H × W × 3 dimensions")
+    if any(rgb.dtype.kind != "u" or rgb.dtype.itemsize != 2 for rgb in (a, b)):
+        raise TypeError("Expected uint16 RGB")
+    return a.shape[:2]
+
+
 def tiles(a, b):
     """Return nine integer displacement estimates on unresampled RGB16 arrays.
 
@@ -65,20 +73,34 @@ def tiles(a, b):
     Null offsets indicate flat, weak, boundary or ambiguous matches. These
     are diagnostic heuristics. They do not certify pixel alignment.
     """
-    if a.shape != b.shape or a.ndim != 3 or a.shape[2] != 3:
-        raise ValueError("Expected matching H × W × 3 dimensions")
-    if any(rgb.dtype.kind != "u" or rgb.dtype.itemsize != 2 for rgb in (a, b)):
-        raise TypeError("Expected uint16 RGB")
-    height, width = a.shape[:2]
+    height, width = _dimensions(a, b)
     radius = min(256, min(width, height) * 15 // 100)
     if radius < 32:
         raise ValueError("Image too small for 64-pixel tiles")
+    return _grid(a, b, radius, [width * x // 100 for x in (15, 50, 85)],
+                 [height * y // 100 for y in (15, 50, 85)])
+
+
+def dense_tiles(a, b):
+    """Supplementary 320 px windows, 11 along the long axis and 7 across.
+
+    Centres span the frame from 320 pixels inside each edge. This grid
+    does not participate in the nine-tile reference eligibility check.
+    """
+    h, w = _dimensions(a, b)
+    nx, ny = (7, 11) if h > w else (11, 7)
+    if w - 640 < nx - 1 or h - 640 < ny - 1:
+        raise ValueError("Image too small for distinct dense tile centres")
+    return _grid(a, b, 160, np.linspace(320, w - 320, nx, dtype=int).tolist(),
+                 np.linspace(320, h - 320, ny, dtype=int).tolist())
+
+
+def _grid(a, b, radius, xs, ys):
     hann = np.hanning(2 * radius)
     window = np.outer(hann, hann)
     rows = []
-    for fy in (15, 50, 85):
-        for fx in (15, 50, 85):
-            x, y = width * fx // 100, height * fy // 100
+    for y in ys:
+        for x in xs:
             box = np.s_[y - radius:y + radius, x - radius:x + radius]
             rows.append(dict(x=x, y=y, size=2 * radius, **_offset(a[box], b[box], window)))
     return rows

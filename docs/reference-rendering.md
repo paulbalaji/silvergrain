@@ -9,7 +9,7 @@
 Use the [comparison environment](../README.md#compare-with-lightroom-locally) and local Lightroom Classic on macOS. Choose a new directory. Set aside independent shoots before tuning. Include daylight, artificial and mixed light, skin tones, deep shadows, saturated highlights, straight edges and fine texture. Record the camera firmware, lens, profile file hash, OS build, GPU setting and shoot split locally. Keep the same source and rendering settings throughout each comparison. Exclude previously edited originals and inspect embedded settings, including DNG crops, masks, curves and HSL. The script verifies the listed controls only.
 
 ```sh
-lab="$PWD/.build/reference-01"
+lab="$HOME/Pictures/SilvergrainTests/batch-01"
 .build/metrics-env/bin/python Scripts/reference_capture.py "$lab" \
   --lightroom 16.1 --process 15.4 \
   --frame /path/to/q3.dng 'Adobe Standard v2' \
@@ -18,7 +18,7 @@ lab="$PWD/.build/reference-01"
 
 1. The command makes verified copies, a local manifest and a Lua script bound to one empty catalogue. Profiles above worked on the samples tested. Specify the actual profile available for each frame. For a synthetic check use the [Identity0 chart](raw-profiles.md#compare-baseline-exposure) and profile `SG Identity0`.
 2. Put the generated `SilvergrainReference.lua` in `~/Library/Application Support/Adobe/Lightroom/Scripts/` without replacing other scripts. Use File → New Catalog and create **SilvergrainReference** inside the new run directory. After relaunch the expected path is `$lab/SilvergrainReference/SilvergrainReference.lrcat`. Keep XMP auto-write off, sync off, and record the Lightroom RAW defaults. Use Scripts → SilvergrainReference once. This is a developer script using [Lightroom Classic’s Lua SDK](https://developer.adobe.com/lightroom-classic/).
-3. Wait for `complete`. Inspect `readback.tsv`, especially the profile, Look, process, WB and lens state. The script refuses other catalogues, existing captures and unexpected settings. On failure keep the partial evidence and use a fresh run. Remove only the generated script and reopen the original catalogue. Keep references, logs and recipes private.
+3. Wait for `complete`. Inspect `readback.tsv`, especially the profile, Look, process, WB and lens state. The script refuses other catalogues, existing captures and unexpected settings. On failure keep the partial evidence and use a fresh run. Keep the test catalogue open for the next batch. Keep references, logs and recipes private.
 4. Run the scorer from the repository root. It generates separate XMP recipes in temporary storage, invokes RenderPairs on the copies and discards the candidates after scoring.
 
 ```sh
@@ -50,6 +50,45 @@ Use one uncompressed upright RGB16 ProPhoto TIFF per render with its original di
 - Also inspect linear Y RMSE, any-channel black and white endpoints, their disagreement rates and detail at 100%. A metric pass alone cannot establish profile support or recover clipped texture.
 - Exit 0 means all measured rows meet the numerical targets, 1 indicates a miss, 2 indicates an invalid capture, failed render or ineligible comparison. Keep every exclusion in the denominator. A changed repeat invalidates that row. Reject whole runs with incorrect input hashes, settings or incomplete capture. Repeat across restarts and report instability before using results for optimisation.
 
+## Reuse the Silvergrain catalogue
+
+Keep the dedicated test catalogue open between batches. Keep its original run directory, generated script, manifest, completion marker and input copies. Store long-lived runs outside build cleanup directories. For the next batch choose a **new** output directory and pass the **original** run as `--reuse-catalogue`. Use the same Lightroom and process versions.
+
+```sh
+next="$HOME/Pictures/SilvergrainTests/batch-02"
+.build/metrics-env/bin/python Scripts/reference_capture.py "$next" \
+  --reuse-catalogue "$lab" --lightroom 16.1 --process 15.4 \
+  --frame /path/to/another.dng 'Adobe Standard v2'
+```
+
+After the prior batch completes, replace only the previous test script in Lightroom’s Scripts folder with the new run’s copy. Leave the original script inside each run intact. Choose Scripts → SilvergrainReference again. The script checks the active catalogue path, imports fresh input copies and verifies their paths before applying settings. It refuses an existing input path. Run `reference_run.py` on the new folder. Keep all referenced inputs in place. A reused catalogue is a warm session. Test fresh catalogues and restarts separately.
+
+## Diagnose lens repeatability
+
+Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.
+
+```sh
+.build/metrics-env/bin/python Scripts/lens_sweep.py "$lab" > "$lab/lens.json"
+```
+
+A successful report means the capture is readable. Check all three pairs per combination for differing pixel counts and maximum absolute RGB16 code differences. Confirm that other recorded controls stayed constant. Keep these runs separate from stock captures because the extra edits change history. Never substitute a stable combination for a failed untouched import.
+
+## Test DNG geometry
+
+Run on macOS with Metal, Swift and the repository Zig toolchain. Set `f` to the frame under test. The output TIFF must be new.
+
+```sh
+f=Frame001
+.build/metrics-env/bin/python Scripts/warp_probe.py "$lab/inputs/$f.dng" \
+  "$lab/neutral/$f.tif" "$lab/$f-warp.tif" > "$lab/$f-grid.json"
+.build/metrics-env/bin/python Scripts/reference_score.py "$lab/$f-warp.tif" \
+  "$lab/neutral/$f.tif" "$lab/repeat/$f.tif"
+```
+
+The [probe](../Scripts/warp_probe.py) accepts a narrow DNG subset with orientations 1 or 8, a unit-scale integral crop and one mandatory centred, three-plane radial WarpRectilinear. It disables Apple lens correction and uses the reference ICC and dimensions to produce upright linear ProPhoto Float32. The [Zig kernel](../Zig/warp_probe.zig) uses the active area's half-diagonal as radius, subtracts the default crop origin from the active centre and rotates integer sample indices before mapping each RGB channel independently. Bilinear sampling retains extended values until TIFF encoding. Out-of-frame samples fail the run.
+
+Only after rendering does the command use reference pixels to report 77 displacement checks on 320-pixel squares. Keep unreliable tiles in the denominator. Test `--no-sharpening` separately with a different output filename to isolate Apple RAW sharpness. Compare grid quality as well as colour. This experiment warps already rendered colour channels. Camera-plane correction before colour mixing, subpixel accuracy and preview/export equivalence remain open under [#113](https://github.com/paulbalaji/silvergrain/issues/113).
+
 ## Differences to resolve in order
 
 | Stage | Observed path and reference evidence | Next test and decision |
@@ -60,7 +99,23 @@ Use one uncompressed upright RGB16 ProPhoto TIFF per render with its original di
 | Preview and export | Online nonzero EV can select a fresh RAW decode while zero EV uses a JPEG proxy. The histogram is sampled. Export reopens the original. [Curves](../Sources/Grain/Curves.swift) and [colour](../Sources/Grain/Colour.swift) use bounded lookup tables. | Compare −0.01, 0 and +0.01 EV across preview, reconnect and export. Separate display ICC, diagnostic ProPhoto and final JPEG. Inspect highlights before restricting working values to an output gamut. [#115](https://github.com/paulbalaji/silvergrain/issues/115) |
 | Persistence | [Catalogue.swift](../Sources/Grain/Catalogue.swift) stores edits. The catalogue schema version does not pin rendering semantics. | Before changing defaults, persist the renderer version, decoder and profile identities, version derivative cache keys and verify old projects, virtual versions and offline fallbacks. [#116](https://github.com/paulbalaji/silvergrain/issues/116) |
 
-### Independent references
+## References for every rendering loop
+
+Start each loop with one failing stage and one prediction. Keep an unchanged control, record the relevant reference version and vary one factor. Repeat on a second frame before changing a default. Post the counts, exclusions and next decision on the [milestone](https://github.com/paulbalaji/silvergrain/milestone/1) issue. Lightroom exports set the target. Use these projects to design independent checks and review licences before reusing implementation code.
+
+| Reference | What to check |
+| --- | --- |
+| [Adobe DNG SDK](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html) | Check opcode order, active area and crop coordinates before comparing colour stages. |
+| [RawTherapee](https://github.com/RawTherapee/RawTherapee) | Pin the decoder and PP3 switches. Separate profile exposure, tone fallback and demosaicing. |
+| [ART](https://artraweditor.github.io/Reference.html) | Compare DCP table selection and tone placement on the same camera samples. |
+| [darktable](https://github.com/darktable-org/darktable) | Compare edges on different surrounds to distinguish spatial processing from a global curve. |
+| [LibRaw](https://www.libraw.org/docs) | Verify black levels, CFA plane order, visible margins and sensor white before development. |
+| [DCamProf](https://rawtherapee.com/mirror/dcamprof/dcamprof.html) | Design neutral and constant-hue patches under each calibration illuminant. |
+| [dcptool](https://dcptool.sourceforge.net/DCP%20FIles.html) | Inspect a local profile’s matrices, table dimensions, exposure offset and curve presence. |
+| [Colour Science](https://colour.readthedocs.io/en/latest/) | Cross-check D50 adaptation, Lab conversion and ΔE00 on fixed colour pairs. |
+| [Lightroom Classic SDK](https://developer.adobe.com/lightroom-classic/) | Check the Lua capture and export options. Confirm the actual settings in readback and compare repeat pixels. |
+
+### Pinned comparisons
 
 [Adobe's DNG SDK](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html) is a comparator. Check camera white and matrices in `dng_color_spec.cpp` and `dng_temperature.cpp`, exposure terms in `dng_negative.cpp`, table construction in `dng_camera_profile.cpp` and `dng_hue_sat_map.cpp`, and the actual ramp, clipping and tone order in `dng_render.cpp`, `dng_1d_function.cpp` and `dng_reference.cpp`. The [measured ±1 EV result](raw-profiles.md#compare-baseline-exposure) rules out using the sample renderer as the Lightroom target.
 

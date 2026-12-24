@@ -96,7 +96,8 @@ def run(root):
     ET.register_namespace("rdf", RDF[1:-1])
     ET.register_namespace("crs", CRS[1:-1])
     manifest, build = validate(root)
-    report = dict(lightroom=manifest["lightroom"], build=build, process=manifest["process"], frames=[])
+    report = dict(lightroom=manifest["lightroom"], build=build, process=manifest["process"], frames=[],
+                  lens_sweep=manifest.get("lens_sweep", False), reuse_catalogue=manifest.get("reuse_catalogue", False))
     with tempfile.TemporaryDirectory() as folder:
         scratch = Path(folder)
         pairs = []

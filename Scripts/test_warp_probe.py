@@ -1,0 +1,151 @@
+"""Synthetic WarpRectilinear tests. Mock only the Apple RAW decoder."""
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+import tifffile
+
+if __package__:
+    from . import prophoto, warp_probe
+    from .test_prophoto import profile
+else:
+    import prophoto
+    import warp_probe
+    from test_prophoto import profile
+
+
+class WarpProbeTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.source = root / "test.dng"
+        self.reference = root / "reference.tif"
+        self.output = root / "result.tif"
+        self.k = np.zeros((3, 6))
+        self.k[:, 0] = (.5, 1, .75)
+
+    def fixture(self, orientation=1, crop=(3, 1), center=(.5, .5), flags=0, planes=b"\x00\x01\x02"):
+        op = struct.pack(">6I20d", 1, 1, 0x01030000, flags, 164, 3, *self.k.flat, *center)
+        tags = [(50706, "B", 4, bytes([1, 4, 0, 0]), False),
+                (50710, "B", 3, planes, False),
+                (274, "H", 1, orientation, False),
+                (50829, "I", 4, (0, 0, 74, 80), False),
+                (50719, "H", 2, crop, False),
+                (50720, "H", 2, (70, 66), False),
+                (51022, 7, len(op), op, False)]
+        tifffile.imwrite(self.source, np.zeros((74, 80), np.uint16), photometric=32803,
+                         metadata=None, extratags=tags)
+        h, w = (70, 66) if orientation == 8 else (66, 70)
+        tifffile.imwrite(self.reference, np.zeros((h, w, 3), np.uint16), photometric="rgb",
+                         iccprofile=profile(), metadata=None)
+        self.decoded = dict(width=w, height=h, orientation=orientation, lensCorrectionEnabled=False, sharpness=1)
+        self.pixels = np.ones((h, w, 4), "<f4")
+        self.pixels[..., 0] = np.arange(w) / 128
+        self.pixels[..., 1] = np.arange(h)[:, None] / 128
+        self.pixels[..., 2] = 1.25
+
+    def decode(self, source, reference, path, no_sharpening):
+        self.pixels.tofile(path)
+        return self.decoded
+
+    def render(self):
+        with patch.object(warp_probe, "_decode", self.decode):
+            return warp_probe.render(self.source, self.reference, self.output)
+
+    def test_dense_grid(self):
+        image = np.random.default_rng(5).integers(0, 65536, (755, 913, 3), dtype=np.uint16)
+        for frame in (image, image.transpose(1, 0, 2)):
+            h, w = frame.shape[:2]
+            nx, ny = (11, 7) if w > h else (7, 11)
+            rows = warp_probe.registration.dense_tiles(np.roll(frame, 2, axis=1), frame)
+            xs = [320 + (w - 640) * i // (nx - 1) for i in range(nx)]
+            ys = [320 + (h - 640) * i // (ny - 1) for i in range(ny)]
+            self.assertEqual([(r["x"], r["y"]) for r in rows], [(x, y) for y in ys for x in xs])
+            self.assertTrue(all((r["size"], r["dx"], r["dy"]) == (320, 2, 0) for r in rows))
+        with self.assertRaises(ValueError):
+            warp_probe.registration.dense_tiles(image[:640], image[:640])
+        with self.assertRaises(TypeError):
+            warp_probe.registration.dense_tiles(image, image.astype(np.uint8))
+
+    def test_dense_excludes_unreliable_tiles(self):
+        flat = np.zeros((700, 750, 3), dtype=np.uint16)
+        for path in (self.output, self.reference):
+            tifffile.imwrite(path, flat, photometric="rgb", iccprofile=profile(), metadata=None)
+        report = warp_probe.dense_report(self.output, self.reference)
+        self.assertEqual(report["status"], {"flat": 77})
+        self.assertEqual((report["total"], report["reliable"], report["zero"]), (77, 0, 0))
+        self.assertIsNone(report["max_axis_px"])
+
+    def test_upright_linear_warp(self):
+        for orientation, cx, cy in ((1, 37, 36), (8, 36, 32)):
+            self.fixture(orientation)
+            info = self.render()
+            self.assertEqual((info["cx"], info["cy"]), (cx, cy))
+            self.assertAlmostEqual(info["radius"], np.hypot(40, 37))
+            result = prophoto.read_tiff(self.output)
+            expected = self.pixels[..., :3].astype(float)
+            expected[..., 0] = (np.arange(result.shape[1]) + cx) / 256
+            expected[..., 2] = 1
+            np.testing.assert_array_equal(result, np.rint(expected ** (256 / 461) * 65535))
+            with self.assertRaises(ValueError):
+                self.render()
+            self.assertTrue(self.output.is_file())
+            self.output.unlink()
+
+    def test_orientation_rotates_samples_and_warp_together(self):
+        self.fixture()
+        original = self.pixels
+        self.render()
+        expected = np.rot90(prophoto.read_tiff(self.output))
+        self.output.unlink()
+        self.fixture(orientation=8)
+        self.pixels = np.rot90(original)
+        self.render()
+        np.testing.assert_array_equal(prophoto.read_tiff(self.output), expected)
+
+    def test_reject_unsupported_geometry(self):
+        for opts in (dict(orientation=6), dict(crop=(11, 2)), dict(center=(.6, .5)), dict(flags=1),
+                     dict(planes=b"\x02\x01\x00")):
+            self.fixture(**opts)
+            with self.assertRaises(ValueError):
+                warp_probe._geometry(self.source)
+        for index, value in ((4, .01), (1, np.nan)):
+            self.k[1, index] = value
+            self.fixture()
+            with self.assertRaises(ValueError):
+                warp_probe._geometry(self.source)
+            self.k[1, index] = 0
+
+    def test_verify_sharpening_readback(self):
+        self.fixture()
+        with patch.object(warp_probe, "_decode", self.decode):
+            with self.assertRaises(ValueError):
+                warp_probe.render(self.source, self.reference, self.output, no_sharpening=True)
+            self.decoded["sharpness"] = 0
+            result = warp_probe.render(self.source, self.reference, self.output, no_sharpening=True)
+            self.assertEqual(result["sharpness"], 0)
+
+    def test_reject_invalid_decode_and_clean_up(self):
+        for changed in (dict(orientation=8), dict(width=69), dict(lensCorrectionEnabled=True)):
+            self.fixture()
+            self.decoded.update(changed)
+            with self.assertRaises(ValueError):
+                self.render()
+        self.fixture()
+        self.pixels = self.pixels[:-1]
+        with self.assertRaises(ValueError):
+            self.render()
+        self.fixture()
+        self.pixels[-1, -1, 3] = 0
+        with self.assertRaises(ValueError):
+            self.render()
+        self.assertFalse(self.output.exists())
+        self.k[0, 0] = 1.1
+        self.fixture()
+        with self.assertRaises(ValueError):
+            self.render()
+        self.assertFalse(self.output.exists())

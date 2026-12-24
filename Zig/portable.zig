@@ -2,6 +2,7 @@ comptime {
     _ = @import("histogram.zig");
     _ = @import("render.zig");
     _ = @import("dng_warp.zig");
+    _ = @import("warp_probe.zig");
     _ = @import("curve.zig");
     _ = @import("shortcut.zig");
     _ = @import("layout.zig");

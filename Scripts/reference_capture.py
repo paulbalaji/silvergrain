@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import shutil
 
+LENS_SWITCHES = ("10", "00", "01", "11")
+
 
 def digest(path):
     with path.open("rb") as stream:
@@ -15,12 +17,54 @@ def digest(path):
         return checksum.hexdigest()
 
 
-def prepare(root, frames, lightroom, process):
+def quote(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def script_header(root, manifest):
+    rows = ",\n".join("    {" + quote(f["file"]) + ", " + quote(f["profile"]) + "}"
+                      for f in manifest["frames"])
+    return (f"local root = {quote(str(root) + '/')}\n"
+            f"local release, process = {quote(manifest['lightroom'])}, {quote(manifest['process'])}\n"
+            "local frames = {\n" + rows + "\n}\n")
+
+
+def verified_catalogue(base, lightroom, process):
+    base = Path(base).absolute()
+
+    def checked(path):
+        if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+            raise ValueError("Expected an unaliased Silvergrain test run")
+        return path
+
+    manifest = json.loads(checked(base / "manifest.json").read_text())
+    frames = manifest.get("frames")
+    if (not frames or manifest.get("reuse_catalogue") or manifest.get("lightroom") != lightroom
+            or manifest.get("process") != process
+            or checked(base / "complete").read_text().strip() != str(len(frames))):
+        raise ValueError("Expected a completed original run with matching versions")
+    for index, frame in enumerate(frames, 1):
+        name = frame["file"]
+        if (not re.fullmatch(rf"Frame{index:03}\.(?i:dng|cr3|arw|nef)", name)
+                or digest(checked(base / "inputs" / name)) != frame["sha256"]):
+            raise ValueError("Invalid original input")
+    script = checked(base / "SilvergrainReference.lua").read_text()
+    if not script.startswith(script_header(base, manifest)):
+        raise ValueError("Original script and manifest disagree")
+    catalogue = checked(base / "SilvergrainReference" / "SilvergrainReference.lrcat")
+    with catalogue.open("rb") as stream:
+        if stream.read(16) != b"SQLite format 3\0":
+            raise ValueError("Invalid Lightroom catalogue file")
+    return catalogue
+
+
+def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalogue=None):
     if not frames or not all(re.fullmatch(r"\d+\.\d+", v) for v in (lightroom, process)):
         raise ValueError("Specify frames and major.minor versions")
     root = root.resolve()
     if not str(root).isprintable():
         raise ValueError("Invalid root")
+    catalogue = verified_catalogue(reuse_catalogue, lightroom, process) if reuse_catalogue is not None else None
     sources = []
     for index, (file, profile) in enumerate(frames, 1):
         source = Path(file).resolve(strict=True)
@@ -34,6 +78,14 @@ def prepare(root, frames, lightroom, process):
     for directory in ("inputs", "imported", "imported_repeat", "neutral", "perturbed", "repeat"):
         (root / directory).mkdir()
     manifest = dict(lightroom=lightroom, process=process, frames=[])
+    if catalogue:
+        manifest["reuse_catalogue"] = True
+    if lens_sweep:
+        manifest["lens_sweep"] = True
+        for prefix in ("I", "N"):
+            for flags in LENS_SWITCHES:
+                for repeat in "abc":
+                    (root / (prefix + flags + repeat)).mkdir()
     for source, name, profile in sources:
         copy = root / "inputs" / name
         shutil.copyfile(source, copy)
@@ -43,14 +95,10 @@ def prepare(root, frames, lightroom, process):
         manifest["frames"].append(dict(file=name, sha256=checksum, profile=profile))
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
-    # Only our generated names and escaped string literals enter the Lua script.
-    def quote(value):
-        return json.dumps(value, ensure_ascii=False)
-
-    rows = ",\n".join("    {" + quote(name) + ", " + quote(profile) + "}" for _, name, profile in sources)
-    header = (f"local root = {quote(str(root) + '/')}\n"
-              f"local release, process = {quote(lightroom)}, {quote(process)}\n"
-              "local frames = {\n" + rows + "\n}\n")
+    header = script_header(root, manifest)
+    header += f"local reuseCatalogue = {quote(str(catalogue)) if catalogue else 'nil'}\n"
+    switches = "{" + ", ".join(map(quote, LENS_SWITCHES)) + "}" if lens_sweep else "nil"
+    header += f"local lensSwitches = {switches}\n"
     script = Path(__file__).with_name("reference_capture.lua").read_text()
     (root / "SilvergrainReference.lua").write_text(header + script)
     return manifest
@@ -62,5 +110,10 @@ if __name__ == "__main__":
     parser.add_argument("--frame", nargs=2, action="append", metavar=("RAW", "PROFILE"), required=True)
     parser.add_argument("--lightroom", required=True)
     parser.add_argument("--process", required=True)
+    parser.add_argument("--lens-sweep", action="store_true",
+                        help="Diagnostic run with 24 additional lens and lateral CA exports per frame")
+    parser.add_argument("--reuse-catalogue", type=Path, metavar="BASE_RUN",
+                        help="Use the SilvergrainReference catalogue from a completed original run")
     args = parser.parse_args()
-    prepare(args.root, args.frame, args.lightroom, args.process)
+    prepare(args.root, args.frame, args.lightroom, args.process, lens_sweep=args.lens_sweep,
+            reuse_catalogue=args.reuse_catalogue)

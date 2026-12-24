@@ -1,0 +1,149 @@
+//! Offline WarpRectilinear probe. The caller resolves the active area,
+//! crop and orientation, and rejects tangential terms before calling.
+const std = @import("std");
+const RGBA = [4]f32;
+const RGB = [3]f32;
+const Radial = [3][4]f64;
+
+fn mix(a: f64, b: f64, t: f64) f64 {
+    return (1 - t) * a + t * b;
+}
+
+/// Inverse map upright destination pixel indices to the source. Input is a
+/// full, tightly packed linear RGBAf frame (may be memory mapped). Output is
+/// a separate rows × width RGBf strip starting at absolute destination row
+/// top. The centre and radius are in pixels, coefficients in RGB order.
+/// Coordinates exactly on the last row or column use that sample alone.
+/// No extrapolation or RGB clipping. Discard output on any nonzero status:
+/// 1 invalid arguments, 2 outside source, 3 nonfinite or nonopaque samples.
+pub export fn sg_warp_rectilinear(
+    rgba: ?[*]const RGBA,
+    width: usize,
+    height: usize,
+    rgb_out: ?[*]RGB,
+    top: usize,
+    rows: usize,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    k: ?*const Radial,
+) c_int {
+    const input = rgba orelse return 1;
+    const output = rgb_out orelse return 1;
+    const coeffs = k orelse return 1;
+    if (width == 0 or height == 0 or rows == 0 or top >= height or rows > height - top or
+        width > std.math.maxInt(u32) or height > std.math.maxInt(u32) or
+        width > std.math.maxInt(usize) / @sizeOf(RGBA) / height) return 1;
+    const r2 = radius * radius;
+    if (!std.math.isFinite(cx) or !std.math.isFinite(cy) or radius <= 0 or
+        !std.math.isFinite(r2) or r2 == 0) return 1;
+    for (coeffs) |plane| {
+        if (plane[0] <= 0) return 1;
+        for (plane) |v| if (!std.math.isFinite(v)) return 1;
+    }
+
+    const last_x: f64 = @floatFromInt(width - 1);
+    const last_y: f64 = @floatFromInt(height - 1);
+    for (top..top + rows) |y| {
+        const fy: f64 = @floatFromInt(y);
+        const dy = fy - cy;
+        for (0..width) |x| {
+            const fx: f64 = @floatFromInt(x);
+            const dx = fx - cx;
+            const r = (dx * dx + dy * dy) / r2;
+            const dst = &output[(y - top) * width + x];
+            for (coeffs, 0..) |p, c| {
+                const scale = p[0] + r * (p[1] + r * (p[2] + r * p[3]));
+                if (!(scale > 0) or !std.math.isFinite(scale)) return 1;
+                // Express displacement relative to the destination so an
+                // identity warp stays exact even with a fractional centre.
+                const sx = fx + dx * (scale - 1);
+                const sy = fy + dy * (scale - 1);
+                if (!(sx >= 0 and sx <= last_x and sy >= 0 and sy <= last_y)) return 2;
+                const i: usize = @intFromFloat(sx);
+                const j: usize = @intFromFloat(sy);
+                const u = sx - @as(f64, @floatFromInt(i));
+                const v = sy - @as(f64, @floatFromInt(j));
+                const right = i + @as(usize, @intFromBool(u != 0));
+                const bottom = j + @as(usize, @intFromBool(v != 0));
+                const a = input[j * width + i];
+                const b = input[j * width + right];
+                const d = input[bottom * width + i];
+                const e = input[bottom * width + right];
+                if (a[3] != 1 or b[3] != 1 or d[3] != 1 or e[3] != 1) return 3;
+                const value = mix(mix(a[c], b[c], u), mix(d[c], e[c], u), v);
+                if (!std.math.isFinite(value)) return 3;
+                dst[c] = @floatCast(value);
+            }
+        }
+    }
+    return 0;
+}
+
+const testing = std.testing;
+const identity: Radial = @splat(.{ 1, 0, 0, 0 });
+
+test "identity preserves extended linear values at exact edges including one-column frames" {
+    const input = [_]RGBA{ .{ -1, 3, 0, 1 }, .{ 2, 0.5, -0.125, 1 } };
+    var out: [2]RGB = undefined;
+    for (1..3) |w| {
+        try testing.expectEqual(0, sg_warp_rectilinear(&input, w, 2 / w, &out, 0, 2 / w, 0.3, 0.7, 2, &identity));
+        for (out, input) |actual, source| try testing.expectEqualSlices(f32, source[0..3], &actual);
+    }
+}
+
+test "three plane coefficients use active radius and bilinear samples" {
+    var input: [25]RGBA = undefined;
+    for (&input, 0..) |*pixel, index| {
+        const x: f32 = @floatFromInt(index % 5);
+        const y: f32 = @floatFromInt(index / 5);
+        pixel.* = .{ x + y + x * y, x - y, x + 2 * y, 1 };
+    }
+    const radial: Radial = .{
+        .{ 0.5, 0.125, 0.25, 0.5 },
+        .{ 1, 0, 0, 0 },
+        .{ 0.5, 0, 0, 0 },
+    };
+    var out: [25]RGB = undefined;
+    try testing.expectEqual(0, sg_warp_rectilinear(&input, 5, 5, &out, 0, 5, 2, 2, 4, &radial));
+    // Corner r² = 1/2, red scale 11/16. Red samples at (5/8, 5/8).
+    try testing.expectEqual(RGB{ 1.640625, 0, 3 }, out[0]);
+    try testing.expectEqual(RGB{ 6.109375, 4, 5 }, out[4]);
+    try testing.expectEqual(RGB{ 8, 0, 6 }, out[12]);
+    try testing.expectEqual(RGB{ 6.109375, -4, 7 }, out[20]);
+}
+
+test "unequal strips use absolute positions and can read beyond strip boundaries" {
+    var input: [35]RGBA = undefined;
+    for (&input, 0..) |*pixel, i| {
+        const f: f32 = @floatFromInt(i);
+        pixel.* = .{ f, -f, 2 * f, 1 };
+    }
+    const radial: Radial = @splat(.{ 0.5, 0, 0, 0 });
+    var full: [35]RGB = undefined;
+    var strips: [35]RGB = undefined;
+    try testing.expectEqual(0, sg_warp_rectilinear(&input, 5, 7, &full, 0, 7, 1.5, 4, 8, &radial));
+    try testing.expectEqual(RGB{ 10.75, -10.75, 21.5 }, full[0]);
+    for ([_]usize{ 0, 2, 6 }, [_]usize{ 2, 4, 1 }) |top, rows| {
+        try testing.expectEqual(0, sg_warp_rectilinear(&input, 5, 7, strips[top * 5 ..].ptr, top, rows, 1.5, 4, 8, &radial));
+    }
+    try testing.expectEqualSlices(RGB, &full, &strips);
+}
+
+test "reject malformed dimensions, radial parameters and samples without clamping coordinates" {
+    var input: [4]RGBA = @splat(.{ 0, 0, 0, 1 });
+    var out: [4]RGB = undefined;
+    const max = std.math.maxInt(usize);
+    try testing.expectEqual(1, sg_warp_rectilinear(&input, max, 2, &out, 0, 2, 1, 1, 2, &identity));
+    try testing.expectEqual(1, sg_warp_rectilinear(&input, 2, 2, &out, 1, max, 1, 1, 2, &identity));
+    try testing.expectEqual(1, sg_warp_rectilinear(&input, 2, 2, &out, 0, 2, 1, 1, 0, &identity));
+    var radial = identity;
+    radial[1][2] = std.math.nan(f64);
+    try testing.expectEqual(1, sg_warp_rectilinear(&input, 2, 2, &out, 0, 2, 1, 1, 2, &radial));
+    radial[1][2] = 0.0001;
+    try testing.expectEqual(2, sg_warp_rectilinear(&input, 2, 2, &out, 0, 2, 1, 1, 2, &radial));
+    input[3][3] = 0;
+    try testing.expectEqual(3, sg_warp_rectilinear(&input, 2, 2, &out, 0, 2, 1, 1, 2, &identity));
+    input[3] = .{ 1, 1, std.math.inf(f32), 1 };
+    try testing.expectEqual(3, sg_warp_rectilinear(&input, 2, 2, &out, 0, 2, 1, 1, 2, &identity));
+}

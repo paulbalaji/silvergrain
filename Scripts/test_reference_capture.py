@@ -1,5 +1,6 @@
 import csv
 import json
+import os
 import shutil
 from pathlib import Path
 import tempfile
@@ -61,6 +62,57 @@ class ReferenceCaptureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "copy changed"):
             validate(self.root)
 
+    def test_catalogue_reuse(self):
+        self.capture()
+        base = self.root.resolve()
+        catalogue = base / "SilvergrainReference/SilvergrainReference.lrcat"
+        catalogue.parent.mkdir()
+        catalogue.write_bytes(b"SQLite format 3\0")
+        root = base.parent / "second"
+        manifest = prepare(root, self.frames, "16.1", "15.4", reuse_catalogue=base)
+        self.assertEqual(manifest, dict(self.manifest, reuse_catalogue=True))
+        self.assertFalse((root / "inputs/Frame001.dng").samefile(base / "inputs/Frame001.dng"))
+        stock = (base / "SilvergrainReference.lua").read_text()
+        self.assertIn("local reuseCatalogue = nil", stock)
+        self.assertIn("assert(reuseCatalogue or #catalog:getAllPhotos() == 0", stock)
+        script = (root / "SilvergrainReference.lua").read_text()
+        self.assertIn(f'local reuseCatalogue = "{catalogue}"', script)
+        self.assertLess(script.index("not catalog:findPhotoByPath(path)"), script.index("catalog:addPhoto(path)"))
+        self.assertLess(script.index("photo:getRawMetadata('path') == root"), script.index("photo:applyDevelopSettings"))
+
+    def test_rejects_other_catalogues_and_incomplete_runs(self):
+        base = self.root.resolve()
+        root = base.parent / "second"
+        catalogue = base / "SilvergrainReference/SilvergrainReference.lrcat"
+        catalogue.parent.mkdir()
+        other = catalogue.with_name("Other.lrcat")
+        other.write_bytes(b"SQLite format 3\0")
+
+        def reject(path):
+            with self.assertRaises(ValueError):
+                prepare(root, self.frames, "16.1", "15.4", reuse_catalogue=path)
+            self.assertFalse(root.exists())
+
+        (base / "complete").write_text("1\n")
+        reject(base)
+        catalogue.symlink_to(other)
+        reject(base)
+        catalogue.unlink()
+        os.link(other, catalogue)
+        reject(base)
+        other.unlink()
+        alias = base.parent / "alias"
+        alias.symlink_to(base)
+        reject(alias)
+        (base / "complete").write_text("2\n")
+        reject(base)
+        (base / "complete").write_text("1\n")
+        (base / "inputs/Frame001.dng").write_bytes(b"changed")
+        reject(base)
+        (base / "inputs/Frame001.dng").write_bytes(self.source.read_bytes())
+        (base / "SilvergrainReference.lua").write_text("unrelated")
+        reject(base)
+
     def test_rejects_stale_or_inverted_controls(self):
         self.capture()
         for level in (25000, 20000, 65535):
@@ -90,7 +142,12 @@ class ReferenceCaptureTests(unittest.TestCase):
                 (scratch / f"{i}.json").write_text(json.dumps(info))
 
         with patch.object(reference_run, "render", render):
-            imported, reset = reference_run.run(self.root)["frames"]
+            result = reference_run.run(self.root)
+            self.assertFalse(result["lens_sweep"] or result["reuse_catalogue"])
+            (self.root / "manifest.json").write_text(json.dumps(dict(self.manifest, lens_sweep=True, reuse_catalogue=True)))
+            diagnostic = reference_run.run(self.root)
+            self.assertTrue(diagnostic["lens_sweep"] and diagnostic["reuse_catalogue"])
+        imported, reset = result["frames"]
         self.assertFalse(imported["eligible"])
         self.assertEqual(imported["error"], "Reference repeat pixels differ")
         self.assertIn("too small", reset["error"])

@@ -6,7 +6,7 @@ Start with two separate questions. Do reset RAWs have the same colour and bright
 
 See the [camera profile probe, lens checks and synthetic RAW measurements](raw-profiles.md).
 
-Use the [baseline audit and capture protocol](reference-rendering.md) first. Keep ProPhoto D50 scores separate from the earlier sRGB diagnostics below.
+Use the [baseline audit and capture protocol](reference-rendering.md) and [reference checklist](reference-rendering.md#references-for-every-rendering-loop) first. Keep ProPhoto D50 scores separate from the earlier sRGB diagnostics below.
 
 ## Matched stage exports
 
