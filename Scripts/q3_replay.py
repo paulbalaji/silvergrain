@@ -1,7 +1,7 @@
-"""Local Q3 import experiment on paired ProPhoto RGB16 renders.
+"""Local Q3 and GR III import experiments on paired ProPhoto RGB16 renders.
 
-Training requires independent repeated Lightroom exports. Replay reads only
-the two Silvergrain inputs and locally calibrated weights.
+Training requires independent repeated Lightroom exports. Replay uses two
+Silvergrain renders and local weights. GR III replay also reads DNG metadata.
 """
 import argparse
 from pathlib import Path
@@ -227,12 +227,59 @@ def _strip(model, native, plain, orientation):
     return _correct(native, lab, delta[::-1] if orientation == 8 else delta)
 
 
-def replay(weights, native, unfiltered, output, orientation):
+def _gr3_orientation(raw):
+    # The low-ISO controls lost edge detail. Restrict the transfer to
+    # the measured higher-gain GR III inputs, including both ISO 500 levels.
+    with tifffile.TiffFile(raw) as dng:
+        root = dng.pages[0]
+        tags = root.tags
+        orientation = tags.valueof(274)
+        exif = tags.valueof(34665)
+        if (tags.valueof(50708) != "RICOH GR III" or orientation not in (1, 8)
+                or 700 in tags or not isinstance(exif, dict) or not root.pages):
+            raise ValueError("Expected an original full-size GR III DNG")
+        sensor = root.pages[0].tags
+        if tuple(sensor.valueof(k) for k in (256, 257, 258, 259)) != (6112, 4064, 14, 7):
+            raise ValueError("Expected a full-size lossless GR III mosaic")
+        black = sensor.valueof(50714)
+        white = sensor.valueof(50717)
+        iso = exif.get("ISOSpeedRatings")
+        if (iso, black, white) not in (
+            (320, (128,)*4, 16249), (400, (128,)*4, 16122),
+            (500, (256,)*4, 15867), (500, (512,)*4, 15355),
+        ):
+            raise ValueError("Unsupported GR III ISO or sensor levels")
+        return orientation
+
+
+def _gr3_guard(native, rendered):
+    # Use the darkest neighbour to keep the correction away from
+    # shadow boundaries. Ease in chroma more slowly than lightness.
+    y = np.pad(prophoto.y(native), 2, mode="edge")
+    low = np.lib.stride_tricks.sliding_window_view(y, (5, 5)).min(axis=(-2, -1))
+    lab = prophoto.lab(native)
+    change = prophoto.lab(rendered) - lab
+    light = 1 - .125 * np.clip(16*low - 1, 0, 1)
+    colour = .5 + .5 * np.clip(32*low - 1, 0, 1)
+    change[..., 0] *= light * np.clip(192*(low - .020), 0, 1)
+    change[..., 1:] *= (colour * np.clip(128*(low - .020), 0, 1))[..., None]
+    result = prophoto.from_lab(lab + change, native)
+    result[low <= .020] = native[low <= .020]
+    return result
+
+
+def replay(weights, native, unfiltered, output, orientation, *, gr3_dng=None):
+    if gr3_dng is not None:
+        if orientation is not None:
+            raise ValueError("Read orientation from the GR III DNG")
+        orientation = _gr3_orientation(gr3_dng)
     if weights.suffix != ".safetensors" or orientation not in (1, 8):
-        raise ValueError("Expected local .safetensors weights and Q3 orientation 1 or 8")
+        raise ValueError("Expected local .safetensors weights and DNG orientation 1 or 8")
     if output.suffix.lower() not in (".tif", ".tiff"):
         raise ValueError("Expected a TIFF destination")
     a = prophoto.read_tiff(native, mmap=True)
+    if gr3_dng is not None and sorted(a.shape[:2]) != [4000, 6000]:
+        raise ValueError("Expected a full-size GR III render")
     b = _plain(unfiltered, a)
     if (a.shape[0] > a.shape[1]) != (orientation == 8):
         raise ValueError("Image shape does not match the original DNG orientation")
@@ -247,6 +294,8 @@ def replay(weights, native, unfiltered, output, orientation):
             i = max(0, y-12)
             j = min(len(a), y+140)
             rendered = _strip(model, a[i:j], b[i:j], orientation)
+            if gr3_dng is not None:
+                rendered = _gr3_guard(a[i:j], rendered)
             yield np.ascontiguousarray(rendered[y-i:y-i+128], dtype="<u2")
 
     with output.open("xb") as f:
@@ -268,12 +317,14 @@ def main():
     apply = commands.add_parser("apply")
     for name in ("weights", "native", "unfiltered", "output"):
         apply.add_argument(name, type=Path)
-    apply.add_argument("--orientation", type=int, choices=(1, 8), required=True)
+    source = apply.add_mutually_exclusive_group(required=True)
+    source.add_argument("--orientation", type=int, choices=(1, 8))
+    source.add_argument("--gr3-dng", type=Path, help="Guarded transfer on a measured GR III DNG at ISO 320, 400 or 500")
     args = parser.parse_args()
     if args.command == "train":
         train(args.weights, args.example)
     else:
-        replay(args.weights, args.native, args.unfiltered, args.output, args.orientation)
+        replay(args.weights, args.native, args.unfiltered, args.output, args.orientation, gr3_dng=args.gr3_dng)
 
 
 if __name__ == "__main__":

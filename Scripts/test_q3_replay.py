@@ -1,6 +1,7 @@
 """Synthetic checks for the optional local Q3 calibration experiment."""
 from importlib.util import find_spec
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -151,3 +152,75 @@ class ReplayTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 qr.train(pending, [()])
         self.assertFalse(pending.exists())
+
+
+@unittest.skipUnless(find_spec("mlx"), "optional MLX calibration environment")
+class GR3GuardTests(unittest.TestCase):
+    def test_transfer_requires_measured_body_orientation_iso_and_levels(self):
+        class Tags(dict):
+            valueof = dict.get
+
+        tags = Tags({50708: "RICOH GR III", 274: 8, 34665: {"ISOSpeedRatings": 500}})
+        sensor = Tags({256: 6112, 257: 4064, 258: 14, 259: 7, 50714: (512,)*4, 50717: 15355})
+        root = SimpleNamespace(tags=tags, pages=[SimpleNamespace(tags=sensor)])
+        with patch.object(qr.tifffile, "TiffFile") as reader:
+            reader.return_value.__enter__.return_value.pages = [root]
+            self.assertEqual(qr._gr3_orientation("frame.dng"), 8)
+            for target, key, value in (
+                (tags, 50708, "RICOH GR IIIx"), (tags, 274, 6), (tags, 700, b"xmp"),
+                (tags, 34665, {"ISOSpeedRatings": 200}), (tags, 34665, None),
+                (sensor, 256, 6000), (sensor, 50714, (256,)*4), (sensor, 50717, 15867),
+            ):
+                with self.subTest(key=key, value=value), patch.dict(target, {key: value}):
+                    with self.assertRaises(ValueError):
+                        qr._gr3_orientation("frame.dng")
+
+    def test_transfer_rejects_conflicting_orientation_and_small_renders(self):
+        with patch.object(qr, "_gr3_orientation", return_value=1), \
+                patch.object(qr.prophoto, "read_tiff", return_value=np.zeros((240, 320, 3), np.uint16)):
+            for orientation in (None, 1):
+                with self.assertRaises(ValueError):
+                    qr.replay(Path("weights.safetensors"), None, None, Path("out.tif"),
+                              orientation, gr3_dng=Path("frame.dng"))
+
+    def test_darkest_native_pixel_protects_exactly_five_by_five(self):
+        native = np.full((9, 11, 3), 32000, np.uint16)
+        native[4, 5] = 7000
+        rendered = np.full_like(native, 36000)
+        out = qr._gr3_guard(native, rendered)
+        self.assertEqual(out.dtype, np.uint16)
+        protected = np.zeros(native.shape[:2], bool)
+        protected[2:7, 3:8] = True
+        np.testing.assert_array_equal((out == native).all(axis=-1), protected)
+        self.assertTrue(np.all(out[~protected] > native[~protected]))
+        self.assertTrue(np.all(out[~protected] < rendered[~protected]))
+
+    def test_two_row_halo_matches_whole_frame_across_shadow_edges(self):
+        native = np.full((137, 13, 3), 32000, np.uint16)
+        native[126, 3] = native[129, 9] = 7000
+        rendered = np.full_like(native, (36000, 34000, 33000))
+        whole = qr._gr3_guard(native, rendered)
+        upper = qr._gr3_guard(native[:130], rendered[:130])[:-2]
+        lower = qr._gr3_guard(native[126:], rendered[126:])[2:]
+        np.testing.assert_array_equal(np.concatenate((upper, lower)), whole)
+        np.testing.assert_array_equal(whole[128, 3], native[128, 3])
+        np.testing.assert_array_equal(whole[127, 9], native[127, 9])
+
+    def test_shadow_blend_applies_full_lightness_change_and_half_colour(self):
+        # Linear Y near 0.029 admits the full L* change and half of a* and b*.
+        native = np.full((7, 9, 3), 9200, np.uint16)
+        rendered = np.full_like(native, (12000, 10500, 9500))
+        lab = qr.prophoto.lab(native)
+        expected = qr.prophoto.from_lab(lab + (qr.prophoto.lab(rendered) - lab) * (1, .5, .5), native)
+        np.testing.assert_array_equal(qr._gr3_guard(native, rendered), expected)
+
+    def test_channel_endpoints_protect_the_entire_pixel(self):
+        native = np.full((7, 9, 3), 32000, np.uint16)
+        rendered = np.full_like(native, (12000, 10500, 9500))
+        native[0, 0, 0] = 0
+        native[-1, -1, 1] = 65535
+        out = qr._gr3_guard(native, rendered)
+        np.testing.assert_array_equal(out[0, 0], native[0, 0])
+        np.testing.assert_array_equal(out[-1, -1], native[-1, -1])
+        for code in (0, 65535):
+            np.testing.assert_array_equal(out == code, native == code)

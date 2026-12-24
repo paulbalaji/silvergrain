@@ -2482,6 +2482,48 @@ but the Ricoh scene informed the blending choices. Test independent
 GR III scenes before adopting a correction. Neither the native import
 nor the desktop app uses this replay.
 
+#### Replay GR III imports at ISO 320, 400 and 500
+
+With the same [local Q3 weights](#calibrate-an-offline-q3-import-replay),
+the offline replay passed 4/4 untouched imports against Lightroom
+Classic 16.1, process 15.4. The native renderer passed 2/4. The guard
+reduced mean ΔE00 below 1 on both ISO 500 scenes.
+
+Supply the original GR III DNG with `--gr3-dng` in place of
+`--orientation`. Use the full-size native import and controlled Adobe
+Color TIFFs from that exposure. Replay reads orientation 1 or 8 and
+accepts only the [measured ISO and sensor levels](#nine-gr-iii-scenes-at-iso-100-to-500)
+for ISO 320, 400 and 500. It leaves the native pixel unchanged when
+the minimum linear Y in its 5 × 5 neighbourhood is at most 0.020.
+Above that floor the colour correction increases more slowly than
+the lightness correction.
+
+```sh
+"$py" -m Scripts.q3_replay apply "$weights" .build/gr3-import.tif .build/gr3-color.tif \
+  .build/gr3-guarded.tif --gr3-dng "$raw"
+"$py" Scripts/reference_score.py .build/gr3-guarded.tif "$imported" "$imported_repeat" --gradients
+```
+
+| Sample | ISO | Native mean ΔE00 | Replay mean ΔE00 | Native p95 ΔE00 | Replay p95 ΔE00 | Native Y SSIM | Replay Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 27 | 320 | 0.892219 | 0.835432 | 1.936780 | 1.865081 | 0.994232 | 0.996724 |
+| 33 | 400 | 0.920827 | 0.858256 | 2.067219 | 1.991277 | 0.994429 | 0.997084 |
+| 02 | 500 | 1.070942 | 0.998022 | 2.411392 | 2.307258 | 0.990705 | 0.995241 |
+| 44 | 500 | 1.070058 | 0.986669 | 2.371036 | 2.223830 | 0.992217 | 0.995322 |
+
+On each 24 MP frame, 32 of 48 gradient checks improved and 16 tied.
+All nine required and 77 additional tiles aligned. The RGB16 channel
+endpoint masks stayed identical. Across 96 million pixels, the number
+at ΔE00 ≥ 3 fell from 1,526,168 to 1,310,637. Of those that crossed
+the threshold, 259,152 fell below it and 43,621 newly reached it.
+
+In separate trials, samples 39, 12, 08 and 03
+at ISO 100 or 200 regressed on 1, 7, 5 and 5 checks respectively.
+We used these eight scenes to select the guard and its limits. The
+weights stayed fixed. Sample 02 cleared the mean limit by only 0.002.
+Test more originals before extending the calibration. The native import
+result remains 7/9 and the desktop app still uses Apple RAW.
+
 ### Six-camera offline comparison
 
 This comparison starts with the same 48 eligible pairs and the [earlier sensor paths](https://github.com/paulbalaji/silvergrain/tree/cca831c). It includes the new directional ZR and GR III paths, the edge changes on Q3 and ZR and the highlight guard. Both arms use the measured response. The averages weight each full-resolution frame equally.
