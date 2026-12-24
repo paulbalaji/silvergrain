@@ -18,6 +18,36 @@ else:
 
 
 class MonoToneTests(unittest.TestCase):
+    def test_local_affine_ceiling_includes_partial_windows(self):
+        # Full windows can match the means but cannot reverse contrast.
+        # The partial right column and bottom row are constant.
+        app = np.zeros((257, 9, 3), dtype=np.uint16)
+        app[:256, 1:8:2] = 65535
+        target = 65535 - app
+        upper = mono_tone.local_affine_ssim(app, target)
+        expected = (256*8 * .0009/(.25+.0009) + 256 + 9) / (257*9)
+        self.assertAlmostEqual(upper, expected)
+        self.assertAlmostEqual(mono_tone.local_affine_ssim(np.zeros_like(app), target), expected)
+        self.assertAlmostEqual(mono_tone.local_affine_ssim(app, app), 1)
+
+    def test_gain_and_offset_can_differ_across_windows(self):
+        app = np.tile([0, 65535], (8, 8)).astype(np.uint16)
+        target = app // 2
+        target[:, 8:] += 20000
+        rgb = [np.repeat(arr[..., None], 3, axis=2) for arr in (app, target)]
+        self.assertAlmostEqual(mono_tone.local_affine_ssim(*rgb), 1)
+
+    def test_local_affine_ceiling_matches_gain_sweep(self):
+        rng = np.random.default_rng(487)
+        app = rng.integers(18000, 42000, (8, 8, 3), dtype=np.uint16)
+        target = app + rng.integers(0, 6000, app.shape, dtype=np.uint16)
+        x, y = (mono_tone.prophoto.y(rgb) for rgb in (app, target))
+        scores = [metrics._ssim_plane_sum(g*(x-x.mean()) + y.mean(), y, 1)/64
+                  for g in np.linspace(0, 2, 2001)]
+        best = mono_tone.local_affine_ssim(app, target)
+        self.assertGreaterEqual(best, max(scores) - 1e-12)
+        self.assertLess(best - max(scores), 1e-6)
+
     def test_widened_intervals_bound_ciede2000(self):
         rng = np.random.default_rng(9)
         a, b = rng.uniform(0, 100, (2, 30000))
@@ -67,6 +97,7 @@ class MonoToneTests(unittest.TestCase):
             report = json.loads(output.getvalue())
             for row in report["frames"]:
                 self.assertEqual(row["mean_de00_lower"], 0)
+                self.assertAlmostEqual(row["local_affine_ssim_y_upper"], 1)
             common = report["common_equal_frame_weight"]
             self.assertGreater(common["mean_de00_lower"], 5)
             self.assertTrue(0.48 < common["fraction_ge_3_lower"] <= 0.5)

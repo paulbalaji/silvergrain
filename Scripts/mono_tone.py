@@ -1,4 +1,4 @@
-"""Lower bounds on the error of one common gray-to-gray mapping of app TIFFs."""
+"""Bound common gray-curve error and per-window linear luminance SSIM separately."""
 import argparse
 import json
 from pathlib import Path
@@ -55,6 +55,39 @@ def minimum(weights, cost):
     return dict(mean_de00_lower=float(mean), fraction_ge_3_lower=float(misses))
 
 
+def local_affine_ssim(source, target):
+    """Upper bound on SSIM for a local affine map of linear Y.
+
+    Allow a nonnegative gain and a free offset per 8x8 window.
+    For nonnegative output means the best mean equals the target mean.
+    With source variance p, target variance q and covariance z, the
+    remaining factor is (2*g*z+C)/(g*g*p+q+C).
+    With positive covariance the optimum satisfies g*p*score = z.
+    Otherwise the best gain is zero. No clipping or rounding is imposed.
+    """
+    height, width = source.shape[:2]
+    total = 0.0
+    c = .03**2
+    for y in range(0, height, 256):
+        a, b = (prophoto.y(rgb[y:y+256]) for rgb in (source, target))
+        rows, cols = np.arange(0, len(a), 8), np.arange(0, width, 8)
+        count = np.minimum(8, len(a)-rows)[:, None] * np.minimum(8, width-cols)
+
+        def mean(x):
+            return np.add.reduceat(np.add.reduceat(x, rows, axis=0), cols, axis=1) / count
+
+        def centered(x):
+            return x - mean(x)[np.arange(len(a))[:, None] // 8, np.arange(width) // 8]
+
+        u, v = centered(a), centered(b)
+        p, q = mean(u*u), mean(v*v)
+        z = np.maximum(mean(u*v), 0)
+        explained = np.divide(z * z, p, out=np.zeros_like(p), where=p > 0)
+        best = (c + np.sqrt(c*c + 4 * (q+c) * explained)) / (2 * (q+c))
+        total += np.sum(count * np.minimum(1, best))
+    return float(total / (height*width))
+
+
 def measure(triples):
     cost = lower_cost()
     combined = {}
@@ -66,7 +99,8 @@ def measure(triples):
         codes, counts = histogram(app, target)
         pixels = report["pixels"]
         weights = counts / pixels
-        rows.append(dict(pixels=pixels, unequal_app_pixels=pixels - int(counts.sum()),
+        rows.append(dict(pixels=pixels, local_affine_ssim_y_upper=local_affine_ssim(app, target),
+                         unequal_app_pixels=pixels - int(counts.sum()),
                          **minimum(weights, cost)))
         for code, weights_row in zip(codes, weights):
             if code in combined:

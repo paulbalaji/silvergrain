@@ -196,6 +196,13 @@ A common curve cannot get every frame below mean ΔE00 1 and p95
 of 1.1904. Matching a gray level exactly in one region can leave a
 different target for the same gray elsewhere.
 
+On those same 18 app exports, we also allowed a different
+[linear luminance adjustment in each 8×8 window](#test-local-brightness-and-contrast-on-direct-monochrome-renders).
+Three frames could not reach 0.99 SSIM even with the reference guiding
+each adjustment. The upper bounds rounded up to 0.984381 on Q3 C,
+0.988932 on ZR 5 and 0.989250 on ZR 2. An upper bound above 0.99 on
+the other frames does not establish a match.
+
 We also tested a colour-dependent gain before desaturation. A sampled
 simulation improved mean and p95 ΔE00, linear Y RMSE and SSIM on all 18
 frames. The full native test increased mean ΔE00 on Q3 E by 0.00062
@@ -709,6 +716,64 @@ We chose the settings on the six replays above and then tested EOS R6 Mark III B
 Reversed and spurious edges fell on all nine frames. Q3 E mean ΔE00 rose from 0.74204 to 0.76379 and ZR 2 missed 389 more edges. The isolated filter applied to those same six development replays missed fewer edges (3,373,811) but reversed more (3,938,534). Neither filter runs automatically.
 
 On the seven public Q3 Monochrome outputs from the native RenderPairs diagnostic at `6b0578e`, the replay filter lowered average frame mean ΔE00 from 0.53478 to 0.48389. Spurious edges increased on five frames, from 3,138,492 to 3,149,702 in total. These repeated exposures add no camera passes. This trial changes neither the app nor the baseline scores.
+
+#### Test local brightness and contrast on direct Monochrome renders
+
+The ISO 8000 exposure Q6 from the [eight additional Q3 frames](raw-profiles.md#test-the-frozen-q3-replay-on-eight-new-frames)
+passed both ΔE00 limits but missed the linear Y SSIM threshold of 0.99.
+Even with a different brightness and contrast adjustment for every 8×8
+window, its best possible SSIM was **0.985251**. This rules out one
+nonnegative gain and a free offset per window as a complete fix. A nonlinear
+curve, spatial filter or different sensor reconstruction can change
+which details are present within a window.
+
+Use the direct, unsharpened SDR Adobe Monochrome render that omits the
+Look’s +8 Clarity. Compare it with the matching controlled Monochrome
+export and repeat from Lightroom Classic 16.1, process 15.4.
+
+```sh
+"$py" Scripts/reference_score.py "$direct" "$normal" "$repeat" --gradients
+"$py" Scripts/mono_tone.py --pair "$direct" "$normal" "$repeat"
+```
+
+The per-frame `local_affine_ssim_y_upper` field allows the output mean
+to match Lightroom exactly. For source variance p, target variance q,
+covariance z and C = 0.03², maximize
+`(2gz + C) / (g²p + q + C)` over gains g ≥ 0. At positive covariance
+the maximizing gain satisfies `g × p × SSIM = z`. Otherwise use zero
+gain. Ignore clipping and rounding. Average these bounds by pixel count,
+including partial windows. The result uses reference pixels and cannot
+serve as a render score. It is independent of the common gray curve
+bounds reported by the same tool.
+
+Q6 contained 942,480 windows. Its original SSIM was 0.982768. Matching
+each window mean alone raised it to 0.984173. The other seven frames
+all passed without correction. Their upper bounds exceeded 0.9986.
+
+We also tested a local contrast filter on 21 public exposures across
+six required bodies. These included the seven earlier Q3 frames, GR III,
+standard and Dual Pixel EOS 5D Mark IV, α7 IV, EOS R6 Mark III, lossless
+ZR and the eight additional Q3 frames. Both 5D IV controls used the
++0.35 EV estimate. We froze the filter before testing the last eight.
+Each comparison covered the same 1,078,413,312 pixels. All 189 required
+tiles aligned. One of the 1,617 supplementary tiles was ambiguous.
+
+| Measure | Direct | Filtered trial |
+|---|---:|---:|
+| Passing exposures | 20/21 | 20/21 |
+| Mean frame ΔE00 | 0.532188 | 0.467755 |
+| Mean frame p95 ΔE00 | 1.656003 | 1.446582 |
+| Mean frame linear Y SSIM | 0.995782 | 0.996418 |
+| Q6 p95 ΔE00 | 2.545312 | 2.553641 |
+| Q6 linear Y SSIM | 0.982768 | 0.982692 |
+
+The trial attenuated the contrast pyramid in shadows and adjusted
+fine texture using four neighbouring lightness differences. To check
+flat areas, select interior pixels whose 3×3 Lightroom neighbourhood
+spans less than 0.00025 in linear Y. Compare the signed differences
+to the right and below against the reference. Across 5,982,224 such
+pairs, mean absolute gradient error rose from 0.00002080 to 0.00002161.
+Every exposure worsened on this check. We rejected the filter.
 
 ## Diagnose lens repeatability
 
