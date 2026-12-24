@@ -116,6 +116,46 @@ const Render = struct {
         return curves.applyTone(linear, self.response, profile.lookup);
     }
 
+    fn importCodes(self: *const Render, allocator: std.mem.Allocator, first: usize, rgb: []Camera) !void {
+        const w = self.width;
+        const last = first + rgb.len;
+        const low = first -| 7 * w;
+        const high = @min(self.camera.len, last + 7 * w);
+        const linear = try allocator.alloc(RGB, high - low);
+        defer allocator.free(linear);
+        for (linear, low..) |*pixel, i| pixel.* = try self.linearPixel(i);
+        try profile.applyImportLook(allocator, linear, w, first - low, last - low, self.import_iso, self.look.?, self.response);
+        for (linear[first - low .. last - low], rgb) |pixel, *codes| {
+            for (pixel, codes) |v, *code| code.* = proPhoto(@as(f32, @floatCast(v)));
+        }
+    }
+
+    fn zrImportCodes(self: *const Render, allocator: std.mem.Allocator, first: usize, rgb: []Camera) !void {
+        const w = self.width;
+        const last = first + rgb.len;
+        // Each scene strip reads seven neighbours and green recovery
+        // reads one more. Filter from the entire immutable camera plane.
+        {
+            const low = first -| 8 * w;
+            const high = @min(self.camera.len, last + 8 * w);
+            var filtered = self.*;
+            filtered.camera = try allocator.alloc(Camera, high - low);
+            defer allocator.free(filtered.camera);
+            try @import("camera_chroma.zig").zrDetail(self.camera, filtered.camera, w, low / w, self.transform.neutral);
+            try filtered.importCodes(allocator, first - low, rgb);
+        }
+        // Only the unfiltered render needs the shadow guard's outer rows.
+        const low = first -| 3 * w;
+        const high = @min(self.camera.len, last + 3 * w);
+        const plain = try allocator.alloc(Camera, high - low);
+        defer allocator.free(plain);
+        try self.importCodes(allocator, low, plain);
+        const light = try allocator.alloc(f64, plain.len);
+        defer allocator.free(light);
+        for (plain, light) |pixel, *y| y.* = scene.luminance(decodePixel(self.decode.?, pixel));
+        @import("zr_shadows.zig").protect(plain, light, rgb, w, (first - low) / w);
+    }
+
     fn importStrip(self: *const Render, allocator: std.mem.Allocator, start: usize, end: usize) !void {
         // Both Sony layouts measured 1.33 BaselineSharpness. Its wider
         // kernel needs four rows before the seven-row scene colour halo.
@@ -124,33 +164,30 @@ const Render = struct {
         const halo = w * @as(usize, if (sharpness > 1) 4 else 2);
         const first = start -| halo;
         const last = @min(self.camera.len, end + halo);
-        const low = first -| 7 * w;
-        const high = @min(self.camera.len, last + 7 * w);
-        const linear = try allocator.alloc(RGB, high - low);
-        defer allocator.free(linear);
-        for (linear, low..) |*pixel, i| pixel.* = try self.linearPixel(i);
-        try profile.applyImportLook(allocator, linear, w, first - low, last - low, self.import_iso, self.look.?, self.response);
-
         const table = self.decode.?;
         const rgb = try allocator.alloc(Camera, last - first);
         defer allocator.free(rgb);
+        if (self.sensor == .zr)
+            try self.zrImportCodes(allocator, first, rgb)
+        else
+            try self.importCodes(allocator, first, rgb);
         const light = try allocator.alloc(f64, rgb.len);
         defer allocator.free(light);
-        for (linear[first - low .. last - low], rgb, light) |pixel, *codes, *y| {
-            for (pixel, codes) |v, *code| code.* = proPhoto(@as(f32, @floatCast(v)));
-            y.* = scene.luminance(decodePixel(table, codes.*));
-        }
+        for (rgb, light) |pixel, *y| y.* = scene.luminance(decodePixel(table, pixel));
         const output = try allocator.alloc(Camera, end - start);
         defer allocator.free(output);
-        if (sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, (start - first) / w, sharpness) != 0)
-            return error.InvalidSample;
+        const top = (start - first) / w;
+        const status = if (self.sensor == .zr)
+            sharpen.sg_import_sharpen_zr(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, top)
+        else
+            sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, top, sharpness);
+        if (status != 0) return error.InvalidSample;
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
-            // The Q3 and Sony controls restore the original chroma after sharpening.
+            // The Q3, Sony and ZR controls restore the original chroma after sharpening.
             // Ricoh and Canon keep the full RGB result at unit sharpness.
             const code = switch (self.sensor) {
-                .q3, .a7iv => sharpenLightness(table, original, sharp),
+                .q3, .a7iv, .zr => sharpenLightness(table, original, sharp),
                 .gr3, .canon5d4 => sharp,
-                .zr => unreachable,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
         }
@@ -338,11 +375,13 @@ test "Sony rejects mismatched dimensions, treatments and malformed originals bef
 const zr = @import("zr_correct.zig");
 const nef = @import("zr_frame.zig");
 
-pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool) c_int {
+pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
     if (w != nef.crop[2] or h != nef.crop[3]) return 2;
+    if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const input = zr.parse(bytes[0..len]) catch return 1;
+    const iso = if (imported) dng.importIso(input.root) catch return 9 else 0;
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
     // The six matched lossless conversions have identity calibration
@@ -360,7 +399,8 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     return runProfile(.{
         .sensor = .{ .zr = patch },
         .look = look,
-        .treatment = if (mono) .monochrome else .prophoto,
+        .import_iso = iso,
+        .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
         .camera = camera,
         .rgba = rgba[0 .. w * h],
         .width = w,
@@ -372,9 +412,10 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
 
 test "controlled Nikon ZR rejects wrong crop, missing Monochrome Look and invalid input before writing" {
     var pixel = [_][4]u16{.{ 1, 2, 3, 4 }};
-    try std.testing.expectEqual(@as(c_int, 2), sg_zr_sdr("", 0, "", 0, &pixel, 6064, 4040, null, 0, null, 0, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, true));
-    try std.testing.expectEqual(@as(c_int, 1), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 2), sg_zr_sdr("", 0, "", 0, &pixel, 6064, 4040, null, 0, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, true, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_zr_sdr("", 0, "", 0, &pixel, 6048, 4032, null, 0, null, 0, false, true));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
@@ -539,9 +580,11 @@ fn runProfile(settings: Render) c_int {
     const allocator = std.heap.page_allocator;
     var job = settings;
     // The CR2 and lossless ZR controls use the sensor black level alone.
-    if (job.sensor != .canon5d4 and job.sensor != .zr) {
+    if (job.sensor != .canon5d4 and (job.sensor != .zr or job.treatment == .imported)) {
         const black = estimateBlack(allocator, job.camera, job.width, job.transform.neutral) catch return 6;
-        job.black = @min(1.0 / 256.0, job.ramp * black);
+        // Halve the scene estimate before exposure and the cap on paired ZR imports.
+        const floor = if (job.sensor == .zr) black * 0.5 else black;
+        job.black = @min(1.0 / 256.0, job.ramp * floor);
     }
     if (job.sensor == .q3 and job.treatment == .imported) {
         const strength = bayer.isoStrength(job.import_iso);
@@ -789,7 +832,7 @@ test "imports at both sharpening radii match one continuous pass across every wo
         .import_iso = 100,
     };
     const patch = job.sensor.q3;
-    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .gr3, .canon5d4 }) |sensor| {
+    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .gr3, .canon5d4 }) |sensor| {
         job.sensor = sensor;
         job.ramp = if (sensor == .gr3) @exp2(-0.5) else 1;
         job.import_iso = 100;

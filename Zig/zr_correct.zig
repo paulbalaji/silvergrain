@@ -9,6 +9,7 @@ const quantize = @import("warp_probe.zig").quantize;
 const Camera = [3]u16;
 
 pub const Metadata = struct {
+    root: dng.Ifd,
     raw: dng.Ifd,
     records: dng.Ifd,
     lens: Lens,
@@ -51,6 +52,7 @@ fn metadata(layout: dng.ZrLayout) !Metadata {
     if (strength <= 0 or strength > 1) return error.UnsupportedNef;
 
     return .{
+        .root = layout.root,
         .raw = layout.raw,
         .records = records,
         .lens = layout.lens,
@@ -126,7 +128,7 @@ test "ZR controls require matched levels, gains and active even-power shading" {
     }
 
     const records = try dng.Ifd.init(&info, .little, 8);
-    const layout = dng.ZrLayout{ .raw = records, .records = records, .lens = std.mem.zeroes(Lens) };
+    const layout = dng.ZrLayout{ .root = records, .raw = records, .records = records, .lens = std.mem.zeroes(Lens) };
     const input = try metadata(layout);
     try std.testing.expectEqual([3]f64{ 0.5, 1, 0.625 }, input.neutral);
     try std.testing.expectEqual([5]f64{ 1.0 / 16.0, 2.0 / 16.0, -3.0 / 16.0, 4.0 / 16.0, 3.0 / 8.0 }, input.vignette);

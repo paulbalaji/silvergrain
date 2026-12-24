@@ -2090,7 +2090,8 @@ At zero user exposure the fitted response uses the early highlight
 shoulder and green recovery. Neutral and Adobe Color use the bounded
 colour detail pass. Adobe Monochrome omits +8 Clarity. This path requires
 active embedded shading and the supported lens map. It excludes HE and
-HE★, other orientations and [untouched imports](#protect-shadows-on-lossless-zr-imports).
+HE★ and other orientations. [Untouched imports](#compare-an-untouched-zr-import-from-the-original)
+use a separate command.
 
 All six public frames passed the three gates in each treatment against
 repeat-matched Lightroom Classic 16.1 exports (process 15.4). Each row
@@ -2109,6 +2110,29 @@ To exercise the optional CLI tests in `Scripts/test_reference_render.py`,
 set `RENDER_PAIRS`, `ZR_NEF`, `ZR_DCP`, `ZR_COLOR_XMP` and `ZR_MONO_XMP`.
 `ZR_SAMPLES` selects the directory containing `ZR-HEstar.NEF` for rejection
 testing. `Q3_DCP` enables the mismatched-profile check.
+
+### Compare an untouched ZR import from the original
+
+For the same lossless inputs as the [controlled ZR command](#render-a-nikon-zr-sdr-comparison),
+pass Adobe Color and a new output path. The renderer reads ISO from EXIF.
+
+```sh
+Scripts/zig.sh render -- --zr-import "$raw" "$dcp" .build/zr-import.tif "$color_xmp"
+```
+
+This selects the [shadow-protected detail experiment](#protect-shadows-on-lossless-zr-imports).
+It applies half the estimated scene black offset, filters scene colour
+and develops the plain and detailed camera data separately. After the Look,
+it blends the two RGB16 results using the darkest pixel in each 7×7 window.
+Sharpening adjusts lightness while retaining the blended chroma.
+
+All six ISO 100 imports passed against identical Lightroom repeats.
+The frame averages were 0.77354 mean ΔE00, 2.32083 p95 ΔE00 and
+0.997464 linear Y SSIM. The closest p95 was 2.99879
+against the strict limit of 3. All six RGB16 results matched the
+earlier fitted import experiment, including clipping and gradient counts.
+All 18 controlled results stayed identical. These are the same six
+public scenes, with no change to the desktop app.
 
 ### Replay the projected ZR lens map
 

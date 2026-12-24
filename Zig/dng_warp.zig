@@ -415,7 +415,7 @@ pub fn zrRatio(bytes: []const u8, offset: usize) !f64 {
     return @as(f64, @floatFromInt(num)) / @as(f64, @floatFromInt(den));
 }
 
-pub const ZrLayout = struct { raw: Ifd, records: Ifd, lens: zr_lens.Lens };
+pub const ZrLayout = struct { root: Ifd, raw: Ifd, records: Ifd, lens: zr_lens.Lens };
 
 pub fn zrLayout(data: []const u8) !ZrLayout {
     if (try byteOrder(data) != .little) return error.UnsupportedNef;
@@ -462,7 +462,7 @@ pub fn zrLayout(data: []const u8) !ZrLayout {
         .red = .{ try zrRatio(ca, 44), try zrRatio(ca, 28), try zrRatio(ca, 20) },
         .blue = .{ try zrRatio(ca, 80), try zrRatio(ca, 64), try zrRatio(ca, 56) },
     };
-    return .{ .raw = raw, .records = records, .lens = lens };
+    return .{ .root = main, .raw = raw, .records = records, .lens = lens };
 }
 
 fn zrRectilinear(lens: zr_lens.Lens) ![17]f64 {

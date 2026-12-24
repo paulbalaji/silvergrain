@@ -227,7 +227,7 @@ For an upright 24 MP Ricoh GR III DNG, [compare the same SDR treatments](docs/ra
 
 For a full-size Canon EOS 5D Mark IV CR2, [render the standard or Dual Pixel primary image](docs/raw-profiles.md#render-a-5d-mark-iv-sdr-comparison) with `--5d4-sdr` or `--5d4-import`. The native comparison uses the directional reconstruction and an estimated +0.35 EV baseline.
 
-For an upright lossless Nikon ZR NEF, [compare neutral, Adobe Color and Adobe Monochrome](docs/raw-profiles.md#render-a-nikon-zr-sdr-comparison) with `--zr-sdr`. The native comparison uses the embedded lens correction and paired reconstruction. Untouched imports still use the separate offline workflow.
+For an upright lossless Nikon ZR NEF, [compare neutral, Adobe Color and Adobe Monochrome](docs/raw-profiles.md#render-a-nikon-zr-sdr-comparison) with `--zr-sdr`. The native comparison uses the embedded lens correction and paired reconstruction. For an [untouched import comparison](docs/raw-profiles.md#compare-an-untouched-zr-import-from-the-original), `--zr-import` applies shadow-protected detail and requires Adobe Color.
 
 For an upright Sony α7 IV ARW, [compare neutral, Adobe Color and Adobe Monochrome](docs/raw-profiles.md#render-a-sony-sdr-comparison) directly from the original with `--a7iv-sdr`. The separate `--a7iv-mono-noise` experiment requires lossless ISO 12800 and Adobe Monochrome. For an [untouched import comparison](docs/raw-profiles.md#compare-a-sony-import-directly-from-the-original), `--a7iv-import` also needs a matching local lens profile and Adobe Color.
 

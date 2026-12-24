@@ -134,6 +134,10 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-import"
         self.check_import_inputs(b"Expected a supported upright full-size GR III DNG")
 
+    def test_zr_import_requires_color_and_a_new_tiff(self):
+        self.command[-1] = "--zr-import"
+        self.check_import_inputs(b"Expected a supported upright lossless Nikon ZR NEF", "bad.NEF")
+
     def test_5d4_import_requires_color_and_a_new_tiff(self):
         self.command[-1] = "--5d4-import"
         self.check_import_inputs(b"Expected a supported full-size 5D Mark IV CR2", "bad.CR2")
@@ -470,7 +474,7 @@ class SDRTests(unittest.TestCase):
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
-                if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "ZR"):
+                if variable == f"{camera}_COLOR_XMP" and camera != "A7IV":
                     full = render(self.root / "import.tif", os.environ[variable], imported=True)
                     self.assertEqual(full.shape, rgb.shape)
                     self.assertFalse(identical(full, rgb))

@@ -110,7 +110,7 @@ pub export fn sg_import_sharpen(
     return sharpen(input, luminance, input_count, output, output_count, width, top, .{ .baseline = sharpness });
 }
 
-export fn sg_import_sharpen_zr(
+pub export fn sg_import_sharpen_zr(
     input: [*]const Pixel,
     luminance: [*]const f64,
     input_count: usize,
