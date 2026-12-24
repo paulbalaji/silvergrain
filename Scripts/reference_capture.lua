@@ -20,12 +20,12 @@ local function copyLook(value)
 end
 
 local function checkLook(actual, requested)
-    assert(type(actual) == 'table' and #actual == #requested, 'Missing or changed Monochrome settings')
+    assert(type(actual) == 'table' and #actual == #requested, 'Missing or changed profile settings')
     for key, value in pairs(requested) do
         if type(value) == 'table' then
             checkLook(actual[key], value)
         else
-            assert(actual[key] == value, 'Unexpected Monochrome ' .. key)
+            assert(actual[key] == value, 'Unexpected profile ' .. key)
         end
     end
 end
@@ -99,6 +99,8 @@ local function capture(photo, name, stage, settings, lensBase)
         for _, hue in ipairs({'Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple', 'Magenta'}) do
             assert(actual['GrayMixer' .. hue] == 0, 'Unexpected gray mix in ' .. stage)
         end
+    elseif isLook and colorLook then
+        checkLook(actual, {Look = colorLook, ConvertToGrayscale = false})
     elseif settings then
         assert(look == (isLook and lookPair or '-'), 'Unexpected creative Look')
         if settings.ConvertToGrayscale == false then
@@ -190,7 +192,7 @@ local function run()
             Vibrance = 0, Saturation = 0, Sharpness = 0, LuminanceSmoothing = 0,
             ColorNoiseReduction = 0, LensProfileEnable = 0, AutoLateralCA = 0}
         if lookPair then
-            settings.Look = nil
+            settings.Look = copyLook(colorLook)
             local withLook = capture(photo, name, 'look', settings)
             assert(capture(photo, name, 'look_repeat') == withLook, 'Look readback changed')
             if monochrome then

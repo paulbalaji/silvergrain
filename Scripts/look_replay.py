@@ -79,6 +79,8 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, 
     else:
         if manifest.get("look_pair") != look["name"]:
             raise ValueError("Capture requires the same named Look")
+        if "color" in manifest and manifest["color"] != look["sha256"]:
+            raise ValueError("Capture requires the same Adobe Color profile")
         stage = "look"
     if neutral_inputs is not None:
         _check_neutral_inputs(root, manifest, neutral_inputs)

@@ -418,7 +418,13 @@ py=.build/metrics-env/bin/python
 "$py" Scripts/look_replay.py .build/paired "$look" .build/ramp
 ```
 
-**Look alone.** The capture keeps the named Look already on import and zeroes the listed [neutral controls](reference-rendering.md#capture-two-baselines). It then clears the Look for the neutral export. Verify the local file separately. Lightroom readback matches by display name and the report records the local XMP digest. The same build and process must supply the calibration. The replay starts with Lightroom neutral pixels, approximately inverts the measured default response, applies the HSV table, restores that response and evaluates the XMP spline on the RGB extremes using the sRGB transfer function. Primaries remain ProPhoto. Clipping cannot be inverted. This is a tested hypothesis about the difference between two exports.
+**Look alone.** By default the capture keeps the named Look already on import and zeroes the listed [neutral controls](reference-rendering.md#capture-two-baselines). It then clears the Look for the neutral export. Verify the local file separately. Lightroom readback matches by display name and the report records the local XMP digest. The same build and process must supply the calibration. The replay starts with Lightroom neutral pixels, approximately inverts the measured default response, applies the HSV table, restores that response and evaluates the XMP spline on the RGB extremes using the sRGB transfer function. Primaries remain ProPhoto. Clipping cannot be inverted. This is a tested hypothesis about the difference between two exports.
+
+When the import uses Apple ProRaw, add `--color "$look"` to the capture
+command to apply the local Adobe Color profile to the controlled pair.
+The [iPhone comparison](reference-rendering.md#compare-iphone-18-pro-linear-dngs)
+uses Adobe Standard. The replay checks the supplied profile digest
+against the one recorded at capture.
 
 **From the RAW.** Use the local [LibRaw build](#run-the-camera-space-probe). Remove `--dht` for the default demosaic control. The adapter verifies the measured mosaic channel at every pixel. `--camera-warp` applies one supported three-plane radial warp in upright camera RGB before white balance and colour mixing. Use the exact DNG supplied to the probe.
 

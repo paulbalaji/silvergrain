@@ -65,11 +65,13 @@ def validate(root):
         raise ValueError("Incomplete readback")
     look = manifest.get("look_pair")
     mono = "monochrome" in manifest
-    if mono:
-        sha = manifest["monochrome"]
+    for key in ("color", "monochrome"):
+        if key not in manifest:
+            continue
+        sha = manifest[key]
         if (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha) or look != "Adobe Color"
                 or any(f.get("profile") not in ("Adobe Standard", "Adobe Standard v2") for f in frames)):
-            raise ValueError("Invalid Monochrome pair")
+            raise ValueError(f"Invalid {key} pair")
     if "look_pair" in manifest:
         if (not isinstance(look, str) or not look.strip() or not look.isprintable()
                 or look == "-" or manifest.get("lens_sweep")):
@@ -92,7 +94,7 @@ def validate(root):
         stages = STAGES
         records = rows[i * len(STAGES):(i+1) * len(STAGES)]
         if look:
-            if records[0]["look"] != look:
+            if "color" not in manifest and records[0]["look"] != look:
                 raise ValueError("Imported Look mismatch")
             stages += ("look", "look_repeat")
             records += look_rows[2*i:2*i+2]
@@ -173,8 +175,9 @@ def run(root):
                   lens_sweep=manifest.get("lens_sweep", False), reuse_catalogue=manifest.get("reuse_catalogue", False))
     if "look_pair" in manifest:
         report["look_pair"] = manifest["look_pair"]
-    if "monochrome" in manifest:
-        report["monochrome"] = manifest["monochrome"]
+    for key in ("color", "monochrome"):
+        if key in manifest:
+            report[key] = manifest[key]
     with tempfile.TemporaryDirectory() as folder:
         scratch = Path(folder)
         pairs = []

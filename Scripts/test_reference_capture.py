@@ -33,6 +33,10 @@ MONO = (XML.replace("Fixture", "Adobe Monochrome").replace("Synthetic", "Adobe S
         .replace('Clarity2012="+3"', 'Clarity2012="+8" crs:UUID="0123456789ABCDEF0123456789ABCDEF"'))
 
 
+COLOR = (XML.replace("Fixture", "Adobe Color").replace("Synthetic", "Adobe Standard")
+         .replace('Clarity2012="+3"', 'UUID="0123456789ABCDEF0123456789ABCDEF"'))
+
+
 class ReferenceCaptureTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -47,7 +51,7 @@ class ReferenceCaptureTests(unittest.TestCase):
         tifffile.imwrite(self.root / stage / "Frame001.tif", np.full((15, 19, 3), level, np.uint16),
                          iccprofile=profile(), photometric="rgb", metadata=None)
 
-    def capture(self):
+    def capture(self, imported=None):
         (self.root / "complete").write_text("1\n")
         with (self.root / "readback.tsv").open("w", newline="") as f:
             f.write("16.1\t0\t123\n")
@@ -56,8 +60,11 @@ class ReferenceCaptureTests(unittest.TestCase):
                            "Temperature", "Tint", *ZERO])
             for stage in STAGES:
                 ev = int(stage == "perturbed")
-                rows.writerow(["Frame001.dng", stage, "Adobe Color" if stage.startswith("imported") else "-", "15.4",
-                               self.frames[0][1], "As Shot", 5500, 10, ev, *([0] * (len(ZERO) - 1))])
+                look, base = "-", self.frames[0][1]
+                if stage.startswith("imported"):
+                    look, base = imported or ("Adobe Color", base)
+                rows.writerow(["Frame001.dng", stage, look, "15.4", base, "As Shot", 5500, 10, ev,
+                               *([0] * (len(ZERO) - 1))])
                 self.write(stage, 25000 + ev * 10000)
 
     def test_isolated_copy(self):
@@ -150,10 +157,11 @@ class ReferenceCaptureTests(unittest.TestCase):
         (base / "SilvergrainReference.lua").write_text("unrelated")
         reject(base)
 
-    def look_capture(self, monochrome=None):
+    def look_capture(self, monochrome=None, *, color=None, imported=None):
         self.root = self.root.parent / "paired"
-        self.manifest = prepare(self.root, self.frames, "16.1", "15.4", look_pair="Adobe Color", monochrome=monochrome)
-        self.capture()
+        self.manifest = prepare(self.root, self.frames, "16.1", "15.4", look_pair="Adobe Color",
+                                color=color, monochrome=monochrome)
+        self.capture(imported)
         _, header, _, _, neutral, *_ = (self.root / "readback.tsv").read_text().splitlines()
         with (self.root / "look.tsv").open("w") as stream:
             print(header, file=stream)
@@ -302,6 +310,56 @@ class ReferenceCaptureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Reused"):
             validate(self.root)
 
+    def test_color_requires_matching_profiles(self):
+        root = self.root.parent / "invalid"
+        path = self.root.parent / "fixture.xmp"
+        path.write_text(COLOR)
+        for look, base in ((None, "Adobe Standard"), ("Apple ProRaw", "Adobe Standard"),
+                           ("Adobe Color", "Apple Embedded Color Profile")):
+            with self.subTest(look=look, base=base), self.assertRaises(ValueError):
+                prepare(root, [(self.source, base)], "16.1", "15.4", look_pair=look, color=path)
+            self.assertFalse(root.exists())
+        for bad in (MONO, COLOR.replace("Adobe Color", "Other"), COLOR.replace("Adobe Standard", "Other"),
+                    COLOR.replace('SupportsAmount="False"', 'SupportsAmount="True"'),
+                    COLOR.replace("UUID=", 'Clarity2012="+1" UUID=')):
+            path.write_text(bad)
+            with self.assertRaisesRegex(ValueError, "fixed Adobe Color"):
+                prepare(root, [(self.source, "Adobe Standard")], "16.1", "15.4", look_pair="Adobe Color", color=path)
+            self.assertFalse(root.exists())
+
+    def test_explicit_color_allows_a_different_import(self):
+        path = self.root.parent / "fixture.xmp"
+        path.write_text(COLOR)
+        self.frames = [(self.source, "Adobe Standard")]
+        self.look_capture(color=path, imported=("Apple ProRaw", "Apple Embedded Color Profile"))
+        self.assertEqual(self.manifest["color"], sha256(path.read_bytes()).hexdigest())
+        script = (self.root / "SilvergrainReference.lua").read_text()
+        self.assertIn('local colorLook = {Name = "Adobe Color"', script)
+        self.assertIn("0123456789ABCDEF0123456789ABCDEF", script)
+        self.assertIn("A1" * 16, script)
+
+        controls = self.root / "look.tsv"
+        original = controls.read_text()
+        for old, new in (("Adobe Color", "Apple ProRaw"), ("Adobe Standard", "Apple Embedded Color Profile"),
+                         ("5500", "5400")):
+            controls.write_text(original.replace(old, new))
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                validate(self.root)
+        controls.write_text(original)
+        for bad in (None, "a" * 63, "F" * 64, "x" * 64):
+            (self.root / "manifest.json").write_text(json.dumps(dict(self.manifest, color=bad)))
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                validate(self.root)
+
+    def test_explicit_color_replay_requires_matching_digest(self):
+        path = self.root.parent / "fixture.xmp"
+        self.frames = [(self.source, "Adobe Standard")]
+        path.write_text(COLOR)
+        self.look_capture(color=path)
+        path.write_text(COLOR.replace("128, 120", "128, 119"))
+        with self.assertRaisesRegex(ValueError, "same Adobe Color profile"):
+            look_replay.run(self.root, path, self.root)
+
     def test_look_pair(self):
         self.assertNotIn("look_pair", self.manifest)
         self.assertFalse((self.root / "look").exists())
@@ -315,7 +373,9 @@ class ReferenceCaptureTests(unittest.TestCase):
         self.assertEqual(validate(self.root), (self.manifest, "123"))
         script = (self.root / "SilvergrainReference.lua").read_text()
         self.assertIn('local lookPair = "Adobe Color"', script)
-        self.assertLess(script.index("settings.Look = nil"), script.index("capture(photo, name, 'look',"))
+        self.assertIn("local colorLook = nil", script)
+        self.assertLess(script.index("settings.Look = copyLook(colorLook)"),
+                        script.index("capture(photo, name, 'look',"))
         self.assertLess(script.index("capture(photo, name, 'look_repeat')"), script.index("settings.Look = {}"))
 
     def test_look_readback_matches_import_and_neutral(self):

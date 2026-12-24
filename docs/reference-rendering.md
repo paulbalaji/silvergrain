@@ -21,7 +21,7 @@ For full verification, record firmware, macOS, capture mode, lens and orientatio
 
 ### Camera checks on macOS 27.3
 
-All seven bodies passed the delivery check on at least one sample. The iPhone 18 Pro passed with both mosaic and linear RGB DNGs. Its full-size RGB16 diagnostic TIFFs also responded to exposure. Lightroom colour and tone remain unverified.
+All seven bodies passed the delivery check on at least one sample. The iPhone 18 Pro passed with both mosaic and linear RGB DNGs. Its full-size RGB16 diagnostic TIFFs also responded to exposure. The [three linear DNG comparisons](#compare-iphone-18-pro-linear-dngs) below missed the Lightroom targets. Mosaic colour and tone remain unverified.
 
 In a separate exposure test, RenderPairs exported full-size 16-bit sRGB TIFFs at 0, −1, +1 and 0 EV in that order. Sixteen originals covering all seven bodies and two [rescue DNGs](raw-profiles.md#recover-an-unsupported-mosaic) passed. This includes Dual Pixel, mRAW and sRAW on the 5D Mark IV. For each input, mean encoded luma sampled every 31 pixels on both axes increased from −1 through 0 to +1 EV. All 18 repeats at 0 EV matched pixel for pixel. On the initial 11 inputs, applying a 0 EV preset also matched untouched Silvergrain output pixel for pixel in both JPEG and TIFF. Every input retained its original bytes. This checks the direction and repeatability of the edit. Comparing the amount of the change to Lightroom requires separate Develop exports.
 
@@ -33,6 +33,43 @@ Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row us
 | GR III | 6000 × 4000 | 3.610 | 3.631 | Miss |
 | α7 IV | 7008 × 4672 | 3.934 | 3.428 | Miss |
 | ZR (first frame) | 6048 × 4032 | 3.021 | 2.915 | Miss |
+
+### Compare iPhone 18 Pro linear DNGs
+
+We used the three [public DNGs from Prophotos](https://www.prophotos.ru/reviews/25128-test-iphone-18-pro-zachem-ayfonu-diafragma)
+in rear camera order, main, ultra wide and telephoto. Each has a 10-bit
+linear RGB image, a linearization table and orientation 6. The upright
+exports measure 6048 × 8064 pixels.
+
+Lightroom Classic 16.1 build 202612111216, process 15.4, imported each
+file with Apple Embedded Color Profile, the Apple ProRaw Look,
+sharpening 50 and colour noise reduction 25. For the [paired SDR
+profiles](#check-adobe-color-and-adobe-monochrome-together) we requested
+Adobe Standard and supplied both `--color` and `--monochrome`. Two
+27-export runs matched exactly in RGB16. The 15 common exports also
+matched an earlier run without the two controlled Looks. These are
+three exposures from one review.
+
+Silvergrain `004670c` used Apple RAW. For the neutral request,
+RenderPairs reported CameraProfile, ProcessVersion, LensProfileEnable
+and AutoLateralCA as unsupported. The Monochrome request used the
+app’s native treatment. All nine app outputs repeated exactly and
+aligned on all 81 required and 693 supplementary tiles. None passed
+the numerical thresholds. The table measures the app against untouched
+import, Adobe Standard and Adobe Monochrome respectively. The app has
+no direct Adobe Color treatment.
+
+| Rear camera | App request | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
+| --- | --- | ---: | ---: | ---: |
+| Main | Untouched | 1.74554 | 3.30584 | 0.98709 |
+| Main | Neutral request | 14.49626 | 22.20720 | 0.76417 |
+| Main | Monochrome | 11.22085 | 21.51719 | 0.78900 |
+| Ultra Wide | Untouched | 1.91247 | 3.00712 | 0.99151 |
+| Ultra Wide | Neutral request | 3.86098 | 5.88965 | 0.99198 |
+| Ultra Wide | Monochrome | 2.81660 | 5.04316 | 0.96733 |
+| Telephoto | Untouched | 1.03140 | 2.56512 | 0.98942 |
+| Telephoto | Neutral request | 5.13673 | 9.70390 | 0.96721 |
+| Telephoto | Monochrome | 4.70182 | 9.29481 | 0.92549 |
 
 ### Explicit zero sharpening in the app
 
@@ -349,7 +386,7 @@ Compare the app at `42c3ae5` with the initial embedded mapping at `c34a11a` on t
 | Q3 D | 7 | 9 | 6 | 9 | 5.256 | 5.476 |
 | ZR | 3 | 9 | 3 | 9 | 3.092 | 2.959 |
 
-The denser grid matched 768 of 770 tiles. Two tiles on Q3 B neutral had weak correlations. No reliable tile moved. At that checkpoint 10 neutral and 8 untouched app exports qualified for scoring. None pass the colour and detail thresholds. The R6 Mark III untouched repeats still disagree. There is no iPhone 18 Pro Lightroom reference or matched Develop series.
+The denser grid matched 768 of 770 tiles. Two tiles on Q3 B neutral had weak correlations. No reliable tile moved. At that checkpoint 10 neutral and 8 untouched app exports qualified for scoring. None pass the colour and detail thresholds. The R6 Mark III untouched repeats still disagree. That set excluded the iPhone 18 Pro. The separate [linear DNG comparisons](#compare-iphone-18-pro-linear-dngs) cover import and controlled profiles. A matched Develop series remains open.
 
 ### Nikon ZR lens alignment
 
@@ -510,7 +547,7 @@ lab="$HOME/Pictures/SilvergrainTests/batch-01"
 | neutral | Specified camera profile, no named Look, As Shot WB, zeroed controls below | Compare with Silvergrain after importing the equivalent XMP. Report unsupported fields. |
 | perturbed | Same controls with +1 EV | Require increased linear luminance over the common midrange. This tests the capture sequence. |
 | repeat | Back to neutral | Require unchanged readback and exact neutral pixels. |
-| look, look_repeat (optional) | Neutral controls with the named imported Look retained | Require matching controls, distinct output from neutral and two exact repeats. See [isolated Look replay](raw-profiles.md#isolate-an-enhanced-look). |
+| look, look_repeat (optional) | Neutral controls retaining the imported Look or applying explicit Adobe Color with `--color` | Require matching controls, distinct output from neutral and two exact repeats. See [isolated Look replay](raw-profiles.md#isolate-an-enhanced-look). |
 | mono, mono_repeat (optional) | Adobe Monochrome on the same base and As Shot WB | Require identical repeats, equal RGB channels and a change from neutral. See [paired SDR profiles](#check-adobe-color-and-adobe-monochrome-together). |
 
 Controlled settings include exposure, contrast, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, saturation, sharpening amount, luminance and colour noise reduction, optional lens profile and auto lateral CA. Mandatory lens corrections can remain active. An unchanged unsupported setting is a gap even if the image score passes.
@@ -557,7 +594,13 @@ py=.build/metrics-env/bin/python
   --look-pair 'Adobe Color' --monochrome "$mono_xmp"
 ```
 
-Run the generated script once as above. It retains Adobe Color for the first controlled pair, applies the local Monochrome parameters to the same copy, then clears the Look and treatment before the neutral exposure sequence. A name and UUID alone produced unchanged colour pixels on the GR III. The script checks the nested table identifier, all curve coordinates, both grayscale flags, Clarity +8 inside the Look and zero outside, and eight zero mixer values. Lightroom omits Vibrance and Saturation in monochrome. The validator expects those two controls to read back as `nil`. Keep the XMP, generated script, references and reports local.
+When the imported Look differs, add `--color "$color_xmp"` to the
+command above. Use the installed Adobe Color XMP. The script exports
+the untouched pair first, then sets the local profile for the controlled
+colour pair. It checks the UUID, table, curve and colour treatment on
+both exports. Replay requires the same XMP digest.
+
+Run the generated script once as above. By default it retains Adobe Color for the first controlled pair, applies the local Monochrome parameters to the same copy, then clears the Look and treatment before the neutral exposure sequence. A name and UUID alone produced unchanged colour pixels on the GR III. The script checks the nested table identifier, all curve coordinates, both grayscale flags, Clarity +8 inside the Look and zero outside, and eight zero mixer values. Lightroom omits Vibrance and Saturation in monochrome. The validator expects those two controls to read back as `nil`. Keep the XMP, generated script, references and reports local.
 
 After `complete`, measure the two profiles separately. The normal `reference_run.py` report still scores import and neutral only.
 

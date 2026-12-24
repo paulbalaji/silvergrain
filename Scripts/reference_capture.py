@@ -64,24 +64,34 @@ def verified_catalogue(base, lightroom, process):
     return catalogue
 
 
-def monochrome_look(path):
-    """Read the local profile. Lightroom needs the parameters as well as the Look name."""
+def adobe_look(path, *, mono):
+    """Lightroom needs the local parameters as well as the Look name."""
     if __package__:
-        from .enhanced_profile import read_monochrome
+        from .enhanced_profile import read_monochrome, read_profile
     else:
-        from enhanced_profile import read_monochrome
+        from enhanced_profile import read_monochrome, read_profile
 
-    info, _ = read_monochrome(path)
+    if mono:
+        info, _ = read_monochrome(path)
+        treatment = "ConvertToGrayscale = true, Clarity2012 = 8"
+    else:
+        info, _ = read_profile(path)
+        if (info["name"] != "Adobe Color" or info["camera_profile"] != "Adobe Standard"
+                or not info["compatible"] or info["grayscale"] or info["supports_amount"]
+                or not re.fullmatch(r"[0-9A-Fa-f]{32}", info["uuid"] or "")
+                or info["adjustments"] or not info["tone_curve"]):
+            raise ValueError("Expected the fixed Adobe Color profile")
+        treatment = "ConvertToGrayscale = false"
     points = ", ".join(str(value) for point in info["tone_curve"] for value in point)
-    look = ('{Name = "Adobe Monochrome", Amount = 1, SupportsAmount = false, '
+    look = ('{Name = ' + quote(info["name"]) + ', Amount = 1, SupportsAmount = false, '
             f'UUID = {quote(info["uuid"])}, Parameters = {{CameraProfile = "Adobe Standard", '
-            f'LookTable = {quote(info["look_table"])}, ConvertToGrayscale = true, '
-            'Clarity2012 = 8, ToneCurvePV2012 = {' + points + '}}}')
+            f'LookTable = {quote(info["look_table"])}, {treatment}, '
+            'ToneCurvePV2012 = {' + points + '}}}')
     return info["sha256"], look
 
 
 def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalogue=None,
-            look_pair=None, monochrome=None, reverse_lens_sweep=False):
+            look_pair=None, color=None, monochrome=None, reverse_lens_sweep=False):
     if lens_sweep and reverse_lens_sweep:
         raise ValueError("Choose one lens sweep order")
     switches = LENS_SWITCHES[::-1] if reverse_lens_sweep else LENS_SWITCHES if lens_sweep else ()
@@ -102,12 +112,15 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
             raise ValueError("Specify a profile without control characters")
         sources.append((source, f"Frame{index:03}{source.suffix}", profile))
 
-    mono_look = "nil"
-    if monochrome is not None:
+    color_look = mono_look = "nil"
+    if color is not None or monochrome is not None:
         if look_pair != "Adobe Color" or any(p not in ("Adobe Standard", "Adobe Standard v2")
                                             for _, _, p in sources):
-            raise ValueError("Monochrome requires an Adobe Color pair with an Adobe Standard base")
-        mono_sha, mono_look = monochrome_look(monochrome)
+            raise ValueError("Local profiles require an Adobe Color pair with an Adobe Standard base")
+    if color is not None:
+        color_sha, color_look = adobe_look(color, mono=False)
+    if monochrome is not None:
+        mono_sha, mono_look = adobe_look(monochrome, mono=True)
 
     root.mkdir(parents=True, exist_ok=False)
     for directory in ("inputs", "imported", "imported_repeat", "neutral", "perturbed", "repeat"):
@@ -119,6 +132,8 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
         manifest["look_pair"] = look_pair
         for stage in ("look", "look_repeat"):
             (root / stage).mkdir()
+    if color is not None:
+        manifest["color"] = color_sha
     if monochrome is not None:
         manifest["monochrome"] = mono_sha
         for stage in ("mono", "mono_repeat"):
@@ -141,6 +156,7 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     header = script_header(root, manifest)
     header += f"local reuseCatalogue = {quote(str(catalogue)) if catalogue else 'nil'}\n"
     header += f"local lookPair = {quote(look_pair) if look_pair else 'nil'}\n"
+    header += f"local colorLook = {color_look}\n"
     header += f"local monochrome = {mono_look}\n"
     header += lens_line(switches) + "\n"
     script = Path(__file__).with_name("reference_capture.lua").read_text()
@@ -155,6 +171,8 @@ if __name__ == "__main__":
     parser.add_argument("--lightroom", required=True)
     parser.add_argument("--process", required=True)
     parser.add_argument("--look-pair", help="Also export neutral controls retaining this exact imported Look")
+    parser.add_argument("--color", type=Path, metavar="XMP",
+                        help="Set Adobe Color explicitly for --look-pair 'Adobe Color' when import uses another Look")
     parser.add_argument("--monochrome", type=Path, metavar="XMP",
                         help="Add a controlled Adobe Monochrome pair using a local profile with --look-pair 'Adobe Color'")
     sweep = parser.add_mutually_exclusive_group()
@@ -167,4 +185,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     prepare(args.root, args.frame, args.lightroom, args.process, lens_sweep=args.lens_sweep,
             reverse_lens_sweep=args.reverse_lens_sweep,
-            reuse_catalogue=args.reuse_catalogue, look_pair=args.look_pair, monochrome=args.monochrome)
+            reuse_catalogue=args.reuse_catalogue, look_pair=args.look_pair, color=args.color, monochrome=args.monochrome)
