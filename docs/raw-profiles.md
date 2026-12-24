@@ -163,7 +163,24 @@ and do not cover untouched imports or Develop edits.
 A final grayscale curve cannot reproduce the white mask. In frame E,
 code 65,468 alone corresponds to 1,626,063 Lightroom whites and
 111,566 other pixels. Even a threshold chosen on all seven test frames
-leaves 294,768 disagreements. Check clipping before projection.
+leaves 294,768 disagreements. In a separate Lightroom comparison on E,
+1,710,204 pixels were already white with Clarity off. Enabling the
+profile’s +8 Clarity added 72,405 white pixels and removed none.
+
+We also tried setting a Monochrome pixel to white if all three camera
+channels reached 65,535 throughout a 7 × 7 square centred on it after
+bicubic lens correction. Only E and G had qualifying pixels. Every one
+was white in Lightroom, but the change introduced edges inside flat
+highlights and reduced Y SSIM on both frames. We rejected it.
+
+| Frame | Whites recovered | New spurious adjacent pairs | Change in Y SSIM |
+|---|---:|---:|---:|
+| E | 1,039,453 | 132,384 | −0.0000074444 |
+| G | 418 | 168 | −0.0000000113 |
+
+We counted horizontal and vertical neighbours whose absolute linear Y
+difference exceeded 0.001 in the render and was below 0.00025 in
+Lightroom. These are net increases over the unmodified render.
 
 For a cross-check, we ran the separate fitted Python workflow on the
 portrait frame C and landscape frame E. Both neutral and Adobe Color
