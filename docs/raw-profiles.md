@@ -661,7 +661,7 @@ The example uses the ZR. `--lens-source` reads the upright original for the same
 
 - ZR uses the mandatory radial correction, sensor shift and red and blue lateral aberration terms from [NEFInfo](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/Nikon.pm). Use the +0.25 EV baseline recorded for the matching conversion. The probe keeps its own white level of 16383. In the earlier direct polynomial test, the lens warp and measured tone gave a neutral mean of 2.272. Adding cross chroma gave 2.163. Adding the early shoulder and green estimate gave 2.056.
 - Sony uses the two 16-knot lateral aberration tables from ARW tag 0x7035. See [RawTherapee’s knot convention](https://github.com/RawTherapee/RawTherapee/blob/19241791/rtengine/lensmetadata.cc#L235-L264). Green is unchanged. Change the example baseline to 0.35 and add `--auto-black`. At this fitted exposure, adding the lens correction reduced mean ΔE00 from 1.336 to 1.305.
-- `--sony-distortion` requires `--lens-source` and a matching upright α7 IV probe. Test only the observed monotone inward correction with ARW flag 0x7036 equal to 17. Read the 16 signed distortion knots from tag 0x7037. For radius `r` in half-diagonal units, interpolate at `max(0, 15r − 0.5)`. Divide 16384 plus this value by 16384 plus the last knot. Evaluate the lateral corrections at the resulting source radius and resample once in camera space. The test used the FE 50mm F2.5 G. It leaves shading unchanged.
+- For the ARW-only experiment, combine `--sony-distortion` with `--lens-source` and a matching upright α7 IV probe. The [converted profile experiment](#separate-optional-sony-optics-from-lateral-ca) uses the DNG instead. Test only the observed monotone inward correction with ARW flag 0x7036 equal to 17. Read the 16 signed distortion knots from tag 0x7037. For radius `r` in half-diagonal units, interpolate at `max(0, 15r − 0.5)`. Divide 16384 plus this value by 16384 plus the last knot. Evaluate the lateral corrections at the resulting source radius and resample once in camera space. The test used the FE 50mm F2.5 G. It leaves shading unchanged.
 - 5D IV uses `--baseline 0.35 --cross-chroma` and measured tone only. The probe preserved all 30,361,488 active sites with black levels 512, 511, 511, 512 in RGBG order. This test uses native white 16383. The probe rejects nonstandard modes. The common-black DNG reference path does not accept this frame.
 - GR III uses `--reference-dng "$raw" --linear-gain --cross-chroma --auto-black` and measured tone. The DNG records −0.50624 EV. With cross chroma, changing to linear gain reduced mean ΔE00 from 1.909 to 1.706. Adding auto black gave 1.534.
 
@@ -889,6 +889,31 @@ required and 77 additional tiles aligned. The new import misses the mean
 threshold and leaves more Lightroom black pixels above zero. Keep this
 diagnostic opt-in pending independent scenes. Use one Lightroom batch per
 comparison because shadow values changed between sessions.
+
+#### Check sharpening after the Sony lens correction
+
+The matched lossless α7 IV conversion stores DNG BaselineSharpness
+(tag 50732) as 133/100. On the two-pass output, multiplying the existing
+sharpening lift by this value before the range and endpoint guards gave
+mixed results. The Lightroom import and controlled Look also differ in
+colour noise reduction, so the effect of sharpening alone is uncertain.
+
+| Same Sony import pair | Existing amount | Amount × 1.33 |
+|---|---:|---:|
+| Mean ΔE00 | 1.09401 | 1.03271 |
+| p95 ΔE00 | 2.55259 | 2.41891 |
+| Y SSIM | 0.991048 | 0.993580 |
+| Linear Y RMSE | 0.011402 | 0.009678 |
+| Missed changes per 59,378,228 strong pairs | 668,818 | 687,426 |
+| Spurious changes per 1,922,044 flat pairs | 499,088 | 512,050 |
+
+Compare all horizontal and vertical neighbours in linear ProPhoto Y.
+A strong reference change exceeds 0.001 in magnitude. A flat pair differs
+by less than 0.00025. A miss is strong in the reference and flat in the
+candidate. A spurious change is the reverse. Restricting the boost to
+stronger midtone detail raised misses to 704,313. The original sharpening
+remains in use. A new exposure with independent sharpening and noise
+reduction controls would help distinguish the two effects.
 
 #### Complete the controlled Adobe Color pairs
 
