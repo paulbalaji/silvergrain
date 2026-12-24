@@ -1131,6 +1131,64 @@ sharpening alone. With both filters, it missed mean ΔE00 and Y SSIM.
 The 5D Mark IV still uses its same-frame exposure estimate. These
 diagnostics reuse existing scenes and do not change the 38/52 count.
 
+#### Separate the two detail controls on the Q3
+
+On each of two public 60 MP Q3 frames, Lightroom’s controlled Adobe
+Color render with sharpening 40 and colour noise reduction 25 matched
+its untouched import pixel for pixel. All recorded settings matched, too.
+The four treatments below isolate those controls on the same files.
+They add no exposures to the import count.
+
+Repeat the capture above with Adobe Standard v2, As Shot, Lightroom
+Classic 16.1 and process 15.4. All 12 pairs repeated exactly, including
+untouched and neutral. There was also one unpaired +1 EV check per
+frame. Each comparison covers 60,318,720 pixels. All 72 primary tiles
+aligned. Of 616 dense tiles, 612 aligned and the same tile on E was
+ambiguous in all four treatments.
+
+Use the [relative Q3 decoder](#test-relative-interpolation-on-the-q3)
+with bicubic correction, automatic black, early shoulder, green
+recovery, the measured SDR response and Adobe Color. Start before the
+separate controlled colour detail pass. For colour noise reduction 25,
+add `--import-iso 100` during profile rendering. Both exposures used
+ISO 100. For sharpening 40, follow with `Scripts/import_detail.py`
+using `--stage sharpen-lightness`. Compare each result to its matching
+Lightroom pair. The 40/25 output reproduced the prior offline import
+pixels on both frames.
+
+| Frame | Sharpness | Colour NR | Mean ΔE00 | p95 ΔE00 | Y SSIM | Result |
+|---|---:|---:|---:|---:|---:|---|
+| D | 0 | 0 | 0.92138 | 2.96635 | 0.999500 | Pass |
+| D | 40 | 0 | 1.05093 | 3.42629 | 0.997715 | Miss |
+| D | 0 | 25 | 0.98166 | 3.11408 | 0.999121 | Miss |
+| D | 40 | 25 | 1.05021 | 3.42095 | 0.997306 | Miss |
+| E | 0 | 0 | 0.85575 | 2.63891 | 0.998714 | Pass |
+| E | 40 | 0 | 0.95703 | 2.97666 | 0.997167 | Pass |
+| E | 0 | 25 | 0.88776 | 2.64676 | 0.998586 | Pass |
+| E | 40 | 25 | 0.94538 | 2.86987 | 0.997124 | Pass |
+
+On D, either control alone took p95 above 3. To measure the response
+to each slider, subtract the two Lab images within each renderer.
+For colour noise reduction, hold sharpening at zero and measure the
+RMS change in L\*. For sharpening, hold colour noise reduction at 25
+and measure the RMS length of the change in (a\*, b\*). Include every
+pixel.
+
+| Frame | NR ΔL\* Lightroom | NR ΔL\* offline | Sharpen Δab Lightroom | Sharpen Δab offline |
+|---|---:|---:|---:|---:|
+| D | 0.32170 | 0.00064 | 0.68620 | 0.00216 |
+| E | 0.26658 | 0.00062 | 0.63719 | 0.00191 |
+
+The offline pipeline restores L\* after colour filtering and retains
+the filtered a\* and b\* during sharpening. Lightroom shows both kinds of
+change. In the Lightroom sharpening pairs at both noise settings,
+multiplying the original (a\*, b\*) by `(L_after + 16) / (L_before + 16)`
+predicted the final pair with RMS vector error below 0.01 on both
+frames. This check excludes RGB endpoints and requires all three XYZ
+components to use the cube-root branch of Lab before and after the edit.
+It uses the measured lightness change and cannot predict sharpening
+strength or establish internal processing order.
+
 #### Test the raised DNG sharpening baseline
 
 For a separate untouched SDR comparison, add `--import-detail` to the
