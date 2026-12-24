@@ -772,6 +772,11 @@ class ProfileRenderTests(unittest.TestCase):
         np.testing.assert_allclose(pixels, np.rint(srgb * 65535), atol=1)
         ref = self.root / "ref.tif"
         tifffile.imwrite(ref, np.zeros(expected.shape, np.uint16), photometric="rgb", iccprofile=profile())
+        meta = self.root / "meta.json"
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), demosaic="5d4-mono-noise")))
+        for look in (None, colour):
+            with self.assertRaisesRegex(ValueError, "requires --monochrome-profile"):
+                render(self.root, self.profile, self.root / "wrong.tif", enhanced_profile=look, fitted_tone=True)
         wide = self.root / "wide.tif"
         render(self.root, self.profile, wide, prophoto_reference=ref, **args)
         pixels = prophoto.read_tiff(wide)

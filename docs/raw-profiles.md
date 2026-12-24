@@ -1347,6 +1347,99 @@ Spurious colour changes increased by 1,182,057 and 121,144 respectively.
 Both still failed. Keep the tested settings separate for each treatment
 and leave the desktop unchanged.
 
+### Check high-ISO 5D Mark IV Monochrome
+
+This optional offline reconstruction targets the higher black level
+measured on frame 06 above. Reuse the [5D Mark IV setup](#decode-a-5d-mark-iv-cr2-in-zig)
+with a new frame directory and the controlled Adobe Monochrome pair.
+
+```sh
+.build/toolchain/bin/python-zig run Zig/cr2_render.zig -OReleaseSafe -- "$raw" "$frame" --mono-noise
+canon_sdr .build/5d-noise.tif --prophoto-reference "$monochrome" --monochrome-profile "$mono_xmp"
+"$py" Scripts/reference_score.py .build/5d-noise.tif "$monochrome" "$monochrome_repeat" --gradients
+```
+
+The decoder requires a minimum plane black level of 2047 for this
+option. It records `5d4-mono-noise` in `meta.json`. The profile renderer
+requires the Monochrome Look for this reconstruction. The normal
+directional and `--relative` paths keep their measured samples.
+
+Frame 06 had 2,036,960 sub-black samples in the 30,105,600-pixel crop.
+Subtract each plane's black level in signed arithmetic and apply As Shot
+balance before Malvar, He and Cutler interpolation. Use a brightness
+guide with camera RGB weights 0.2126, 0.7152 and 0.0722. Fit each
+channel to brightness over 3×3 windows, regularising the slope towards
+the local colour ratio. Average predictions from the windows covering
+each pixel. At green sites, also estimate green from the other phase
+with the diagonal kernel. Add half the difference from measured green
+times the green weight to all three predictions. Restore the camera
+balance and only then clamp to RGB16. This changes measured sites.
+
+The following results use the full controlled Monochrome frame at
+ISO 6400. All nine required tiles registered at zero. One of 77 dense
+tiles was ambiguous on each render. The other 76 aligned.
+
+| Reconstruction | Mean ΔE00 | p95 ΔE00 | Y SSIM | Pixels at ΔE00 ≥ 3 |
+|---|---:|---:|---:|---:|
+| Directional | 0.82692 | 2.51806 | 0.976739 | 827,746 |
+| Signed fit alone | 0.72368 | 2.06836 | 0.987353 | 351,546 |
+| Signed fit plus green correction | 0.61928 | 1.82217 | 0.991269 | 240,187 |
+
+Only the last row passed. It repeated pixel for pixel. All 18 luminance
+gradient error counts fell against directional across six brightness
+bands. Low endpoint disagreements fell from 1,068,755 to 377,912 pixels,
+but the two directions moved differently. Where Lightroom reached
+black, misses fell from 1,053,306 to 150,257. Where Lightroom retained
+a nonzero value, false blacks rose from 15,449 to 227,655. Mixing back
+up to 1/16 of the directional signal near black reduced false blacks
+to 11,645 but raised total low disagreements to 972,895. Four gradient
+counts also got worse against the signed fit with green correction.
+
+High endpoint disagreements fell from 145,602 to 144,562. Both renders
+matched all 85,744 Lightroom whites. Adding `--patch-shoulder`,
+`--early-shoulder` and `--recover-green` improved mean ΔE00 to 0.60842
+but missed every white. Adding `--neutralize-white` as well restored
+51,859 whites and reduced high disagreements to 35,677. Spurious
+luminance changes in the brightest band rose from 45,309 to 68,351.
+Leave both shadow and highlight variants out of the recipe.
+
+Before restricting the probe, the ISO 100 pilot on frame 05 lost
+a Monochrome pass. Y SSIM fell from 0.991808 to 0.989860. The scenes
+differ as well as the ISO. On 06, a separate controlled Adobe Color
+pilot reduced mean ΔE00 from 2.77921 to 2.37897 but raised reversed
+colour changes from 4,027,010 to 4,534,403. Keep this opt-in experiment
+separate from the defaults and the independent comparison set. Check
+other high-pedestal scenes before drawing conclusions about the camera.
+
+### Check high-ISO 5D Mark IV import
+
+The untouched import reference for 06 uses sharpening 40 and colour
+noise reduction 25. The controlled Adobe Color pair uses zero for both.
+With the same DCP, Look, +0.35 EV and sharpening, raising the offline
+noise model's ISO cap from 500 to 6400 helped colour more than luminance.
+For the last two trials use signed, white-balanced interpolation and
+the local fit above with a 15-pixel radius, skipping cross chroma and
+green detail. In the last trial only, average both green phases in the
+brightness used to evaluate the fitted lines. The controlled Monochrome
+experiment instead adds the green correction after the fit.
+
+| Untouched import trial | Mean ΔE00 | p95 ΔE00 | Y SSIM | Pixels at ΔE00 ≥ 3 |
+|---|---:|---:|---:|---:|
+| Directional | 5.24178 | 12.84396 | 0.956530 | 20,023,572 |
+| Higher cap only | 4.07883 | 9.94656 | 0.956530 | 16,772,774 |
+| Higher cap and local fit | 1.77927 | 4.13038 | 0.980785 | 4,249,923 |
+| Also average green phases | 1.63560 | 3.81953 | 0.986898 | 3,155,624 |
+
+All four missed all three targets. The last render reduced the large
+error count by 84.2% against directional, yet missed more
+[coherent colour edges](#check-coherent-colour-edges). Across 60,155,208
+pixel pairs, the reference had 2,660,784 coherent changes and 18,161,089
+flat pairs. Reversals fell from 377,087 to 138,553 and spurious changes
+from 10,766,412 to 2,190,648. Misses rose from 10,108 to 76,555.
+At 4×4 block scale, gain fell from 1.169 to 0.805. Reject these import
+changes. The next test should preserve colour transitions while
+suppressing noise in flat neighbourhoods.
+
 ### Test Q3 detail correction on the 5D Mark IV
 
 We froze the [Q3 replay and GR III blend](#check-q3-detail-transfer-on-the-gr-iii)

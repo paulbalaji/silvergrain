@@ -25,10 +25,28 @@ fn blackLevels(raw: []const u16, stride: usize, left: usize) ![4]u16 {
     return black;
 }
 
-pub fn develop(raw: []u16, stride: usize, left: usize, rgb: []Camera, neutral: [3]f64, relative: bool) ![4]u16 {
+fn validate(raw: []const u16, stride: usize, left: usize) !void {
     if (left < 6 or left % 2 != 0 or stride <= left or stride % 2 != 0 or
         raw.len % stride != 0 or raw.len / stride < 2 or raw.len / stride % 2 != 0)
         return error.InvalidDimensions;
+}
+
+pub fn developMono(allocator: std.mem.Allocator, raw: []u16, stride: usize, left: usize, rgb: []Camera, neutral: [3]f64) ![4]u16 {
+    try validate(raw, stride, left);
+    const width = stride - left;
+    const height = raw.len / stride;
+    const black = try blackLevels(raw, stride, left);
+    // The low-pedestal control lost its Monochrome pass.
+    if (std.mem.min(u16, &black) != 2047) return error.ExpectedHighPedestal;
+    for (0..height) |y| {
+        @memmove(raw[y * width ..][0..width], raw[y * stride + left ..][0..width]);
+    }
+    try @import("cr2_noise.zig").reconstruct(allocator, raw[0 .. width * height], width, height, black, neutral, rgb);
+    return black;
+}
+
+pub fn develop(raw: []u16, stride: usize, left: usize, rgb: []Camera, neutral: [3]f64, relative: bool) ![4]u16 {
+    try validate(raw, stride, left);
     const width = stride - left;
     const height = raw.len / stride;
     const black = try blackLevels(raw, stride, left);
@@ -147,4 +165,30 @@ test "the high pedestal rescales all channels and preserves clipped blue" {
     var bad = fixture;
     bad[15] += 2;
     try std.testing.expectError(error.UnsupportedBlack, blackLevels(&bad, 12, 8));
+}
+
+test "Monochrome uses the original high-pedestal mosaic including both green phases" {
+    const alloc = std.testing.allocator;
+    const neutral = [3]f64{ 0.5, 1, 0.75 };
+    var rows: [4 * 14]u16 = @splat(2047);
+    var active: [24]u16 = undefined;
+    for (0..4) |y| {
+        for (0..14) |x| {
+            if (plane(x, y) == 3) rows[14 * y + x] += 1;
+            if (x >= 8) {
+                rows[14 * y + x] += @intCast(x * (y + 1));
+                active[6 * y + x - 8] = rows[14 * y + x];
+            }
+        }
+    }
+    rows[22] = 2044;
+    active[6] = 2044;
+    var expected: [24]Camera = undefined;
+    var actual: [24]Camera = undefined;
+    const black = [4]u16{ 2047, 2047, 2047, 2048 };
+    try @import("cr2_noise.zig").reconstruct(alloc, &active, 6, 4, black, neutral, &expected);
+    try std.testing.expectEqual(black, try developMono(alloc, &rows, 14, 8, &actual, neutral));
+    try std.testing.expectEqual(expected, actual);
+    @memset(&rows, 511);
+    try std.testing.expectError(error.ExpectedHighPedestal, developMono(alloc, &rows, 14, 8, &actual, neutral));
 }

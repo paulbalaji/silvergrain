@@ -241,6 +241,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         raise ValueError("Invalid DCP size")
     data = profile.read_bytes()
     meta = json.loads((folder / "meta.json").read_text())
+    if meta.get("demosaic") == "5d4-mono-noise" and monochrome_profile is None:
+        raise ValueError("The 5D Mark IV noise experiment requires --monochrome-profile")
     signature, diagonal, scale = None, np.ones(3), 1
     if nikon_vignette and (lens_source is None or meta["model"] != "Nikon ZR"):
         raise ValueError("--nikon-vignette requires --lens-source with a lossless ZR NEF")

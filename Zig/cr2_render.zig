@@ -30,7 +30,8 @@ pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
     const relative = args.len == 4 and std.mem.eql(u8, args[3], "--relative");
-    if (args.len != 3 and !relative) return error.ExpectedCr2AndNewOutputDirectory;
+    const mono = args.len == 4 and std.mem.eql(u8, args[3], "--mono-noise");
+    if (args.len != 3 and !relative and !mono) return error.ExpectedCr2AndNewOutputDirectory;
     const io = init.io;
     const dir = std.Io.Dir.cwd();
     const allocator = std.heap.page_allocator;
@@ -42,7 +43,10 @@ pub fn main(init: std.process.Init) !void {
     const pixels = try allocator.alloc([3]u16, cr2.active_width * cr2.active_height);
     defer allocator.free(pixels);
     const rows = sensor[cr2.top * cr2.sensor_width ..];
-    const black = try frame.develop(rows, cr2.sensor_width, cr2.left, pixels, input.neutral, relative);
+    const black = if (mono)
+        try frame.developMono(allocator, rows, cr2.sensor_width, cr2.left, pixels, input.neutral)
+    else
+        try frame.develop(rows, cr2.sensor_width, cr2.left, pixels, input.neutral, relative);
     const meta = try std.json.Stringify.valueAlloc(arena, .{
         .model = "Canon EOS 5D Mark IV",
         .orientation = 1,
@@ -60,7 +64,7 @@ pub fn main(init: std.process.Init) !void {
         .rawCount = @as(u8, if (input.dual) 2 else 1),
         .shotSelect = 0,
         .decoder = "silvergrain-cr2",
-        .demosaic = if (relative) @as([]const u8, "5d4-relative") else "5d4-directional",
+        .demosaic = @as([]const u8, if (mono) "5d4-mono-noise" else if (relative) "5d4-relative" else "5d4-directional"),
     }, .{});
     try output.write(io, dir, args[2], pixels, meta);
 }
