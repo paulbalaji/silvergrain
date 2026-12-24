@@ -178,6 +178,26 @@ class ProfileRenderTests(unittest.TestCase):
             render(self.root, self.profile, expected, reference_dng=dng, cross_chroma=True)
             np.testing.assert_array_equal(np.load(output), np.load(expected))
 
+    def test_gain_map_lift_keeps_highlight_order_with_the_sdr_shoulder(self):
+        # Both red samples remain below sensor white after shading. White
+        # balance takes them above display white, where clipping merges them.
+        op = struct.pack(">15I4dI3f", 1, 9, 0x01030000, 0, 88, 0, 0, 6, 132, 0, 3, 1, 1,
+                         1, 1, 1, 1, 0, 0, 3, 2, 2, 2)
+        dng = self.warp_fixture(opcode=op)
+        self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)])
+        raw = np.zeros((6, 132, 3), dtype="<u2")
+        raw[:, 1] = [13000, 12000, 12000]
+        raw[:, 2] = [15000, 12000, 12000]
+        raw.tofile(self.root / "camera.bin")
+        plain, protected = (self.root / name for name in ("clip.npy", "protect.npy"))
+        args = dict(reference_dng=dng, dng_gain_map=True, fitted_tone=True)
+        render(self.root, self.profile, plain, **args)
+        render(self.root, self.profile, protected, preserve_highlights=True, **args)
+        clipped, retained = np.load(plain), np.load(protected)
+        np.testing.assert_array_equal(clipped[:, 0], clipped[:, 1])
+        self.assertGreater(retained[0, 1].max(), retained[0, 0].max())
+        self.assertLess(retained[0, 1].max(), 1)
+
     def test_gain_map_rejects_unsupported_lists_and_invalid_grids(self):
         valid = struct.pack(">15I4dI3f", 1, 9, 0x01030000, 0, 88, 0, 0, 6, 132, 0, 3, 1, 1,
                             1, 1, 1, 1, 0, 0, 3, 1, 1, 1)

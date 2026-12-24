@@ -175,6 +175,7 @@ lab="$HOME/Pictures/SilvergrainTests/batch-01"
 | perturbed | Same controls with +1 EV | Require increased linear luminance over the common midrange. This tests the capture sequence. |
 | repeat | Back to neutral | Require unchanged readback and exact neutral pixels. |
 | look, look_repeat (optional) | Neutral controls with the named imported Look retained | Require matching controls, distinct output from neutral and two exact repeats. See [isolated Look replay](raw-profiles.md#isolate-an-enhanced-look). |
+| mono, mono_repeat (optional) | Adobe Monochrome on the same base and As Shot WB | Require identical repeats, equal RGB channels and a change from neutral. See [paired SDR profiles](#check-adobe-color-and-adobe-monochrome-together). |
 
 Controlled settings include exposure, contrast, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, saturation, sharpening amount, luminance and colour noise reduction, optional lens profile and auto lateral CA. Mandatory lens corrections can remain active. An unchanged unsupported setting is a gap even if the image score passes.
 
@@ -206,6 +207,29 @@ next="$HOME/Pictures/SilvergrainTests/batch-02"
 ```
 
 After the prior batch completes, replace only the previous test script in Lightroom’s Scripts folder with the new run’s copy. Leave the original script inside each run intact. Choose Scripts → SilvergrainReference again. The script checks the active catalogue path, imports fresh input copies and verifies their paths before applying settings. It refuses an existing input path. Run `reference_run.py` on the new folder. Keep all referenced inputs in place. A reused catalogue is a warm session. Test fresh catalogues and restarts separately.
+
+## Check Adobe Color and Adobe Monochrome together
+
+Use SDR exports and a locally installed Adobe Monochrome XMP. Set `base` to the original reference run, `pair` to a new directory, `raw` to an approved input and `ramp` to the [measured response](raw-profiles.md#isolate-an-enhanced-look) from the same Lightroom build. Use Adobe Standard v2 for the tested Q3 or Adobe Standard for the other tested bodies.
+
+```sh
+py=.build/metrics-env/bin/python
+"$py" Scripts/reference_capture.py "$pair" --reuse-catalogue "$base" \
+  --lightroom 16.1 --process 15.4 --frame "$raw" 'Adobe Standard' \
+  --look-pair 'Adobe Color' --monochrome "$mono_xmp"
+```
+
+Run the generated script once as above. It retains Adobe Color for the first controlled pair, applies the local Monochrome parameters to the same copy, then clears the Look and treatment before the neutral exposure sequence. A name and UUID alone produced unchanged colour pixels on the GR III. The script checks the nested table identifier, all curve coordinates, both grayscale flags, Clarity +8 inside the Look and zero outside, and eight zero mixer values. Lightroom omits Vibrance and Saturation in monochrome. The validator expects those two controls to read back as `nil`. Keep the XMP, generated script, references and reports local.
+
+After `complete`, measure the two profiles separately. The normal `reference_run.py` report still scores import and neutral only.
+
+```sh
+"$py" Scripts/look_replay.py "$pair" "$colour_xmp" "$ramp"
+"$py" Scripts/look_replay.py "$pair" "$mono_xmp" "$ramp" --monochrome
+"$py" Scripts/look_replay.py "$pair" "$mono_xmp" "$ramp" --monochrome --neutral "$sg_neutral"
+```
+
+The first two commands take Lightroom neutral pixels to isolate the Look. The third takes a separately rendered neutral ProPhoto RGB16 TIFF. Repeat `--neutral` once per frame in capture order and verify the source, profile and geometry independently. The scorer checks the local Monochrome profile digest against the capture. It compares plain linear ProPhoto Y with Y after the HSV table, measured base tone and composite curve. Each output is quantised once at RGB16. This offline approximation omits the profile’s local Clarity adjustment. It does not enable these profiles in the app.
 
 ## Diagnose lens repeatability
 

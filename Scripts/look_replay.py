@@ -1,24 +1,28 @@
-"""Measure the Look alone using Lightroom's neutral pixels. This is not a RAW score."""
+"""Measure an SDR Look on Lightroom neutral or supplied neutral ProPhoto RGB16 exports."""
 import argparse
 import ctypes as ct
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 
 import numpy as np
 import tifffile
 
 if __package__:
-    from . import baseline_metrics, profile_render, prophoto, reference_run, reference_score
+    from . import baseline_metrics, enhanced_profile, profile_render, prophoto, reference_run, reference_score
 else:
     import baseline_metrics
+    import enhanced_profile
     import profile_render
     import prophoto
     import reference_run
     import reference_score
 
 
-def replay(neutral, candidate, args, samples):
+def replay(neutral, candidate, args, samples, *, monochrome=False):
+    if args is None and not monochrome:
+        raise ValueError("A colour replay requires a Look")
     src = prophoto.read_tiff(neutral, mmap=True)
     icc = prophoto.reference_icc(neutral, src.shape)
     kernel = profile_render._kernel()[2]
@@ -30,46 +34,85 @@ def replay(neutral, candidate, args, samples):
     def strips():
         for top in range(0, len(src), 128):
             rgb = np.ascontiguousarray(prophoto._linear(src[top:top+128]))
-            if kernel(*args, response, rgb, rgb.size // 3):
+            if args is not None and kernel(*args, response, rgb, rgb.size // 3):
                 raise ValueError("Invalid Look or measured response")
-            yield prophoto.encode(rgb).tobytes()
+            if monochrome:
+                # Project after the table and both tone curves, before RGB16 quantisation.
+                gray = prophoto.encode(np.einsum("...c,c->...", rgb, prophoto._XYZ[1]))
+                yield np.repeat(gray[..., None], 3, axis=-1).tobytes()
+            else:
+                yield prophoto.encode(rgb).tobytes()
 
     with candidate.open("xb") as f:
         tifffile.imwrite(f, strips(), shape=src.shape, dtype=np.uint16, rowsperstrip=128,
                          iccprofile=icc, photometric="rgb", metadata=None)
 
 
-def run(root, profile, measured_tone):
+def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None):
     manifest, build = reference_run.validate(root)
-    look, args = profile_render._look(profile)
-    if manifest.get("look_pair") != look["name"]:
-        raise ValueError("Capture requires the same named Look")
+    if neutral_inputs is not None and len(neutral_inputs) != len(manifest["frames"]):
+        raise ValueError("Supply one neutral image per frame in capture order")
+    if monochrome:
+        look, blob = enhanced_profile.read_monochrome(profile)
+        if manifest.get("monochrome") != look["sha256"]:
+            raise ValueError("Capture requires the same Monochrome profile")
+        points = (np.array(look["tone_curve"], dtype=np.float32) / 255).tobytes()
+        args = (blob, len(blob), points, len(points))
+        stage = "mono"
+    else:
+        look, args = profile_render._look(profile)
+        if manifest.get("look_pair") != look["name"]:
+            raise ValueError("Capture requires the same named Look")
+        stage = "look"
     expected = (manifest["lightroom"], manifest["process"], build)
     samples = baseline_metrics.measured_response(measured_tone, expected=expected)
     rows = []
-    for frame in manifest["frames"]:
+    for index, frame in enumerate(manifest["frames"]):
         base = look["camera_profile"]
         if frame["profile"] != base and (base, frame["profile"]) != ("Adobe Standard", "Adobe Standard v2"):
             raise ValueError("Unexpected camera profile")
         name = Path(frame["file"]).with_suffix(".tif")
-        neutral = root / "neutral" / name
-        target, repeat = root / "look" / name, root / "look_repeat" / name
+        neutral = neutral_inputs[index] if neutral_inputs is not None else root / "neutral" / name
+        target, repeat = root / stage / name, root / (stage + "_repeat") / name
         with tempfile.TemporaryDirectory() as scratch:
+            if neutral.samefile(target) or neutral.samefile(repeat):
+                raise ValueError("Expected neutral input separate from the Look pair")
+            before = neutral
+            if monochrome:
+                before = Path(scratch) / "luminance.tif"
+                replay(neutral, before, None, samples, monochrome=True)
             out = Path(scratch) / "replay.tif"
-            replay(neutral, out, args, samples)
-            rows.append(dict(frame=len(rows)+1, before=reference_score.score(neutral, target, repeat),
+            replay(neutral, out, args, samples, monochrome=monochrome)
+            rows.append(dict(frame=len(rows)+1, before=reference_score.score(before, target, repeat),
                              after=reference_score.score(out, target, repeat)))
-    return dict(source="Lightroom neutral", lightroom=manifest["lightroom"], process=manifest["process"],
-                build=build, look=look["name"], local_sha256=look["sha256"], frames=rows)
+    source = "Lightroom neutral" if neutral_inputs is None else "supplied neutral"
+    report = dict(source=source, lightroom=manifest["lightroom"], process=manifest["process"],
+                  build=build, look=look["name"], local_sha256=look["sha256"], frames=rows)
+    if monochrome:
+        report["omitted_adjustments"] = look["adjustments"]
+    return report
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("profile", type=Path)
     parser.add_argument("measured_tone", type=Path)
-    report = run(**vars(parser.parse_args()))
+    parser.add_argument("--monochrome", action="store_true",
+                        help="Replay the Monochrome table and curve with linear Y, omitting Clarity")
+    parser.add_argument("--neutral", dest="neutral_inputs", type=Path, action="append",
+                        help="Use a supplied neutral RGB16 TIFF per frame in capture order")
+    try:
+        report = run(**vars(parser.parse_args(argv)))
+    except (OSError, subprocess.CalledProcessError):
+        parser.error("Cannot read the capture, profile or inputs, or run the replay kernel")
+    except (KeyError, TypeError, ValueError):
+        parser.error("Invalid capture, profile, tone response or neutral input")
     print(json.dumps(report, allow_nan=False, indent=2))
     if not all(r[mode]["eligible"] for r in report["frames"] for mode in ("before", "after")):
-        raise SystemExit(2)
-    raise SystemExit(0 if all(r["after"]["passed"] for r in report["frames"]) else 1)
+        return 2
+    return 0 if all(r["after"]["passed"] for r in report["frames"]) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

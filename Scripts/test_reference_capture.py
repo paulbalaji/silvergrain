@@ -1,4 +1,7 @@
+from contextlib import redirect_stderr
 import csv
+import io
+from hashlib import sha256
 import json
 import os
 import shutil
@@ -12,14 +15,22 @@ import tifffile
 
 if __package__:
     from .reference_capture import prepare
-    from . import reference_run
+    from . import look_replay, reference_run
     from .reference_run import STAGES, ZERO, validate
+    from .test_enhanced_profile import XML
     from .test_prophoto import profile
 else:
     from reference_capture import prepare
+    import look_replay
     import reference_run
     from reference_run import STAGES, ZERO, validate
+    from test_enhanced_profile import XML
     from test_prophoto import profile
+
+
+MONO = (XML.replace("Fixture", "Adobe Monochrome").replace("Synthetic", "Adobe Standard")
+        .replace('ConvertToGrayscale="False"', 'ConvertToGrayscale="True"')
+        .replace('Clarity2012="+3"', 'Clarity2012="+8" crs:UUID="0123456789ABCDEF0123456789ABCDEF"'))
 
 
 class ReferenceCaptureTests(unittest.TestCase):
@@ -139,9 +150,9 @@ class ReferenceCaptureTests(unittest.TestCase):
         (base / "SilvergrainReference.lua").write_text("unrelated")
         reject(base)
 
-    def look_capture(self):
+    def look_capture(self, monochrome=None):
         self.root = self.root.parent / "paired"
-        self.manifest = prepare(self.root, self.frames, "16.1", "15.4", look_pair="Adobe Color")
+        self.manifest = prepare(self.root, self.frames, "16.1", "15.4", look_pair="Adobe Color", monochrome=monochrome)
         self.capture()
         _, header, _, _, neutral, *_ = (self.root / "readback.tsv").read_text().splitlines()
         with (self.root / "look.tsv").open("w") as stream:
@@ -149,6 +160,121 @@ class ReferenceCaptureTests(unittest.TestCase):
             for stage in ("look", "look_repeat"):
                 print(neutral.replace("neutral\t-", stage + "\tAdobe Color"), file=stream)
                 self.write(stage, 28000)
+        return header, neutral
+
+    def mono_capture(self, base):
+        path = self.root.parent / "fixture.xmp"
+        path.write_text(MONO)
+        self.frames = [(self.source, base)]
+        header, neutral = self.look_capture(monochrome=path)
+        self.assertEqual(self.manifest["monochrome"], sha256(path.read_bytes()).hexdigest())
+        row = dict(zip(header.split("\t"), neutral.split("\t")))
+        with (self.root / "mono.tsv").open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=row, delimiter="\t")
+            writer.writeheader()
+            for stage in ("mono", "mono_repeat"):
+                writer.writerow(dict(row, stage=stage, look="Adobe Monochrome", Vibrance="nil", Saturation="nil"))
+                self.write(stage, 30000)
+        self.assertEqual(validate(self.root), (self.manifest, "123"))
+
+    def test_monochrome_requires_matching_profiles(self):
+        path = self.root.parent / "fixture.xmp"
+        root = self.root.parent / "invalid"
+        for look, base, xml in ((None, "Adobe Standard", MONO), ("Other", "Adobe Standard", MONO),
+                                ("Adobe Color", "Other", MONO),
+                                ("Adobe Color", "Adobe Standard", MONO.replace("Adobe Monochrome", "Other")),
+                                ("Adobe Color", "Adobe Standard", MONO.replace("Adobe Standard", "Other"))):
+            path.write_text(xml)
+            with self.assertRaises(ValueError):
+                prepare(root, [(self.source, base)], "16.1", "15.4", look_pair=look, monochrome=path)
+            self.assertFalse(root.exists())
+
+    def test_monochrome_readback(self):
+        self.mono_capture("Adobe Standard v2")
+        path = self.root / "mono.tsv"
+        original = path.read_text()
+        for old, new in (("file", "extra"), ("Adobe Monochrome", "Adobe Color"), ("5500", "5400"),
+                         ("nil", "0"), ("mono_repeat", "mono"), ("\t0\t0\n", "\t0\t1\n")):
+            path.write_text(original.replace(old, new))
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                validate(self.root)
+        path.write_text(original)
+        for bad in (None, "", "a" * 63, "F" * 64, "x" * 64):
+            (self.root / "manifest.json").write_text(json.dumps(dict(self.manifest, monochrome=bad)))
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                validate(self.root)
+
+    def test_monochrome_replay(self):
+        self.mono_capture("Adobe Standard")
+        xmp = self.root.parent / "fixture.xmp"
+        supplied = self.root.parent / "supplied.tif"
+        values = np.full((15, 19, 3), [51000, 17000, 3000], np.uint16)
+        tifffile.imwrite(supplied, values, iccprofile=profile(), photometric="rgb", metadata=None)
+        with self.assertRaisesRegex(ValueError, "one neutral"):
+            look_replay.run(self.root, xmp, self.root, monochrome=True, neutral_inputs=[])
+
+        def half_light(table, size, points, length, response, rgb, count):
+            self.assertEqual(count, 15 * 19)
+            rgb *= 0.5
+            return 0
+
+        def measure(candidate, target, repeat):
+            self.assertEqual(target.parent.name, "mono")
+            self.assertEqual(repeat.parent.name, "mono_repeat")
+            pixels = look_replay.prophoto.read_tiff(candidate)
+            np.testing.assert_array_equal(pixels[..., :2], pixels[..., 1:])
+            return int(pixels[0, 0, 0])
+
+        with patch.object(look_replay.profile_render, "_kernel", return_value=(None, None, half_light)), \
+             patch.object(look_replay.baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097)), \
+             patch.object(look_replay.reference_score, "score", side_effect=measure):
+            report = look_replay.run(self.root, xmp, self.root, monochrome=True, neutral_inputs=[supplied])
+            self.assertEqual(report["source"], "supplied neutral")
+            self.assertEqual(report["omitted_adjustments"], {"Clarity2012": 8})
+            pp = look_replay.prophoto
+            y = pp.y(values)
+            self.assertEqual(report["frames"], [dict(frame=1, before=pp.encode(y)[0, 0],
+                                                     after=pp.encode(y * 0.5)[0, 0])])
+            with self.assertRaisesRegex(ValueError, "separate"):
+                look_replay.run(self.root, xmp, self.root, monochrome=True,
+                                neutral_inputs=[self.root / "mono/Frame001.tif"])
+        xmp.write_text(MONO + "\n")
+        with self.assertRaisesRegex(ValueError, "same Monochrome"):
+            look_replay.run(self.root, xmp, self.root, monochrome=True)
+
+    def test_invalid_replay_is_not_a_threshold_miss(self):
+        errors = io.StringIO()
+        with redirect_stderr(errors), self.assertRaises(SystemExit) as caught:
+            look_replay.main([str(self.root), "Private.xmp", "ramp", "--monochrome"])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertNotIn(str(self.root), errors.getvalue())
+        self.assertNotIn("Private.xmp", errors.getvalue())
+
+    def test_monochrome_exports(self):
+        self.mono_capture("Adobe Standard")
+        self.write("mono_repeat", 30001)
+        with self.assertRaisesRegex(ValueError, "repeat pixels"):
+            validate(self.root)
+        paths = [self.root / stage / "Frame001.tif" for stage in ("mono", "mono_repeat")]
+        for stage in ("mono", "mono_repeat"):
+            self.write(stage, 25000)
+        with self.assertRaisesRegex(ValueError, "did not change"):
+            validate(self.root)
+        rgb = np.full((15, 19, 3), 30000, np.uint16)
+        rgb[-1, -1, 2] += 1
+        for path in paths:
+            tifffile.imwrite(path, rgb, iccprofile=profile(), photometric="rgb", metadata=None)
+        with self.assertRaisesRegex(ValueError, "channels"):
+            validate(self.root)
+        for path in paths:
+            tifffile.imwrite(path, rgb[:, :-1], iccprofile=profile(), photometric="rgb", metadata=None)
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            validate(self.root)
+        self.write("mono", 30000)
+        paths[1].unlink()
+        os.link(paths[0], paths[1])
+        with self.assertRaisesRegex(ValueError, "Reused"):
+            validate(self.root)
 
     def test_look_pair(self):
         self.assertNotIn("look_pair", self.manifest)
@@ -158,6 +284,7 @@ class ReferenceCaptureTests(unittest.TestCase):
                 prepare(self.root.parent / "invalid", self.frames, "16.1", "15.4",
                         look_pair=name, lens_sweep=sweep)
         self.look_capture()
+        self.assertNotIn("monochrome", self.manifest)
         self.assertEqual(self.manifest["look_pair"], "Adobe Color")
         self.assertEqual(validate(self.root), (self.manifest, "123"))
         script = (self.root / "SilvergrainReference.lua").read_text()

@@ -108,10 +108,21 @@ def read_profile(path):
     compatible = all(fields.get(flag, "True") == "True"
                      for flag in ("SupportsNormalDynamicRange", "SupportsColor", "SupportsSceneReferred"))
     return dict(compatible=compatible, sha256=hashlib.sha256(packet).hexdigest(),
+                uuid=fields.get("UUID"), look_table=fields["LookTable"],
                 name=name.text, camera_profile=fields["CameraProfile"], tone_curve=curve,
                 dimensions=(36, 16, 16), encoding=0, raw_bytes=len(raw), adjustments=adjustments,
                 grayscale=fields["ConvertToGrayscale"] == "True",
                 supports_amount=fields["SupportsAmount"] == "True"), raw
+
+
+def read_monochrome(path):
+    info, blob = read_profile(path)
+    if (info["name"] != "Adobe Monochrome" or info["camera_profile"] != "Adobe Standard"
+            or not info["compatible"] or not info["grayscale"] or info["supports_amount"]
+            or not re.fullmatch(r"[0-9A-Fa-f]{32}", info["uuid"] or "")
+            or info["adjustments"] != {"Clarity2012": 8} or not info["tone_curve"]):
+        raise ValueError("Expected the fixed Adobe Monochrome profile")
+    return info, blob
 
 
 def read_table(path):
