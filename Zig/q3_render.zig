@@ -46,12 +46,51 @@ pub fn relativeFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bo
     return decodeFrame(allocator, data, rotated, neutral, bayer.q3);
 }
 
+// Compute all replacements from the original sites before applying any.
+// The closest same-colour sites lie diagonally for green and two steps
+// along each axis for red and blue. Skip missing or marked neighbours.
+fn repairDefects(allocator: std.mem.Allocator, raw: []u16, stride: usize) !void {
+    const Patch = struct { index: usize, value: u16 };
+    var patches: std.ArrayList(Patch) = .empty;
+    defer patches.deinit(allocator);
+    const rows = raw.len / stride;
+    for (raw, 0..) |sample, i| {
+        if (sample != 0) continue;
+        const x = i % stride;
+        const y = i / stride;
+        const green = (x ^ y) & 1 != 0;
+        const offsets: [4][2]isize = if (green)
+            .{ .{ -1, -1 }, .{ 1, -1 }, .{ -1, 1 }, .{ 1, 1 } }
+        else
+            .{ .{ -2, 0 }, .{ 2, 0 }, .{ 0, -2 }, .{ 0, 2 } };
+        var sum: u32 = 0;
+        var count: u32 = 0;
+        for (offsets) |offset| {
+            const col = @as(isize, @intCast(x)) + offset[0];
+            const row = @as(isize, @intCast(y)) + offset[1];
+            if (col < 0 or col >= stride or row < 0 or row >= rows) continue;
+            const value = raw[@as(usize, @intCast(row)) * stride + @as(usize, @intCast(col))];
+            if (value == 0) continue;
+            sum += value;
+            count += 1;
+        }
+        if (count == 0) return error.InvalidSample;
+        try patches.append(allocator, .{ .index = i, .value = @intCast((sum + count / 2) / count) });
+    }
+    for (patches.items) |patch| raw[patch.index] = patch.value;
+}
+
 fn decodeFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64, comptime reconstruct: anytype) ![]Camera {
     const frame = try allocator.alloc(Camera, width * height);
     errdefer allocator.free(frame);
     {
         const raw = try mosaic.decode(allocator, data);
         defer allocator.free(raw);
+        if (std.mem.indexOfScalar(u16, raw, 0) != null) {
+            // Require the Q3 FixBadPixelsConstant opcode (zero, RGGB).
+            _ = try dng.q3Calibration(data);
+            try repairDefects(allocator, raw, width);
+        }
         try reconstruct(raw, width, height, frame, neutral);
     }
     if (!rotated) return frame;
@@ -173,4 +212,25 @@ test "camera export never replaces an existing frame" {
     var buf: [32]u8 = undefined;
     try t.expectEqualStrings("original", try tmp.dir.readFile(t.io, "frame/camera.bin", &buf));
     try t.expectEqualStrings("{}", try tmp.dir.readFile(t.io, "frame/meta.json", &buf));
+}
+
+test "Q3 zero markers use original same-colour sites before demosaic" {
+    var raw = [_]u16{
+        0,   100, 0,   300, 10,
+        200, 12,  0,   0,   300,
+        20,  400, 30,  600, 50,
+        500, 24,  700, 49,  600,
+    };
+    try repairDefects(std.testing.allocator, &raw, 5);
+    try std.testing.expectEqualSlices(u16, &.{
+        20,  100, 20,  300, 10,
+        200, 12,  350, 31,  300,
+        20,  400, 30,  600, 50,
+        500, 24,  700, 49,  600,
+    }, &raw);
+}
+
+test "Q3 refuses a zero marker with no usable same-colour neighbour" {
+    var raw = [_]u16{ 0, 1, 2, 3 };
+    try std.testing.expectError(error.InvalidSample, repairDefects(std.testing.allocator, &raw, 2));
 }

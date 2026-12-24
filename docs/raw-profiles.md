@@ -29,7 +29,22 @@ This offline experiment compares a complete Zig render with the app's Apple deco
 
 The first command is an optional sensor check. It writes 9536 × 6344 unsigned little-endian 16-bit values in original RGGB order, before black subtraction, defect correction, crop or orientation. It supports one lossless JPEG strip, 14 bits, two components, horizontal prediction and the observed single DC table layout. See [T.81 Annex H](https://www.w3.org/Graphics/JPEG/itu-t81.pdf). On four originals, all 241,985,536 samples matched LibRaw immediately after unpacking.
 
-The second command reads the DNG independently. It uses the reference only to check dimensions and copy its validated ProPhoto ICC profile. No LibRaw, Core Image, external DCP or measured Lightroom tone curve is needed to generate the pixels. The renderer checks the observed black level of 512, white of 16383, zero baseline exposure and dual illuminants. It declines zero-valued defect markers, unsupported calibrations and other layouts.
+The second command reads the DNG independently. It uses the reference only to check dimensions and copy its validated ProPhoto ICC profile. No LibRaw, Core Image, external DCP or measured Lightroom tone curve is needed to generate the pixels. The renderer checks the observed black level of 512, white of 16383, zero baseline exposure and dual illuminants. It declines unsupported calibrations and other layouts.
+
+The offline Q3 paths repair zero samples only when the raw IFD specifies
+`FixBadPixelsConstant` with value 0 and RGGB phase 0. Before black
+subtraction and demosaicing, average the original unmarked samples of
+the same colour. For green use the four diagonals one pixel away. For
+red and blue use the four axial neighbours two pixels away. Ignore
+positions outside the mosaic. Round to the nearest integer, with ties
+up. Reject a site with no usable neighbours.
+
+A public ISO 8000 original previously failed to render. Of 60,496,384
+samples, 5,039 red or blue and 6,524 green sites were marked. All but
+43 had four usable neighbours. The remaining 43 had three. An
+independent reconstruction matched all measured sites after scaling
+to RGB16. Changing either the opcode constant or its phase made the
+decoder reject the file.
 
 1. Start with the Malvar, He and Cutler green estimate and favour the smoother axis at resolved edges. Subtract black and scale to 16 bits. Estimate missing red or blue by averaging the measured neighbours of that colour, each corrected by `AsShotNeutral[channel] × (G_here − G_neighbour)`. Use two neighbours along the matching axis at green sites and four diagonal neighbours at opposite-colour sites, weighting the two pairs by their colour differences. Green has a neutral value of one. All measured channels retain their scaled values. Rotate orientation 8 and sample the embedded radial warp per camera channel at the default crop.
 2. Interpolate the two embedded ColorMatrix values at the inferred illuminant. Invert and adapt the as-shot white to D50 with Bradford, then convert to linear ProPhoto. Apply white balance once.

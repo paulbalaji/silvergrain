@@ -29,7 +29,7 @@ fn scale(comptime levels: Levels, value: i32) u16 {
 }
 
 /// Raw and camera RGB must be disjoint and hold exactly width × height pixels.
-/// Reject defect markers until the decoder handles FixBadPixels.
+/// The decoder must resolve any defect markers before interpolation.
 pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
     return interpolate(q3_levels, raw, width, height, output, neutral);
 }
