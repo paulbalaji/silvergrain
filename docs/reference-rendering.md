@@ -229,7 +229,7 @@ After `complete`, measure the two profiles separately. The normal `reference_run
 "$py" Scripts/look_replay.py "$pair" "$mono_xmp" "$ramp" --monochrome --neutral "$sg_neutral"
 ```
 
-The first two commands take Lightroom neutral pixels to isolate the Look. The third takes a separately rendered neutral ProPhoto RGB16 TIFF. Repeat `--neutral` once per frame in capture order and verify the source, profile and geometry independently. The scorer checks the local Monochrome profile digest against the capture. It compares plain linear ProPhoto Y with Y after the HSV table, measured base tone and composite curve. Each output is quantised once at RGB16. This offline approximation omits the profile’s local Clarity adjustment. It does not enable these profiles in the app.
+The first two commands take Lightroom neutral pixels to isolate the Look. The third takes a separately rendered neutral ProPhoto RGB16 TIFF. Repeat `--neutral` once per frame in capture order. Replay rejects reused files and links to exports from the wrong frame or stage. Verify source, profile and geometry independently, including for copied files. The scorer checks the local Monochrome profile digest against the capture. It compares plain linear ProPhoto Y with Y after the HSV table, measured base tone and composite curve. Each output is quantised once at RGB16. This offline approximation omits the profile’s local Clarity adjustment. It does not enable these profiles in the app.
 
 ### Controlled Monochrome measurements
 

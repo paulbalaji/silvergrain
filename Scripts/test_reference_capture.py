@@ -235,12 +235,32 @@ class ReferenceCaptureTests(unittest.TestCase):
             y = pp.y(values)
             self.assertEqual(report["frames"], [dict(frame=1, before=pp.encode(y)[0, 0],
                                                      after=pp.encode(y * 0.5)[0, 0])])
-            with self.assertRaisesRegex(ValueError, "separate"):
-                look_replay.run(self.root, xmp, self.root, monochrome=True,
-                                neutral_inputs=[self.root / "mono/Frame001.tif"])
+            default = look_replay.run(self.root, xmp, self.root, monochrome=True)
+            self.assertEqual(default["source"], "Lightroom neutral")
+            for stage in ("neutral", "repeat"):
+                explicit = look_replay.run(self.root, xmp, self.root, monochrome=True,
+                                           neutral_inputs=[self.root / stage / "Frame001.tif"])
+                self.assertEqual(explicit["frames"], default["frames"])
+            for stage in ("imported", "imported_repeat", "perturbed", "look", "look_repeat", "mono", "mono_repeat"):
+                with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "separate"):
+                    look_replay.run(self.root, xmp, self.root, monochrome=True,
+                                    neutral_inputs=[self.root / stage / "Frame001.tif"])
         xmp.write_text(MONO + "\n")
         with self.assertRaisesRegex(ValueError, "same Monochrome"):
             look_replay.run(self.root, xmp, self.root, monochrome=True)
+
+    def test_supplied_neutrals_follow_capture_order_even_through_links(self):
+        self.look_capture()
+        self.manifest["frames"].append(dict(file="Frame002.dng"))
+        for stage in STAGES + ("look", "look_repeat"):
+            (self.root / stage / "Frame002.tif").touch()
+        first, second = self.root.parent / "first.tif", self.root.parent / "second.tif"
+        os.link(self.root / "neutral/Frame001.tif", first)
+        second.symlink_to(self.root / "repeat/Frame002.tif")
+        look_replay._check_neutral_inputs(self.root, self.manifest, [first, second])
+        for paths in ([second, first], [first, self.root / "neutral/Frame001.tif"]):
+            with self.assertRaisesRegex(ValueError, "separate"):
+                look_replay._check_neutral_inputs(self.root, self.manifest, paths)
 
     def test_invalid_replay_is_not_a_threshold_miss(self):
         errors = io.StringIO()

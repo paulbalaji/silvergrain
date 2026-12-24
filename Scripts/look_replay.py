@@ -48,10 +48,30 @@ def replay(neutral, candidate, args, samples, *, monochrome=False):
                          iccprofile=icc, photometric="rgb", metadata=None)
 
 
+def _check_neutral_inputs(root, manifest, paths):
+    if len(paths) != len(manifest["frames"]):
+        raise ValueError("Supply one neutral image per frame in capture order")
+
+    def identity(path):
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino
+
+    supplied = {identity(path): i for i, path in enumerate(paths)}
+    if len(supplied) != len(paths):
+        raise ValueError("Supply separate neutral images for different frames")
+    stages = reference_run.STAGES + ("look", "look_repeat")
+    if "monochrome" in manifest:
+        stages += ("mono", "mono_repeat")
+    for i, frame in enumerate(manifest["frames"]):
+        name = Path(frame["file"]).with_suffix(".tif")
+        for stage in stages:
+            index = supplied.get(identity(root / stage / name))
+            if index is not None and (index != i or stage not in ("neutral", "repeat")):
+                raise ValueError("Expected neutral input separate from other stages and frames")
+
+
 def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None):
     manifest, build = reference_run.validate(root)
-    if neutral_inputs is not None and len(neutral_inputs) != len(manifest["frames"]):
-        raise ValueError("Supply one neutral image per frame in capture order")
     if monochrome:
         look, blob = enhanced_profile.read_monochrome(profile)
         if manifest.get("monochrome") != look["sha256"]:
@@ -64,6 +84,8 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None):
         if manifest.get("look_pair") != look["name"]:
             raise ValueError("Capture requires the same named Look")
         stage = "look"
+    if neutral_inputs is not None:
+        _check_neutral_inputs(root, manifest, neutral_inputs)
     expected = (manifest["lightroom"], manifest["process"], build)
     samples = baseline_metrics.measured_response(measured_tone, expected=expected)
     rows = []
@@ -75,8 +97,6 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None):
         neutral = neutral_inputs[index] if neutral_inputs is not None else root / "neutral" / name
         target, repeat = root / stage / name, root / (stage + "_repeat") / name
         with tempfile.TemporaryDirectory() as scratch:
-            if neutral.samefile(target) or neutral.samefile(repeat):
-                raise ValueError("Expected neutral input separate from the Look pair")
             before = neutral
             if monochrome:
                 before = Path(scratch) / "luminance.tif"
