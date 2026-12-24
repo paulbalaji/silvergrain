@@ -376,6 +376,34 @@ These are two additional captures of existing exposures. They do not change the 
 
 A separate synthetic Develop check used linear DNGs with an identity tone curve at 2,048 and 4,096 pixels square. Each +8 export repeated exactly and returning the slider to zero restored the neutral pixels. At the 40 to 60 L\* step, the nearest samples shifted by −1.35 and +0.17 L\* at the smaller size and −1.33 and +0.20 L\* at the larger size. The response was asymmetric. On sine waves centred at L\* 50 with amplitude 4, +8 increased the standard deviation of lightness by 8.60% to 8.80% across periods of 4 to 256 pixels. These checks constrain the spatial response independently of the camera renders.
 
+### Measure the isolated Monochrome detail response
+
+We repeated the Clarity comparison on seven more public exposures from the GR III, EOS 5D Mark IV, EOS R6 Mark III, ZR and Q3. On all nine frames, moving +8 from the profile to Develop gave identical pixels. Cancelling it in Develop matched setting both values to zero. Both EOS R6 Mark III untouched imports changed between repeats, so we excluded those import pairs. The controlled exports repeated exactly.
+
+Use a full-size grayscale ProPhoto RGB16 TIFF from the same run with both Clarity values at zero. Supply a new output path. Compare both TIFFs with the normal Adobe Monochrome export and its repeat.
+
+```sh
+"$py" Scripts/mono_detail.py "$off" "$trial"
+"$py" Scripts/reference_score.py "$off" "$normal" "$repeat" --gradients
+"$py" Scripts/reference_score.py "$trial" "$normal" "$repeat" --gradients
+```
+
+The offline experiment adjusts two fine bands in L\* and uses a local Laplacian pyramid for broader detail. It limits brightening on the broad bands and tapers the gain in highlights. The broadest scale depends on the short side. Cropping before the trial changes the result.
+
+We chose the settings on six frames and froze them before testing ZR 2, Q3 E and EOS R6 Mark III B. Each column weights frames equally, including the average of individual frame percentiles.
+
+| Measure | Six exploratory before | Six exploratory after | Three held out before | Three held out after |
+| --- | ---: | ---: | ---: | ---: |
+| Mean ΔE00 | 0.38040 | 0.29662 | 0.56656 | 0.47452 |
+| Frame p95 ΔE00 | 1.10348 | 0.84465 | 1.81652 | 1.49461 |
+| Y SSIM | 0.998695 | 0.999206 | 0.996927 | 0.997741 |
+| Y RMSE | 0.006064 | 0.005579 | 0.010601 | 0.010016 |
+| Signed gradient MAE in linear Y | 0.00060537 | 0.00049852 | 0.00136291 | 0.00124495 |
+
+All five scores improved on every frame. Both versions already passed the score thresholds. All 81 registration tiles stayed at zero displacement and endpoint masks were unchanged across 320,844,288 pixels. Of 425,935,306 strong reference pairs, reversals fell from 11,664 to 10,333 and misses from 55,643 to 48,499. Of 79,309,716 flat pairs, spurious edges fell from 48,709 to 43,220. Some luminance bands regressed. Gradient MAE rose in 10 of 54 bands, all below Y = 1/32. Reversals rose in one band and spurious edges in two.
+
+Keep this experiment separate from profile replay. Applying it after replay from the corresponding Lightroom neutrals increased reversals in eight of nine frames. After replay from six unsharpened Silvergrain neutrals, mean ΔE00 fell from 0.52975 to 0.44722 but reversals rose on every frame. The same trial increased reversals on Q3 E and F with the newer relative reconstruction, with and without the colour detail filter. It also raised mean ΔE00 on Q3 E. Only the standalone diagnostic applies this adjustment. These repeated exposures add no new camera passes.
+
 ## Diagnose lens repeatability
 
 Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.

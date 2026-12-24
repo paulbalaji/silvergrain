@@ -1,0 +1,174 @@
+//! Offline lightness detail experiment for paired Monochrome controls.
+//! The two finest bands keep a fixed pixel footprint. Coarser bands use
+//! a local Laplacian pyramid with a cutoff relative to the short side.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+fn remap(x: f32) f32 {
+    return x * @exp(-x * x / (2 * 32 * 32));
+}
+
+const Plane = struct {
+    data: []f32,
+    w: usize,
+
+    fn height(self: Plane) usize {
+        return self.data.len / self.w;
+    }
+
+    fn blank(self: Plane, allocator: Allocator) !Plane {
+        const data = try allocator.alloc(f32, self.data.len);
+        @memset(data, 0);
+        return .{ .w = self.w, .data = data };
+    }
+
+    // Reflect at the last sample. Reduction always sees at least five
+    // samples on either axis, even at the coarsest level.
+    fn taps(i: usize, n: usize) [5]usize {
+        return .{
+            if (i < 2) 2 - i else i - 2,
+            if (i == 0) 1 else i - 1,
+            i,
+            if (i + 1 >= n) n - 2 else i + 1,
+            if (i + 2 >= n) 2 * (n - 2) - i else i + 2,
+        };
+    }
+
+    fn reduce(self: Plane, allocator: Allocator) !Plane {
+        const w = (self.w + 1) / 2;
+        const h = (self.height() + 1) / 2;
+        const pixels = try allocator.alloc(f32, w * h);
+        for (0..h) |y| {
+            const rows = taps(y * 2, self.height());
+            for (0..w) |x| {
+                const cols = taps(x * 2, self.w);
+                var a: [5]f32 = undefined;
+                for (rows, &a) |r, *item| {
+                    const p = self.data[r * self.w ..][0..self.w];
+                    item.* = ((p[cols[0]] + p[cols[4]]) + 4 * (p[cols[1]] + p[cols[3]]) + 6 * p[cols[2]]) / 16;
+                }
+                pixels[y * w + x] = ((a[0] + a[4]) + 4 * (a[1] + a[3]) + 6 * a[2]) / 16;
+            }
+        }
+        return .{ .data = pixels, .w = w };
+    }
+
+    fn row(self: Plane, x: usize, y: usize) f32 {
+        const p = self.data[y * self.w ..][0..self.w];
+        const j = x / 2;
+        const right = if (j + 1 == self.w) j - 1 else j + 1;
+        if (x % 2 == 1) return (p[j] + p[right]) / 2;
+        const left = if (j == 0) 1 else j - 1;
+        return (p[left] + 6 * p[j] + p[right]) / 8;
+    }
+
+    fn expand(self: Plane, x: usize, y: usize) f32 {
+        const j = y / 2;
+        const below = if (j + 1 == self.height()) j - 1 else j + 1;
+        if (y % 2 == 1) return (self.row(x, j) + self.row(x, below)) / 2;
+        const above = if (j == 0) 1 else j - 1;
+        return (self.row(x, above) + 6 * self.row(x, j) + self.row(x, below)) / 8;
+    }
+};
+
+fn coarse(allocator: Allocator, src: Plane, depth: f32) !Plane {
+    const n: usize = @intFromFloat(@ceil(depth));
+    const low = try allocator.alloc(Plane, n + 1);
+    const detail = try allocator.alloc(Plane, n + 1);
+    low[0] = src;
+    detail[0] = try src.blank(allocator);
+    for (1..n + 1) |i| {
+        low[i] = try low[i - 1].reduce(allocator);
+        detail[i] = try low[i].blank(allocator);
+    }
+
+    // Each sample interpolates two adjacent remappings, centred on the
+    // local low-pass lightness. Reuse scratch space between remappings.
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    for (0..11) |k| {
+        _ = arena.reset(.retain_capacity);
+        const pivot: f32 = @floatFromInt(k * 10);
+        var plane = try src.blank(arena.allocator());
+        for (plane.data, src.data) |*out, v| out.* = remap(v - pivot);
+        for (0..n) |i| {
+            const next = try plane.reduce(arena.allocator());
+            for (plane.data, low[i].data, detail[i].data, 0..) |value, l, *dst, j| {
+                const weight = 1 - @abs(l - pivot) / 10;
+                if (weight > 0) dst.* += weight * (value - next.expand(j % plane.w, j / plane.w));
+            }
+            plane = next;
+        }
+    }
+
+    var i = n;
+    while (i > 0) {
+        i -= 1;
+        const band = detail[i];
+        const amount = if (i + 1 == n) 1 + depth - @as(f32, @floatFromInt(n)) else 1;
+        for (band.data, 0..) |*v, j| v.* = v.* * amount + detail[i + 1].expand(j % band.w, j / band.w);
+    }
+    return detail[0];
+}
+
+// A smooth shoulder reduces the gain in bright regions. Limit the
+// positive side of broad bands to avoid lifting bright plateaus.
+fn adjust(light: f32, fine: f32, broad: f32) f32 {
+    const t = light / 50;
+    const fourth = t * t * t * t;
+    const weight = 0.054 * light * (100 - light) / 2500 * (1 - (light - 50) / 180);
+    return light + weight / (1 + fourth * fourth) * (fine + broad - 0.2 * @abs(broad));
+}
+
+/// Apply the fixed SDR study in-place on a contiguous L* plane. Use a
+/// full frame, since the broad bands depend on the entire image.
+pub export fn sg_mono_detail(input: ?[*]f32, len: usize, width: usize, height: usize) c_int {
+    const data = input orelse return 1;
+    const count = std.math.mul(usize, width, height) catch return 1;
+    if (count != len or count > std.math.maxInt(usize) / @sizeOf(f32) or @min(width, height) < 32) return 1;
+    const src = Plane{ .data = data[0..count], .w = width };
+    for (src.data) |v| if (!(v >= 0 and v <= 100)) return 1;
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const half = src.reduce(alloc) catch return 2;
+    const quarter = half.reduce(alloc) catch return 2;
+    const low = coarse(alloc, quarter, @log2(@as(f32, @floatFromInt(@min(width, height))) / 32)) catch return 2;
+    const mid = half.blank(alloc) catch return 2;
+    for (mid.data, half.data, 0..) |*out, l, j| {
+        out.* = remap(l - quarter.expand(j % half.w, j / half.w));
+    }
+    const broad = half.blank(alloc) catch return 2;
+    for (broad.data, 0..) |*v, j| v.* = low.expand(j % half.w, j / half.w);
+    for (src.data, 0..) |*v, j| {
+        const x = j % width;
+        const y = j / width;
+        const high = half.expand(x, y);
+        const fine = remap(v.* - high) + mid.expand(x, y);
+        v.* = adjust(v.*, fine, broad.expand(x, y));
+    }
+    return 0;
+}
+
+test "invalid mono planes leave all input samples untouched" {
+    var data: [32 * 33]f32 = @splat(40);
+    try std.testing.expectEqual(1, sg_mono_detail(null, data.len, 32, 33));
+    try std.testing.expectEqual(1, sg_mono_detail(&data, data.len, 0, 33));
+    try std.testing.expectEqual(1, sg_mono_detail(&data, data.len, 11, 96));
+    try std.testing.expectEqual(1, sg_mono_detail(&data, data.len, std.math.maxInt(usize), 33));
+    try std.testing.expectEqual(1, sg_mono_detail(&data, data.len - 1, 32, 33));
+    for ([_]f32{ -1, 101, std.math.nan(f32) }) |bad| {
+        data[data.len - 1] = bad;
+        const before = data;
+        try std.testing.expectEqual(1, sg_mono_detail(&data, data.len, 32, 33));
+        try std.testing.expectEqualSlices(u8, std.mem.asBytes(&before), std.mem.asBytes(&data));
+    }
+}
+
+test "a constant plane stays flat through fractional pyramid levels" {
+    for ([_]f32{ 0, 40, 100 }) |v| {
+        var data: [67 * 83]f32 = @splat(v);
+        try std.testing.expectEqual(0, sg_mono_detail(&data, data.len, 67, 83));
+        for (data) |out| try std.testing.expectEqual(v, out);
+    }
+}

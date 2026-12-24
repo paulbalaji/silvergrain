@@ -1,0 +1,142 @@
+"""Check the offline monochrome detail trial against a full-frame NumPy calculation."""
+import math
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+import tifffile
+
+if __package__:
+    from . import mono_detail, prophoto
+    from .test_prophoto import profile
+else:
+    import mono_detail
+    import prophoto
+    from test_prophoto import profile
+
+
+# Use full 2D stencils and explicit zero insertion for the reference pyramid.
+_TAPS = np.array([1, 4, 6, 4, 1], dtype=np.float32) / 16
+_KERNEL = np.outer(_TAPS, _TAPS)
+
+
+def convolve(padded):
+    windows = np.lib.stride_tricks.sliding_window_view(padded, (5, 5))
+    return np.einsum("ijab,ab->ij", windows, _KERNEL)
+
+
+def pyramid(image, levels):
+    planes = [image]
+    for _ in range(levels):
+        planes.append(convolve(np.pad(planes[-1], 2, mode="reflect"))[::2, ::2])
+    return planes
+
+
+def expand(coarse, shape):
+    rows, cols = coarse.shape
+    grid = np.zeros((2*rows+4, 2*cols+4), dtype=np.float32)
+    grid[::2, ::2] = np.pad(coarse, 1, mode="reflect")
+    return 4 * convolve(grid)[:shape[0], :shape[1]]
+
+
+def remap(delta):
+    return delta * np.exp(-.5 * (delta / 32)**2)
+
+
+def reference(rgb):
+    light = prophoto.lab(rgb)[..., 0].astype(np.float32)
+    depth = math.log2(min(light.shape) / 32)
+    levels = math.ceil(depth)
+    planes = pyramid(light, levels+2)
+    pivots = [pyramid(remap(planes[2] - k), levels) for k in range(0, 101, 10)]
+    detail = np.zeros_like(planes[-1])
+    for i in reversed(range(levels+2)):
+        plane = planes[i]
+        if i < 2:
+            band = remap(plane - expand(planes[i+1], plane.shape))
+        else:
+            # Interpolate just the two pivot bands bracketing the local lightness.
+            bands = np.stack([p[i-2] - expand(p[i-1], plane.shape) for p in pivots])
+            y, x = np.indices(plane.shape)
+            lo = np.clip((plane / 10).astype(np.intp), 0, 9)
+            fraction = plane / 10 - lo.astype(np.float32)
+            band = (1-fraction) * bands[lo, y, x] + fraction * bands[lo+1, y, x]
+            if i == levels+1:
+                band *= 1 + depth - levels
+        if i == 1:
+            broad = expand(expand(detail, plane.shape), light.shape)
+            detail = np.zeros_like(detail)
+        detail = expand(detail, plane.shape) + band
+    gain = .054 * light * (100-light) / 2500 * (1 - (light-50)/180)
+    light += gain / (1 + (light/50)**8) * (detail + broad - .2 * np.abs(broad))
+    value = light.astype(np.float64)
+    proposed = prophoto.encode(np.where(value > 8, ((value+16)/116)**3, value*(3/29)**3))
+    old = rgb[..., 0]
+    guard = (old == 0) | (old == 65535) | (proposed == 0) | (proposed == 65535)
+    return np.where(guard, old, proposed)
+
+
+class MonoDetailTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.source = Path(scratch.name) / "source.tif"
+        self.output = Path(scratch.name) / "output.tif"
+        self.icc = profile()
+
+    def write(self, rgb):
+        tifffile.imwrite(self.source, rgb, photometric="rgb", iccprofile=self.icc, metadata=None)
+
+    def test_odd_edges_and_fractional_depth(self):
+        y, x = np.indices((257, 213))
+        grey = np.random.default_rng(28).integers(0, 8001, x.shape, dtype=np.uint16)
+        grey += (17000 * ((x//37 + y//49) % 4)).astype(np.uint16)
+        grey[127:130, -6:] = [0, 1, 2, 65533, 65534, 65535]
+        rgb = np.repeat(grey[..., None], 3, axis=-1)
+        self.write(rgb)
+        before = self.source.read_bytes()
+        mono_detail.render(self.source, self.output)
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertEqual(self.icc, prophoto.reference_icc(self.output, rgb.shape))
+        result = prophoto.read_tiff(self.output)
+        np.testing.assert_array_equal(result[..., :2], result[..., 1:])
+        for code in (0, 65535):
+            np.testing.assert_array_equal(result == code, rgb == code)
+        expected = reference(rgb)
+        self.assertTrue(np.any(expected != grey))
+        np.testing.assert_allclose(result[..., 0], expected, atol=1, rtol=0)
+
+    def test_short_side_limit_and_first_coarse_band(self):
+        for side in (31, 32, 33, 64, 65):
+            with self.subTest(side=side):
+                grey = np.random.default_rng(side).integers(0, 65536, (side, 68), dtype=np.uint16)
+                rgb = np.repeat(grey[..., None], 3, axis=-1)
+                self.write(rgb)
+                if side < 32:
+                    with self.assertRaises(ValueError):
+                        mono_detail.render(self.source, self.output)
+                    self.assertFalse(self.output.exists())
+                    continue
+                mono_detail.render(self.source, self.output)
+                result = prophoto.read_tiff(self.output)
+                np.testing.assert_allclose(result[..., 0], reference(rgb), atol=1, rtol=0)
+                self.output.unlink()
+
+    def test_flat_grey_and_no_overwrite(self):
+        rgb = np.full((129, 97, 3), 32000, dtype=np.uint16)
+        self.write(rgb)
+        mono_detail.render(self.source, self.output)
+        np.testing.assert_array_equal(prophoto.read_tiff(self.output), rgb)
+        before = self.output.read_bytes()
+        with self.assertRaises(FileExistsError):
+            mono_detail.render(self.source, self.output)
+        self.assertEqual(self.output.read_bytes(), before)
+
+    def test_reject_colour_in_last_row(self):
+        rgb = np.full((257, 213, 3), 32000, dtype=np.uint16)
+        rgb[-1, -1, 2] += 1
+        self.write(rgb)
+        with self.assertRaises(ValueError):
+            mono_detail.render(self.source, self.output)
+        self.assertFalse(self.output.exists())
