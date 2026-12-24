@@ -75,6 +75,38 @@ At `e9bcd22`, `LuminanceSmoothing=0` disabled the finishing filter but left the 
 
 All 77 dense tiles registered on the Sony frame. Endpoint disagreement counts stayed identical. The other nine neutral and all eight untouched comparisons retained their full-size scores. No additional frame passed.
 
+### Test both SDR Looks from app neutral
+
+The [paired replay](#check-adobe-color-and-adobe-monochrome-together)
+also accepts neutral ProPhoto RGB16 exports from RenderPairs. Supply
+one `--neutral` per input in capture order. This tests whether applying
+a local Look alone can bridge the gap between Apple's base colour and
+Lightroom. The last two columns use offline replay, including the
+measured response and omitting +8 Clarity on Monochrome. The app still
+uses Apple's camera profile.
+
+Each row uses one public original with the renderer at `6e0a722` and
+Lightroom Classic 16.1, process 15.4. All values are full-frame mean
+ΔE00 against the corresponding treatment. Import and neutral use
+direct app output. All 12 app outputs repeated exactly in RGB16.
+The R6 Mark III Lightroom import repeat changed, excluding that pair.
+
+| Camera | Import | Neutral | Adobe Color replay | Adobe Monochrome replay |
+|---|---:|---:|---:|---:|
+| GR III | 3.6122 | 3.6325 | 3.8778 | 1.9363 |
+| Nikon ZR | 3.4364 | 2.9759 | 3.1048 | 1.0376 |
+| Q3 | 4.6879 | 4.9825 | 5.0988 | 1.7703 |
+| 5D Mark IV | 2.8734 | 2.8678 | 3.0360 | 2.0803 |
+| α7 IV | 3.9337 | 3.4283 | 3.6649 | 0.9525 |
+| R6 Mark III | Excluded | 3.3330 | 3.3871 | 1.6128 |
+
+All 23 eligible pairs aligned on nine required tiles. None passed all
+three numerical thresholds. The α7 IV Monochrome replay reached 2.27555
+p95 ΔE00 but only 0.98856 linear Y SSIM. Even substituting Lightroom's
+exact L* in each app neutral while retaining its a* and b* left every
+frame above both colour thresholds. Keep these results separate from
+the calibrated camera-space comparisons.
+
 ### Embedded lens correction in the app
 
 With lens correction enabled, the [Zig reader](../Zig/dng_warp.zig) checks the file layout, crop, orientation and per-channel mappings. A [Core Image kernel](../Sources/Grain/EmbeddedWarp.swift) samples the Apple RAW frame once with Apple lens correction off. Both maps use active-area pixel indices and account for the default crop. This operates on decoded RGB. It does not load an Adobe profile or reproduce camera-space sampling.
