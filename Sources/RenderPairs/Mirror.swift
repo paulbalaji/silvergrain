@@ -105,8 +105,7 @@ enum ProjectMirror {
                    let preset = Preset.discover(in: [file]).presets.first {
                     applied = preset
                     preset.apply(to: &photo)
-                    result.supported = preset.supported
-                    result.unsupported = preset.unsupported
+                    (result.supported, result.unsupported) = preset.support(on: photo)
                 } else { result.unsupported.append("settings") }
             }
             // The catalogue can identify settings omitted from the XMP subset.

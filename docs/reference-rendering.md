@@ -204,6 +204,16 @@ This fills the rounded edge with adjacent pixels. The α7 IV shows the remaining
 
 For the 5D IV, the JPEG check also passed on [public archive](https://raw.pixls.us/) samples 980 (Dual Pixel RAW), 981 (sRAW) and 982 (mRAW). Sample 986 (multiple exposure) and the ZR High Efficiency★ sample failed. On both files `CIRAWFilter` reported zero native dimensions and returned no output. The standard 5D IV and lossless ZR controls returned full-size images. Recheck those two variants on each decoder change.
 
+On macOS 27.3 the 5D IV mRAW and sRAW decoders offered no switches
+for sharpening, luminance noise reduction or colour noise reduction.
+Setting all three XMP amounts to zero produced exactly the same RGB16
+pixels as omitting them on both files. Dual Pixel RAW offered all
+three switches and its pixels changed. RenderPairs and the project
+mirror report unavailable RAW overrides under `unsupported`. Positive
+amounts still use the app's finishing filters. A supported switch
+can already be at zero, so its availability alone cannot establish
+a pixel change.
+
 The [offline lens experiment](raw-profiles.md#compare-the-additional-cameras) registered the lossless ZR frame in all 77 regions. Keep that result separate from the app and from [DNG rescue](raw-profiles.md#recover-an-unsupported-mosaic) for the two rejected variants. The [demosaicing experiment](raw-profiles.md#compare-two-demosaicing-methods) compares two estimates of missing colour channels. The [untouched import experiment](raw-profiles.md#compare-untouched-import-detail) compares offline colour noise reduction and sharpening with the defaults. The [Q3 and R6 Mark III controls](raw-profiles.md#check-clipped-edges-and-automatic-black) track neutral and Adobe Color separately.
 
 ## Capture two baselines

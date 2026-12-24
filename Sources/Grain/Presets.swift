@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 
 package struct PresetScan: Sendable {
@@ -65,6 +66,24 @@ package struct Preset: Identifiable, Sendable {
     private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
     private static let grayscale = "ConvertToGrayscale"
     private static let profileFields = ["CameraProfile", "CameraProfileDigest", "ProfileName", "Look"]
+
+    // An explicit XMP zero disables a RAW decoder stage. Positive values
+    // use Silvergrain's finishing filters even on reduced RAWs.
+    package func support(on photo: Photo) -> (supported: [String], unsupported: [String]) {
+        guard photo.isRaw, id.pathExtension.lowercased() == "xmp",
+              controls["Sharpness"] == 0 || controls["LuminanceSmoothing"] == 0 || controls["ColorNoiseReduction"] == 0
+        else { return (supported, unsupported) }
+        let filter = CIRAWFilter(imageURL: photo.url)
+        var mapped = supported, unavailable = unsupported
+        for (key, available) in [("Sharpness", filter?.isSharpnessSupported),
+                                 ("LuminanceSmoothing", filter?.isLuminanceNoiseReductionSupported),
+                                 ("ColorNoiseReduction", filter?.isColorNoiseReductionSupported)] {
+            if controls[key] == 0, available != true, let index = mapped.firstIndex(of: key) {
+                unavailable.append(mapped.remove(at: index))
+            }
+        }
+        return (mapped, unavailable.sorted())
+    }
 
     // Apple exposes one vendor correction switch, independent of Adobe profile identity.
     // Mapping the switch proves neither profile selection nor a change to pixels.

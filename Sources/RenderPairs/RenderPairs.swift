@@ -104,8 +104,7 @@ import Grain
                         preset = presets.presets.first
                         guard let preset else { throw Failure("No preset") }
                         preset.apply(to: &photo)
-                        supported = preset.supported
-                        unsupported = preset.unsupported
+                        (supported, unsupported) = preset.support(on: photo)
                     }
                 }
                 // A project may have been imported under a different system decoder.

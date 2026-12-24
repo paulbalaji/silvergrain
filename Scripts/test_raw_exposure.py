@@ -38,11 +38,18 @@ class RawExposureTests(unittest.TestCase):
             (root / "inputs.json").write_text(json.dumps(pairs))
             subprocess.run([binary, root], check=True, timeout=120)
             self.assertEqual(source.read_bytes(), original)
+            detail = {"Sharpness", "LuminanceSmoothing", "ColorNoiseReduction"}
+            mapped = None
             for i in range(len(pairs)):
                 info = json.loads((root / f"{i}.json").read_text())
                 self.assertEqual(info["index"], i)
                 self.assertTrue(info["written"])
                 self.assertIn("Exposure2012", info["supported"])
+                current = detail.intersection(info["supported"])
+                if mapped is None:
+                    mapped = current
+                self.assertEqual(current, mapped)
+                self.assertEqual(detail.intersection(info["unsupported"]), detail - mapped)
 
             for i in range(0, len(pairs), 3):
                 stage = Path(pairs[i]["settings"]).stem

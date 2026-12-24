@@ -70,6 +70,7 @@ extension Checks {
             let samples = URL(fileURLWithPath: path)
             for name in ["medium.CR2", "small.CR2"] {
                 let original = try await engine.ingest(samples.appending(path: name))
+                try checkDetailSupport(original, folder: folder)
                 let proxy = cache.appending(path: "\(original.digest)-edge-1.jpg")
                 try expect(manager.fileExists(atPath: proxy.path), "reduced CR2 uses a fresh proxy for \(name)")
                 let preview = try await engine.preview(original, edge: 2048)
@@ -179,6 +180,26 @@ extension Checks {
         return maximum <= 1 && Double(sum) <= 0.1 * Double(actual.width * actual.height * 3)
     }
 
+    private static func checkDetailSupport(_ photo: Photo, folder: URL) throws {
+        let xmp = folder.appending(path: "ZeroDetail.xmp")
+        let xml = """
+        <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/"
+                         c:Sharpness="0" c:LuminanceSmoothing="0" c:ColorNoiseReduction="0"/>
+        </r:RDF>
+        """
+        try Data(xml.utf8).write(to: xmp)
+        guard let preset = Preset.discover(in: [xmp]).presets.first, let filter = CIRAWFilter(imageURL: photo.url)
+        else { throw Failure("Missing RAW detail fixture.") }
+        let report = preset.support(on: photo)
+        for (field, available) in [("Sharpness", filter.isSharpnessSupported),
+                                   ("LuminanceSmoothing", filter.isLuminanceNoiseReductionSupported),
+                                   ("ColorNoiseReduction", filter.isColorNoiseReductionSupported)] {
+            try expect(report.supported.contains(field) == available && report.unsupported.contains(field) != available,
+                       "RAW support follows the decoder for \(field)")
+        }
+    }
+
     private static func rawPreviewChecks(input: URL, folder: URL) async throws {
         let manager = FileManager.default
         let cache = folder.appending(path: "RawCache")
@@ -191,6 +212,8 @@ extension Checks {
         guard neutral.camera == "Silvergrain Synthetic Bayer 1" else {
             throw Failure("Use a chart from Scripts/synthetic_dng.py.")
         }
+
+        try checkDetailSupport(neutral, folder: folder)
 
         func proxies() throws -> [String: Data] {
             let files = try manager.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)

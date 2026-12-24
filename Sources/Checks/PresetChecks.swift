@@ -141,6 +141,14 @@ extension Checks {
         fixture.removeValue(forKey: "requiresLensWarp")
         var offline = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fixture))
         let zero = try read(#"c:Sharpness="0""#)
+        let mixedDetail = try read(#"c:Sharpness="0" c:LuminanceSmoothing="5" c:ColorNoiseReduction="0""#)
+        let missing = mixedDetail.support(on: offline)
+        try expect(missing.supported == ["LuminanceSmoothing"] && missing.unsupported == ["ColorNoiseReduction", "Sharpness"],
+                   "unavailable RAW decoder controls stay separate from positive finishing amounts")
+        let ordinary = mixedDetail.support(on: photo)
+        try expect(ordinary.supported == mixedDetail.supported && ordinary.unsupported.isEmpty &&
+                   tone.support(on: offline).supported == ["Exposure2012"],
+                   "JPEG and omitted RAW controls keep ordinary preset support")
         var jpegFrame = photo
         zero.apply(to: &jpegFrame)
         try expect(jpegFrame.edits.finishing == nil, "zero sharpening preserves JPEG finishing defaults")
