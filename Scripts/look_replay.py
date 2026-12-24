@@ -70,7 +70,7 @@ def _check_neutral_inputs(root, manifest, paths):
                 raise ValueError("Expected neutral input separate from other stages and frames")
 
 
-def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None):
+def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, gradients=False):
     manifest, build = reference_run.validate(root)
     if monochrome:
         look, blob = enhanced_profile.read_monochrome(profile)
@@ -103,8 +103,9 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None):
                 replay(neutral, before, None, samples, monochrome=True)
             out = Path(scratch) / "replay.tif"
             replay(neutral, out, args, samples, monochrome=monochrome)
-            rows.append(dict(frame=len(rows)+1, before=reference_score.score(before, target, repeat),
-                             after=reference_score.score(out, target, repeat)))
+            rows.append(dict(frame=len(rows)+1,
+                             before=reference_score.score(before, target, repeat, gradients=gradients),
+                             after=reference_score.score(out, target, repeat, gradients=gradients)))
     source = "Lightroom neutral" if neutral_inputs is None else "supplied neutral"
     report = dict(source=source, lightroom=manifest["lightroom"], process=manifest["process"],
                   build=build, look=look["name"], local_sha256=look["sha256"], frames=rows)
@@ -120,6 +121,8 @@ def main(argv=None):
     parser.add_argument("measured_tone", type=Path)
     parser.add_argument("--monochrome", action="store_true",
                         help="Replay the Monochrome table and curve with linear Y, omitting Clarity")
+    parser.add_argument("--gradients", action="store_true",
+                        help="Report signed luminance edge errors before and after replay")
     parser.add_argument("--neutral", dest="neutral_inputs", type=Path, action="append",
                         help="Use a supplied neutral RGB16 TIFF per frame in capture order")
     try:

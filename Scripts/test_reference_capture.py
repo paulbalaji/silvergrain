@@ -218,7 +218,7 @@ class ReferenceCaptureTests(unittest.TestCase):
             rgb *= 0.5
             return 0
 
-        def measure(candidate, target, repeat):
+        def measure(candidate, target, repeat, **kwargs):
             self.assertEqual(target.parent.name, "mono")
             self.assertEqual(repeat.parent.name, "mono_repeat")
             pixels = look_replay.prophoto.read_tiff(candidate)
@@ -227,7 +227,7 @@ class ReferenceCaptureTests(unittest.TestCase):
 
         with patch.object(look_replay.profile_render, "_kernel", return_value=(None, None, half_light)), \
              patch.object(look_replay.baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097)), \
-             patch.object(look_replay.reference_score, "score", side_effect=measure):
+             patch.object(look_replay.reference_score, "score", side_effect=measure) as score:
             report = look_replay.run(self.root, xmp, self.root, monochrome=True, neutral_inputs=[supplied])
             self.assertEqual(report["source"], "supplied neutral")
             self.assertEqual(report["omitted_adjustments"], {"Clarity2012": 8})
@@ -235,6 +235,12 @@ class ReferenceCaptureTests(unittest.TestCase):
             y = pp.y(values)
             self.assertEqual(report["frames"], [dict(frame=1, before=pp.encode(y)[0, 0],
                                                      after=pp.encode(y * 0.5)[0, 0])])
+            self.assertEqual([c.kwargs for c in score.call_args_list], [{"gradients": False}] * 2)
+            score.reset_mock()
+            detail = look_replay.run(self.root, xmp, self.root, monochrome=True,
+                                     neutral_inputs=[supplied], gradients=True)
+            self.assertEqual([c.kwargs for c in score.call_args_list], [{"gradients": True}] * 2)
+            self.assertEqual(detail, report)
             default = look_replay.run(self.root, xmp, self.root, monochrome=True)
             self.assertEqual(default["source"], "Lightroom neutral")
             for stage in ("neutral", "repeat"):

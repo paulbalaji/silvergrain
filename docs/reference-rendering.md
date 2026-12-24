@@ -267,6 +267,34 @@ Across two batches the GR III changed at 4,436,313 of 24,000,000 Monochrome pixe
 
 **Local contrast.** We screened a 4% lightness boost relative to a 48-pixel radius box mean on 409,600 native pixels per frame in the first six scenes. It improved mean ΔE00 but increased 5D Mark IV p95 from 1.634 to 1.665. Tapering the adjustment at endpoints and strong edges still increased that frame’s mean absolute gradient error by 1.06%. We rejected all three variants. The replay still omits Clarity +8.
 
+### Check Q3 detail before Monochrome replay
+
+Use the [colour detail filter](raw-profiles.md#check-colour-detail-on-controlled-q3-renders) once on each unsharpened Silvergrain Q3 neutral. Keep the original TIFF. For a single-frame capture, compare these two reports with the same installed profile and measured response.
+
+```sh
+"$py" Scripts/colour_detail.py "$sg_neutral" "$filtered"
+"$py" Scripts/look_replay.py "$pair" "$mono_xmp" "$ramp" --monochrome --gradients --neutral "$sg_neutral"
+"$py" Scripts/look_replay.py "$pair" "$mono_xmp" "$ramp" --monochrome --gradients --neutral "$filtered"
+```
+
+Compare `after` across reports. Within each report `before` is plain luminance. The optional `--gradients` flag adds [signed edge errors](raw-profiles.md#check-shadow-detail) to both scores for Adobe Color or Monochrome. The pass criteria stay the same.
+
+On the seven Q3 exposures above, filtering the neutral with `ce5121d` improved every measure below on each frame. Both treatments passed all seven comparisons. Frame averages weight each exposure equally. The edge counts cover 844,351,088 horizontal and vertical pairs across 422,231,040 pixels per treatment.
+
+| Measure | Original neutral | Filtered neutral |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.547857 | 0.545464 |
+| Average frame p95 ΔE00 | 1.868182 | 1.859248 |
+| Mean Y SSIM | 0.995873 | 0.995934 |
+| Mean signed gradient MAE in linear Y | 0.00236528 | 0.00234227 |
+| Reversed edges of 589,723,562 strong pairs | 5,490,440 | 5,433,657 |
+| Missed edges of 589,723,562 strong pairs | 4,009,178 | 3,984,912 |
+| Spurious edges of 88,412,394 flat pairs | 3,590,522 | 3,574,556 |
+
+The black and white masks remained identical. Both replays missed all 1,784,813 reference whites. Gradient MAE improved in all 42 frame and luminance band combinations. In Q3 F, reversals rose from 104 to 105 of 12,102,397 strong pairs in the band from 1/64 to below 1/32 linear Y. The same filter increased mean ΔE00 on the 5D Mark IV and one R6 Mark III frame. We kept it optional.
+
+A separate contrast trial used a 3×3 Gaussian against the 48-pixel radius mean with a taper for local variance and a correction for fine detail. Across the original 18 frames, mean ΔE00 fell from 0.5798 to 0.5261. Strong gradient reversals increased on six frames and a synthetic step from L\* 40 to 60 showed halos on both sides. We rejected that adjustment.
+
 ## Diagnose lens repeatability
 
 Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.
