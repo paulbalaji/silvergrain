@@ -145,19 +145,21 @@ def _warp_reader(folder, dng, meta, bicubic, sony_distortion=False, sony_vignett
     info, k = warp_probe._geometry(dng)
     left, top, aw, ah = info["active"]
     x, y = left - meta["left"], top - meta["top"]
-    # The full-size ARW2 conversion includes twelve columns that LibRaw
-    # omits. Retain the DNG centre and radius, but pass only real samples
-    # to Zig. The sampler rejects footprints reaching into the padding.
-    if meta["model"] == "Sony ILCE-7M4" and aw > meta["width"]:
-        sony_ca.check_probe(meta)
-        if info["active"] != [0, 0, meta["rawWidth"], meta["rawHeight"]]:
+    # Sony conversions keep extra columns and may omit two bottom rows.
+    # Preserve the DNG optical centre but sample only the common region.
+    expected = (meta["rawWidth"], meta["rawHeight"])
+    visible = (meta["width"], meta["height"])
+    if meta["model"] == "Sony ILCE-7M4":
+        expected = sony_ca.converted_size(meta)
+        if info["active"] != [0, 0, *expected]:
             raise ValueError("Expected full Sony DNG active area")
         aw = meta["width"]
+        visible = (aw, expected[1])
     # A native CR3 can include additional pixels before the converted
     # active area. read_reference has already matched the physical crop.
-    if (info["rawSize"] != (meta["rawWidth"], meta["rawHeight"])
+    if (info["rawSize"] != expected
             or info["orientation"] != meta["orientation"]
-            or (x + aw, y + ah) != (meta["width"], meta["height"])
+            or (x + aw, y + ah) != visible
             or ((x or y) and not meta.get("canonLevels"))):
         raise ValueError("Camera warp requires matching active area and upright crop")
     active, _, _ = _frame(folder, dict(meta, crop=[x, y, aw, ah]))

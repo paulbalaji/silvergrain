@@ -1,4 +1,4 @@
-"""Read lateral CA and optional distortion tables for the upright, full-size ILCE-7M4 ARW2 probe."""
+"""Read lateral CA and optional distortion tables for the upright, full-size ILCE-7M4 ARW probe."""
 import ctypes as ct
 import math
 import re
@@ -13,7 +13,9 @@ def check_probe(meta):
     method, quality = meta.get("demosaic"), meta.get("requestedQuality")
     decoder = meta.get("decoder")
     libraw = decoder == "sony_arw2_load_raw()"
-    native = decoder == "silvergrain-arw2" and quality is None
+    lossless = decoder == "silvergrain-sony-ljpeg"
+    native = (decoder == "silvergrain-arw2" or lossless) and quality is None
+    size = (7168, 5120) if lossless else (7040, 4688)
     directional = ((libraw and method == "a7iv-directional" and quality == -1)
                    or (native and method in ("a7iv-directional", "a7iv-relative")))
     supported = (libraw and method is None and quality == 11) or (
@@ -21,8 +23,14 @@ def check_probe(meta):
     if (meta["model"] != "Sony ILCE-7M4" or meta["orientation"] != 1 or not supported
             or meta["crop"] != [12, 8, 7008, 4672]
             or (meta["width"], meta["height"], meta["rawWidth"], meta["rawHeight"],
-                meta["left"], meta["top"]) != (7028, 4688, 7040, 4688, 0, 0)):
-        raise ValueError("Expected upright full-frame Sony ILCE-7M4 ARW2 DHT or directional probe")
+                meta["left"], meta["top"]) != (7028, 4688, *size, 0, 0)):
+        raise ValueError("Expected upright full-frame Sony ILCE-7M4 ARW probe")
+
+
+def converted_size(meta):
+    """Dimensions of the Lightroom DNG, before intersecting the probe's visible area."""
+    check_probe(meta)
+    return (7038, 4686) if meta["decoder"] == "silvergrain-sony-ljpeg" else (7040, 4688)
 
 
 def _tables(source, meta, distortion):
@@ -31,14 +39,17 @@ def _tables(source, meta, distortion):
         main = tif.pages[0]
         raw, = (p for p in (main.pages or ()) if p.photometric == 32803 and not p.is_reduced)
         tags = raw.tags
+        lossless = meta["decoder"] == "silvergrain-sony-ljpeg"
+        expected = (7, 4) if lossless else (32767, 2)
         if (main.tags.valueof(271) != "SONY" or main.tags.valueof(272) != "ILCE-7M4"
                 or main.tags.valueof(274) != 1 or tags.valueof(274, 1) != 1
                 or raw.shape != (meta["rawHeight"], meta["rawWidth"]) or raw.bitspersample != 14
-                or raw.compression != 32767 or tags.valueof(28672) != 2
+                or (raw.compression, tags.valueof(28672)) != expected
+                or (lossless and tags.valueof(28728) != (7032, 4688))
                 or tags.valueof(33421) != (2, 2) or tags.valueof(33422) != bytes((0, 1, 1, 2))):
             raise ValueError("Unsupported Sony ARW mosaic")
         # Compare the original tags with the probe, including the visible
-        # crop and both green gains. LibRaw omits 12 padded columns.
+        # crop and both green gains. Both layouts have right padding.
         gains = tags.valueof(29459)
         if (tags.valueof(50719) != tuple(meta["crop"][:2]) or tags.valueof(50720) != tuple(meta["crop"][2:])
                 or tags.valueof(50717) != meta["white"] or tags.valueof(29456) != tuple(meta["black"])
@@ -193,11 +204,11 @@ def _distortion(packet):
 
 
 def profile_reader(read, dng, meta, info, planes, profile, library):
-    check_probe(meta)
     w = info["width"]
     cx, cy = info["cx"], info["cy"]
-    if (info["active"] != [0, 0, meta["rawWidth"], meta["rawHeight"]]
-            or (cx + info["cropX"], cy + info["cropY"]) != (meta["rawWidth"] / 2, meta["rawHeight"] / 2)
+    width, height = converted_size(meta)
+    if (info["active"] != [0, 0, width, height]
+            or (cx + info["cropX"], cy + info["cropY"]) != (width / 2, height / 2)
             or not np.array_equal(planes[1], [1, 0, 0, 0])):
         raise ValueError("Expected centred Sony lateral correction with identity green")
     shading = None

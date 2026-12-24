@@ -58,9 +58,20 @@ def read_reference(path: Path, meta: dict, *, import_detail=False, gain_map=Fals
         top, left, bottom, right = _numbers(raw, 50829, (0, 0, height, width))
         x, y = _numbers(raw, 50719, (0, 0))
         w, h = _numbers(raw, 50720)
-        if (not meta["left"] + meta["width"] <= width <= meta["rawWidth"]
-                or not meta["top"] + meta["height"] <= height <= meta["rawHeight"]
-                or not 0 <= left <= left + x < left + x + w <= right <= width
+        if meta.get("decoder") == "silvergrain-sony-ljpeg":
+            # Lightroom omits the final two visible sensor rows. The physical
+            # crop fits inside both buffers. Never extend either at its edges.
+            if __package__:
+                from .sony_ca import converted_size
+            else:
+                from sony_ca import converted_size
+            if ((width, height) != converted_size(meta) or (left, top, right, bottom) != (0, 0, width, height)
+                    or (x, y, w, h) != tuple(meta["crop"])):
+                raise ValueError("Unexpected lossless Sony DNG dimensions")
+        elif (not meta["left"] + meta["width"] <= width <= meta["rawWidth"]
+              or not meta["top"] + meta["height"] <= height <= meta["rawHeight"]):
+            raise ValueError("DNG active area or crop mismatch")
+        if (not 0 <= left <= left + x < left + x + w <= right <= width
                 or not 0 <= top <= top + y < top + y + h <= bottom <= height
                 or (w, h) != tuple(meta["crop"][2:])):
             raise ValueError("DNG active area or crop mismatch")

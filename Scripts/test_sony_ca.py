@@ -1,4 +1,4 @@
-"""Validate the ARW2 lens path without local camera files."""
+"""Validate the ARW lens path without local camera files."""
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -8,8 +8,9 @@ from unittest.mock import patch
 import numpy as np
 
 if __package__:
-    from . import profile_render, sony_ca, warp_probe
+    from . import dng_reference, profile_render, sony_ca, warp_probe
 else:
+    import dng_reference
     import profile_render
     import sony_ca
     import warp_probe
@@ -62,6 +63,47 @@ class SonyCATests(unittest.TestCase):
             with self.subTest(change=invalid), patch.dict(self.meta, **invalid), self.assertRaises(ValueError):
                 self.tables()
 
+    def test_lossless_checks_both_padded_and_recorded_dimensions(self):
+        expected, _ = self.tables()
+        self.meta.pop("requestedQuality")
+        self.meta.update(decoder="silvergrain-sony-ljpeg", demosaic="a7iv-directional", rawWidth=7168, rawHeight=5120)
+        with self.assertRaises(ValueError):
+            self.tables()
+        raw = self.main.pages[0]
+        raw.shape = (5120, 7168)
+        raw.compression = 7
+        self.tags.update({28672: 4, 28728: (7032, 4688)})
+        for method in ("a7iv-directional", "a7iv-relative"):
+            with patch.dict(self.meta, demosaic=method):
+                actual, _ = self.tables()
+                np.testing.assert_array_equal(expected, actual)
+        for fields in [{28672: 2}, {28728: (7040, 4688)}]:
+            with patch.dict(self.tags, fields), self.assertRaises(ValueError):
+                self.tables()
+        for fields in [dict(rawWidth=7040), dict(rawHeight=4688), dict(decoder="silvergrain-arw2")]:
+            with patch.dict(self.meta, **fields), self.assertRaises(ValueError):
+                self.tables()
+
+    def test_lossless_conversion_drops_two_rows_but_preserves_physical_crop(self):
+        self.meta.pop("requestedQuality")
+        self.meta.update(decoder="silvergrain-sony-ljpeg", demosaic="a7iv-directional", rawWidth=7168, rawHeight=5120)
+        main = self.main
+        main.photometric = 2
+        main.tags.update({50706: True, 50708: self.meta["model"],
+                          50728: SimpleNamespace(dtype=5, value=(1, 2, 1, 1, 4, 5))})
+        raw = main.pages[0]
+        raw.imagewidth, raw.imagelength = 7038, 4686
+        for key in (50717, 50719, 50720):
+            raw.tags[key] = SimpleNamespace(dtype=4, value=raw.tags[key])
+        raw.tags[50714] = SimpleNamespace(dtype=3, value=512)
+        with patch.object(dng_reference.tifffile, "TiffFile") as tif:
+            tif.return_value.__enter__.return_value.pages = [main]
+            result = dng_reference.read_reference(None, self.meta)
+            self.assertEqual(result["crop"], self.meta["crop"])
+            for raw.imagewidth, raw.imagelength in ((7038, 4685), (7040, 4688), (7168, 5120)):
+                with self.assertRaisesRegex(ValueError, "Sony DNG dimensions"):
+                    dng_reference.read_reference(None, self.meta)
+
     def test_converted_warp_keeps_stored_centre_and_rejects_padding(self):
         # The crop begins 12 columns into a 7040-wide DNG, but the probe
         # has only 7028 columns. Exercise the real Zig sampler on one row.
@@ -97,6 +139,21 @@ class SonyCATests(unittest.TestCase):
             info["active"] = [0, 0, 7039, 4688]
             with self.assertRaisesRegex(ValueError, "active area"):
                 profile_render._warp_reader(root, None, meta, True)
+
+            # The lossless conversion has a different optical centre. The
+            # stored JPEG tile padding is never part of its optical model.
+            meta.pop("requestedQuality")
+            meta.update(decoder="silvergrain-sony-ljpeg", rawWidth=7168, rawHeight=5120)
+            info.update(active=[0, 0, 7038, 4686], rawSize=(7038, 4686), cx=3507., cy=2335.,
+                        radius=np.hypot(3519, 2343))
+            planes[0, 0] = .5
+            frame[2343] = frame[2344]
+            frame.flush()
+            row = profile_render._warp_reader(root, None, meta, False)(2335, 2336)[0]
+            np.testing.assert_array_equal(row[:, 0], 4 * (3519 + x))
+            info["rawSize"] = (7168, 5120)
+            with self.assertRaisesRegex(ValueError, "active area"):
+                profile_render._warp_reader(root, None, meta, False)
 
     def test_optional_distortion_requires_one_outer_q30_polynomial(self):
         terms = "536870912/1073741824 0/1073741824 -1/1073741824 2/1073741824"

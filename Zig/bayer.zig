@@ -3,7 +3,7 @@
 //! Demosaicing of Bayer-Patterned Color Images" (ICASSP 2004).
 const std = @import("std");
 
-const Levels = struct { black: comptime_int, white: comptime_int = 16383, relative: bool = false };
+const Levels = struct { black: comptime_int, white: comptime_int = 16383, relative: bool = false, allow_zero: bool = false };
 const q3_levels = Levels{ .black = 512 };
 const zr_levels = Levels{ .black = 1008 };
 const gr3_levels = Levels{ .black = 64, .white = 16314 };
@@ -40,6 +40,13 @@ pub fn q3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutr
     return interpolate(.{ .black = q3_levels.black, .relative = true }, raw, width, height, output, neutral);
 }
 
+/// Lossless Sony retains the full 14-bit range, including clipped
+/// negative excursions below the 512 pedestal on high-ISO exposures.
+pub fn sonyLossless(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, relative: bool) !void {
+    if (relative) return interpolate(.{ .black = 512, .relative = true, .allow_zero = true }, raw, width, height, output, neutral);
+    return interpolate(.{ .black = 512, .allow_zero = true }, raw, width, height, output, neutral);
+}
+
 pub fn zr(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
     return interpolate(zr_levels, raw, width, height, output, neutral);
 }
@@ -70,7 +77,7 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
     else
         src - dst < std.mem.sliceAsBytes(output).len;
     if (overlaps) return error.OverlappingBuffers;
-    for (raw) |sample| if (sample == 0 or sample > levels.white) return error.InvalidSample;
+    for (raw) |sample| if ((!levels.allow_zero and sample == 0) or sample > levels.white) return error.InvalidSample;
 
     for (0..height) |y| {
         var rows: [5][]const u16 = undefined;

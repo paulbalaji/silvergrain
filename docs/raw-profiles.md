@@ -1607,8 +1607,8 @@ With this neutral result, the [six-camera offline comparison](#six-camera-offlin
 The [native probe](../Zig/arw2_render.zig) reads one upright, full-size
 ILCE-7M4 compressed RAW layout. It writes the visible camera RGB16
 buffer and metadata consumed by the same offline renderer as the
-LibRaw probe. No desktop setting changes. Lossless compression,
-uncompressed RAW, smaller images and other orientations are untested.
+LibRaw probe. No desktop setting changes. See the [lossless tests](#decode-lossless-sony-tiles-and-check-both-adobe-profiles)
+below. Uncompressed RAW, smaller images and other orientations are untested.
 
 Use Zig 0.17.1 and a new private output directory. Keep the original
 and its matching DNG conversion together. Verify the sensor samples
@@ -1679,6 +1679,90 @@ On untouched import it increased missed luminance transitions from
 661,478 to 687,936 and spurious colour transitions from 161,088 to
 173,694 over 65,471,072 adjacent pairs. Keep it opt-in pending another
 scene and a check of shadow detail.
+
+#### Test the Q3 correction on the compressed α7 IV import
+
+Use the [frozen Q3 replay and GR III blend](#check-q3-detail-transfer-on-the-gr-iii)
+on the 50mm frame above, orientation 1. For the second input render the
+same Adobe Color import without `--import-iso` or `--import-detail`.
+Keep distortion and lens shading on both inputs so their geometry matches.
+For the half-chroma trial, keep replay lightness and average each D50 Lab
+colour coordinate with the corresponding native value. Preserve the native channel
+endpoints with `Scripts.prophoto.from_lab`.
+
+| Import | Mean ΔE00 | p95 ΔE00 | Y SSIM | Spurious colour changes | Worse checks out of 48 |
+|---|---:|---:|---:|---:|---:|
+| Directional | 0.98106 | 2.29777 | 0.994180 | 161,088 | 0 |
+| Q3 replay | 0.86241 | 2.07191 | 0.996701 | 179,119 | 9 |
+| GR III blend | 0.91331 | 2.18848 | 0.995101 | 181,672 | 9 |
+| Half chroma | 0.88266 | 2.09032 | 0.996701 | 161,519 | 3 |
+
+The replay reduced missed luminance transitions by 167,073 across
+65,471,072 adjacent pairs. Even at half chroma it introduced 431 extra
+spurious colour changes. We rejected all three corrections.
+
+#### Decode lossless Sony tiles and check both Adobe profiles
+
+The [same Zig probe](../Zig/arw2_render.zig) also reads upright, full-size
+lossless α7 IV ARWs. We used the six original [dkamera sample RAWs](https://www.dkamera.de/testbericht/sony-alpha-7-iv/beispielaufnahmen.html)
+in order, with the FE 24–105mm F4 G OSS. Frames 01–05 are ISO 100 and
+06 is ISO 12,800. Keep these separate from the compressed 50mm exposure
+and the earlier six-camera comparison.
+
+The [lossless decoder](../Zig/sony_lossless.zig) reads 140 tiles of
+512 × 512 samples per file. Each JPEG uses four 14-bit components and
+horizontal prediction. Each group supplies a 2 × 2 RGGB cell. The TIFF
+index lists tiles across rows, while the strip stores them down columns.
+All 220,200,960 samples in the six 7168 × 5120 buffers matched LibRaw,
+including padding. The ISO 12,800 frame had 1,496 zero codes in the
+visible area. This layout retains them below the black level of 512.
+
+Convert each original to a separate lossless DNG in Lightroom. All six
+7038 × 4686 DNG mosaics matched the top left of their respective sensor
+buffers. Both interpolators use the same 7028 × 4688 visible area as
+LibRaw and preserve all 197,683,584 measured channels across the six
+files. The converted warp uses the intersection, **7028 × 4686**, with
+its optical centre at (3519, 2343) in DNG coordinates. The crop remains
+7008 × 4672 at (12, 8).
+
+Repeat the fitted SDR commands above using each RAW and its own DNG.
+Use the converted bicubic warp for Adobe Color and the original ARW
+optics for controlled neutral and Adobe Monochrome. The Monochrome
+projection still omits +8 Clarity. Lightroom Classic 16.1, process 15.4,
+repeated the untouched, neutral, Color and Monochrome exports exactly
+on each frame. Each comparison covers 32,741,376 pixels.
+
+All five ISO 100 frames passed all three treatments with both methods.
+The ISO 12,800 frame missed all three with both methods. All nine primary
+and 77 dense tiles aligned in each of these 36 comparisons. ISO 100
+values average the five frame scores with equal weight, including the
+per-frame p95. ISO 12,800 is a single frame.
+
+| ISO | Treatment | Mean ΔE00 directional | Mean ΔE00 relative | p95 ΔE00 directional | p95 ΔE00 relative | Y SSIM directional | Y SSIM relative |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 100 | Neutral | 0.68487 | 0.62558 | 2.03141 | 1.78545 | 0.998849 | 0.998994 |
+| 100 | Adobe Color | 0.73611 | 0.66788 | 2.28245 | 2.01300 | 0.998811 | 0.998979 |
+| 100 | Adobe Monochrome | 0.47697 | 0.47013 | 1.50101 | 1.47338 | 0.996494 | 0.996874 |
+| 12,800 | Neutral | 3.59027 | 4.29490 | 8.44588 | 10.47326 | 0.982799 | 0.974303 |
+| 12,800 | Adobe Color | 3.50441 | 4.24020 | 8.38148 | 10.67118 | 0.982695 | 0.974364 |
+| 12,800 | Adobe Monochrome | 1.02918 | 1.18743 | 2.93888 | 3.50208 | 0.973476 | 0.963317 |
+
+Relative interpolation lowered the mean Adobe Color error on every
+ISO 100 frame. Across 163,706,880 pixels, the number with ΔE00 ≥ 3
+fell from 4,720,740 to 3,398,819. Frame 05 lost luminance similarity in
+Adobe Color. The ISO 12,800 frame got worse on all three measures for
+both profiles. We kept directional interpolation as the default. Adding
+`--cross-chroma` to directional Adobe Color on 06 raised mean ΔE00
+from 3.50441 to 3.57685. Adding `--green-detail` as well raised it to
+3.60796.
+
+Untouched import remains open for this zoom. Five files use a different
+scale for the first distortion coefficient at 24mm. A separate trial
+decoded that scale, allowed the centre to expand inside the available
+margins and interpolated local lens shading by aperture and focal length.
+None of the five eligible comparisons passed. Frame 04 at 42mm failed
+registration. We rejected that trial and kept the 50mm settings specific
+to the original exposure.
 
 #### Check the converted α7 IV warp
 
