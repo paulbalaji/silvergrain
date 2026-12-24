@@ -35,11 +35,23 @@ fn scale(luminance: []const f64, rows: [5]usize, col: usize, width: usize) f64 {
     const mean = large / 256;
     const detail = x - mean + 0.4 * (small / 16 - mean);
     const lift = 0.8 * fade * detail / @sqrt(1 + 64 * detail * detail);
-    // Suppress noise in flat areas and limit halos to the same tolerance
-    // beyond the local extrema, in square-root luminance units.
-    const tolerance = 0.008;
     const variance = @max(0, square / 256 - mean * mean);
-    const amount = variance / (variance + tolerance * tolerance);
+    // Allow more contrast only at a peak or trough along a line.
+    // On a monotonic edge at least one neighbour opposes the lift.
+    const direction: f64 = if (detail > 0) 1 else -1;
+    var prominence: f64 = 0;
+    inline for (.{ .{ 1, 2 }, .{ 2, 1 }, .{ 1, 1 }, .{ 1, 3 } }) |pair| {
+        const i = pair[0];
+        const j = pair[1];
+        const a = @sqrt(luminance[rows[j] + cols[i]]);
+        const b = @sqrt(luminance[rows[4 - j] + cols[4 - i]]);
+        prominence = @max(prominence, @min(direction * (x - a), direction * (x - b)));
+    }
+    const tolerance = 0.008 + @min(0.024, 0.5 * prominence);
+    // Roll off more steeply below the noise floor without suppressing
+    // weak texture above it.
+    const noise = 0.004 * 0.004;
+    const amount = variance * variance / (variance * variance + noise * noise);
     const target = std.math.clamp(x + lift * amount, low - tolerance, high + tolerance);
     // Square to get the linear RGB gain, then encode at gamma 461/256.
     return std.math.pow(f64, target / x, 512.0 / 461.0);
@@ -170,4 +182,29 @@ test "channel endpoints stay fixed and gain reserves highlight headroom" {
     try testing.expectEqual(0, sg_import_sharpen(&input, &.{ 0.03, 0.4, 0.5, 0.01 }, 4, &output, 4, 4, 0));
     try testing.expectEqualSlices(Pixel, input[0..2], output[0..2]);
     try testing.expectEqual(65533, output[2][0]);
+}
+
+test "softened step keeps the halo limit while a two-sided peak gains contrast" {
+    const levels = [_]f64{ 0.2, 0.2, 0.2, 0.38, 0.6, 0.6, 0.6, 0.6 };
+    var light: [levels.len]f64 = undefined;
+    for (&light, levels) |*y, root| y.* = root * root;
+    const rows: [5]usize = @splat(0);
+    for (levels, 0..) |x, i| {
+        const result = x * std.math.pow(f64, scale(&light, rows, i, levels.len), 461.0 / 512.0);
+        try testing.expect(result >= 0.192 - 1e-12 and result <= 0.608 + 1e-12);
+    }
+    const peak = [_]f64{ 0.04, 0.04, 0.36, 0.04, 0.04 };
+    const raised = 0.6 * std.math.pow(f64, scale(&peak, rows, 2, peak.len), 461.0 / 512.0);
+    try testing.expect(raised > 0.608 and raised <= 0.632 + 1e-12);
+}
+
+test "a diagonal trough needs both neighbours to exceed the edge limit" {
+    const rows = [_]usize{ 0, 5, 10, 15, 20 };
+    var light: [25]f64 = @splat(0.04);
+    light[6] = 0.36;
+    const edge = 0.2 * std.math.pow(f64, scale(&light, rows, 2, 5), 461.0 / 512.0);
+    try testing.expectApproxEqAbs(0.192, edge, 1e-12);
+    light[18] = 0.36;
+    const trough = 0.2 * std.math.pow(f64, scale(&light, rows, 2, 5), 461.0 / 512.0);
+    try testing.expect(trough >= 0.168 - 1e-12 and trough < 0.192);
 }

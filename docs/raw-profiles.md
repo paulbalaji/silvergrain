@@ -432,7 +432,29 @@ for stage in chroma sharpen both; do
 done
 ```
 
-The colour filter holds D50 L* fixed. Average a* and b* at radii 1, 3 and 7, scaling each average by the ratio of local to smoothed L* + 16. Use less smoothing where colour varies strongly. Keep original pixels at or outside the RGB gamut boundary. Sharpening acts on square-root luminance with two binomial blurs. It fades near black and white, suppresses low-variance noise and bounds overshoot to 0.008 beyond the local range. Apply the resulting gain to all three channels with half the headroom reserved. The combined treatment filters colour first. These settings were developed on the four Q3 frames. They do not implement Lightroom slider values.
+The colour filter holds D50 L* fixed. Average a* and b* at radii 1, 3 and 7, scaling each average by the ratio of local to smoothed L* + 16. Use less smoothing where colour varies strongly. Keep original pixels at or outside the RGB gamut boundary.
+
+#### Sharpening fine detail
+
+The combined treatment filters colour first. Two binomial blurs estimate detail in square-root luminance. The gain fades near black and white and reserves half the available channel headroom. For a local standard deviation σ, multiply the sharpening adjustment by σ⁴ / (σ⁴ + 0.004⁴). This suppresses noise in flat areas.
+
+On a monotone edge, cap overshoot at 0.008 beyond the local range. Allow extra contrast only where both neighbours along a horizontal, vertical or diagonal line are darker than a peak or lighter than a trough. Add half the smaller difference, up to 0.024 extra. Noisy or curved edges can still qualify. This offline simulation does not implement Lightroom slider values.
+
+On the same 16 eligible full-size untouched imports as [87e07ed](https://github.com/paulbalaji/silvergrain/commit/87e07eda5d9f7914735c13f0c2f4163900fe9c59), changing only sharpening improved all four measures on every frame. The GR III moved from failing two thresholds to passing all three. Its mean ΔE00 fell from 1.027 to 0.991 and Y SSIM rose from 0.98958 to 0.99325. This is one scene. The 5D IV and α7 IV each have one scene too. The other 13 are seven Q3 and six ZR frames.
+
+| Measured tone, equal frame weights | Before | After |
+|---|---:|---:|
+| Mean ΔE00 | 1.05684 | 1.03356 |
+| Mean frame p95 ΔE00 | 2.88229 | 2.79539 |
+| Y SSIM | 0.99310 | 0.99475 |
+| Linear Y RMSE | 0.00904 | 0.00791 |
+| Passed imports | 7/16 | 8/16 |
+
+Each Lightroom repeat matched exactly. All nine registration tiles per frame and 1,231 of 1,232 dense tiles aligned at zero displacement. One Q3 tile was unreliable. Black and white endpoint disagreements stayed unchanged. The R6 Mark III repeats differed and there was no iPhone 18 Pro pair. Neutral and controlled Adobe Color omit both import filters.
+
+#### Original eight-frame comparison
+
+The original sharpener used a fixed 0.008 overshoot limit. Its settings were developed on four Q3 frames.
 
 **Lightroom Classic 16.1, process 15.4.** The untouched exports reported Adobe Color, sharpening 40, luminance noise reduction 0 and colour noise reduction 25. The before column uses the same offline render with both filters off. All eight scored pairs repeated exactly and registered at zero in 9/9 and 77/77 tiles for every treatment. Endpoint disagreement counts stayed unchanged. Give every frame equal weight, including when averaging per-frame p95 values.
 
