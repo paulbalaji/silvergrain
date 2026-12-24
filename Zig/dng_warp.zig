@@ -283,6 +283,17 @@ pub fn q3Strip(data: []const u8) ![]const u8 {
     return region(data, offset, count);
 }
 
+// Only the untouched import comparison uses exposure-dependent noise reduction.
+// Keep the neutral and Look controls independent of EXIF.
+pub fn q3ImportIso(data: []const u8) !u16 {
+    const root = (try q3Layout(data)).root;
+    const offset = word(try root.read(34665, 4, 1), root.order);
+    const exif = try Ifd.init(data, root.order, offset);
+    const iso = short(try exif.read(34855, 3, 1), root.order);
+    if (iso == 0 or iso == 65535) return error.UnsupportedDng;
+    return iso;
+}
+
 pub const Q3Calibration = struct {
     profile: dcp.Profile,
     neutral: [3]f64,
@@ -902,6 +913,29 @@ fn q3CalibrationFixture() [1092]u8 {
     }
     put(&b, 1088, 100, .little);
     return b;
+}
+
+test "only the Q3 import requires a usable EXIF ISO" {
+    var data: [1110]u8 = @splat(0);
+    data[0..1092].* = q3CalibrationFixture();
+    try std.testing.expectError(error.MissingTag, q3ImportIso(&data));
+    // Move the raw directory two bytes to leave room for IFD0's next pointer.
+    @memmove(data[682..880], data[680..878]);
+    put(&data, 298, 682, .little);
+    data[680] = 0;
+    data[520] = 13;
+    @memmove(data[582..678], data[570..666]);
+    field(&data, 570, .little, 34665, 4, 1, 1092);
+    data[1092] = 1;
+    field(&data, 1094, .little, 34855, 3, 1, 250);
+    try std.testing.expectEqual(250, try q3ImportIso(&data));
+    for ([_]u16{ 0, 65535 }) |bad| {
+        field(&data, 1094, .little, 34855, 3, 1, bad);
+        try std.testing.expectError(error.UnsupportedDng, q3ImportIso(&data));
+        _ = try q3Calibration(&data);
+    }
+    field(&data, 1094, .little, 34855, 3, 2, 100);
+    try std.testing.expectError(error.InvalidDirectory, q3ImportIso(&data));
 }
 
 test "Q3 calibration reads signed matrices and unsigned as-shot neutral" {

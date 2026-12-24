@@ -190,6 +190,73 @@ For the native integration tests, supply `RENDER_PAIRS`, `Q3_DNG`,
 and run `python -m unittest -v Scripts.test_reference_render`.
 The synthetic Look tests only require the executable.
 
+### Compare a Q3 untouched import
+
+Use the same supported full-size DNG, local Adobe Standard or Adobe
+Standard v2 camera profile and fixed Adobe Color XMP as the
+[controlled SDR comparison](#render-a-q3-sdr-comparison). Choose a new
+TIFF destination. The camera profile and Look stay on this Mac.
+
+```sh
+Scripts/zig.sh render -- --q3-import "$raw" "$dcp" .build/q3-import.tif "$color_xmp"
+.build/metrics-env/bin/python Scripts/reference_score.py .build/q3-import.tif "$imported" "$imported_repeat" --gradients
+```
+
+Only the scoring command needs the two Lightroom exports. Compare against
+untouched import, with sharpening 40 and colour noise reduction 25.
+Keep the zero-detail Adobe Color control separate. This command does
+not apply Develop edits or change how the desktop app opens a DNG.
+
+The renderer reads EXIF ISO from the original and uses it to filter
+scene colour before the Look. The filter caps its response at ISO 500
+and uses the ISO 100 response below 100. Missing ISO, zero, the 65535
+sentinel and non-unit DNG BaselineSharpness are unsupported. As in the
+[offline Q3 experiment](#preserve-colour-when-sharpening-a-q3-import),
+the colour pass preserves rendered lightness. Sharpening then changes
+lightness while retaining D50 a* and b* from the filtered image. The
+workers read nine extra rows on either side where available, seven for
+colour filtering and two for sharpening.
+
+We used the same seven public Q3 exposures as the SDR controls, at
+ISO 100 to 500. Each row covers 422,231,040 pixels. The table averages
+frame scores against the untouched Lightroom Classic 16.1 exports at
+process version 15.4.
+
+| Response | Mean ΔE00 | Mean frame p95 ΔE00 | Mean linear Y SSIM | Passes |
+|---|---:|---:|---:|---:|
+| Measured ramp, offline | 0.85287 | 2.34472 | 0.997209 | 6/7 |
+| Fitted curve, native | 0.85303 | 2.34478 | 0.997208 | 6/7 |
+
+All seven native imports repeated exactly, as did the Lightroom
+references. All 63 required tiles aligned and 538 of 539 dense tiles
+aligned. One dense tile on E was ambiguous. The portrait C and
+landscapes D and E matched the separate fitted workflow on all
+542,868,480 RGB16 channel values. Both response curves miss D. Its native mean was 1.05074 and
+p95 was 3.42094. These repeated comparisons add no new camera passes.
+
+To isolate the final step, run `Scripts/import_detail.py` with
+`--stage sharpen-lightness` on Lightroom’s [Q3 colour-only control](#separate-the-two-detail-controls-on-the-q3)
+with sharpening 0 and colour noise reduction 25. Score against the
+paired untouched imports. Mean ΔE00 fell to
+0.30956 on D and 0.23935 on E. Both passed. These two checks use
+Lightroom pixels as input. They show how the last step performs when
+the preceding colour and noise reduction stages already match.
+
+As a separate diagnostic, we subtracted the Lightroom colour-only Lab
+values from the corresponding untouched ones and added that difference
+to the fitted renderer’s colour-only Lab output. We calculated ΔE00
+directly in Lab without re-encoding. Even with this exact reference
+change, p95 on D was 3.14222, above the target of 3. On E it was
+2.66430. This isolates the residual before sharpening without assuming
+that Lightroom processes the controls in this order.
+
+We also tested scaling both chroma components by
+`(L_after + 16) / (L_before + 16)` using the fitted renderer’s own
+lightness before and after sharpening. Even choosing the lowest ΔE00
+at each pixel from 0%, 25%, 50%, 75% and 100% of that adjustment after
+RGB16 conversion left D at 1.02154 mean and 3.32312 p95. That choice
+uses the reference image. None of these adjustments runs on export.
+
 ### Render without a Lightroom capture
 
 The offline renderer can use a fitted SDR curve for a profile without an explicit tone curve. For a supported 60 MP Q3, point `raw` at the original DNG and `dcp` at a matching local camera profile. Use fresh destinations. This produces a tagged 16-bit sRGB TIFF without a reference TIFF, catalogue, chart capture or LibRaw. The app still uses Apple RAW. Silvergrain does not bundle third-party camera profiles.

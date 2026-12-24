@@ -48,9 +48,9 @@ import Grain
     }
 
     static func main() async throws {
-        if let mode = CommandLine.arguments.dropFirst().first, mode == "--q3-profile" || mode == "--q3-sdr" {
+        if let arg = CommandLine.arguments.dropFirst().first, let mode = Q3Export.Mode(rawValue: arg) {
             do {
-                try await Q3Export.run(Array(CommandLine.arguments.dropFirst(2)), sdr: mode == "--q3-sdr")
+                try await Q3Export.run(Array(CommandLine.arguments.dropFirst(2)), mode: mode)
             } catch {
                 FileHandle.standardError.write(Data("Q3 export failed: \(error.localizedDescription)\n".utf8))
                 exit(1)

@@ -5,8 +5,19 @@ import GrainZig
 
 // Explicit as-shot diagnostic, independent of the catalogue and Apple RAW.
 enum Q3Export {
-    static func run(_ arguments: [String], sdr: Bool) async throws {
-        if sdr {
+    enum Mode: String {
+        case profile = "--q3-profile"
+        case sdr = "--q3-sdr"
+        case imported = "--q3-import"
+    }
+
+    static func run(_ arguments: [String], mode: Mode) async throws {
+        let sdr = mode != .profile
+        if mode == .imported {
+            guard arguments.count == 4 else {
+                throw Failure("Expected --q3-import ORIGINAL.dng PROFILE.dcp NEW.tif COLOR.xmp")
+            }
+        } else if sdr {
             guard (3...4).contains(arguments.count) else {
                 throw Failure("Expected --q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif [LOOK.xmp]")
             }
@@ -28,16 +39,19 @@ enum Q3Export {
             throw Failure("Destination already exists.")
         }
         let look = arguments.count == 4 ? try Q3Look(read(arguments[3], limit: 1 << 20)) : nil
-        let image = try render(original: arguments[0], profile: arguments[1], sdr: sdr, look: look)
+        if mode == .imported && look?.name != "Adobe Color" {
+            throw Failure("Q3 import requires Adobe Color.")
+        }
+        let image = try render(original: arguments[0], profile: arguments[1], mode: mode, look: look)
         let engine = Imaging(previews: destination.deletingLastPathComponent())
         if jpeg {
             try await engine.writeRenderedJPEG(image, to: destination, options: ExportOptions())
         } else {
             try await engine.writeRenderedTIFF(image, to: destination)
         }
-        let mode = sdr ? "relative · fitted SDR · ProPhoto RGB · " + (look?.name ?? "neutral") : "directional · fitted SDR · sRGB"
-        let note = look?.monochrome == true ? " · omits +8 Clarity" : ""
-        print("Q3 \(mode)\(note) · \(image.width) × \(image.height)")
+        let treatment = sdr ? "relative · fitted SDR · ProPhoto RGB · " + (look?.name ?? "neutral") : "directional · fitted SDR · sRGB"
+        let note = mode == .imported ? " · untouched import" : look?.monochrome == true ? " · omits +8 Clarity" : ""
+        print("Q3 \(treatment)\(note) · \(image.width) × \(image.height)")
     }
 
     private static func read(_ path: String, limit: Int) throws -> Data {
@@ -63,7 +77,8 @@ enum Q3Export {
                               0.031341576, 0.000085633, 0.8249])
     }
 
-    private static func render(original: String, profile: String, sdr: Bool, look: Q3Look?) throws -> CGImage {
+    private static func render(original: String, profile: String, mode: Mode, look: Q3Look?) throws -> CGImage {
+        let sdr = mode != .profile
         let raw = try read(original, limit: 256 << 20)
         let dcp = try read(profile, limit: 64 << 20)
         var geometry = [Double](repeating: 0, count: 17)
@@ -86,12 +101,13 @@ enum Q3Export {
                         (look?.points ?? []).withUnsafeBytes { curve in
                             sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                       table.baseAddress, table.count, curve.bindMemory(to: UInt8.self).baseAddress,
-                                      curve.count, look?.monochrome ?? false)
+                                      curve.count, look?.monochrome ?? false, mode == .imported)
                         }
                     }
                 }
             }
             guard status == 0 else {
+                if status == 9 { throw Failure("Q3 import requires a valid EXIF ISO.") }
                 if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
                 if status == 4 { throw Failure("Unsupported or mismatched Q3 camera profile.") }
                 throw Failure("Unsupported Q3 input or rendering failure (\(status)).")

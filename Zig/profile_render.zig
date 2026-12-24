@@ -94,6 +94,21 @@ pub fn applyLook(look: enhanced.Look, samples: *const Response, linear: RGB) RGB
     return look.finish(curves.applyTone(mapped, samples, lookup));
 }
 
+pub fn applyImportLook(allocator: std.mem.Allocator, strip: []RGB, width: usize, iso: u16, look: enhanced.Look, response: *const Response) !void {
+    const filtered = try scene.filter(allocator, strip, width, iso);
+    defer allocator.free(filtered);
+    for (strip, filtered) |*dst, candidate| {
+        const original = applyLook(look, response, dst.*);
+        dst.* = original;
+        if (scene.atEndpoint(original)) continue;
+        const result = applyLook(look, response, candidate);
+        if (scene.atEndpoint(result)) continue;
+        // The nonlinear Look can turn a chroma edit into a change
+        // in edge contrast. Restore rendered lightness before sharpening.
+        dst.* = scene.keepLightness(original, result);
+    }
+}
+
 export fn sg_look_replay(blob: [*]const u8, len: usize, points: [*]const u8, size: usize, samples: *const Response, rgb: [*]RGB, count: usize) c_int {
     if (!validResponse(samples) or count > std.math.maxInt(usize) / @sizeOf(RGB)) return 4;
     const look = enhanced.init(blob[0..len], points[0..size]) catch return 6;
@@ -290,18 +305,7 @@ export fn sg_profile_render(
         dst.* = rgb;
     }
     if (import_iso != 0) {
-        const filtered = scene.filter(allocator, output[0..count], width, import_iso) catch return 9;
-        defer allocator.free(filtered);
-        for (output[0..count], filtered) |*dst, candidate| {
-            const original = applyLook(look.?, response.?, dst.*);
-            dst.* = original;
-            if (scene.atEndpoint(original)) continue;
-            const result = applyLook(look.?, response.?, candidate);
-            if (scene.atEndpoint(result)) continue;
-            // The nonlinear Look can turn a chroma edit into a change
-            // in edge contrast. Restore rendered lightness before sharpening.
-            dst.* = scene.keepLightness(original, result);
-        }
+        applyImportLook(allocator, output[0..count], width, import_iso, look.?, response.?) catch return 9;
     }
     return 0;
 }

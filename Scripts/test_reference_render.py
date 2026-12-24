@@ -122,6 +122,27 @@ class Q3SDRTests(unittest.TestCase):
         self.assertEqual(set(self.root.iterdir()), before)
         return result.stderr
 
+    def test_q3_import_requires_color_and_a_new_tiff(self):
+        self.command[-1] = "--q3-import"
+        raw, dcp, look = (self.root / n for n in ("bad.dng", "bad.dcp", "look.xmp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, self.output]
+        self.assertIn(b"--q3-import", self.reject(*args))
+        self.assertIn(b"--q3-import", self.reject(*args, look, look))
+        look.write_text(MONO)
+        self.assertIn(b"Adobe Color", self.reject(*args, look))
+        look.write_text(XML)
+        self.assertIn(b"Look", self.reject(*args, look))
+        color = (XML.replace("Synthetic", "Adobe Standard").replace("Fixture", "Adobe Color")
+                 .replace(' crs:Clarity2012="+3"', ''))
+        look.write_text(color)
+        self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look))
+        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look))
+        self.output.write_bytes(b"keep")
+        self.assertIn(b"already exists", self.reject(*args, look))
+        self.assertEqual(self.output.read_bytes(), b"keep")
+
     def test_q3_sdr_look_reader(self):
         # The XMP is parsed before DNG geometry. Reaching that specific failure
         # confirms acceptance of the envelope, without needing a RAW or DCP.
@@ -231,6 +252,15 @@ class Q3SDRTests(unittest.TestCase):
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
+                    imported = self.root / "import.tif"
+                    subprocess.run([self.command[0], "--q3-import", os.environ["Q3_DNG"],
+                                    os.environ["Q3_DCP"], imported, os.environ[variable]],
+                                   check=True, capture_output=True, timeout=300)
+                    full = prophoto.read_tiff(imported, mmap=True)
+                    self.assertEqual(full.shape, rgb.shape)
+                    self.assertFalse(identical(full, rgb))
+                    self.assertFalse(identical(full[..., 0], full[..., 1]))
+                    del full
                 del rgb
                 output.unlink()
 

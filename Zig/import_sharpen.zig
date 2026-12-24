@@ -96,7 +96,7 @@ fn scale(luminance: []const f64, rows: [5]usize, col: usize, width: usize, setti
 /// Counts are pixels. The linear Y plane covers the input strip, including
 /// two rows of halo on each interior side, or four for a raised baseline.
 /// Output starts at input row top.
-export fn sg_import_sharpen(
+pub export fn sg_import_sharpen(
     input: [*]const Pixel,
     luminance: [*]const f64,
     input_count: usize,
