@@ -257,6 +257,41 @@ at each pixel from 0%, 25%, 50%, 75% and 100% of that adjustment after
 RGB16 conversion left D at 1.02154 mean and 3.32312 p95. That choice
 uses the reference image. None of these adjustments runs on export.
 
+#### Separate the three Q3 import errors
+
+Use the same D and E [detail controls](#separate-the-two-detail-controls-on-the-q3).
+For each exposure make three full-size fitted renders with the same
+[relative sensor input](#test-relative-interpolation-on-the-q3), camera
+profile, warp and Adobe Color Look. In the offline workflow use
+`--fitted-tone` in place of the measured ramp.
+
+1. Render without `--import-iso` or `--import-detail`. Pair this with
+   Lightroom sharpening 0 and colour noise reduction 0.
+2. Add only `--import-iso` with the recorded ISO. Pair with 0 and 25.
+3. Apply `sharpen-lightness` to the second render. Pair with 40 and 25.
+
+In D50 Lab, subtract the matching Lightroom image from each render to
+get three signed residuals. The first is the base error. Subtract
+consecutive residuals to get the errors in the colour noise reduction
+and sharpening changes. Together the three terms reconstruct the final
+residual. To test a term alone, add it to Lightroom’s 40/25 Lab image
+and measure ΔE00 against that same image without converting back to RGB.
+
+| Terms retained | D mean | D p95 | E mean | E p95 |
+|---|---:|---:|---:|---:|
+| Base only | 0.95987 | 3.14065 | 0.88536 | 2.76513 |
+| Colour noise reduction only | 1.00763 | 3.22955 | 0.88455 | 2.76720 |
+| Sharpening only | 0.33289 | 1.39578 | 0.25618 | 1.11883 |
+| Base and colour noise reduction | 0.98706 | 3.14222 | 0.89129 | 2.66430 |
+| All three | 1.05074 | 3.42094 | 0.94540 | 2.86977 |
+
+Each row covers 60,318,720 pixels per frame. The base and noise
+reduction errors partly cancel. Their mean dot product in the
+(`a*`, `b*`) plane was −1.614 on D and −1.245 on E. Check the combined
+result whenever either stage changes. The sharpening-only row
+transfers the existing Lab change. The earlier sharpening test
+instead reruns the filter on Lightroom’s colour-only image.
+
 ### Render without a Lightroom capture
 
 The offline renderer can use a fitted SDR curve for a profile without an explicit tone curve. For a supported 60 MP Q3, point `raw` at the original DNG and `dcp` at a matching local camera profile. Use fresh destinations. This produces a tagged 16-bit sRGB TIFF without a reference TIFF, catalogue, chart capture or LibRaw. The app still uses Apple RAW. Silvergrain does not bundle third-party camera profiles.
@@ -1605,8 +1640,8 @@ Adobe Color and the exposure's recorded ISO, and leave `--import-detail`
 off. Use the following separate pass on that output.
 
 ```sh
-python Scripts/import_detail.py "$out" "$result" --stage sharpen-lightness
-python Scripts/reference_score.py "$result" "$imported" "$imported_repeat"
+.build/metrics-env/bin/python Scripts/import_detail.py "$out" "$result" --stage sharpen-lightness
+.build/metrics-env/bin/python Scripts/reference_score.py "$result" "$imported" "$imported_repeat"
 ```
 
 The scene filter has already reduced colour noise. This pass takes
@@ -1748,12 +1783,28 @@ profile and measured response as the controlled run. Use the ISO from
 the original NEF. All six files have DNG BaselineSharpness 1.
 
 ```sh
-python3 Scripts/profile_render.py "$frame" "$dcp" "$candidate" \
+.build/metrics-env/bin/python Scripts/profile_render.py "$frame" "$dcp" "$candidate" \
   --reference-dng "$dng" --lens-source "$raw" --nikon-vignette \
   --patch-shoulder --early-shoulder --recover-green --auto-black \
   --measured-tone "$ramp" --enhanced-profile "$look" \
   --prophoto-reference "$imported" --import-iso "$iso" --import-detail
-python3 Scripts/reference_score.py "$candidate" "$imported" "$imported_repeat" --gradients
+.build/metrics-env/bin/python Scripts/reference_score.py "$candidate" "$imported" "$imported_repeat" --gradients
+```
+
+The scorer checks nine tiles for eligibility. To repeat the additional
+77-tile alignment check for either camera, point `candidate` at the
+rendered TIFF and `imported` at the matching Lightroom export. A dense
+tile can be ambiguous even when all nine required tiles align.
+
+```sh
+.build/metrics-env/bin/python - "$candidate" "$imported" <<'PY'
+from pathlib import Path
+import sys
+from Scripts.warp_probe import dense_report
+
+report = dense_report(*map(Path, sys.argv[1:]))
+print(report["zero"], "aligned of", report["total"], "tiles", report["status"])
+PY
 ```
 
 With `--zr-relative`, `--nikon-vignette` and `--import-iso`, the renderer
