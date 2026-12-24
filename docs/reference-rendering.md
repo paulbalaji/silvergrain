@@ -80,6 +80,20 @@ Compare the app at `42c3ae5` with the embedded mapping on the same full-size exp
 
 The denser grid matched 768 of 770 tiles. Two tiles on Q3 B neutral had weak correlations. No reliable tile moved. Across all tested models, 10 neutral and 8 untouched app exports now qualify for scoring. None pass the colour and detail thresholds. The R6 Mark III untouched repeats still disagree. There is no iPhone 18 Pro Lightroom reference or matched Develop series.
 
+### Exposure through zero in Develop
+
+At `a7474c2`, moving from −0.01 to 0 to +0.01 EV briefly replaced the RAW preview with a JPEG. The 512 px ZR Navigator also changed height from 342 to 341 pixels and back. Keep the 2048 px decoder active at zero, including for Before. A cold preview can take longer because it checks the digest and decodes the RAW. Grid and filmstrip keep the JPEG. Offline fallback frames retry the original on reconnect.
+
+The table counts pixels that darkened by more than 2 encoded luminance levels out of 255 on either increasing step. Each denominator is the full 2048 px long-edge preview. This checks continuity inside Silvergrain. It does not measure Lightroom exposure agreement.
+
+| Frame | Reversals before | Reversals after | Mean ΔE00 from −0.01 to 0 EV before | Mean ΔE00 from −0.01 to 0 EV after |
+|---|---:|---:|---:|---:|
+| Q3 A | 7.629% | 0.000% | 2.182 | 0.319 |
+| Q3 B | 7.153% | 0.000% | 1.745 | 0.343 |
+| ZR | 5.061% | 0.000% | 1.302 | 0.422 |
+
+Compare sRGB previews with D65 Lab. Both nonzero previews were unchanged on each frame. These measurements use a different colour space and scale from the full-size ProPhoto comparisons.
+
 ### Additional capture modes
 
 For the 5D IV, the JPEG check also passed on [public archive](https://raw.pixls.us/) samples 980 (Dual Pixel RAW), 981 (sRAW) and 982 (mRAW). Sample 986 (multiple exposure) and the ZR High Efficiency★ sample failed. On both files `CIRAWFilter` reported zero native dimensions and returned no output. The standard 5D IV and lossless ZR controls returned full-size images. Recheck those two variants on each decoder change.
@@ -179,7 +193,7 @@ Only after rendering does the command use reference pixels to report 77 displace
 | Sensor and geometry | [Imaging.swift](../Sources/Grain/Imaging.swift) obtains rendered colour from CIRAWFilter. The [camera-space probe](raw-profiles.md) starts with LibRaw. The SDK applies required plane warps before the colour stages. | Compare native active area, black and white levels, orientation, crop and warp centres. Use patterned edges with independent red, green and blue displacement. Check Q3 first, then the R6 Mark III with optional lens and CA switches varied independently. [#113](https://github.com/paulbalaji/silvergrain/issues/113) |
 | WB and camera colour | The offline [Zig profile renderer](../Zig/profile_render.zig) supports a subset of illuminant interpolation, forward matrices, HueSatMap, LookTable and profile tone. The app reports unsupported CameraProfile and Look requests. | Use identical camera samples, compare daylight and tungsten, then isolate WB, profile matrix, each map and each enhanced Look. Never apply a second camera transform to already rendered RGB. Use local profiles only. [#85](https://github.com/paulbalaji/silvergrain/issues/85) |
 | Tone and clipping | [Zig tone interpolation](../Zig/dcp_curve.zig) already preserves the relative middle channel. Missing curves default to identity in the offline path. The measured chart response includes black treatment. SDK-style SDR clipping can destroy blue detail before exposure compensation. | Isolate black handling and tone separately. Carry floating-point headroom through candidate stages. Track endpoints before and after each operation. Compare colour gradients and near-white texture with the matched ramp and a second negative-baseline shoot. [#112](https://github.com/paulbalaji/silvergrain/issues/112) |
-| Preview and export | Online nonzero EV can select a fresh RAW decode while zero EV uses a JPEG proxy. The histogram is sampled. Export reopens the original. [Curves](../Sources/Grain/Curves.swift) and [colour](../Sources/Grain/Colour.swift) use bounded lookup tables. | Compare −0.01, 0 and +0.01 EV across preview, reconnect and export. Separate display ICC, diagnostic ProPhoto and final JPEG. Inspect highlights before restricting working values to an output gamut. [#115](https://github.com/paulbalaji/silvergrain/issues/115) |
+| Preview and export | Develop and Before use the available RAW at all exposures. The grid, filmstrip and offline previews use a JPEG proxy. The histogram is sampled. Export reopens the original. [Curves](../Sources/Grain/Curves.swift) and [colour](../Sources/Grain/Colour.swift) use bounded lookup tables. | Compare −0.01, 0 and +0.01 EV across preview, reconnect and export. Separate display ICC, diagnostic ProPhoto and final JPEG. Inspect highlights before restricting working values to an output gamut. [#115](https://github.com/paulbalaji/silvergrain/issues/115) |
 | Persistence | [Catalogue.swift](../Sources/Grain/Catalogue.swift) stores edits. The catalogue schema version does not pin rendering semantics. | Before changing defaults, persist the renderer version, decoder and profile identities, version derivative cache keys and verify old projects, virtual versions and offline fallbacks. [#116](https://github.com/paulbalaji/silvergrain/issues/116) |
 
 ## References for every rendering loop

@@ -169,6 +169,14 @@ extension Checks {
         let normal = try await rawReference(engine: engine, photo: both, edge: 512)
         try expect(try matches(geometry, normal), "geometry preview skips both RAW detail overrides")
         var edited = neutral
+        for ev in [-0.01, 0, 0.01] {
+            edited.edits.exposure = ev
+            for edge in [2048, 512] {
+                let expected = try await rawReference(engine: engine, photo: edited, edge: edge)
+                let actual = try await engine.preview(edited, edge: edge)
+                try expect(try matches(actual, expected), "continuous RAW preview at \(ev) EV and edge \(edge)")
+            }
+        }
         for ev in [1.0, -1.0] {
             edited.edits.exposure = ev
             for edge in [2048, 512] {
@@ -199,11 +207,11 @@ extension Checks {
                    "offline Q3 proxy stays visible and retries when reconnected")
 
         let cold = Imaging(previews: cache)
-        for frame in [unsharpened, noColorNoise] {
-            try expect(frame.needsRawPreview(edge: 512) && frame.needsRawPreview(edge: 2048) &&
-                       !frame.needsRawPreview(edge: 640) && !frame.needsRawPreview(edge: 2048, original: true) &&
-                       !frame.needsRawPreview(edge: 512, geometryOnly: true),
-                       "RAW detail alone tracks reconnect in the edited preview and histogram")
+        try expect(neutral.retryPreviewOnReconnect(edge: 512) && neutral.retryPreviewOnReconnect(edge: 2048, original: true) &&
+                   !neutral.retryPreviewOnReconnect(edge: 640), "neutral Develop and Before retry the RAW on reconnect")
+        for edge in [2048, 512] {
+            _ = try await cold.preview(neutral, edge: edge)
+            try expect(cold.cachedPreview(neutral, edge: edge) == nil, "offline neutral proxy is temporary at edge \(edge)")
         }
         _ = try await cold.preview(unsharpened, edge: 2048)
         try expect(cold.cachedPreview(unsharpened, edge: 2048) == nil, "offline sharpening fallback stays uncached")

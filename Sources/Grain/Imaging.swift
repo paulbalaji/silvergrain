@@ -42,12 +42,11 @@ extension Photo {
     // A disconnected drive can leave either a RAW adjustment pending
     // or an older lens-corrected proxy waiting for regeneration.
     package func retryPreviewOnReconnect(edge: Int, original: Bool = false) -> Bool {
-        (Self.usesOpticsProxy(camera, url) && (original || edits.lens)) || needsRawPreview(edge: edge, original: original)
+        (Self.usesOpticsProxy(camera, url) && (original || edits.lens)) || needsRawPreview(edge: edge)
     }
 
-    package func needsRawPreview(edge: Int, original: Bool = false, geometryOnly: Bool = false) -> Bool {
-        guard !original, edge == 2048 || edge == 512, isRaw else { return false }
-        return edits.exposure != 0 || (!geometryOnly && Imaging.RawDetail(edits.finishing) != Imaging.RawDetail())
+    package func needsRawPreview(edge: Int) -> Bool {
+        isRaw && (edge == 2048 || edge == 512)
     }
 }
 
@@ -62,11 +61,6 @@ package actor Imaging {
         init(_ edits: FinishingEdits? = nil) {
             disableSharpening = edits?.disableRawSharpening == true
             disableColorNoiseReduction = edits?.disableRawColorNoiseReduction == true
-        }
-
-        func applies(to filter: CIRAWFilter) -> Bool {
-            (disableSharpening && filter.isSharpnessSupported) ||
-                (disableColorNoiseReduction && filter.isColorNoiseReductionSupported)
         }
     }
 
@@ -147,7 +141,7 @@ package actor Imaging {
         return frame
     }
 
-    private func rawPreview(_ photo: Photo, detail: RawDetail) throws -> CIImage? {
+    private func rawPreview(_ photo: Photo, edits: Edits, detail: RawDetail) throws -> CIImage? {
         guard let stamp = try? FileStamp(photo.url), !stamp.placeholder else { return nil }
         if activeRAW?.digest != photo.digest || activeRAW?.stamp != stamp || activeRAW?.url != photo.url ||
             activeRAW?.detail != detail {
@@ -166,8 +160,6 @@ package actor Imaging {
                                    filter: filter, detail: detail, base: filter.exposure)
         }
         guard let raw = activeRAW else { return nil }
-        let edits = photo.edits
-        if edits.exposure == 0, !detail.applies(to: raw.filter) { return nil }
         if let decoded = raw.decoded, decoded.exposure == edits.exposure, decoded.lens == edits.lens {
             return decoded.frame
         }
@@ -332,11 +324,13 @@ package actor Imaging {
         let image = try autoreleasepool {
             // Filmstrip and grid keep using small cached proxies. Develop,
             // Navigator and the histogram share the original's RAW settings.
-            if photo.needsRawPreview(edge: edge, original: original, geometryOnly: geometryOnly) {
-                let detail = RawDetail(geometryOnly ? nil : photo.edits.finishing)
-                if let source = try rawPreview(photo, detail: detail) {
+            // Switching to the JPEG at exactly zero EV causes a visible jump.
+            let edits = original ? Edits() : photo.edits
+            if photo.needsRawPreview(edge: edge) {
+                let detail = RawDetail(geometryOnly ? nil : edits.finishing)
+                if let source = try rawPreview(photo, edits: edits, detail: detail) {
                     try Task.checkCancellation()
-                    var remaining = photo.edits
+                    var remaining = edits
                     remaining.exposure = 0
                     return try render(source, edits: remaining, edge: edge, geometryOnly: geometryOnly)
                 }
@@ -344,7 +338,6 @@ package actor Imaging {
                 // the original on the next request after reconnection.
                 cacheable = false
             }
-            let edits = original ? Edits() : photo.edits
             let optics = Photo.usesOpticsProxy(photo.camera, photo.url)
             let file = cache(photo.digest, lens: edits.lens, optics: optics)
             // Keep disconnected catalogues usable until the new proxy can
