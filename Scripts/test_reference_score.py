@@ -107,7 +107,7 @@ class ReferenceScoreTests(unittest.TestCase):
         # Two block boundaries, partial 8x8 edges and a fractional percentile rank.
         a = np.random.default_rng(13).integers(0, 65536, (515, 517, 3), dtype=np.uint16)
         b = a[:, ::-1]
-        row = scorer._measure(a, b)
+        row, _ = scorer._measure(a, b)
         de = scorer.metrics._delta_e_00(scorer.prophoto.lab(a).T, scorer.prophoto.lab(b).T)
         self.assertAlmostEqual(row["delta_e_00_mean"], de.mean(), places=11)
         self.assertAlmostEqual(row["delta_e_00_p95"], np.percentile(de, 95), places=11)
@@ -120,7 +120,7 @@ class ReferenceScoreTests(unittest.TestCase):
         a = np.zeros((9, 9, 3), np.uint16)
         b = a.copy()
         b[-1, -1] = 65535
-        row = scorer._measure(a, b)
+        row, _ = scorer._measure(a, b)
         self.assertAlmostEqual(row["ssim_y"], (80 + .0001 / 1.0001) / 81)
         self.assertAlmostEqual(row["rmse_y"], 1 / 9)
         self.assertEqual(row["high"]["candidate_pct"], 0)
@@ -128,7 +128,37 @@ class ReferenceScoreTests(unittest.TestCase):
         for name in ("high", "low"):
             self.assertEqual(row[name]["disagreement_pct"], 100 / 81)
         a[0, 0, 0] = b[0, 0, 2] = 65535
-        self.assertEqual(scorer._measure(a, b)["high"]["disagreement_pct"], 100 / 81)
+        self.assertEqual(scorer._measure(a, b)[0]["high"]["disagreement_pct"], 100 / 81)
+
+    def test_channel_counts_distinguish_a_red_clip_from_white(self):
+        candidate = self.frame.copy()
+        candidate[0, 0, 0] = 65535
+        self.frame[0, 0] = 65535
+        candidate[-1, -1, :2] = 0
+        self.write(0, candidate)
+        for i in (1, 2):
+            self.write(i, self.frame)
+        report = self.run_cli(0)
+        self.assertEqual(report["metrics"]["high"]["disagreement_pct"], 0)
+        counts = report["endpoint_channels"]
+        self.assertEqual(counts["high"][1][3], 1)
+        self.assertEqual(counts["low"][2][0], 1)
+        for table in counts.values():
+            self.assertEqual(table[0][0], report["pixels"] - 1)
+            self.assertEqual(sum(map(sum, table)), report["pixels"])
+
+    def test_all_clipped_channel_pairs_across_partial_blocks(self):
+        a = np.full((513, 514, 3), 12345, np.uint16)
+        b = a.copy()
+        for i in range(4):
+            for j in range(4):
+                a[509 + i, 510 + j, :i] = 65535
+                b[509 + i, 510 + j, :j] = 65535
+        row, counts = scorer._measure(a, b)
+        expected = np.ones((4, 4), dtype=int)
+        expected[0, 0] += 513 * 514 - 16
+        np.testing.assert_array_equal(counts["high"], expected)
+        self.assertEqual(row["high"]["disagreement_pct"], 600 / (513 * 514))
 
     def test_legacy_ssim_remains_encoded_rec709(self):
         a = np.zeros((9, 9, 3), np.uint8)
