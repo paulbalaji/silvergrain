@@ -1256,6 +1256,89 @@ components to use the cube-root branch of Lab before and after the edit.
 It uses the measured lightness change and cannot predict sharpening
 strength or establish internal processing order.
 
+Use `metrics.delta_e_00_ge_3` in the
+[reference score](reference-rendering.md) to separate large errors.
+On D with both controls active, 3,988,689 pixels reached ΔE00 3.
+For 2,644,558 of them only colour reached 3 on its own. For 380,653
+only lightness did. Both reached 3 on 337,544 pixels. The remaining
+625,934 crossed the threshold only when combined.
+
+To isolate the effect of colour noise reduction, compare the same
+coordinates across all four comparisons on each frame. Count pixels
+below ΔE00 3 at both sharpening settings with noise reduction off,
+then at or above 3 at both settings with noise reduction on.
+The last column counts the subset where the colour error reached
+3 on its own in both noise-reduced comparisons.
+
+| Frame | Pixels per comparison | Crossed at both sharpening settings | Colour reached 3 in both |
+|---|---:|---:|---:|
+| D | 60,318,720 | 1,444,856 | 1,308,228 |
+| E | 60,318,720 | 1,016,636 | 917,598 |
+
+Split the last column by [row and column alignment](#sample-every-row-and-column-alignment).
+Count from zero at the top left of each upright export, including
+the borders. Each alignment covers 15,079,680 pixels. Both frames
+have the most errors on even rows and even columns in this subset.
+
+| Frame | Even/even | Even/odd | Odd/even | Odd/odd |
+|---|---:|---:|---:|---:|
+| D | 356,309 | 321,602 | 328,261 | 302,056 |
+| E | 249,575 | 228,318 | 226,712 | 212,993 |
+
+#### Check for regressions on individual Q3 imports
+
+We rejected a two-stage correction despite better mean and p95 ΔE00
+on each of [seven untouched Q3 imports](#preserve-colour-when-sharpening-a-q3-import).
+This offline trial used the measured SDR response, each frame’s
+recorded ISO and the same `--stage sharpen-lightness` pass.
+
+* At red and blue sites, change the cost of each diagonal from the
+  absolute difference between its two green samples to the sum of
+  their absolute differences from the centre green. A diagonal that
+  brackets the centre keeps its cost. After the highlight fallback,
+  blend the original and new estimates linearly from centre green
+  code 512 to 1,536 on the camera RGB16 scale.
+* After the Look, measure `I = sqrt(R) + 2 sqrt(G) + sqrt(B)` in
+  linear ProPhoto RGB. Compare the original pixel with the colour
+  filtered pixel after restoring lightness. Multiply the latter by
+  `((1 + I(original) / I(restored)) / 2)²`. Limit the change to half
+  the available distance to the RGB16 half-code limits in each
+  direction, using one gain for all three channels. Keep endpoints.
+
+The first four rows average the seven per-frame scores. Counts cover
+422,231,040 pixels and 844,351,088 horizontal and vertical neighbour
+pairs. A black mismatch means only one render has any channel at zero.
+Use `Scripts/reference_score.py --gradients` to compare transitions.
+
+| Measure | Previous | Trial |
+|---|---:|---:|
+| Mean ΔE00 | 0.852865 | 0.838478 |
+| Frame p95 ΔE00 | 2.344722 | 2.320293 |
+| Linear Y SSIM | 0.997209 | 0.997611 |
+| Linear Y RMSE | 0.006949 | 0.006654 |
+| Black mismatches | 176,551 | 176,553 |
+| Missed Y changes | 7,701,333 | 6,744,287 |
+| Reversed Y changes | 11,750,195 | 9,429,870 |
+| Spurious Y changes | 5,354,750 | 4,298,507 |
+| Missed colour changes | 1,822,777 | 1,817,160 |
+| Reversed colour changes | 2,186,604 | 2,176,029 |
+| Spurious colour changes | 1,615,878 | 1,541,075 |
+
+On C the trial added 1,255 reversed colour changes. A and D each had
+one more black mismatch. D improved to 1.03493 mean and 3.38382 p95
+ΔE00 but still missed both limits. Two further checks also regressed
+against the original baseline.
+
+* On D, blending by minimum green in a 7 × 7 neighbourhood restored
+  the baseline black mismatch count. Keep the original three-pixel
+  border. This missed 273,505 colour changes, 139 more than baseline
+  and 320 more than the centre-only trial.
+* On B, C, D, E and G, keep the centre-based blend and restore the
+  filtered a\* and b\* after applying the gain. C now had 785 fewer
+  reversed colour changes. Spurious colour changes increased by 16
+  on B, 128 on C and 5 on D. D still had one extra black mismatch
+  and missed both ΔE00 limits at 1.03439 mean and 3.38174 p95.
+
 #### Test the raised DNG sharpening baseline
 
 For a separate untouched SDR comparison, add `--import-detail` to the
