@@ -26,6 +26,78 @@ fn factor(table: [16]i16, radius: f64) f64 {
     return 1 + knot(table, radius) / (1 << 21);
 }
 
+fn shade(dst: *Pixel, u: f64, v: *const [4]f64) bool {
+    const illumination = 1 + u * (v[1] + u * (v[2] + u * v[3]));
+    if (!(illumination >= 0.125 and illumination <= 2)) return false;
+    for (dst) |*value| {
+        const corrected = @as(f64, @floatFromInt(value.*)) / illumination;
+        value.* = @intFromFloat(@min(65535, @round(corrected)));
+    }
+    return true;
+}
+
+/// Optional common-plane Sony lens profile. The camera buffer contains
+/// the already CA-corrected crop with two real samples on each side.
+/// Unlike WarpRectilinear, this pass measures radii at pixel centres.
+export fn sg_sony_profile(
+    camera: [*]const Pixel,
+    w: usize,
+    h: usize,
+    out: [*]Pixel,
+    start: usize,
+    rows: usize,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    p: *const [4]f64,
+    shading: ?*const [4]f64,
+) c_int {
+    if (w == 0 or h == 0 or w > std.math.maxInt(u32) or h > std.math.maxInt(u32) or
+        w + 4 > std.math.maxInt(usize) / @sizeOf(Pixel) / (h + 4) or
+        start >= h or rows == 0 or rows > h - start) return 1;
+    const width: f64 = @floatFromInt(w);
+    const height: f64 = @floatFromInt(h);
+    const r2 = radius * radius;
+    if (!(cx >= 0 and cx <= width and cy >= 0 and cy <= height and radius > 0 and
+        r2 > 0 and std.math.isFinite(r2))) return 1;
+    // Bound the derivative of r * g(r²) from below over [0, 1].
+    // A positive scale alone can still fold the outside of the frame.
+    for (p) |term| if (!std.math.isFinite(term)) return 1;
+    if (!(p[0] + 3 * @min(0, p[1]) + 5 * @min(0, p[2]) + 7 * @min(0, p[3]) > 0)) return 1;
+    if (shading) |v| {
+        if (!(v[0] > 0)) return 1;
+        for (v) |term| if (!std.math.isFinite(term)) return 1;
+    }
+    for (start..start + rows) |y| {
+        const fy: f64 = @floatFromInt(y);
+        const dy = fy + 0.5 - cy;
+        for (0..w) |x| {
+            const fx: f64 = @floatFromInt(x);
+            const dx = fx + 0.5 - cx;
+            const rr = dx * dx + dy * dy;
+            const t = rr / r2;
+            const g = p[0] + t * (p[1] + t * (p[2] + t * p[3]));
+            // Only the observed inward profile is supported. Never
+            // synthesise an edge sample from padding or repeated pixels.
+            if (!(t <= 1 and g > 0 and g <= 1)) return 2;
+            const sx = fx + 2 + dx * (g - 1);
+            const sy = fy + 2 + dy * (g - 1);
+            const u = @floor((sx - @floor(sx)) * 32) / 32;
+            const v = @floor((sy - @floor(sy)) * 32) / 32;
+            const dst = &out[(y - start) * w + x];
+            for (dst, 0..) |*channel, c| {
+                const value = warp.sampleCubic(camera, w + 4, h + 4, c, @intFromFloat(sx), @intFromFloat(sy), u, v) orelse return 2;
+                channel.* = @intFromFloat(std.math.clamp(@round(value), 0, 65535));
+            }
+            if (shading) |lens| {
+                const k = g / (width * lens[0]);
+                if (!shade(dst, rr * (k * k), lens)) return 3;
+            }
+        }
+    }
+    return 0;
+}
+
 /// Input includes all active margins. Output covers rows of the default crop.
 /// With only lateral CA, green stays bit-exact. The optional 0x7037
 /// correction uses the same radii, with a 14-bit scale normalized to
@@ -107,12 +179,7 @@ export fn sg_sony_ca(
                 // the inverse falloff before white balance and the profile.
                 const k = radial / (2 * half_w * v[0]);
                 const u = (dx * dx + dy * dy) * (k * k);
-                const illumination = 1 + u * (v[1] + u * (v[2] + u * v[3]));
-                if (!(illumination >= 0.125 and illumination <= 2)) return 3;
-                for (dst) |*value| {
-                    const corrected = @as(f64, @floatFromInt(value.*)) / illumination;
-                    value.* = @intFromFloat(@min(65535, @round(corrected)));
-                }
+                if (!shade(dst, u, v)) return 3;
             }
         }
     }
@@ -201,4 +268,39 @@ test "directional CA samples a zero-shift knot without blurring identity planes"
     try std.testing.expectEqual(Pixel{ 2600, 0, 0 }, output[3]);
     try std.testing.expectEqual(0, sg_sony_ca(&input, 16, 12, &crop, &output, 4, 1, &tables, null, null, false));
     try std.testing.expectEqual(input[6 * 16 + 8], output[4]);
+}
+
+test "Sony profile samples at pixel centres and retains a true two-pixel border" {
+    // Cropped pixel (0, 0) is stored at (2, 2). A half scale about
+    // (1.5, .5) moves the first sample right by exactly half a pixel.
+    var input: [8 * 6]Pixel = undefined;
+    for (&input, 0..) |*pixel, i| pixel.* = @splat(@intCast((i % 8) * 1000));
+    const p = [4]f64{ 0.5, 0, 0, 0 };
+    var out: [8]Pixel = undefined;
+    try std.testing.expectEqual(0, sg_sony_profile(&input, 4, 2, &out, 0, 2, 1.5, 0.5, 4, &p, null));
+    try std.testing.expectEqual(Pixel{ 2500, 2500, 2500 }, out[0]);
+    try std.testing.expectEqual(Pixel{ 3000, 3000, 3000 }, out[1]);
+    var strip: [4]Pixel = undefined;
+    try std.testing.expectEqual(0, sg_sony_profile(&input, 4, 2, &strip, 1, 1, 1.5, 0.5, 4, &p, null));
+    try std.testing.expectEqualSlices(Pixel, out[4..], &strip);
+    // A source offset of 1/2 with a focal length of two pixels.
+    const shading = [4]f64{ 0.5, -1, 0, 0 };
+    try std.testing.expectEqual(0, sg_sony_profile(&input, 4, 2, &strip, 0, 1, 1.5, 0.5, 4, &p, &shading));
+    try std.testing.expectEqual(Pixel{ 2667, 2667, 2667 }, strip[0]);
+    try std.testing.expectEqual(out[1], strip[1]);
+    @memset(&input, @splat(0));
+    input[2 * 8 + 1] = @splat(45000);
+    try std.testing.expectEqual(0, sg_sony_profile(&input, 4, 2, &strip, 0, 1, 0.5, 0.5, 4, &p, null));
+    try std.testing.expectEqual(Pixel{ 2600, 2600, 2600 }, strip[0]);
+}
+
+test "Sony profile rejects folded scales, outward displacement and invalid inputs" {
+    const input: [8 * 6]Pixel = @splat(@splat(1000));
+    var out: [4]Pixel = undefined;
+    const p = [4]f64{ 0.98, 0, 0, 0 };
+    try std.testing.expectEqual(1, sg_sony_profile(&input, 4, 2, &out, 2, 1, 2, 1, 3, &p, null));
+    try std.testing.expectEqual(1, sg_sony_profile(&input, 4, 2, &out, 0, 1, 2, 1, 0, &p, null));
+    try std.testing.expectEqual(1, sg_sony_profile(&input, 4, 2, &out, 0, 1, 2, 1, 3, &.{ 0.75, -0.5, 0, 0 }, null));
+    try std.testing.expectEqual(2, sg_sony_profile(&input, 4, 2, &out, 0, 1, 2, 1, 3, &.{ 0.99, 0.2, 0, 0 }, null));
+    try std.testing.expectEqual(3, sg_sony_profile(&input, 4, 2, &out, 0, 1, 2, 1, 3, &p, &.{ 1, -10, 0, 0 }));
 }

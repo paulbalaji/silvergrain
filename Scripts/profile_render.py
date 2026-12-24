@@ -114,11 +114,12 @@ def _srgb(linear):
     return np.rint(encoded * 65535).astype(np.uint16)
 
 
-def _warp_reader(folder, dng, meta, bicubic):
+def _warp_reader(folder, dng, meta, bicubic, sony_distortion=False, sony_vignette=None):
     """Sample upright camera RGB from the entire active area, including the crop margins."""
     if __package__:
-        from . import warp_probe
+        from . import sony_ca, warp_probe
     else:
+        import sony_ca
         import warp_probe
 
     info, k = warp_probe._geometry(dng)
@@ -128,10 +129,6 @@ def _warp_reader(folder, dng, meta, bicubic):
     # omits. Retain the DNG centre and radius, but pass only real samples
     # to Zig. The sampler rejects footprints reaching into the padding.
     if meta["model"] == "Sony ILCE-7M4" and aw > meta["width"]:
-        if __package__:
-            from . import sony_ca
-        else:
-            import sony_ca
         sony_ca.check_probe(meta)
         if info["active"] != [0, 0, meta["rawWidth"], meta["rawHeight"]]:
             raise ValueError("Expected full Sony DNG active area")
@@ -148,10 +145,15 @@ def _warp_reader(folder, dng, meta, bicubic):
     _, warp = warp_probe._kernel()
     dx, dy, w = info["cropX"], info["cropY"], info["width"]
 
+    # The optional profile resamples the corrected image. Keep real
+    # neighbourhoods at the boundary of the final crop for that pass.
+    margin = 2 if sony_distortion else 0
+    w += 2 * margin
+
     def read(start, stop):
         rows = stop - start
         dst = np.empty((rows, w, 3), np.float32)
-        status = warp(camera, camera.shape[1], camera.shape[0], dst, dx, dy + start, w, rows,
+        status = warp(camera, camera.shape[1], camera.shape[0], dst, dx - margin, dy + start, w, rows,
                       info["cx"] + dx, info["cy"] + dy, info["radius"], k, bicubic, info["orientation"] == 8)
         if status or not np.isfinite(dst).all():
             raise ValueError(f"Invalid camera warp (status {status})")
@@ -159,6 +161,8 @@ def _warp_reader(folder, dng, meta, bicubic):
         # camera buffer. Bound once after both axes, before quantisation.
         return np.rint(np.clip(dst, 0, 65535)).astype(np.uint16)
 
+    if sony_distortion:
+        return sony_ca.profile_reader(read, dng, meta, info, k, sony_vignette, _library("sony_ca.zig"))
     return read
 
 
@@ -195,8 +199,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         raise ValueError("--nikon-vignette requires --lens-source with a lossless ZR NEF")
     if sony_vignette is not None and not sony_distortion:
         raise ValueError("--sony-vignette requires --sony-distortion")
-    if sony_distortion and (lens_source is None or meta["model"] != "Sony ILCE-7M4"):
-        raise ValueError("--sony-distortion requires --lens-source with an α7 IV ARW")
+    if sony_distortion and (meta["model"] != "Sony ILCE-7M4" or (lens_source is None and not bicubic)):
+        raise ValueError("--sony-distortion requires an α7 IV ARW or its bicubic DNG warp")
     if lens_source is not None and (camera_warp or bicubic):
         raise ValueError("Choose the original lens metadata or the DNG warp")
     if bicubic and not camera_warp:
@@ -299,7 +303,11 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         else:
             raise ValueError("Unsupported original lens metadata")
     else:
-        warped = _warp_reader(folder, reference_dng, meta, bicubic) if camera_warp else None
+        warped = _warp_reader(folder, reference_dng, meta, bicubic, sony_distortion, sony_vignette) if camera_warp else None
+        if sony_distortion:
+            lens["lensCorrection"] = "sony-dng-ca-distortion"
+            if sony_vignette is not None:
+                lens["vignetteCorrection"] = "sony-lcp-exif"
 
     chroma_mode = 2 if green_detail else int(cross_chroma)
 
@@ -388,7 +396,7 @@ if __name__ == "__main__":
     parser.add_argument("--auto-black", action="store_true", help="Estimate a shadow offset before tone mapping")
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
     parser.add_argument("--sony-distortion", action="store_true",
-                        help="Add α7 IV radial distortion to the lateral CA correction")
+                        help="Add α7 IV radial distortion from the ARW or the matching bicubic DNG warp")
     parser.add_argument("--nikon-vignette", action="store_true",
                         help="Correct shading with the lossless ZR NEF metadata from --lens-source")
     parser.add_argument("--sony-vignette", type=Path, metavar="RAW.lcp",

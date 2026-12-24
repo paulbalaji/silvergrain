@@ -845,3 +845,71 @@ An independent check projected the two ARW tag 0x7035 tables onto the DNG radial
 | White disagreements per 32,741,376 pixels | 132 | 135 |
 
 Both tone methods passed and repeated exactly. All 9 required and 77 additional tiles aligned. Three additional red values rounded from 65,534 to 65,535. Keep the ARW path unchanged pending another exposure. The converted green plane is identity, so this test cannot verify optional import distortion. The two measurements count as one neutral pass.
+
+#### Separate optional Sony optics from lateral CA
+
+To test the optional profile, keep the converted warp above and add
+`--sony-distortion --sony-vignette "$lcp"`. Omit `--lens-source` on this path.
+Use the local matching FE 50mm F2.5 G RAW calibration described above.
+For untouched import, also apply the Adobe Color Look and both import
+detail stages. Leave both optional lens switches off for the controlled
+Adobe Standard and Adobe Color pairs.
+
+The first cubic pass runs the mandatory three-plane correction on camera
+RGB, including a two-pixel margin around the crop. The second uses the
+four signed Q30 coefficients from the conversion's outer XMP
+`aux:LensDistortInfo`. With the stored half-diagonal R and squared
+pixel-centre distance t = ((x + 0.5 − cx)² + (y + 0.5 − cy)²) / R², the
+source scale is p₀ + p₁t + p₂t² + p₃t³. These coefficients already include
+the crop scale. All planes use the same 1/32-phase cubic sampler. Shading
+uses the source radius and EXIF focal-plane resolution, which gives
+35.631 mm for the width of this crop. The ARW-only experiment is unchanged.
+
+On one public α7 IV exposure we switched the optional profile on and off
+separately for Adobe Standard and import. Each setting repeated exactly
+three times with automatic lateral CA off. With it enabled, repeats
+differed at 8 to 301 pixels, so we excluded those pairs. The lens-enabled
+Adobe Standard diagnostic gave 0.69665 mean ΔE00, 1.81758 p95 and 0.999070
+Y SSIM. It is an additional treatment of the same exposure.
+
+| Untouched import, same new Lightroom pair | DHT/DCB and ARW | Directional and converted optics |
+|---|---:|---:|
+| Mean ΔE00 | 1.36335 | 1.09401 |
+| p95 ΔE00 | 3.50574 | 2.55259 |
+| Y SSIM | 0.987095 | 0.991048 |
+| Linear Y RMSE | 0.015272 | 0.011402 |
+| Black disagreements per 32,741,376 pixels | 1,376 | 1,396 |
+| White disagreements per 32,741,376 pixels | 44,849 | 44,849 |
+
+Both columns include the import filters at `21a0b73`. The comparison also
+changes demosaicing and calibration. Holding directional decoding and the
+converted calibration fixed with the earlier `e3d8371` filters, replacing
+the one-pass ARW optics lowered mean ΔE00 from 1.33649 to 1.13454. All 9
+required and 77 additional tiles aligned. The new import misses the mean
+threshold and leaves more Lightroom black pixels above zero. Keep this
+diagnostic opt-in pending independent scenes. Use one Lightroom batch per
+comparison because shadow values changed between sessions.
+
+#### Complete the controlled Adobe Color pairs
+
+For the remaining four public exposures, use `--look-pair "Adobe Color"`
+with the [reference capture](reference-rendering.md#capture-two-baselines).
+Use the neutral processing for each camera plus the Adobe Color Look.
+The Sony row uses the converted mandatory correction alone. The 5D Mark IV
+still uses its same-frame +0.35 EV estimate. Keep the strict DNG level check,
+since its original channel black levels differ.
+
+| Camera | Pixels | Mean ΔE00 | p95 ΔE00 | Y SSIM | Linear Y RMSE |
+|---|---:|---:|---:|---:|---:|
+| EOS 5D Mark IV | 30,105,600 | 0.78371 | 1.98219 | 0.997700 | 0.003279 |
+| GR III | 24,000,000 | 0.86508 | 2.73653 | 0.998568 | 0.002539 |
+| α7 IV | 32,741,376 | 0.81663 | 2.09899 | 0.998636 | 0.004433 |
+| ZR | 24,385,536 | 0.88819 | 2.95563 | 0.998837 | 0.003392 |
+
+All four measured results repeated exactly, all four fitted responses
+also passed, and every registration tile aligned. Combining these four
+new comparisons with the earlier saved controls and the import results at
+`21a0b73` gives 15/18 neutral, 14/18 controlled Adobe Color and 9/16
+untouched import passes. That is 38/52 offline comparisons on 18 exposures.
+Two unstable EOS R6 Mark III imports remain excluded. No iPhone 18 Pro
+Lightroom pair, app comparison or Develop result is included.

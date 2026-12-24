@@ -85,6 +85,30 @@ class SonyCATests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "active area"):
                 profile_render._warp_reader(root, None, meta, True)
 
+    def test_optional_distortion_requires_one_outer_q30_polynomial(self):
+        terms = "536870912/1073741824 0/1073741824 -1/1073741824 2/1073741824"
+        element = '<r:Description a:LensDistortInfo="{}"/>'.format(terms)
+        doc = ('<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+               'xmlns:a="http://ns.adobe.com/exif/1.0/aux/"><r:RDF>{}</r:RDF></x:xmpmeta>')
+        packet = doc.format(element)
+        np.testing.assert_array_equal(sony_ca._distortion(packet.encode()), [.5, 0, -1 / 2**30, 2 / 2**30])
+        for bad in ("<", "<!DOCTYPE x>" + packet, doc.format(""), doc.format(element * 2),
+                    doc.format("<r:Description>" + element + "</r:Description>"),
+                    doc.format(element + "<a:LensDistortInfo/>"), packet.replace("aux/", "other/"),
+                    packet.replace("/1073741824", "/0"), packet.replace("536870912", "1073741824"),
+                    packet.replace("-1/", "-2147483649/"), packet.replace(terms, terms.split()[0])):
+            with self.subTest(packet=bad), self.assertRaises(ValueError):
+                sony_ca._distortion(bad.encode())
+
+    def test_optional_profile_rejects_ambiguous_camera_warp(self):
+        info = dict(active=[0, 0, 7040, 4688], cropX=12, cropY=8, width=7008, height=4672,
+                    cx=3508., cy=2336., radius=np.hypot(3520, 2344))
+        k = np.tile([1., 0, 0, 0], (3, 1))
+        for bad, green in ((dict(cx=3504), 1), (dict(active=[0, 0, 7028, 4688]), 1), ({}, .999)):
+            k[1, 0] = green
+            with self.assertRaisesRegex(ValueError, "lateral"):
+                sony_ca.profile_reader(None, None, self.meta, dict(info, **bad), k, None, None)
+
     def test_vignette_matches_raw_lens_and_apex_aperture(self):
         exif = dict(LensModel="FE 50mm F2.5 G", FocalLength=(500, 10),
                     FocalLengthIn35mmFilm=50, FNumber=(56, 10))
@@ -107,6 +131,14 @@ class SonyCATests(unittest.TestCase):
             path = Path(tmp) / "lens.lcp"
             path.write_text(packet.format(item + item.replace("4.970854", "6")))
             self.assertEqual(sony_ca.vignette(None, path), (50 / 36, -1, .5, -.25))
+            exif.update(FocalPlaneXResolution=(2000, 1), FocalPlaneYResolution=(2000, 1),
+                        FocalPlaneResolutionUnit=3)
+            self.assertEqual(sony_ca.vignette(None, path, crop_width=7008), (50 / 35.04, -1, .5, -.25))
+            for change in (dict(FocalPlaneResolutionUnit=2), dict(FocalPlaneXResolution=(2001, 1)),
+                           dict(FocalPlaneXResolution=(0, 1), FocalPlaneYResolution=(0, 1)),
+                           dict(FocalPlaneXResolution=(1000, 1), FocalPlaneYResolution=(1000, 1))):
+                with patch.dict(exif, **change), self.assertRaises(ValueError):
+                    sony_ca.vignette(None, path, crop_width=7008)
             for key, bad in [("LensModel", "Other"), ("FocalLengthIn35mmFilm", 75),
                              ("FocalLength", (49, 1)), ("FNumber", (28, 10)), ("FNumber", (56, 0))]:
                 with self.subTest(field=key), patch.dict(exif, {key: bad}), self.assertRaises(ValueError):

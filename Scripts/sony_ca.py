@@ -1,6 +1,7 @@
 """Read lateral CA and optional distortion tables for the upright, full-size ILCE-7M4 ARW2 probe."""
 import ctypes as ct
 import math
+import re
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -55,7 +56,7 @@ def _tables(source, meta, distortion):
         return ca, (ct.c_int16 * 16)(*knots.value[1:])
 
 
-def vignette(source, profile):
+def vignette(source, profile, *, crop_width=None):
     """Read one exact full-frame LCP shading calibration. _tables validates the mosaic separately."""
     with tifffile.TiffFile(source) as tif:
         tags = tif.pages[0].tags
@@ -122,7 +123,18 @@ def vignette(source, profile):
             or not .125 <= 1 + end * (a + end * (b + end * c)) < 1
             or any(a + u * (2 * b + 3 * c * u) > 0 for u in points)):
         raise ValueError("Invalid Sony vignette illumination")
-    return focal / 36, a, b, c
+    mm = 36
+    if crop_width is not None:
+        # Converted DNG supplies the physical sensor pitch in pixels/cm.
+        pitch = exif.get("FocalPlaneXResolution")
+        if (exif.get("FocalPlaneResolutionUnit") != 3 or pitch != exif.get("FocalPlaneYResolution")
+                or not isinstance(pitch, tuple) or len(pitch) != 2
+                or not all(type(i) is int and i > 0 for i in pitch)):
+            raise ValueError("Expected square Sony pixels with resolution in pixels/cm")
+        mm = crop_width * 10 * pitch[1] / pitch[0]
+        if not 35 <= mm <= 36:
+            raise ValueError("Expected full-frame Sony focal plane")
+    return focal / mm, a, b, c
 
 
 def reader(folder, source, meta, library, distortion=False, profile=None):
@@ -148,3 +160,68 @@ def reader(folder, source, meta, library, distortion=False, profile=None):
         return dst
 
     return read
+
+
+def _distortion(packet):
+    # Converted full-size ARW2 files carry optional distortion separately
+    # from the mandatory three-plane WarpRectilinear in OpcodeList3.
+    key = "{http://ns.adobe.com/exif/1.0/aux/}LensDistortInfo"
+    rdf = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
+    if not isinstance(packet, bytes) or any(t in packet for t in (b"\0", b"<!DOCTYPE", b"<!ENTITY")):
+        raise ValueError("Invalid Sony XMP")
+    try:
+        doc = ET.fromstring(packet.decode("utf-8"))
+        if doc.tag != "{adobe:ns:meta/}xmpmeta":
+            raise ValueError
+        root, = doc.findall(rdf + "RDF")
+        outer, = [node for node in root.findall(rdf + "Description") if key in node.attrib]
+        if any(node.tag == key or (node is not outer and key in node.attrib) for node in doc.iter()):
+            raise ValueError
+        terms = outer.attrib[key].split()
+        if len(terms) != 4 or not all(re.fullmatch(r"-?[0-9]{1,10}/1073741824", t) for t in terms):
+            raise ValueError
+        values = [int(t.split("/")[0]) for t in terms]
+        if any(abs(n) >= 2**31 for n in values) or not 0 < values[0] < 2**30:
+            raise ValueError
+    except (ET.ParseError, ValueError) as exc:
+        raise ValueError("Expected one Sony Q30 LensDistortInfo polynomial") from exc
+    return np.array(values, np.float64) / 2**30
+
+
+def profile_reader(read, dng, meta, info, planes, profile, library):
+    check_probe(meta)
+    w, h = info["width"], info["height"]
+    cx, cy = info["cx"], info["cy"]
+    if (info["active"] != [0, 0, meta["rawWidth"], meta["rawHeight"]]
+            or (cx + info["cropX"], cy + info["cropY"]) != (meta["rawWidth"] / 2, meta["rawHeight"] / 2)
+            or not np.array_equal(planes[1], [1, 0, 0, 0])):
+        raise ValueError("Expected centred Sony lateral correction with identity green")
+    shading = None
+    with tifffile.TiffFile(dng) as tif:
+        tags = tif.pages[0].tags
+        xmp = tags.get(700)
+        if xmp is None or xmp.dtype != 1 or not 0 < xmp.count <= 1 << 20:
+            raise ValueError("Missing or oversized Sony XMP")
+        radial = _distortion(xmp.value)
+    if profile is not None:
+        shading = (ct.c_double * 4)(*vignette(dng, profile, crop_width=w))
+
+    # Cache one RGB16 intermediate in bounded strips. The two-pixel
+    # border is produced by the first warp, using actual camera samples.
+    corrected = np.empty((h + 4, w + 4, 3), np.uint16)
+    for y in range(0, h + 4, 128):
+        corrected[y:y+128] = read(y - 2, min(y + 128, h + 4) - 2)
+    warp = library.sg_sony_profile
+    frame = np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS")
+    size = ct.c_size_t
+    warp.argtypes = [frame, size, size, frame, size, size, ct.c_double, ct.c_double, ct.c_double,
+                     np.ctypeslib.ndpointer(np.float64, shape=(4,), flags="C_CONTIGUOUS"), ct.POINTER(ct.c_double)]
+    warp.restype = ct.c_int
+
+    def sample(start, stop):
+        dst = np.empty((stop - start, w, 3), np.uint16)
+        if warp(corrected, w, h, dst, start, stop - start, cx, cy, info["radius"], radial, shading):
+            raise ValueError("Invalid Sony DNG distortion or shading")
+        return dst
+
+    return sample
