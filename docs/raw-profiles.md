@@ -1928,9 +1928,64 @@ improvement on 09, where full correction lowered mean ΔE00 from
 0.46001 to 0.41675 and aligned one more dense tile.
 
 Across all 20 public originals the native controlled comparisons
-passed 19/19 eligible frames for Adobe Monochrome and 11/19 for
-Adobe Color. Sample 54 remains excluded. These results cover the
+passed 19/19 eligible frames for Adobe Monochrome and [12/19 for
+Adobe Color](#recover-5d-mark-iv-adobe-color-highlights-at-iso-100). Sample 54 remains excluded. These results cover the
 offline comparison with +8 Clarity omitted from Monochrome.
+
+#### Recover 5D Mark IV Adobe Color highlights at ISO 100
+
+The native `--5d4-sdr` Adobe Color comparison uses the same
+[ISO 100 highlight check](#protect-5d-mark-iv-monochrome-highlights-at-iso-100)
+as Adobe Monochrome. Four of 14 ISO 100 frames qualified, dkamera 02
+through 05. On those frames, render directional ProPhoto RGB16 first.
+Only bright pixels with sensor headroom need the second profile lookup
+with green recovery and the early highlight curve.
+
+Use half the product of two linear ramps as the blend weight.
+The first rises from zero to one as the lowest directional output
+channel rises from 49152 to 65536. The second falls from one to zero
+as the lowest camera channel rises from 28672 to 45056. Clamp each
+ramp to the unit interval. The second ramp keeps true sensor clipping
+white. The first leaves shadows and saturated colours alone.
+
+Compute the recovered minus directional change in encoded RGB16.
+Share a quarter of the red change plus three quarters of the green
+change across all channels. Add back half of each channel’s deviation
+from this shared value. Fade that half to zero as the recovered
+maximum minus minimum rises from 2048 to 4096. Multiply the result
+by the blend weight, add it to the original code and clamp to RGB16.
+Round ties to even.
+
+| Four changed frames, controlled Adobe Color | Directional | Highlight blend |
+| --- | ---: | ---: |
+| Frames passing | 2/4 | 3/4 |
+| Mean of frame means, ΔE00 | 1.02631 | 0.95222 |
+| Mean of frame p95 values, ΔE00 | 2.40754 | 2.40438 |
+| Mean Y SSIM | 0.996666 | 0.997031 |
+| Mean linear Y RMSE | 0.014393 | 0.007948 |
+| Pixels at ΔE00 ≥ 3 of 120,422,400 | 3,537,842 | 3,527,955 |
+| Extra white pixels | 5,803,954 | 555,515 |
+| Missed white pixels | 0 | 0 |
+| Dense tiles aligned at zero | 294/308 | 307/308 |
+
+Lightroom Classic 16.1, process 15.4. All 36 required tiles aligned.
+The four frames informed the blend. On dkamera 05 mean ΔE00 fell
+from 1.05122 to 0.99688, just inside the target. Dkamera 02 still
+missed at 1.22419. Mean and p95 ΔE00, the count at ΔE00 ≥ 3, Y SSIM
+and Y RMSE improved on each frame. Black clipping was unchanged.
+All 61,278 reference white clips retained their original codes.
+No new channel clipped. Some pixels went from several clipped channels
+to just one, increasing the count with exactly one clipped channel on
+dkamera 03 and 05.
+
+All 32 gradient checks in the brightest band improved. The other
+160 tied. On dkamera 05 the false colour count fell by just one.
+The 4×4 block comparison improved seven event counts and tied five.
+Colour edge gain moved slightly further from unity at pixel scale,
+by at most 0.00043. Mean absolute edge error fell at both scales.
+The other 16 Color renders retained their RGB16 values, including
+excluded sample 54. This comparison leaves Adobe Monochrome,
+neutral, untouched import and desktop rendering unchanged.
 
 #### Compare ISO 100 shadow and highlight handling
 
