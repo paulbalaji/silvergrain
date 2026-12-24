@@ -172,16 +172,37 @@ test "zero Kelvin infers D65 from neutral while explicit Kelvin only controls th
     try std.testing.expectError(error.InvalidTemperature, Transform.init(p, p.model, -1, d65));
 }
 
-// The caller checks the native ZR lossless layout and scaled photosites.
+// The caller verifies the native layout and every scaled photosite.
 // Keep LibRaw's exact measured values (truncated, not rounded) and fourth slot.
 export fn sg_zr_directional(raw: [*]const u16, dst: [*][4]u16, neutral: *const [3]f64) bool {
-    const width = 6064;
-    const height = 4040;
-    const count = width * height;
+    return fillDirectional(@import("bayer.zig").zr, raw[0 .. 6064 * 4040], 6064, dst, neutral.*);
+}
+
+// The Ricoh active area starts inside a padded row. Bound over-white codes
+// for interpolation only, leaving the original mosaic and measured RGB intact.
+export fn sg_gr3_directional(raw: [*]const u16, dst: [*][4]u16, neutral: *const [3]f64) bool {
+    const width = 6020;
+    const height = 4024;
+    const stride = 6112;
+    const allocator = std.heap.page_allocator;
+    const active = allocator.alloc(u16, width * height) catch return false;
+    defer allocator.free(active);
+    for (0..height) |y| {
+        const row = raw[(y + 28) * stride + 58 ..][0..width];
+        for (active[y * width ..][0..width], row) |*out, sample| {
+            if (sample > 16383) return false;
+            out.* = @min(sample, 16314);
+        }
+    }
+    return fillDirectional(@import("bayer.zig").gr3, active, width, dst, neutral.*);
+}
+
+fn fillDirectional(comptime interpolate: anytype, raw: []const u16, width: usize, dst: [*][4]u16, neutral: [3]f64) bool {
+    const count = raw.len;
     const allocator = std.heap.page_allocator;
     const rgb = allocator.alloc([3]u16, count) catch return false;
     defer allocator.free(rgb);
-    @import("bayer.zig").zr(raw[0..count], width, height, rgb, neutral.*) catch return false;
+    interpolate(raw, width, count / width, rgb, neutral) catch return false;
     for (rgb, dst[0..count], 0..) |pixel, *out, i| {
         const measured = (i & 1) + ((i / width) & 1);
         inline for (0..3) |c| {

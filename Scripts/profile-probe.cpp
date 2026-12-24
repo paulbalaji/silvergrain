@@ -1,5 +1,5 @@
 // Optional local lab probe. Link the Zig probe object with LibRaw's libraw_r.a and -lz.
-// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--zr-directional|--dht|--dht-aahd|--dht-aahd-green|--dht-dcb [--canon-levels]]]
+// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--zr-directional|--gr3-directional|--dht|--dht-aahd|--dht-aahd-green|--dht-dcb [--canon-levels]]]
 #include <libraw/libraw.h>
 #include <algorithm>
 #include <cmath>
@@ -18,6 +18,7 @@
 extern "C" int sg_dcp_probe(const uint8_t *bytes, size_t len, const char *model, double kelvin,
                             const double *neutral, const uint16_t *rgbx, size_t pixels, double *stats);
 
+extern "C" bool sg_gr3_directional(const uint16_t *raw, uint16_t *rgbx, const double *neutral);
 extern "C" bool sg_zr_directional(const uint16_t *raw, uint16_t *rgbx, const double *neutral);
 extern "C" void sg_blend_dht(uint16_t *dht, const uint16_t *secondary, size_t pixels, bool green);
 
@@ -60,7 +61,11 @@ static bool useCanonLevels(LibRaw &raw, const std::string &model) {
     return true;
 }
 
-enum class Demosaic { Default, Dht, Blend, Green, Dcb, Zr };
+enum class Demosaic { Default, Dht, Blend, Green, Dcb, Zr, Gr3 };
+
+static bool directional(Demosaic method) {
+    return method == Demosaic::Zr || method == Demosaic::Gr3;
+}
 
 // The optional export supports rectangular Bayer mosaics with a single
 // post-black scale. Read the unpacked metadata, which dcraw_process
@@ -72,7 +77,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
     const auto &s = sensor.sizes;
     const auto &color = sensor.color;
     const auto filters = sensor.iparams.filters;
-    const auto progress = method == Demosaic::Zr ? LIBRAW_PROGRESS_PRE_INTERPOLATE : LIBRAW_PROGRESS_INTERPOLATE;
+    const auto progress = directional(method) ? LIBRAW_PROGRESS_PRE_INTERPOLATE : LIBRAW_PROGRESS_INTERPOLATE;
     if (!sensor.raw_image || sensor.raw_image != sensor.raw_alloc || !raw.unpack_function_name() ||
         sensor.iparams.raw_count != 1 || raw.is_fuji_rotated() || raw.is_floating_point() ||
         filters <= 1000 || filters != (filters & 255u) * 0x01010101u ||
@@ -126,6 +131,14 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
         s.width != 6064 || s.height != 4040 || s.raw_width != s.width || s.raw_height != s.height ||
         s.flip != 0 || filters != 0xb4b4b4b4 || common != 1008 || white != 16383 ||
         crop.cleft != 8 || crop.ctop != 4 || crop.cwidth != 6048 || crop.cheight != 4032)) return 3;
+
+    if (method == Demosaic::Gr3 && (model != "RICOH GR III" || !sensor.iparams.dng_version ||
+        sensor.iparams.maker_index != LIBRAW_CAMERAMAKER_Ricoh ||
+        std::strcmp(raw.unpack_function_name(), "lossless_dng_load_raw()") ||
+        s.width != 6020 || s.height != 4024 || s.raw_width != 6112 || s.raw_height != 4064 ||
+        s.left_margin != 58 || s.top_margin != 28 || s.flip != 0 || filters != 0xb4b4b4b4 ||
+        common != 64 || white != 16314 || crop.cleft != 68 || crop.ctop != 40 ||
+        crop.cwidth != 6000 || crop.cheight != 4000)) return 3;
 
     // A measured photosite must survive demosaicing in its own channel.
     // Check every site, including under-black and saturated input, against
@@ -181,6 +194,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
             << ",\"black\":[" << black[0] << ',' << black[1] << ',' << black[2] << ',' << black[3] << ']'
             << ",\"white\":" << white;
         if (method == Demosaic::Zr) out << ",\"demosaic\":\"zr-directional\"";
+        if (method == Demosaic::Gr3) out << ",\"demosaic\":\"gr3-directional\"";
         if (method == Demosaic::Green) out << ",\"aahdWeightsRGB\":[0.125,0.375,0.125]";
         if (method == Demosaic::Dcb) out << ",\"dcbWeightsRGB\":[0.125,0.375,0.125]";
         if (method == Demosaic::Blend) out << ",\"aahdWeight\":0.125";
@@ -221,7 +235,7 @@ static int probe(const char *source, const char *profile, const char *temperatur
     LibRaw raw(LIBRAW_OPTIONS_NO_DATAERR_CALLBACK);
     auto &data = raw.imgdata;
     auto &p = data.params;
-    if (method == Demosaic::Zr) p.no_interpolation = 1;
+    if (directional(method)) p.no_interpolation = 1;
     else if (method != Demosaic::Default) p.user_qual = 11; // LibRaw DHT on Bayer frames
     p.output_color = 0; // camera RGB
     p.output_bps = 16;
@@ -309,9 +323,10 @@ static int probe(const char *source, const char *profile, const char *temperatur
         sg_blend_dht(data.image[0], secondary.get(), pixels, method != Demosaic::Blend);
         secondary.reset();
     }
-    if (method == Demosaic::Zr) {
+    if (directional(method)) {
         if (int error = exportFrame(nullptr, raw, model, neutral, canonLevels, method)) return error;
-        if (!sg_zr_directional(data.rawdata.raw_image, data.image[0], neutral)) return 3;
+        const auto interpolate = method == Demosaic::Zr ? sg_zr_directional : sg_gr3_directional;
+        if (!interpolate(data.rawdata.raw_image, data.image[0], neutral)) return 3;
     }
     // The synchronous probe reads RGB at a four-uint16 stride. LibRaw owns
     // the buffer through the call and releases it on destruction.
@@ -329,6 +344,7 @@ int main(int argc, char **argv) {
         Demosaic method = Demosaic::Default;
         if (argc == 7 || canonLevels) {
             if (!std::strcmp(argv[6], "--zr-directional")) method = Demosaic::Zr;
+            if (!std::strcmp(argv[6], "--gr3-directional")) method = Demosaic::Gr3;
             if (!std::strcmp(argv[6], "--dht")) method = Demosaic::Dht;
             if (!std::strcmp(argv[6], "--dht-aahd")) method = Demosaic::Blend;
             if (!std::strcmp(argv[6], "--dht-aahd-green")) method = Demosaic::Green;

@@ -177,7 +177,7 @@ On macOS 27.3, at least one original from each model passed full-size JPEG expor
 | Nikon ZR | NEF | Six upright lossless NEFs passed [lens alignment](docs/reference-rendering.md#nikon-zr-lens-alignment) with one zoom lens. The app missed the colour targets. A separate [offline directional decoder](docs/raw-profiles.md#directional-interpolation-on-lossless-zr-files) passed 5/6 neutral and 3/6 untouched comparisons. High Efficiency★ failed in the app. The [LibRaw diagnostic](docs/raw-profiles.md#nikon-zr-decode-check) is separate. |
 | Canon EOS 5D Mark IV | CR2 | Standard RAW, Dual Pixel RAW, mRAW and sRAW passed. A multiple-exposure CR2 failed. |
 | Sony α7 IV (ILCE-7M4) | ARW | Passed |
-| Ricoh GR III | DNG | Passed |
+| Ricoh GR III | DNG | Passed. The [offline directional decoder](docs/raw-profiles.md#directional-interpolation-on-the-ricoh-gr-iii) met the neutral targets on one scene. Untouched import still missed. |
 | iPhone 18 Pro | DNG | Mosaic and linear RGB DNG passed. ProRAW rendering still needs a Lightroom comparison. |
 
 The [offline DNG rescue tool](docs/raw-profiles.md#recover-an-unsupported-mosaic) can make editable copies of two tested variants that macOS failed to open directly. Keep the originals. The [camera test procedure](docs/reference-rendering.md#verify-the-required-raw-cameras) tracks decoding and delivery separately from colour, lens correction and detail.

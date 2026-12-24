@@ -105,7 +105,8 @@ class ProfileProbeTests(unittest.TestCase):
 
             self.assertNotIn("canonLevels", meta)
             rejected = root / "rejected"
-            for flags, status in [(["--zr-directional"], 3), (["--canon-levels"], 4), (["--dht", "--canon-levels"], 3),
+            for flags, status in [(["--zr-directional"], 3), (["--gr3-directional"], 3),
+                                  (["--canon-levels"], 4), (["--dht", "--canon-levels"], 3),
                                   (["--dht", "--dht-aahd"], 4), (["--dht-aahd", "--canon-levels"], 3)]:
                 with self.subTest(flags=flags):
                     result = subprocess.run([*cmd[:-1], rejected, *flags], capture_output=True)
@@ -118,27 +119,42 @@ class ProfileProbeTests(unittest.TestCase):
             self.assertEqual((dest / "camera.bin").read_bytes(), marker)
             self.assertEqual(raw.read_bytes(), original)
 
+    def check_directional(self, raw, model, directional, shape, black, white, crop):
+        script = Path(__file__).with_name("profile-probe.sh").resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            profile = root / "identity.dcp"
+            identity_profile(profile, model)
+            for method in ("dht-dcb", directional):
+                subprocess.run([script, raw, profile, "auto", "--output", root / method,
+                                "--" + method], check=True, capture_output=True)
+            meta = json.loads((root / directional / "meta.json").read_text())
+            self.assertEqual(meta["demosaic"], directional)
+            self.assertEqual(meta["white"], white)
+            self.assertEqual(meta["requestedQuality"], -1)
+            self.assertEqual(meta["black"], [black] * 4)
+            self.assertEqual(meta["crop"], crop)
+            a, b = (np.memmap(root / name / "camera.bin", mode="r", dtype="<u2", shape=shape)
+                    for name in ("dht-dcb", directional))
+            for y, x, channel in ((0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)):
+                np.testing.assert_array_equal(a[y::2, x::2, channel], b[y::2, x::2, channel])
+            self.assertFalse(np.array_equal(a, b))
+
+    @unittest.skipUnless(os.getenv("GR3_DNG"), "requires an upright full-size GR III DNG")
+    def test_gr3_directional_preserves_every_measured_site(self):
+        self.check_directional(Path(os.environ["GR3_DNG"]), "RICOH GR III", "gr3-directional",
+                               (4024, 6020, 3), 64, 16314, [10, 12, 6000, 4000])
+
     @unittest.skipUnless(os.getenv("ZR_SAMPLES"), "requires the lossless ZR and HE star samples")
     def test_zr_directional_preserves_every_measured_site(self):
         samples = Path(os.environ["ZR_SAMPLES"])
+        self.check_directional(samples / "ZR.NEF", "Nikon ZR", "zr-directional",
+                               (4040, 6064, 3), 1008, 16383, [8, 4, 6048, 4032])
         script = Path(__file__).with_name("profile-probe.sh").resolve()
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             profile = root / "identity.dcp"
             identity_profile(profile, "Nikon ZR")
-            for method in ("dht-dcb", "zr-directional"):
-                subprocess.run([script, samples / "ZR.NEF", profile, "auto", "--output", root / method,
-                                "--" + method], check=True, capture_output=True)
-            meta = json.loads((root / "zr-directional/meta.json").read_text())
-            self.assertEqual(meta["demosaic"], "zr-directional")
-            self.assertEqual(meta["black"], [1008] * 4)
-            self.assertEqual(meta["crop"], [8, 4, 6048, 4032])
-            a, b = (np.memmap(root / name / "camera.bin", mode="r", dtype="<u2", shape=(4040, 6064, 3))
-                    for name in ("dht-dcb", "zr-directional"))
-            for y, x, channel in ((0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)):
-                np.testing.assert_array_equal(a[y::2, x::2, channel], b[y::2, x::2, channel])
-            self.assertFalse(np.array_equal(a, b))
-            del a, b
             dest = root / "rejected"
             rejected = subprocess.run([script, samples / "ZR-HEstar.NEF", profile, "auto", "--output",
                                        dest, "--zr-directional"], capture_output=True)

@@ -704,3 +704,37 @@ The next test kept the measured response and changed only the green interpolatio
 | ZR neutral | 5/6 | 5/6 | 0.903 | 0.890 | 2.659 | 2.606 | 0.99761 | 0.99763 |
 | ZR Adobe Color | 2/5 | 3/5 | 1.005 | 0.992 | 2.938 | 2.885 | 0.99715 | 0.99718 |
 | ZR untouched | 3/6 | 3/6 | 1.031 | 1.027 | 2.945 | 2.928 | 0.99255 | 0.99252 |
+
+### Directional interpolation on the Ricoh GR III
+
+Use an upright, full-size GR III mosaic DNG and a matching local profile. Set the paths as in [the camera comparison](#compare-the-additional-cameras). The desktop app still uses Apple RAW.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output "$frame" --gr3-directional
+"$py" Scripts/profile_render.py "$frame" "$dcp" "$out" --reference-dng "$raw" \
+  --linear-gain --auto-black --measured-tone "$ramp" --prophoto-reference "$neutral"
+"$py" Scripts/reference_score.py "$out" "$neutral" "$repeat"
+```
+
+The probe checks the lossless DNG decoder, RGGB layout, orientation, margins, crop and sensor levels. The 6020 × 4024 active area starts at (58, 28) in a 6112 × 4064 mosaic. Zig uses black 64 and white 16314. The test file had one 14-bit sample above white. The probe caps it for interpolation only. All 24,224,480 scaled photosites matched LibRaw exactly. Set `GR3_DNG` to the input file and `LIBRAW_ROOT` to the pinned build to run the optional measured-site test in `Scripts/test_profile_probe.py`.
+
+The previous arm uses DHT/DCB with cross chroma and green detail. The directional arm omits both filters. Both arms use the same measured tone, camera profile and black estimation. For untouched import, add the Adobe Color Look, use the import ICC and apply [both detail stages](#compare-untouched-import-detail). Each comparison below uses the same single 24 MP scene. All nine required and 77 additional tiles aligned exactly.
+
+| Treatment | Passed before | Passed after | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Neutral | 0/1 | 1/1 | 1.155 | 0.739 | 3.374 | 2.358 | 0.99749 | 0.99860 |
+| Untouched import | 0/1 | 0/1 | 1.086 | 1.027 | 2.987 | 2.752 | 0.98933 | 0.98958 |
+
+With the filters retained, directional interpolation also passed neutral using the fitted response at 0.866 mean and 2.603 p95. With the filters off, both tone choices repeated exactly in RGB16 for each treatment. Black endpoint disagreements increased by 1,092 pixels on neutral and 1,215 on import with the measured response. White disagreements stayed at one and two respectively. Test independent scenes, especially deep shadows, before drawing camera-wide conclusions.
+
+### Six-camera offline comparison
+
+This comparison starts with the same 48 eligible pairs and the [earlier sensor paths](https://github.com/paulbalaji/silvergrain/tree/cca831c). It includes the new directional ZR and GR III paths, the edge changes on Q3 and ZR and the highlight guard. Both arms use the measured response. The averages weight each full-resolution frame equally.
+
+| Treatment | Passed before | Passed after | Mean ΔE00 before | Mean ΔE00 after | Mean p95 ΔE00 before | Mean p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Neutral | 9/18 | 14/18 | 0.957 | 0.840 | 2.735 | 2.393 | 0.99814 | 0.99846 |
+| Adobe Color | 7/14 | 10/14 | 1.023 | 0.914 | 2.999 | 2.665 | 0.99812 | 0.99842 |
+| Untouched import | 5/16 | 7/16 | 1.103 | 1.057 | 3.037 | 2.882 | 0.99288 | 0.99310 |
+
+The [fitted response](#render-without-a-lightroom-capture) reproduced all 31 passes and 17 misses with the updated pipeline. Several treatments use the same exposure. The 48 comparisons cover 18 scenes, with one each for the GR III, α7 IV and 5D Mark IV. There is no iPhone 18 Pro reference. Untouched R6 Mark III exports remain unstable. This comparison excludes the app and Develop edits.
