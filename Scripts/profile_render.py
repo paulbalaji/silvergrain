@@ -239,7 +239,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
            fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False,
-           zr_detail=False, monochrome_profile=None, r6_lens=False, canon_color_detail=False, _r6_source=None):
+           zr_detail=False, monochrome_profile=None, r6_lens=False, canon_color_detail=False,
+           r6_detail=False, _r6_source=None):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if monochrome_profile is not None and (enhanced_profile is not None or import_iso is not None or import_detail):
         raise ValueError("Monochrome requires a controlled render without a colour Look or import filters")
@@ -259,6 +260,19 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         reference_dng = _r6_source
     if meta.get("demosaic") == "5d4-mono-noise" and monochrome_profile is None:
         raise ValueError("The 5D Mark IV noise experiment requires --monochrome-profile")
+    if r6_detail:
+        if (not converted_r6 or meta.get("orientation") != 1 or meta.get("crop") != [14, 12, 6960, 4640]
+                or not (bicubic and camera_warp and fitted_tone and auto_black and green_detail and cross_chroma
+                        and patch_shoulder and early_shoulder and recover_green)
+                or stage != "tone" or output.suffix.lower() not in (".tif", ".tiff") or prophoto_reference is None
+                or monochrome_profile is not None or import_detail or import_iso is not None
+                or r6_lens or linear_gain or neutralize_white or kelvin):
+            raise ValueError("R6 detail requires the controlled neutral or Adobe Color ProPhoto DNG recipe")
+        if __package__:
+            from . import r6_detail as detail
+        else:
+            import r6_detail as detail
+        geometry = detail.geometry(reference_dng)
     if canon_color_detail:
         if (meta["model"] != "Canon EOS 5D Mark IV" or meta.get("decoder") != "silvergrain-cr2"
                 or meta.get("demosaic") != "5d4-directional" or not 2500 <= meta.get("iso", 0) <= 8000
@@ -367,6 +381,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     look, base, args = None, None, (None, 0, None, 0)
     if enhanced_profile or monochrome_profile:
         look, args = _look(monochrome_profile or enhanced_profile, monochrome=monochrome_profile is not None)
+        if r6_detail and look["name"] != "Adobe Color":
+            raise ValueError("R6 colour detail requires Adobe Color")
         if canon_color_detail and look["name"] != "Adobe Color":
             raise ValueError("5D Mark IV colour detail requires Adobe Color")
         base = look["camera_profile"].encode()
@@ -500,16 +516,20 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 yield _srgb(dst)
 
     def encoded_strips():
-        if not canon_color_detail:
+        if not (canon_color_detail or r6_detail):
             yield from strips()
+            return
+        frame = np.empty(rgb.shape, dtype=np.uint16)
+        for y, strip in enumerate(strips()):
+            frame[128*y:128*(y+1)] = strip
+        if r6_detail:
+            yield from detail.strips(frame, *geometry)
+            lens["r6Detail"] = True
             return
         if __package__:
             from . import canon_phase
         else:
             import canon_phase
-        frame = np.empty(rgb.shape, dtype=np.uint16)
-        for y, strip in enumerate(strips()):
-            frame[128*y:128*(y+1)] = strip
         corrected = canon_phase.color(frame, meta["orientation"])
         lens["canonColorDetail"] = True
         for y in range(0, len(frame), 128):
@@ -589,6 +609,8 @@ def render_r6_dng(folder, **options):
                 or raw.tags.valueof(50829) != (98, 162, 4760, 7144)
                 or any(code in raw.tags for code in (50830, 51008, 51009))):
             raise ValueError("Expected an upright full-size lossless ISO 100 EOS R6 Mark III DNG")
+        if options.get("r6_detail") and exif.get("LensModel") not in ("RF45mm F1.2 STM", "RF50mm F1.4 L VCM"):
+            raise ValueError("R6 detail requires a tested RF45mm or RF50mm lens")
         # Compression 7 also covers lossy JPEG. These conversions put the
         # 16-bit lossless frame header immediately after SOI in every tile.
         for offset, size in zip(raw.dataoffsets, raw.databytecounts):
@@ -644,6 +666,8 @@ if __name__ == "__main__":
                         help="Apply a single full-area RGB GainMap from the same mosaic DNG")
     parser.add_argument("--camera-warp", action="store_true",
                         help="Apply the matching reference DNG warp in camera RGB before the profile")
+    parser.add_argument("--r6-detail", action="store_true",
+                        help="Test phase correction on controlled neutral or Adobe Color R6 DNGs")
     parser.add_argument("--r6-lens", action="store_true",
                         help="Apply embedded R6 Mark III distortion and shading after the bicubic DNG warp")
     parser.add_argument("--bicubic", action="store_true", help="Use cubic convolution for the camera warp")

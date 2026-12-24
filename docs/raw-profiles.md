@@ -650,7 +650,7 @@ Three follow-up checks isolate the 02 miss.
   With disjoint 4 × 4 blocks, variation within blocks accounts for
   60.5% of squared a* and b* error on 02 versus 31.0% on 05. Compute
   this fraction as one minus the mean squared block residual divided
-  by the mean squared pixel residual. Test fine colour detail next.
+  by the mean squared pixel residual.
 * Replaying Adobe Color on Lightroom’s neutral TIFFs with the measured
   ramp gave mean ΔE00 of 0.20079, 0.13741, 0.14542 and 0.07957 in
   sample order. All four passed. This isolates the Look and leaves
@@ -659,6 +659,114 @@ Three follow-up checks isolate the 02 miss.
 Untouched Lightroom exports changed at 73, 437, 283 and 351 pixels
 respectively. Exclude all four imports. The table covers the offline
 renderer. Independent shoots and other sensitivities remain open.
+
+### Check R6 Bayer detail on controlled renders
+
+Add `--r6-detail` to the [single-DNG command](#render-a-converted-r6-mark-iii-dng)
+for **neutral and Adobe Color only**. Score the new TIFF with
+`Scripts/reference_score.py` and `--gradients`. Leave the Monochrome
+command unchanged. This opt-in offline experiment requires upright
+ISO 100 mosaics from the RF45mm F1.2 STM or RF50mm F1.4 L VCM
+with the tested crop, As Shot, fitted tone and only
+the bicubic camera warp. The desktop renderer is unchanged.
+
+The colour errors on 02 depend on the pixel's position in the Bayer
+pattern. After the profile, compute differences between each Lab pixel
+and symmetric neighbours in a 5 × 5 window. Swap the directional terms
+between green sites. The camera warp leaves green in place but moves red
+and blue. Halve the correction where the larger predicted displacement
+reaches 3/8 pixel. Without attenuation, colour gradient error rose in
+the darkest populated band on 24. Bound the changes to lightness and
+chroma separately and retain any pixel that has or would gain a channel
+endpoint.
+
+Fit lightness on 64 patches per treatment on 02 and 05. Remove low
+frequencies from the lightness residual before fitting. Fit chroma
+on 02 Adobe Color alone, including the difference between adjacent
+residuals to penalise false edges. For a coefficient check, save the
+four uncorrected ProPhoto RGB16 renders as `1-neutral.tif`, `1-look.tif`,
+`2-neutral.tif` and `2-look.tif` in sample order. Use the Lightroom
+run with 02 and 05 as its first two frames.
+
+```sh
+"$py" Scripts/fit_r6_detail.py "$renders" "$run"
+```
+
+Freeze the settings before capturing Photography Blog samples 03 and
+06. These are new exposures with the same RF45mm lens at f/1.2 from
+the same review. Both camera RGB buffers matched the paired CR3
+probes. Both +1 EV controls brightened. All six controlled Lightroom
+Classic 16.1 repeats matched at process 15.4. The two untouched pairs
+differed at 350 and 269 pixels respectively. All eight untouched
+imports remain excluded.
+
+| Sample | Treatment | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 02 | Neutral | 1.13553 | 0.88009 | 2.93117 | 1.93357 | 0.997163 | 0.997433 |
+| 02 | Adobe Color | 1.23312 | 0.98583 | 3.15941 | 2.21845 | 0.996860 | 0.997184 |
+| 05 | Neutral | 0.87872 | 0.78802 | 1.61276 | 1.41792 | 0.996382 | 0.996776 |
+| 05 | Adobe Color | 0.93639 | 0.84714 | 1.73899 | 1.55222 | 0.996150 | 0.996574 |
+| 16 | Neutral | 0.65566 | 0.49638 | 1.38932 | 1.02870 | 0.998502 | 0.999180 |
+| 16 | Adobe Color | 0.73818 | 0.58397 | 1.59395 | 1.25730 | 0.998372 | 0.999100 |
+| 24 | Neutral | 0.58799 | 0.52899 | 1.13584 | 0.96399 | 0.997883 | 0.998761 |
+| 24 | Adobe Color | 0.61490 | 0.55345 | 1.19071 | 1.02542 | 0.997666 | 0.998631 |
+| A | Neutral | 0.53753 | 0.40980 | 1.20421 | 0.89835 | 0.999545 | 0.999715 |
+| A | Adobe Color | 0.63666 | 0.52704 | 1.51523 | 1.25019 | 0.999488 | 0.999670 |
+| B | Neutral | 0.82983 | 0.61845 | 2.12199 | 1.49036 | 0.998778 | 0.999240 |
+| B | Adobe Color | 0.91913 | 0.72217 | 2.57239 | 2.01709 | 0.998693 | 0.999192 |
+| 03 | Neutral | 0.64672 | 0.50700 | 1.39124 | 1.09176 | 0.998995 | 0.999439 |
+| 03 | Adobe Color | 0.72418 | 0.59158 | 1.60031 | 1.33475 | 0.998898 | 0.999356 |
+| 06 | Neutral | 0.67025 | 0.50102 | 1.43306 | 1.03953 | 0.998820 | 0.999388 |
+| 06 | Adobe Color | 0.71705 | 0.55009 | 1.56894 | 1.16697 | 0.998741 | 0.999335 |
+
+Each row compares 32,294,400 pixels. All 144 required and 1,232 dense
+tiles aligned at zero. Linear Y RMSE fell on every row. Across the 16
+comparisons, pixels at ΔE00 ≥ 3 fell from 5,647,224 to 2,418,178 of
+516,710,400. Channel endpoint matrices stayed identical. Across 92
+populated brightness bands, 716 gradient measures improved and 20
+tied. The first two bands of 24 were empty for both treatments.
+
+On 03 and 06 mean ΔE00 also fell in all 38,400 disjoint 58 × 58
+patches over the four comparisons. The smallest reduction was 0.00275.
+
+Some large errors changed category. Lightness-only failures rose from
+471 to 732 while all lightness failures including joint colour failures
+fell from 46,388 to 36,589. All 732 already failed before correction.
+On 02 neutral, combined-only failures
+rose from 28,197 to 29,724. The detail pass does not recover clipped
+texture.
+
+The unchanged Monochrome path scored 0.30851 mean ΔE00, 0.78954 p95
+and 0.997929 Y SSIM on 03. On 06 it scored 0.23187, 0.67470 and
+0.997602. In total 24 of 24 controlled comparisons passed, including
+the six on 03 and 06. Monochrome still omits +8 Clarity. Other shoots,
+sensitivities and Develop edits remain open.
+
+### Keep R6 wide-angle controls separate
+
+Test the frozen coefficients on Photography Blog samples 32 and 40
+with the RF20mm F1.4 L VCM at ISO 100, f/8 and f/5. These sit outside
+the eight frames above. Both unfiltered controls passed all three
+treatments. The proposed detail pass reduced colour error but added
+283 false colour edges out of 2,802,731 flat pairs at linear Y ≥ 1/8
+on 32 neutral. On 40 it raised Y RMSE from 0.0037245 to 0.0037282 in
+Adobe Color and from 0.0028588 to 0.0028653 in neutral. Three of 192
+gradient checks worsened across the four comparisons. Keep the
+unfiltered path on this lens. The command rejects the detail option.
+
+| Sample | Unfiltered treatment | Mean ΔE00 | p95 ΔE00 | Y SSIM |
+|---|---|---:|---:|---:|
+| 32 | Neutral | 0.60412 | 1.70104 | 0.999344 |
+| 32 | Adobe Color | 0.62484 | 1.95527 | 0.999332 |
+| 32 | Adobe Monochrome | 0.36300 | 1.17874 | 0.997611 |
+| 40 | Neutral | 0.71387 | 2.06444 | 0.998991 |
+| 40 | Adobe Color | 0.72219 | 2.18240 | 0.998851 |
+| 40 | Adobe Monochrome | 0.53819 | 1.87144 | 0.995708 |
+
+All 54 required tiles aligned at zero. Of 462 dense tiles, 460 aligned
+at zero. One tile each on 40 Adobe Color and Monochrome was ambiguous.
+Both +1 EV controls brightened. Untouched repeats changed at 177 and
+248 pixels, so exclude both imports.
 
 ### Read embedded R6 Mark III lens corrections
 
