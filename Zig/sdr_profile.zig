@@ -481,16 +481,25 @@ const sony_shading = @import("sony_shading.zig");
 // The optional lens calibration selects the untouched import
 // comparison. Both the Look and the calibration come from local files.
 pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, signed_noise: bool, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool) c_int {
+    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, mono, if (signed_noise) .signed else .directional, rows, row_count, zoom);
+}
+
+// Controlled neutral and Adobe Color only. No import corrections or monochrome contrast.
+pub export fn sg_a7iv_sdr_noise(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
+    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, false, .colour, null, 0, false);
+}
+
+fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mode: @import("arw2_render.zig").Mode, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool) c_int {
     const sony = @import("sony_frame.zig");
     if (w != sony.width or h != sony.height) return 2;
     const imported = rows != null;
     if (imported != (row_count != 0) or row_count > 512 or (!imported and zoom)) return 10;
     if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
-    if (signed_noise and !mono and !imported) return 8;
+    if (mode == .signed and !mono and !imported) return 8;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const input = @import("arw2_input.zig").parse(bytes[0..len]) catch |err| {
-        return if ((imported or signed_noise) and err == error.InvalidIso) 9 else 1;
+        return if ((imported or mode != .directional) and err == error.InvalidIso) 9 else 1;
     };
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     if (!std.ascii.eqlIgnoreCase(p.model, "Sony ILCE-7M4")) return 4;
@@ -506,7 +515,7 @@ pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_
         const focal, const aperture = input.lensSettings() catch return 1;
         break :blk sony_shading.interpolate(focal, aperture, zoom, samples[0..row_count]) catch return 10;
     } else null;
-    const camera = sony.corrected(allocator, &input, signed_noise, if (shading) |*values| values else null) catch |err| {
+    const camera = sony.corrected(allocator, &input, mode, if (shading) |*values| values else null) catch |err| {
         return switch (err) {
             error.ExpectedLosslessIso12800 => 9,
             error.OutOfMemory => 5,
@@ -521,10 +530,10 @@ pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_
     profile.sg_fitted_response(&response);
     return runProfile(.{
         .sensor = .{ .a7iv = patch },
-        .camera_chroma = if (imported and signed_noise) 1 else 0,
+        .camera_chroma = if (imported and mode == .signed) 1 else 0,
         .look = look,
         .import_iso = if (imported) input.iso else 0,
-        .treatment = if (imported) .imported else if (signed_noise) .sony_mono_noise else if (mono) .monochrome else .prophoto,
+        .treatment = if (imported) .imported else if (mode == .signed) .sony_mono_noise else if (mono) .monochrome else .prophoto,
         .camera = camera,
         .rgba = rgba[0 .. w * h],
         .width = w,
@@ -553,6 +562,9 @@ test "Sony noise contrast preserves endpoints, symmetry and gray order" {
 
 test "Sony rejects mismatched dimensions, treatments and malformed originals before writing" {
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
+    try std.testing.expectEqual(@as(c_int, 2), sg_a7iv_sdr_noise("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr_noise("", 0, "", 0, &pixel, 7008, 4672, null, 1, null, 0));
+    try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr_noise("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0));
     try std.testing.expectEqual(@as(c_int, 2), sg_a7iv_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false, false, null, 0, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true, null, 0, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, false, null, 0, false));

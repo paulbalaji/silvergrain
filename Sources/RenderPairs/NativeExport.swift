@@ -22,6 +22,7 @@ enum NativeExport {
         case a7ivImport = "--a7iv-import"
         case a7ivImportNoise = "--a7iv-import-noise"
         case a7ivSDR = "--a7iv-sdr"
+        case a7ivSDRNoise = "--a7iv-sdr-noise"
         case a7ivMonoNoise = "--a7iv-mono-noise"
 
         var isZR: Bool { self == .zrSDR || self == .zrImport }
@@ -29,8 +30,8 @@ enum NativeExport {
         var isGR3: Bool { self == .gr3SDR || isGR3Import }
         var is5D4: Bool { self == .eos5d4SDR || self == .eos5d4ColorDetail || self == .eos5d4Import }
         var isA7IVImport: Bool { self == .a7ivImport || self == .a7ivImportNoise }
-        var signedSony: Bool { self == .a7ivMonoNoise || self == .a7ivImportNoise }
-        var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise || isA7IVImport }
+        var signedSony: Bool { self == .a7ivSDRNoise || self == .a7ivMonoNoise || self == .a7ivImportNoise }
+        var isA7IV: Bool { self == .a7ivSDR || self == .a7ivImport || signedSony }
         var isImport: Bool { self == .q3Import || self == .q3ImportPair || isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport }
         var camera: String {
             if self == .iphoneSDR { return "iPhone 18 Pro" }
@@ -58,6 +59,10 @@ enum NativeExport {
         } else if mode == .eos5d4ColorDetail {
             guard arguments.count == 4 && !arguments.contains("--perturbed") else {
                 throw Failure("Expected \(mode.rawValue) ORIGINAL.CR2 PROFILE.dcp NEW.tif COLOR.xmp [--perturbed]")
+            }
+        } else if mode == .a7ivSDRNoise {
+            guard (3...4).contains(arguments.count) && !arguments.contains("--perturbed") else {
+                throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif [COLOR.xmp]")
             }
         } else if mode == .a7ivMonoNoise {
             guard arguments.count == 4 else {
@@ -100,6 +105,9 @@ enum NativeExport {
         if mode == .eos5d4ColorDetail && look?.name != "Adobe Color" {
             throw Failure("\(mode.rawValue) requires Adobe Color.")
         }
+        if mode == .a7ivSDRNoise, let look, look.name != "Adobe Color" {
+            throw Failure("\(mode.rawValue) accepts only neutral or Adobe Color.")
+        }
         if mode == .a7ivMonoNoise && look?.monochrome != true {
             throw Failure("\(mode.rawValue) requires Adobe Monochrome.")
         }
@@ -124,7 +132,7 @@ enum NativeExport {
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
         case .q3SDR, .q3Import, .q3ImportPair: "relative"
         case .zrSDR, .zrImport: "directional + relative"
-        case .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
+        case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
         case .q3Profile, .gr3SDR, .gr3Import, .eos5d4SDR, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
         }
         let exposure = perturbed ? " · +1 EV" : ""
@@ -206,6 +214,10 @@ enum NativeExport {
                                                       buffer.bindMemory(to: UInt16.self).baseAddress, width, height,
                                                       table.baseAddress, table.count, points, curve.count)
                                 }
+                            }
+                            if mode == .a7ivSDRNoise {
+                                return sg_a7iv_sdr_noise(source, bytes.count, profile, input.count, rgba, width, height,
+                                                         table.baseAddress, table.count, points, curve.count)
                             }
                             if mode.isA7IV {
                                 return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,

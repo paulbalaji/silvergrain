@@ -1,4 +1,4 @@
-//! Offline high-ISO Monochrome reconstruction for RGGB cameras.
+//! Offline high-ISO reconstruction for RGGB cameras.
 //! Interpolate signed, white-balanced camera values. Keep the green
 //! correction separate until the local colour estimates are complete.
 const std = @import("std");
@@ -107,19 +107,34 @@ pub fn reconstruct(allocator: std.mem.Allocator, raw: []const u16, width: usize,
     for (neutral) |n| if (!(n >= 0.001 and n <= 1)) return error.InvalidNeutral;
     const common = try commonBlack(black);
     const scale = 65535.0 / @as(f64, @floatFromInt(16383 - common));
-    return signed(allocator, raw, width, height, black, neutral, scale, rgb);
+    return signed(allocator, raw, width, height, black, neutral, scale, rgb, null);
 }
 
 /// The lossless Sony experiment uses half the white balance in stops
 /// during interpolation. Keep the original neutral for development.
-pub fn reconstructSony(allocator: std.mem.Allocator, raw: []const u16, width: usize, height: usize, neutral: [3]f64, rgb: [][3]u16) !void {
+/// For colour, rgb must already contain the directional camera frame.
+pub fn reconstructSony(allocator: std.mem.Allocator, raw: []const u16, width: usize, height: usize, neutral: [3]f64, rgb: [][3]u16, mode: enum { signed, colour }) !void {
     if (neutral[1] != 1) return error.InvalidNeutral;
     for (neutral) |n| if (!(n >= 0.001 and n <= 1)) return error.InvalidNeutral;
     const balance = [3]f64{ @sqrt(neutral[0]), 1, @sqrt(neutral[2]) };
-    return signed(allocator, raw, width, height, @splat(512), balance, 65535.0 / (16383.0 - 512.0), rgb);
+    return signed(allocator, raw, width, height, @splat(512), balance, 65535.0 / (16383.0 - 512.0), rgb, if (mode == .colour) @as(V, neutral) else null);
 }
 
-fn signed(allocator: std.mem.Allocator, raw: []const u16, width: usize, height: usize, black: [4]u16, neutral: [3]f64, scale: f64, rgb: [][3]u16) !void {
+// Transfer only the directional colour difference at full white balance.
+// Fade in over one stop of the rounded signed result, in camera RGB16.
+fn sonyColour(base: [3]u16, directional: [3]u16, neutral: V) [3]u16 {
+    const p: V = @floatFromInt(@as(@Vector(3, u16), base));
+    const q: V = @floatFromInt(@as(@Vector(3, u16), directional));
+    const weights = @as(V, .{ 0.2126, 0.7152, 0.0722 }) / neutral;
+    const y = @reduce(.Add, p * weights);
+    if (y <= 512) return base;
+    const delta = q - p;
+    const chroma = delta - neutral * rep(@reduce(.Add, delta * weights));
+    const blended = p + chroma * rep(@min(1, (y - 512) / 512));
+    return @as(@Vector(3, u16), @intFromFloat(@round(@min(rep(65535), @max(rep(0), blended)))));
+}
+
+fn signed(allocator: std.mem.Allocator, raw: []const u16, width: usize, height: usize, black: [4]u16, neutral: [3]f64, scale: f64, rgb: [][3]u16, colour_neutral: ?V) !void {
     if (width < 4 or height < 4 or width % 2 != 0 or height % 2 != 0 or
         raw.len != rgb.len or raw.len / width != height or raw.len % width != 0) return error.InvalidDimensions;
     const stride = width + 4;
@@ -165,8 +180,17 @@ fn signed(allocator: std.mem.Allocator, raw: []const u16, width: usize, height: 
         for (0..width) |x| {
             const i = y % 3 * width + x;
             const line = Pair.mean(models, width, height, x, y);
-            const estimate = line.a + line.b * rep(guide(moments[i].a)) + rep(detail[i]);
-            inline for (0..3) |k| rgb[y * width + x][k] = @intFromFloat(@round(std.math.clamp(estimate[k] * neutral[k], 0, 65535)));
+            const fit = line.a + line.b * rep(guide(moments[i].a));
+            var estimate = fit + rep(detail[i]);
+            if (colour_neutral != null) {
+                // Retain half the interpolated chroma residual in shadows.
+                const delta = moments[i].a - fit;
+                estimate += rep(0.5) * (delta - rep(guide(delta)));
+            }
+            var base: [3]u16 = undefined;
+            inline for (0..3) |k| base[k] = @intFromFloat(@round(std.math.clamp(estimate[k] * neutral[k], 0, 65535)));
+            const pixel = &rgb[y * width + x];
+            pixel.* = if (colour_neutral) |n| sonyColour(base, pixel.*, n) else base;
         }
     }
 }
@@ -258,4 +282,15 @@ test "reject invalid active dimensions, calibration and samples" {
     for (dst) |pixel| try std.testing.expectEqual([3]u16{ 5, 5, 5 }, pixel);
     raw[15] = 16384;
     try reject(error.InvalidSample, reconstruct(a, src, 4, 4, black, neutral, dst));
+}
+
+test "Sony directional colour fades in over one stop without transferring brightness" {
+    const n: V = .{ 0.5, 1, 0.5 };
+    const Pixel = [3]u16;
+    try std.testing.expectEqual(Pixel{ 256, 512, 256 }, sonyColour(.{ 256, 512, 256 }, .{ 456, 512, 256 }, n));
+    try std.testing.expectEqual(Pixel{ 463, 725, 363 }, sonyColour(.{ 384, 768, 384 }, .{ 584, 768, 384 }, n));
+    try std.testing.expectEqual(Pixel{ 669, 939, 469 }, sonyColour(.{ 512, 1024, 512 }, .{ 712, 1024, 512 }, n));
+    try std.testing.expectEqual(Pixel{ 512, 1024, 512 }, sonyColour(.{ 512, 1024, 512 }, .{ 1012, 2024, 1012 }, n));
+    try std.testing.expectEqual(Pixel{ 51711, 0, 0 }, sonyColour(.{ 512, 1024, 512 }, .{ 65535, 1024, 512 }, n));
+    try std.testing.expectEqual(Pixel{ 65535, 4298, 2149 }, sonyColour(.{ 65000, 5000, 5000 }, .{ 65000, 0, 0 }, n));
 }

@@ -42,9 +42,11 @@ fn reconstruct(raw: []u16, pitch: usize, w: usize, pixels: []Camera, neutral: [3
     }
 }
 
-pub fn cameraFrame(allocator: std.mem.Allocator, input: *const arw.Input, relative: bool, signed_noise: bool) ![]Camera {
+pub const Mode = enum { directional, relative, signed, colour };
+
+pub fn cameraFrame(allocator: std.mem.Allocator, input: *const arw.Input, mode: Mode) ![]Camera {
     const tiled = input.layout == .lossless;
-    if (signed_noise and (!tiled or input.iso != 12800)) return error.ExpectedLosslessIso12800;
+    if ((mode == .signed or mode == .colour) and (!tiled or input.iso != 12800)) return error.ExpectedLosslessIso12800;
     const stride, const rows = input.rawSize();
     const pixels = try allocator.alloc(Camera, width * height);
     errdefer allocator.free(pixels);
@@ -55,11 +57,17 @@ pub fn cameraFrame(allocator: std.mem.Allocator, input: *const arw.Input, relati
         .lossless => |*tiles| try lossless.decode(input.payload, tiles, raw),
     }
     const visible = raw[0 .. stride * height];
-    if (signed_noise) {
+    const noise = @import("cr2_noise.zig");
+    if (mode == .signed) {
         const active = try compact(visible, stride, width);
-        try @import("cr2_noise.zig").reconstructSony(allocator, active, width, height, input.neutral, pixels);
+        try noise.reconstructSony(allocator, active, width, height, input.neutral, pixels, .signed);
     } else {
-        try reconstruct(visible, stride, width, pixels, input.neutral, tiled, relative);
+        try reconstruct(visible, stride, width, pixels, input.neutral, tiled, mode == .relative);
+        if (mode == .colour) {
+            // reconstruct compacted the mosaic and restored the directional
+            // measured sites. Consume that RGB frame in place, before CA.
+            try noise.reconstructSony(allocator, visible[0..pixels.len], width, height, input.neutral, pixels, .colour);
+        }
     }
     return pixels;
 }
@@ -78,7 +86,7 @@ pub fn main(init: std.process.Init) !void {
     const input = try arw.parse(bytes);
     const tiled = input.layout == .lossless;
     const stride, const rows = input.rawSize();
-    const pixels = try cameraFrame(allocator, &input, relative, mono);
+    const pixels = try cameraFrame(allocator, &input, if (mono) .signed else if (relative) .relative else .directional);
     defer allocator.free(pixels);
     const meta = try std.json.Stringify.valueAlloc(arena, .{
         .model = "Sony ILCE-7M4",
@@ -151,12 +159,21 @@ test "Sony lossless retains zero-valued high ISO samples only in the tiled layou
 }
 
 test "Sony signed reconstruction halves the white balance in stops and subtracts black before interpolation" {
-    const mono = @import("cr2_noise.zig").reconstructSony;
+    const sony = @import("cr2_noise.zig").reconstructSony;
     const raw = [_]u16{ 768, 1024, 768, 1024, 1024, 896, 1024, 896, 768, 1024, 768, 1024, 1024, 896, 1024, 896 };
     var out: [16]Camera = undefined;
-    try mono(std.testing.allocator, &raw, 4, 4, .{ 0.25, 1, 0.5625 }, &out);
+    try sony(std.testing.allocator, &raw, 4, 4, .{ 0.25, 1, 0.5625 }, &out, .signed);
     for (out) |pixel| try std.testing.expectEqual(Camera{ 1057, 2114, 1586 }, pixel);
-    try std.testing.expectError(error.InvalidNeutral, mono(std.testing.allocator, &raw, 4, 4, .{ 0.0001, 1, 1 }, &out));
+    try std.testing.expectError(error.InvalidNeutral, sony(std.testing.allocator, &raw, 4, 4, .{ 0.0001, 1, 1 }, &out, .signed));
+
+    // Alternate directional colours over the same signed, flat estimate.
+    // Each site must read its own original RGB before overwriting it.
+    for (&out, 0..) |*p, i| p.* = if (i % 2 == 0) .{ 500, 1000, 1500 } else .{ 1500, 1000, 500 };
+    try sony(std.testing.allocator, &raw, 4, 4, .{ 0.25, 1, 0.5625 }, &out, .colour);
+    for (out, 0..) |pixel, i| {
+        const expected: Camera = if (i % 2 == 0) .{ 820, 2281, 2221 } else .{ 1640, 1559, 815 };
+        try std.testing.expectEqual(expected, pixel);
+    }
 }
 
 test "Sony signed reconstruction requires lossless ISO 12800 before allocation" {
@@ -168,8 +185,10 @@ test "Sony signed reconstruction requires lossless ISO 12800 before allocation" 
         .neutral = .{ 1, 1, 1 },
         .iso = 12800,
     };
-    try std.testing.expectError(error.ExpectedLosslessIso12800, cameraFrame(std.testing.allocator, &input, false, true));
+    for ([_]Mode{ .signed, .colour }) |mode|
+        try std.testing.expectError(error.ExpectedLosslessIso12800, cameraFrame(std.testing.allocator, &input, mode));
     input.layout = .{ .lossless = @splat(0) };
     input.iso = 100;
-    try std.testing.expectError(error.ExpectedLosslessIso12800, cameraFrame(std.testing.allocator, &input, false, true));
+    for ([_]Mode{ .signed, .colour }) |mode|
+        try std.testing.expectError(error.ExpectedLosslessIso12800, cameraFrame(std.testing.allocator, &input, mode));
 }

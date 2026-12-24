@@ -4030,6 +4030,54 @@ worsened on all three measures. The signed option remains explicit.
 All 22 projected outputs aligned on all 9 required and 77 additional
 tiles and repeated with identical RGB16 pixels. Count the two Monochrome methods as one exposure.
 
+#### Compare Sony neutral and Adobe Color at ISO 12800
+
+Use `--a7iv-sdr-noise` with an upright, full-size lossless ISO 12800
+α7 IV ARW and the same Adobe Standard DCP as above. Add the Adobe Color
+XMP only for the second comparison. Use a new output path for each.
+
+```sh
+Scripts/zig.sh render -- --a7iv-sdr-noise "$raw" "$dcp" "$neutral_out"
+Scripts/zig.sh render -- --a7iv-sdr-noise "$raw" "$dcp" "$color_out" "$color"
+```
+
+The experiment uses the [signed Monochrome reconstruction](#test-lossless-sony-monochrome-at-iso-12800)
+with the square roots of the as-shot gains. It restores half the chroma
+residual from the local fit. As white-balanced brightness rises from
+512 to 1024 in 16-bit camera codes, the blend shifts linearly to
+directional chroma. It preserves the brightness of the signed estimate
+before clipping. The Monochrome contrast curve stays off.
+
+We compared both modes with repeated Lightroom Classic 16.1 exports
+at 0 EV, process 15.4. The single [lossless frame 06](#decode-lossless-sony-tiles-and-check-both-adobe-profiles)
+informed the experiment. All 9 required and 77 additional tiles aligned
+on each comparison. Both filtered renders cleared the Y SSIM threshold.
+All four renders missed the mean and p95 colour targets.
+
+| Measure | Neutral standard | Neutral filtered | Adobe Color standard | Adobe Color filtered |
+|---|---:|---:|---:|---:|
+| Mean ΔE00 | 3.57335 | 2.74409 | 3.50575 | 2.72861 |
+| p95 ΔE00 | 8.38992 | 6.39022 | 8.38223 | 6.55165 |
+| Linear Y SSIM | 0.982713 | 0.991603 | 0.982598 | 0.991387 |
+| Pixels with ΔE00 ≥ 3 | 16,127,926 | 11,124,065 | 15,572,147 | 11,003,399 |
+| Black disagreements | 4,518,654 | 4,327,457 | 4,659,789 | 4,468,558 |
+| White disagreements | 3,684 | 3,683 | 9,886 | 9,886 |
+
+Each column covers 32,741,376 pixels and 65,471,072 adjacent pairs.
+All 96 gradient checks improved across both treatments. Each of six
+brightness bands had fewer missed, reversed and spurious changes and a
+lower mean absolute error for both luminance and colour. With a quarter
+of the chroma residual, Adobe Color mean ΔE00 fell further to 2.69935
+but neutral missed 3,275 more colour edges than standard in the darkest
+band and 93 more in the next. We kept half the residual.
+
+Pixels black only in the candidate rose from 7 to 553 for neutral and
+from 7 to 536 for Adobe Color. Lightroom clipped one or two channels to
+black on 3,979,189 neutral pixels and 4,119,468 Adobe Color pixels.
+Neither native mode reproduced partial black clipping. Test another
+exposure before changing defaults. The standard `--a7iv-sdr` mode,
+untouched import and desktop app are unchanged.
+
 #### Compare a Sony import directly from the original
 
 Use the offline RenderPairs command with the upright, full-size α7 IV
