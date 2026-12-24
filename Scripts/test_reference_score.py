@@ -47,6 +47,7 @@ class ReferenceScoreTests(unittest.TestCase):
         for key in ("delta_e_00_mean", "delta_e_00_p95", "rmse_y"):
             self.assertEqual(q["metrics"][key], 0)
         self.assertEqual(q["metrics"]["ssim_y"], 1)
+        self.assertEqual(sum(q["metrics"]["delta_e_00_ge_3"].values()), 0)
         self.write(0, self.frame // 2)
         self.assertLess(self.run_cli(1)["metrics"]["ssim_y"], .99)
 
@@ -151,12 +152,31 @@ class ReferenceScoreTests(unittest.TestCase):
         for key, limit in (("delta_e_00_mean", 1), ("delta_e_00_p95", 3), ("ssim_y", .99)):
             self.assertFalse(scorer._passes(row | {key: limit}))
 
+    def test_delta_e_tail_includes_limit_and_signed_lightness(self):
+        # Below threshold, combined, lightness, colour and both at the limit.
+        de = np.array([np.nextafter(3., 0.), 3., 3., np.sqrt(13.), np.sqrt(18.), 5.])
+        dl = np.array([0., 2., -3., 2., 3., -3.])
+        colour_sq = np.array([de[0]**2, 5., 0., 9., 9., 16.])
+        np.testing.assert_array_equal(scorer._tail_counts(de, dl, colour_sq), [1, 1, 1, 2])
+
     def test_exact_percentile_and_partial_windows(self):
         # Two block boundaries, partial 8x8 edges and a fractional percentile rank.
         a = np.random.default_rng(13).integers(0, 65536, (515, 517, 3), dtype=np.uint16)
         b = a[:, ::-1]
         row, _ = scorer._measure(a, b)
-        de = scorer.metrics._delta_e_00(scorer.prophoto.lab(a).T, scorer.prophoto.lab(b).T)
+        left, right = scorer.prophoto.lab(a).T, scorer.prophoto.lab(b).T
+        de = scorer.metrics._delta_e_00(left, right)
+        # Evaluate each contribution independently by matching the other
+        # coordinates. Include the partial blocks along both edges.
+        light = scorer.metrics._delta_e_00(left, (right[0], *left[1:])) >= 3
+        colour = scorer.metrics._delta_e_00(left, (left[0], *right[1:])) >= 3
+        tail = de >= 3
+        self.assertEqual(row["delta_e_00_ge_3"], {
+            "combined_only": np.count_nonzero(tail & ~light & ~colour),
+            "lightness_only": np.count_nonzero(tail & light & ~colour),
+            "colour_only": np.count_nonzero(tail & ~light & colour),
+            "both": np.count_nonzero(tail & light & colour),
+        })
         self.assertAlmostEqual(row["delta_e_00_mean"], de.mean(), places=11)
         self.assertAlmostEqual(row["delta_e_00_p95"], np.percentile(de, 95), places=11)
         u, v = scorer.prophoto.y(a), scorer.prophoto.y(b)

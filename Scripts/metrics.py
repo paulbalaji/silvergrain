@@ -23,6 +23,11 @@ def _lab(rgb):
 
 def _delta_e_00(lab1, lab2):
     """CIEDE2000 with unit parametric factors, hue angles in degrees."""
+    return _delta_e_00_components(lab1, lab2)[0]
+
+
+def _delta_e_00_components(lab1, lab2):
+    """Return total difference, weighted lightness and squared colour error."""
     l1, a1, b1 = lab1
     l2, a2, b2 = lab2
 
@@ -54,7 +59,10 @@ def _delta_e_00(lab1, lab2):
     dl = (l2 - l1) / (1 + 0.015 * l**2 / np.sqrt(20 + l**2))
     dc = (c2 - c1) / (1 + 0.045 * c)
     d_h = 2 * np.sqrt(c1 * c2) * np.sin(np.radians(dh / 2)) / (1 + 0.015 * c * t)
-    return np.sqrt(dl**2 + dc**2 + d_h**2 + rt * dc * d_h)
+    # Preserve the addition order of the original score. Computing colour
+    # from a rounded total can move exact threshold ties below the limit.
+    chroma, hue, rotation = dc**2, d_h**2, rt * dc * d_h
+    return np.sqrt(dl**2 + chroma + hue + rotation), dl, chroma + hue + rotation
 
 
 def _ssim_sum(candidate, reference):

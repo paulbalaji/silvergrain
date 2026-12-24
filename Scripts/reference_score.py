@@ -25,11 +25,20 @@ else:
     from exposure_sweep import identical
 
 
+def _tail_counts(de, dl, colour_squared):
+    """Partition pixels at or above the p95 limit by component errors."""
+    mask = de >= 3
+    lightness = np.abs(dl[mask]) >= 3
+    colour = colour_squared[mask] >= 9
+    return np.bincount(2 * colour + lightness, minlength=4)
+
+
 def _measure(candidate, reference):
     """Score every pixel, including partial windows at the bottom and right."""
     height, width = candidate.shape[:2]
     n = height * width
     total = square = ssim = 0.0
+    tail = np.zeros(4, dtype=np.int64)
     ends = {name: np.zeros((4, 4), dtype=np.int64) for name in ("low", "high")}
     # Block boundaries coincide with SSIM windows. Use disk for the exact
     # percentile so intermediate colour arrays never span a large frame.
@@ -39,7 +48,8 @@ def _measure(candidate, reference):
                 box = np.s_[y:y+512, x:x+512]
                 a, b = candidate[box], reference[box]
                 lab_a, lab_b = (np.moveaxis(prophoto.lab(rgb), -1, 0) for rgb in (a, b))
-                de = metrics._delta_e_00(lab_a, lab_b)
+                de, dl, colour_squared = metrics._delta_e_00_components(lab_a, lab_b)
+                tail += _tail_counts(de, dl, colour_squared)
                 total += float(de.sum())
                 scratch.write(de.tobytes())
                 u, v = prophoto.y(a), prophoto.y(b)
@@ -57,6 +67,8 @@ def _measure(candidate, reference):
                   rmse_y=math.sqrt(square / n), ssim_y=ssim / n)
     if not all(map(math.isfinite, result.values())):
         raise ValueError("Nonfinite score")
+    result["delta_e_00_ge_3"] = dict(zip(
+        ("combined_only", "lightness_only", "colour_only", "both"), tail.tolist()))
     for name, counts in ends.items():
         left = int(counts[1:, :].sum())
         right = int(counts[:, 1:].sum())
