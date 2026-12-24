@@ -1113,3 +1113,53 @@ Q3 frames and two ZR frames still miss. Carrying forward 15/18 neutral
 and 14/18 controlled Adobe Color passes gives 41/52 offline comparisons.
 The 5D Mark IV still uses a same-frame exposure estimate. These are
 development results, with no independent camera or app sign-off.
+
+### Check colour detail on controlled Q3 renders
+
+Use the unsharpened RGB16 ProPhoto output from the Q3 directional
+renderer with the matching DCP, camera warp and measured or fitted
+response. Run neutral and Adobe Color separately. Use a new output
+path for each comparison.
+
+```sh
+python Scripts/colour_detail.py "$controlled" "$filtered"
+python Scripts/reference_score.py "$filtered" "$reference" "$repeat" --gradients
+```
+
+The [offline filter](../Zig/colour_detail.zig) estimates colour detail
+from local lightness changes in a 3×3 neighbourhood. It reduces the
+correction where the RGB samples follow a single line, as they do
+across an antialiased edge between two colours. It holds D50 L* fixed
+before RGB16 rounding and limits all three channel changes together
+near black and white.
+
+Each row below uses the same seven public Q3 frames, 60,318,720
+pixels per frame, and the measured response. Means weight each frame
+equally. The p95 columns average the seven frame percentiles.
+
+| Treatment | Mean ΔE00 before | Mean ΔE00 after | Average p95 before | Average p95 after | Passes before | Passes after |
+|---|---:|---:|---:|---:|---:|---:|
+| Neutral | 0.81073 | 0.79117 | 2.37726 | 2.29846 | 5/7 | 6/7 |
+| Adobe Color | 0.89729 | 0.87548 | 2.68588 | 2.60445 | 5/7 | 5/7 |
+
+The new neutral pass moved from 0.98138 to 0.95682 mean ΔE00 and
+3.10098 to 2.98451 p95. The same frame still misses in Adobe Color
+at 1.02018 mean and 3.23731 p95. Both treatments retained 9/9
+registration tiles and 76/77 dense tiles on that frame. The other
+six retained 77/77. Black and white disagreement counts stayed fixed.
+
+Keep this experiment separate from untouched imports and Monochrome.
+A sampled 5D Mark IV check increased p95 by 0.00083 ΔE00. Clean
+synthetic two-colour edges stayed unchanged, but noisy textures can
+change. On one Q3 Adobe Color sample, missed colour transitions rose
+from 1,277 to 1,318 of 694,400 adjacent pairs. This check counted a
+Lab a*, b* distance above 1 in the reference and below 0.25 in the
+candidate. There is no change to app rendering.
+
+Both responses improved mean and p95 ΔE00 in all 14 comparisons
+and agreed on every pass. RGB16 rounding changed Y SSIM by less
+than 0.00000003. On the measured response, missed luminance edges
+increased by up to 123 of 120,621,584 pairs per frame. With the Q3
+filter applied only to these controlled comparisons, the public
+offline total moves from 41/52 to 42/52. That includes 16/18 neutral,
+14/18 Adobe Color and the previous 12/16 untouched imports.

@@ -1,0 +1,110 @@
+//! Offline colour detail experiment for controlled neutral and Adobe Color
+//! renders. Operate on a single D50 ProPhoto strip, in linear light.
+const std = @import("std");
+const scene = @import("import_scene.zig");
+const Pixel = [3]f64;
+const Vec = @Vector(3, f64);
+const Pair = @Vector(2, f64);
+
+fn product(z: Vec) Vec {
+    return z * Vec{ z[1], z[2], z[0] };
+}
+
+fn sq(x: Pair) f64 {
+    return @reduce(.Add, x * x);
+}
+
+// Scale all three changes together to preserve Y. Leave at least half
+// the nearest channel's headroom, including when a change leaves gamut.
+fn bounded(src: Pixel, dst: Pixel) Pixel {
+    var room: f64 = 1;
+    var change: f64 = 0;
+    for (src, dst) |a, b| {
+        room = @min(room, a, 1 - a);
+        change = @max(change, @abs(b - a));
+    }
+    if (change <= 0.5 * room) return dst;
+    const t = 0.5 * room / change;
+    var result: Pixel = undefined;
+    for (&result, src, dst) |*v, a, b| v.* = a + t * (b - a);
+    return result;
+}
+
+fn adjust(lab: []const Pixel, linear: []const Pixel, width: usize, i: usize) Pixel {
+    const src = linear[i];
+    if (scene.atEndpoint(src)) return src;
+    const point = lab[i];
+    const c: Pair = .{ point[1], point[2] };
+    var m: Vec = @splat(0);
+    var rgb: Vec = @splat(0);
+    var square: Vec = @splat(0);
+    var cross: Vec = @splat(0);
+    var light: f64 = 0;
+    const x = i % width;
+    const rows = [_]usize{ if (i < width) i else i - width, i, if (i + width >= lab.len) i else i + width };
+    const weights = [_]f64{ 0.25, 0.5, 0.25 };
+    for (rows, weights) |y, wy| {
+        const cols = [_]usize{ if (x == 0) y else y - 1, y, if (x + 1 == width) y else y + 1 };
+        for (cols, weights) |k, wx| {
+            const w = wx * wy;
+            const pixel: Vec = linear[k];
+            const weight: Vec = @splat(w);
+            m += weight * @as(Vec, lab[k]);
+            rgb += weight * pixel;
+            square += weight * pixel * pixel;
+            cross += weight * product(pixel);
+            light += w * lab[k][0] * lab[k][0];
+        }
+    }
+    // All linear mixtures of two colours lie on a line, including
+    // antialiased edges. Their covariance has rank at most one, so
+    // its three principal 2x2 minors vanish. Scale the regulariser
+    // by the inverse squared Lab slope, held constant in the toe.
+    const variance = square - rgb * rgb;
+    const cov = cross - product(rgb);
+    const trace = @reduce(.Add, variance);
+    const minors = @reduce(.Add, product(variance) - cov * cov);
+    if (minors <= 0 or trace <= 0) return src;
+    const f = @max(24.0, m[0] + 16) / 116;
+    const gate = minors / (minors + 0.0001 * trace * f * f * f * f);
+
+    // Restore the a*, b* detail predicted by the local L* change.
+    // Pull towards proportional colour only in regions with contrast.
+    // Attenuate around neutrals and cap the shift at two Lab units.
+    const v = @max(0, light - m[0] * m[0]);
+    const mean = Pair{ m[1], m[2] };
+    const shift = mean * @as(Pair, @splat((point[0] - m[0]) / (16 + m[0])));
+    const d = mean + shift - c;
+    const delta = shift + d * @as(Pair, @splat(0.2 * v / (v + 16)));
+    const gain = gate * sq(c) / (sq(c) + sq(d) + 4) / (1 + sq(delta) / 16);
+    const out = c + delta * @as(Pair, @splat(gain));
+    return bounded(src, scene.fromLab(.{ point[0], out[0], out[1] }));
+}
+
+// Supply one extra row on either side except at the image boundaries.
+export fn sg_colour_detail(input: [*]const Pixel, n: usize, output: [*]Pixel, len: usize, width: usize, top: usize) c_int {
+    if (width == 0 or n == 0 or n > std.math.maxInt(usize) / @sizeOf(Pixel) or n % width != 0 or len % width != 0 or top > 1 or len > n - top * width) return 1;
+    const allocator = std.heap.page_allocator;
+    const lab = allocator.alloc(Pixel, n) catch return 2;
+    defer allocator.free(lab);
+    for (input[0..n], lab) |src, *dst| dst.* = scene.toLab(src);
+    for (output[0..len], top * width..) |*p, i| p.* = adjust(lab, input[0..n], width, i);
+    return 0;
+}
+
+test "a colour change outside gamut is reduced along a single linear RGB direction" {
+    const src: Pixel = .{ 0.25, 0.5, 0.875 };
+    try std.testing.expectEqual(Pixel{ 0.28125, 0.4375, 0.890625 }, bounded(src, .{ 0.5, 0, 1 }));
+    try std.testing.expectEqual(Pixel{ 0.3125, 0.4375, 0.875 }, bounded(src, .{ 1.25, -0.5, 0.875 }));
+    try std.testing.expectEqual(src, bounded(src, src));
+}
+
+test "colour detail validates strip dimensions and replicates a single pixel" {
+    const input = [_]Pixel{.{ 0.6, 0.25, 0.75 }};
+    var output: [1]Pixel = undefined;
+    try std.testing.expectEqual(1, sg_colour_detail(&input, 1, &output, 1, 0, 0));
+    try std.testing.expectEqual(1, sg_colour_detail(&input, 1, &output, 1, 1, 1));
+    try std.testing.expectEqual(1, sg_colour_detail(&input, 1, &output, 1, 2, 0));
+    try std.testing.expectEqual(0, sg_colour_detail(&input, 1, &output, 1, 1, 0));
+    try std.testing.expectEqual(input, output);
+}
