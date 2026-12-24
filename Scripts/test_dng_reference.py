@@ -28,11 +28,11 @@ class ReferenceTests(unittest.TestCase):
             50728: ("2I", 3, (1, 2, 1, 1, 3, 4)), 50730: ("2i", 1, (-1, 2)),
         }
 
-    def read(self, extra=None):
+    def read(self, extra=None, *, detail=False):
         tags = self.tags | (extra or {})
         tifffile.imwrite(self.path, np.zeros((20, 24), np.uint16), photometric=32803,
                          metadata=None, extratags=[(k, *v, False) for k, v in tags.items()])
-        return read_reference(self.path, self.meta)
+        return read_reference(self.path, self.meta, import_detail=detail)
 
     def test_crop_scale_and_calibration(self):
         expected = dict(crop=[2, 1, 16, 14], scale=1.25, baseline=-0.5,
@@ -41,6 +41,16 @@ class ReferenceTests(unittest.TestCase):
         expected.update(signature="demo", diagonal=[0.9, 1, 1.1])
         self.assertEqual(self.read({50723: ("2i", 9, self.matrix), 50724: ("2i", 9, self.matrix),
                                     50931: ("s", 0, "demo")}), expected)
+
+    def test_baseline_sharpness_only_for_import(self):
+        self.assertEqual(self.read(detail=True)["baselineSharpness"], 1)
+        tag = {50732: ("2I", 1, (133, 100))}
+        self.assertEqual(self.read(tag, detail=True)["baselineSharpness"], 1.33)
+        self.assertNotIn("baselineSharpness", self.read(tag))
+        for bad in (("I", 1, 1), ("2i", 1, (1, 1)), ("2I", 2, (1, 1, 1, 1)),
+                    ("2I", 1, (1, 0)), ("2I", 1, (0, 1)), ("2I", 1, (2, 1))):
+            with self.subTest(tag=bad), self.assertRaises(ValueError):
+                self.read({50732: bad}, detail=True)
 
     def test_reject_mismatches(self):
         for code, tag in [

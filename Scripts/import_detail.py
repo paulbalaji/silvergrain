@@ -30,14 +30,17 @@ def _sharpen(library):
     kernel.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"),
                        np.ctypeslib.ndpointer(np.float64, ndim=2, flags="C_CONTIGUOUS"), ct.c_size_t,
                        np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
-                       ct.c_size_t, ct.c_size_t, ct.c_size_t]
+                       ct.c_size_t, ct.c_size_t, ct.c_size_t, ct.c_double]
     kernel.restype = ct.c_int
     return kernel
 
 
-def render(source, output, stage="both"):
+def render(source, output, stage="both", *, baseline_sharpness=1.0):
     if stage not in STAGES:
         raise ValueError("Unknown import treatment")
+    if not 1 <= baseline_sharpness <= 4 / 3 or (stage == "chroma" and baseline_sharpness != 1):
+        raise ValueError("Invalid import sharpening baseline")
+    halo = 4 if baseline_sharpness > 1 else 2
     rgb = prophoto.read_tiff(source, mmap=True)
     with tifffile.TiffFile(source) as tiff:
         icc = tiff.pages[0].tags.valueof(34675)
@@ -49,8 +52,8 @@ def render(source, output, stage="both"):
     def strips():
         for y in range(0, height, 128):
             end = min(height, y + 128)
-            # Keep the two extra rows needed by sharpening through colour filtering.
-            first, last = (max(0, y - 2), min(height, end + 2)) if sharpen else (y, end)
+            # Keep the extra rows needed by sharpening through colour filtering.
+            first, last = (max(0, y - halo), min(height, end + halo)) if sharpen else (y, end)
             pixels = rgb[first:last]
             if chroma:
                 start = max(0, first - 7)
@@ -63,8 +66,15 @@ def render(source, output, stage="both"):
                 pixels = np.ascontiguousarray(pixels, dtype=np.uint16)
                 light = np.ascontiguousarray(prophoto.y(pixels))
                 out = np.empty((end - y, width, 3), dtype=np.uint16)
-                if sharpen(pixels, light, light.size, out, out.size // 3, width, y - first):
+                if sharpen(pixels, light, light.size, out, out.size // 3, width, y - first, baseline_sharpness):
                     raise ValueError("Invalid import sharpening strip")
+                if baseline_sharpness > 1:
+                    # Keep the pre-sharpening D50 chroma. from_lab retains
+                    # original pixels at endpoints and outside the RGB gamut.
+                    original = pixels[y - first:end - first]
+                    detail = prophoto.lab(out)
+                    detail[..., 1:] = prophoto.lab(original)[..., 1:]
+                    out = prophoto.from_lab(detail, original)
                 pixels = out
             yield pixels.tobytes()
 
