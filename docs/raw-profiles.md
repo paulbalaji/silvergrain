@@ -1380,6 +1380,19 @@ untouched Y SSIM fell from 0.9971242 to 0.9971234. The correction
 remains an offline option. All eight comparisons already passed.
 It adds no passes to the six-camera result above.
 
+Across all seven Q3 frames the correction preserved the pass counts
+for all four treatments. Mean ΔE00 and linear Y RMSE fell in all 28
+comparisons. Seven comparisons lost some Y SSIM, and one import
+increased p95 ΔE00 by less than 0.000001. Each row covers 422,231,040
+pixels. Most of the white disagreement reduction came from frame E.
+
+| Treatment | White disagreements before | White disagreements after | Mean ΔE00 before | Mean ΔE00 after |
+|---|---:|---:|---:|---:|
+| Neutral | 1,684,984 | 249,254 | 0.66379 | 0.65868 |
+| Adobe Color | 1,736,083 | 251,251 | 0.74081 | 0.73968 |
+| Untouched import | 1,753,190 | 229,846 | 0.85287 | 0.85173 |
+| Monochrome without Clarity | 1,784,813 | 221,380 | 0.53474 | 0.53446 |
+
 ### Compare relative reconstruction on lossless Nikon ZR files
 
 For the six [directional ZR comparisons](#directional-interpolation-on-lossless-zr-files),
