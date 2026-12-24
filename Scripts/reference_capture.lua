@@ -31,6 +31,13 @@ local function capture(photo, name, stage, settings, lensBase)
     if not actual.Temperature or not actual.Tint then
         local view = import 'LrApplicationView'
         local ctrl = import 'LrDevelopController'
+        -- A reused catalogue may still be filtered to an earlier run's folder.
+        -- Select only this batch before asking Develop for the As Shot values.
+        local folder = assert(catalog:getFolderByPath(root .. 'inputs'), 'Missing input folder')
+        assert(folder:getPath() == root .. 'inputs', 'Unexpected input folder')
+        catalog:setActiveSources({folder})
+        tasks.sleep(0.5)
+        checkCatalog()
         catalog:setSelectedPhotos(photo, {photo})
         view.switchToModule('develop')
         for attempt = 1, 30 do

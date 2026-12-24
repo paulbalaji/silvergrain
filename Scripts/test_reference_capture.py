@@ -80,6 +80,15 @@ class ReferenceCaptureTests(unittest.TestCase):
         self.assertLess(script.index("not catalog:findPhotoByPath(path)"), script.index("catalog:addPhoto(path)"))
         self.assertLess(script.index("photo:getRawMetadata('path') == root"), script.index("photo:applyDevelopSettings"))
 
+        # Develop can only select an input in the active source. Scope the
+        # fallback to this run and verify selection before reading its values.
+        fallback = script[script.index("if not actual.Temperature or not actual.Tint then"):]
+        steps = ["catalog:getFolderByPath(root .. 'inputs')", "folder:getPath() == root .. 'inputs'",
+                 "catalog:setActiveSources({folder})", "checkCatalog()", "catalog:setSelectedPhotos(photo, {photo})",
+                 "catalog:getTargetPhoto() == photo", "ctrl.getValue('Temperature')"]
+        positions = [fallback.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions))
+
     def test_cr2_is_valid_in_new_and_reused_catalogues(self):
         source = self.root.parent / "Private.CR2"
         source.write_bytes(b"original")
