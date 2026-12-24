@@ -122,6 +122,74 @@ Each of eight Bayer charts varies As Shot gains and includes 16 bands at 24 inpu
 
 `--patch-shoulder` replaces the fixed `--preserve-highlights` curve. The [Zig experiment](../Zig/profile_headroom.zig) interpolates six rounded knee and width pairs using the largest white balance multiplier times the linear baseline gain. The warm chart checks interpolation. Gains outside 1.5 to 4 are unsupported. Above the knee, compress the peak towards the knee plus one width with an exponential curve, retaining the relative middle channel. This is a hypothesis about neutral highlights. Develop exposure remains a separate experiment.
 
+## Check green recovery and dark surrounds
+
+The following options are for the offline camera renderer. The baseline is the DHT render with `--patch-shoulder`. Keep the same RAW input, matching reference DNG, local profile, measured tone and ProPhoto ICC.
+
+1. `--camera-warp` samples each channel before colour mixing. It uses the active margins around the crop, including the offset between the native and converted origins for the two Canon controls. Use `--canon-levels` during CR3 extraction. The DNG must describe the same sensor capture. A metadata match alone is insufficient.
+2. Add `--bicubic` to compare Keys cubic convolution (a = −0.75) with bilinear interpolation. Every nonzero tap must be in the active area. Cubic overshoot is bounded when writing camera RGB16, after both axes.
+3. Add `--cross-chroma` after the warp. Four axial neighbours supply up to half the chroma. Differences in white-balanced brightness are removed before weighting colour differences. The filter fades out in the final 5% of camera range. Test the older 5 × 5 filter separately.
+4. Add `--early-shoulder` to compress the exposed peak and minimum immediately after the matrix. Undo the exposure multiplier for HueSatMap, then reapply it before LookTable. The measured tone and optional enhanced profile keep their existing order.
+5. Add `--recover-green` to estimate green before the matrix when its white balance gain is one. Add the positive excess of mean white-balanced red and blue above unity. Fade the estimate in from green 0.5 to 0.9. Fade it out as the weaker red or blue falls from two thirds to half of the stronger. This is a colour estimate. Fully clipped detail remains lost.
+
+For the combined neutral experiment, set `frame` to the probe output directory and `source` to the original Q3 DNG or the same-frame lossless Canon conversion. Add `--enhanced-profile "$look"` only for the separate Adobe Color comparison, with the corresponding Look pair and a new output.
+
+```sh
+"$py" Scripts/profile_render.py "$frame" "$dcp" "$out" --reference-dng "$source" \
+  --prophoto-reference "$neutral" --measured-tone "$ramp" --camera-warp --bicubic \
+  --cross-chroma --patch-shoulder --early-shoulder --recover-green
+"$py" Scripts/reference_score.py "$out" "$neutral" "$repeat"
+```
+
+### Independent channel sweep
+
+Generate four synthetic Q3 DNGs. Run the [capture script](reference-rendering.md#reuse-the-silvergrain-catalogue) once after preparation. Set `raw` and `dcp` to the Q3 sample and matching profile. The comparisons below use the existing LibRaw build and zero slider exposure.
+
+```sh
+"$py" Scripts/profile_patches.py prepare "$lab" --stress --source "$raw" \
+  --lightroom 16.1 --process 15.4 --reuse-catalogue "$base"
+# Run SilvergrainReference in Lightroom and wait for complete.
+mkdir "$lab/candidates"
+for f in Frame001 Frame002 Frame003 Frame004; do
+  LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$lab/inputs/$f.dng" \
+    "$dcp" auto --output "$lab/$f" --dht
+  "$py" Scripts/profile_render.py "$lab/$f" "$dcp" "$lab/candidates/$f.tif" \
+    --reference-dng "$lab/inputs/$f.dng" --prophoto-reference "$lab/neutral/$f.tif" \
+    --measured-tone "$ramp" --patch-shoulder --early-shoulder --recover-green
+done
+"$py" Scripts/profile_patches.py score-stress "$lab" --source "$raw" --candidates "$lab/candidates"
+```
+
+Use a new candidate directory for each variant. The first two charts hold red and blue fixed along each row while green approaches sensor white, including steps one, two and four sensor codes below clipping. The other two repeat the same grey steps on different surrounds. Score the central 24 × 24 median of each patch in ProPhoto RGB16. Require identical neutral repeats and exact regenerated inputs. These are patch measurements, separate from full-image parity.
+
+### Lightroom Classic 16.1 results
+
+Build 202612111216, process 15.4. The first two columns of results isolate shoulder placement. Green recovery was then enabled. The wider recovery transition was selected after inspecting the channel sweeps. These charts are development controls.
+
+| Control | Patches | Late shoulder mean ΔE00 | Early shoulder mean ΔE00 | Early with recovery mean ΔE00 |
+|---|---:|---:|---:|---:|
+| Green sweep, As Shot | 384 | 3.432 | 3.028 | 1.134 |
+| Green sweep, warm | 384 | 3.233 | 2.924 | 1.114 |
+| Original charts, above unity with sensor clipping | 119 | 1.468 | 0.903 | 0.268 |
+| Original charts, above unity without sensor clipping | 105 | 2.716 | 1.138 | 1.138 |
+
+The two Lightroom surrounds differed by 0.012 mean ΔE00 across 96 paired grey patches. A second automatic black correction worsened dark grey accuracy on all seven supported original charts. Keep the original measured tone.
+
+Compared with `7e39e07`, the combined camera experiment reduced mean and p95 ΔE00 on all six frames for each treatment. Each frame has equal weight. The Q3 baseline already used bilinear camera warp. The Canon baseline used corrected sensor levels without warp.
+
+| Controlled treatment | Frames | Before mean ΔE00 | After mean ΔE00 | Frames passing after |
+|---|---:|---:|---:|---:|
+| Q3 neutral | 4 | 2.184 | 1.840 | 0 |
+| Q3 with Adobe Color | 4 | 2.290 | 1.925 | 0 |
+| R6 Mark III neutral | 2 | 1.187 | 1.096 | 1 |
+| R6 Mark III with Adobe Color | 2 | 1.271 | 1.180 | 1 |
+
+All 12 controlled references repeated exactly. All 77 dense tiles per pair registered at zero. The two isolated Look replay reports matched the earlier reports byte for byte. The second Canon frame still misses both colour gates and has some larger local colour jumps at clipped edges.
+
+**Untouched import.** The same offline Adobe Color candidate scored 2.476 mean ΔE00 against the four Q3 imports. None passed. Lightroom kept its default sharpening and colour noise reduction on import. Reject both Canon import comparisons because 308 and 196 pixels changed between repeats. Develop and JPEG delivery remain separate.
+
+**Next test.** Keep the installed decoder. Compare a three-plane linear DNG and a Bayer DNG of the same coloured edges with and without a known radial warp. Measure phase, channel displacement and edge contrast before changing demosaicing. A second chroma pass improved sampled means but regressed saturated edges on both Canon frames. Reserve a new shoot for validation.
+
 ## Compare baseline exposure
 
 Use a fresh directory and the same Python environment as above. Generate 11 matched Bayer charts and standalone test profiles. Keep these profiles separate from installed profiles. Import just the DNGs in a temporary catalogue with automatic XMP writes disabled.

@@ -63,20 +63,24 @@ def _geometry(source):
             raise ValueError("Expected one three-plane WarpRectilinear")
         op = struct.unpack(">6I20d", tag.value)
         k = np.array(op[6:-2]).reshape(3, 6)
-        if (op[:6] != (1, 1, 0x01030000, 0, 164, 3) or op[-2:] != (0.5, 0.5)
+        if (op[:6] != (1, 1, 0x01030000, 0, 164, 3) or not all(0 <= x <= 1 for x in op[-2:])
                 or not np.isfinite(k).all() or k[:, 4:].any()):
-            raise ValueError("Expected a mandatory centered radial WarpRectilinear")
+            raise ValueError("Expected a mandatory radial WarpRectilinear")
 
     # DefaultCropOrigin is relative to ActiveArea. Rotate its centre into
-    # the upright crop while keeping the active half-diagonal for scaling.
-    half_w, half_h = (right - left) / 2, (bottom - top) / 2
-    cx, cy = half_w - dx, half_h - dy
+    # the upright crop. The radius reaches the farthest active corner.
+    aw, ah = right - left, bottom - top
+    cx, cy = aw * op[-2], ah * op[-1]
+    radius = math.hypot(max(cx, aw - cx), max(cy, ah - cy))
+    cx, cy = cx - dx, cy - dy
     if orientation == 8:
         # Integer sample index x rotates to width - 1 - x.
         cx, cy = cy, width - 1 - cx
+        dx, dy = dy, aw - dx - width
         width, height = height, width
     info = dict(width=int(width), height=int(height), orientation=int(orientation),
-                cx=cx, cy=cy, radius=math.hypot(half_w, half_h))
+                cx=cx, cy=cy, radius=radius, cropX=int(dx), cropY=int(dy),
+                active=list(map(int, (left, top, aw, ah))), rawSize=(raw.imagewidth, raw.imagelength))
     return info, np.ascontiguousarray(k[:, :4])
 
 
@@ -90,14 +94,18 @@ def _kernel():
         lib = Path(tmp) / "warp.dylib"
         subprocess.run([zig, "build-lib", ROOT / "Zig/warp_probe.zig", "-dynamic",
                         "-O", "ReleaseSafe", f"-femit-bin={lib}"], check=True)
-        warp = ct.CDLL(str(lib)).sg_warp_rectilinear
+        library = ct.CDLL(str(lib))
+        warp = library.sg_warp_rectilinear
+        camera = library.sg_warp_camera
     array = np.ctypeslib.ndpointer
-    warp.argtypes = [array(np.float32, ndim=3, flags="C_CONTIGUOUS"), ct.c_size_t, ct.c_size_t,
-                     array(np.float32, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"), ct.c_size_t, ct.c_size_t,
-                     ct.c_double, ct.c_double, ct.c_double,
-                     array(np.float64, shape=(3, 4), flags="C_CONTIGUOUS")]
+    frame = [ct.c_size_t, ct.c_size_t, array(np.float32, ndim=3, flags="C_CONTIGUOUS,WRITEABLE")]
+    geometry = [ct.c_double, ct.c_double, ct.c_double, array(np.float64, shape=(3, 4), flags="C_CONTIGUOUS")]
+    warp.argtypes = [array(np.float32, ndim=3, flags="C_CONTIGUOUS"), *frame, ct.c_size_t, ct.c_size_t, *geometry]
     warp.restype = ct.c_int
-    return warp
+    camera.argtypes = [array(np.uint16, ndim=3, flags="C_CONTIGUOUS"), *frame,
+                       ct.c_size_t, ct.c_size_t, ct.c_size_t, ct.c_size_t, *geometry, ct.c_bool]
+    camera.restype = ct.c_int
+    return warp, camera
 
 
 def _decode(source, reference, path, no_sharpening):
@@ -127,7 +135,7 @@ def render(source, reference, output, *, no_sharpening=False):
             raise ValueError("Invalid lens-off decoder result")
         info["sharpness"] = decoded["sharpness"]
         rgba = np.memmap(path, mode="r", dtype="<f4", shape=(h, w, 4))
-        warp = _kernel()
+        warp, _ = _kernel()
 
         def strips():
             for top in range(0, h, 64):

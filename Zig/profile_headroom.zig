@@ -1,7 +1,7 @@
 //! Offline highlight experiments. Keep signed, extended ProPhoto RGB through both
-//! tables, then compress peaks before the measured SDR tone response.
-//! This preserves existing highlight differences. It cannot reconstruct
-//! clipped sensor samples or undo clipping caused by an in-range table lookup.
+//! tables or compress peaks before both. Both paths use the measured SDR tone response.
+//! The optional green estimate can reduce colour casts at sensor white.
+//! It cannot restore detail missing from all three channels.
 const std = @import("std");
 const dcp = @import("dcp.zig");
 const probe = @import("profile_probe.zig");
@@ -65,10 +65,33 @@ pub const PatchShoulder = struct {
     }
 };
 
+/// Estimate missing green near sensor white from excess white-balanced
+/// red and blue. Add only the excess to preserve green detail. Fade in
+/// before clipping and fade out for strongly coloured highlights.
+pub fn recoverGreen(camera: RGB, neutral: RGB) RGB {
+    if (camera[1] <= 0.5 or neutral[1] != 1) return camera;
+    const red = camera[0] / neutral[0];
+    const blue = camera[2] / neutral[2];
+    const excess = (red + blue) / 2 - 1;
+    if (excess <= 0) return camera;
+    const strength = @min(1, (camera[1] - 0.5) * 2.5);
+    const ratio = @min(red, blue) / @max(red, blue);
+    const agreement = std.math.clamp((ratio - 0.5) * 6, 0, 1);
+    return .{ camera[0], camera[1] + excess * strength * agreement, camera[2] };
+}
+
 /// Use the caller's deferred LookTable and linear exposure multiplier.
-pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table, patch: ?PatchShoulder) !RGB {
+pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table, patch: ?PatchShoulder, early_shoulder: bool) !RGB {
     if (!(ramp > 0) or !std.math.isFinite(ramp)) return error.InvalidGain;
     var rgb = try matrix.convert(transform.first, transform.second, transform.share, transform.neutral, camera);
+    if (early_shoulder) {
+        // The patch curve measures exposed peaks. Undo only the exposure
+        // after compression so HueSatMap still sees pre-exposure values.
+        const curve = patch orelse return error.MissingShoulder;
+        for (&rgb) |*v| v.* *= ramp;
+        rgb = curves.applyTone(rgb, curve, PatchShoulder.eval);
+        for (&rgb) |*v| v.* /= ramp;
+    }
     if (transform.map1) |a| rgb = mapped(a, transform.map2 orelse a, transform.share, rgb);
     for (&rgb) |*v| {
         v.* *= ramp;
@@ -77,8 +100,11 @@ pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Ta
     if (look) |table| rgb = mapped(table, table, 1, rgb);
     for (&rgb) |*v| {
         if (!std.math.isFinite(v.*)) return error.InvalidSample;
-        v.* = @max(0, v.*);
+        // HueSatMap can boost a compressed peak above one after exposure.
+        // Keep this headroom through LookTable, then bound the SDR output.
+        v.* = if (early_shoulder) std.math.clamp(v.*, 0, 1) else @max(0, v.*);
     }
+    if (early_shoulder) return rgb;
     if (patch) |curve| return curves.applyTone(rgb, curve, PatchShoulder.eval);
     return curves.applyTone(rgb, @as(f64, 0.5), shoulder);
 }
@@ -131,11 +157,11 @@ test "camera white is not a sensor clipping threshold" {
     const identity = [9]f64{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
     const p = dcp.Profile{ .model = "Test", .matrix1 = identity, .forward1 = identity };
     const t = try probe.Transform.init(p, "Test", 5000, .{ 1, 1, 0.5 });
-    const lower = try develop(t, .{ 1, 1, 0.5 }, 1, null, null);
-    const higher = try develop(t, .{ 1, 1, 1 }, 1, null, null);
+    const lower = try develop(t, .{ 1, 1, 0.5 }, 1, null, null, false);
+    const higher = try develop(t, .{ 1, 1, 1 }, 1, null, null, false);
     try std.testing.expectApproxEqAbs(@as(f64, 0.75), lower[2], 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, 0.875), higher[2], 1e-12);
-    try std.testing.expectError(error.InvalidGain, develop(t, lower, 0, null, null));
+    try std.testing.expectError(error.InvalidGain, develop(t, lower, 0, null, null, false));
 }
 
 test "map precedes linear exposure and deferred look precedes shoulder" {
@@ -143,10 +169,31 @@ test "map precedes linear exposure and deferred look precedes shoulder" {
     const p = dcp.Profile{ .model = "Test", .matrix1 = forward, .forward1 = forward, .map1 = fixture(1, 2) };
     const t = try probe.Transform.init(p, "Test", 5000, .{ 1, 1, 1 });
     // Blue at 0.75 reaches the table's SDR ceiling, then halves twice.
-    const blue = try develop(t, .{ 0, 0, 0.75 }, 0.5, fixture(1, 0.5), null);
+    const blue = try develop(t, .{ 0, 0, 0.75 }, 0.5, fixture(1, 0.5), null, false);
     try std.testing.expectApproxEqAbs(@as(f64, 0.25), blue[2], 1e-12);
-    const boosted = try develop(t, .{ 0, 0, 0.75 }, 4, fixture(1, 0.5), null);
+    const boosted = try develop(t, .{ 0, 0, 0.75 }, 4, fixture(1, 0.5), null, false);
     try std.testing.expectApproxEqAbs(@as(f64, 0.875), boosted[2], 1e-12);
+}
+
+test "early patch shoulder compresses exposed peaks before both tables" {
+    const forward = [9]f64{ 0.7977, 0.1352, 0.0313, 0.2880, 0.7119, 0.0001, 0, 0, 0.8249 };
+    const p = dcp.Profile{ .model = "Test", .matrix1 = forward, .forward1 = forward, .map1 = fixture(1, 0.5) };
+    const t = try probe.Transform.init(p, "Test", 5000, .{ 1, 1, 1 });
+    const curve = try PatchShoulder.init(t.neutral, 2);
+    const blue: RGB = .{ 0, 0, 0.75 };
+    const look = fixture(1, 0.5);
+    const early = try develop(t, blue, 2, look, curve, true);
+    const late = try develop(t, blue, 2, look, curve, false);
+    try std.testing.expectApproxEqAbs(curve.eval(1.5) / 4, early[2], 1e-12);
+    try std.testing.expectApproxEqAbs(curve.eval(0.375), late[2], 1e-12);
+    try std.testing.expectError(error.MissingShoulder, develop(t, blue, 2, look, null, true));
+
+    var boost = t;
+    boost.map1 = fixture(1, 2);
+    const recovered = try develop(boost, blue, 2, look, curve, true);
+    try std.testing.expectApproxEqAbs(curve.eval(1.5), recovered[2], 1e-12);
+    const clipped = try develop(boost, blue, 2, null, curve, true);
+    try std.testing.expectEqual(1.0, clipped[2]);
 }
 
 test "patch shoulder varies with maximum channel gain and baseline" {
@@ -160,4 +207,21 @@ test "patch shoulder varies with maximum channel gain and baseline" {
     try std.testing.expectEqual(1.0, at_three.eval(6));
     try std.testing.expectError(error.UnsupportedGain, PatchShoulder.init(.{ 1, 1, 1 }, 1));
     try std.testing.expectError(error.UnsupportedGain, PatchShoulder.init(n, 2.01));
+}
+
+test "recover green smoothly near sensor white with consistent red and blue" {
+    const n: RGB = .{ 0.5, 1, 0.625 };
+    const neutral: RGB = .{ 0.625, 1, 0.78125 };
+    try std.testing.expectEqual(RGB{ 0.625, 1.25, 0.78125 }, recoverGreen(neutral, n));
+    try std.testing.expectEqual(RGB{ 1, 1.8, 1 }, recoverGreen(.{ 1, 1, 1 }, n));
+    try std.testing.expectEqual(neutral, recoverGreen(neutral, .{ 0.5, 0.875, 1 }));
+    const near = 65534.0 / 65535.0;
+    try std.testing.expectEqual(near + 0.25, recoverGreen(.{ 0.625, near, 0.78125 }, n)[1]);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.825), recoverGreen(.{ 0.625, 0.7, 0.78125 }, n)[1], 1e-12);
+    for ([_]RGB{
+        .{ 0.625, 0.5, 0.78125 },
+        .{ 0.4, 1, 0.5 },
+        .{ 1, 1, 0.01 },
+        .{ 0, 1, 1 },
+    }) |camera| try std.testing.expectEqual(camera, recoverGreen(camera, n));
 }

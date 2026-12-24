@@ -106,15 +106,22 @@ class ProfileRenderTests(unittest.TestCase):
                 # A single forward matrix cancels the diagonal after white balance.
                 np.testing.assert_array_equal(np.load(output), np.load(self.root / "plain.npy"))
 
-    def warp_fixture(self, orientation=1, *, origin=1, bottom=6, factor=.5):
+    def warp_fixture(self, orientation=1, *, origin=1, bottom=6, factor=.5, margins=False):
         meta = dict(self.meta, width=132, height=6, rawWidth=132, rawHeight=6, left=0, top=0,
                     black=[0]*4, white=65535, crop=[1, 1, 130, 4], orientation=orientation)
+        if margins:
+            meta.update(width=138, height=12, rawWidth=140, rawHeight=14,
+                        left=2, top=2, crop=[5, 4, 130, 4], canonLevels=True)
         (self.root / "meta.json").write_text(json.dumps(meta))
         raw = np.zeros((6, 132, 3), dtype="<u2")
         raw[1:5, 1:131] = np.arange(130)[:, None] * [41, 91, 63]
+        if margins:
+            raw = np.full((12, 138, 3), 65535, dtype="<u2")
+            raw[2:, 2:] = 0
+            raw[2:, 4, 0] = 4096
         raw.tofile(self.root / "camera.bin")
         k = np.zeros((3, 6))
-        k[:, 0] = (factor, 1, .75)
+        k[:, 0] = (factor, 1, 1 if margins else .75)
         op = struct.pack(">6I20d", 1, 1, 0x01030000, 0, 164, 3, *k.flat, .5, .5)
         tags = [
             (274, "H", 1, orientation, False), (50706, "B", 4, (1, 4, 0, 0), False),
@@ -124,9 +131,51 @@ class ProfileRenderTests(unittest.TestCase):
             (50829, "I", 4, (0, 0, bottom, 132), False), (51022, 7, len(op), op, False),
         ]
         path = self.root / "camera.dng"
-        tifffile.imwrite(path, np.zeros((6, 132), np.uint16), photometric=32803,
+        if margins:
+            tags = [t for t in tags if t[0] not in (50719, 50829)]
+            tags += [(50719, "H", 2, (3, 2), False), (50829, "I", 4, (4, 4, 14, 140), False)]
+        tifffile.imwrite(path, np.zeros((meta["rawHeight"], meta["rawWidth"]), np.uint16), photometric=32803,
                          metadata=None, extratags=tags)
         return path
+
+    def test_camera_warp_reads_the_same_physical_margin_after_rotation(self):
+        # The first column maps half a pixel into the red margin. The
+        # synthetic profile swaps red with blue and applies 3x red gain.
+        for orientation in (1, 8):
+            dng = self.warp_fixture(orientation, factor=1 + .5 / 65, margins=True)
+            for bicubic, weight in ((False, .5), (True, .59375)):
+                output = self.root / f"margin-{orientation}-{bicubic}.npy"
+                info = render(self.root, self.profile, output, stage="matrix", reference_dng=dng,
+                              camera_warp=True, bicubic=bicubic)
+                self.assertEqual(info["bicubic"], bicubic)
+                frame = np.load(output)
+                upright = np.rot90(frame, -1) if orientation == 8 else frame
+                np.testing.assert_allclose(upright[:, 0, 2], weight * 4096 * 3 / 65535, atol=2e-6)
+                self.assertLess(upright[:, 1:].max(), 1e-5)
+
+    def test_experiment_dependencies(self):
+        output = self.root / "bad.npy"
+        for change in (dict(bicubic=True), dict(cross_chroma=True, smooth_chroma=True),
+                       dict(early_shoulder=True), dict(recover_green=True)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                render(self.root, self.profile, output, **change)
+            self.assertFalse(output.exists())
+
+    def test_recovery_restores_balanced_highlights_before_profile_tables(self):
+        self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)])
+        # Balanced red and blue indicate 1.2, green stopped at sensor white.
+        camera = np.full((4, 5, 3), [26214, 65535, 52428], dtype="<u2")
+        camera.tofile(self.root / "camera.bin")
+        args = dict(measured_tone=self.root, patch_shoulder=True, early_shoulder=True)
+        with patch.object(baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097)):
+            before = self.root / "before.npy"
+            after = self.root / "after.npy"
+            render(self.root, self.profile, before, **args)
+            info = render(self.root, self.profile, after, recover_green=True, cross_chroma=True, **args)
+        self.assertTrue(info["recoverGreen"] and info["earlyShoulder"] and info["crossChroma"])
+        self.assertGreater(np.ptp(np.load(before)), .01)
+        expected = .213 - .811 * np.expm1((.213 - 1.2) / .811)
+        np.testing.assert_allclose(np.load(after), expected, atol=2e-6)
 
     def test_camera_warp_precedes_profile_and_chroma_filter(self):
         # Each plane is a linear ramp. A constant radial factor maps it to

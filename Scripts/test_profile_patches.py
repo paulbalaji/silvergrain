@@ -65,6 +65,34 @@ class PatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dimensions"):
             patches.samples(image[:-1])
 
+    def test_green_steps_and_matched_surrounds(self):
+        capture = self.root / "stress"
+        charts = list(patches.charts(self.root, self.source, stress=True))
+        manifest = patches.reference_capture.prepare(capture, charts, "16.1", "15.4")
+        for path, _ in charts[:2]:
+            raw = tifffile.imread(path)
+            np.testing.assert_array_equal(raw[66, 67 + np.arange(20, 24)*64], [16379, 16381, 16382, 16383])
+            self.assertEqual(len(np.unique(raw[66, 66 + np.arange(24)*64])), 1)
+        dark, bright = (tifffile.imread(path) for path, _ in charts[2:])
+        np.testing.assert_array_equal(dark[194:258], bright[194:258])
+        self.assertNotEqual(dark[66, 66], bright[66, 66])
+        image = np.zeros((1152, 1664, 3), np.uint16)
+        candidate = image.copy()
+        candidate[64:128, 64:128] = 32000
+
+        def read(path, *, mmap):
+            return candidate if path.parent == self.root else image
+
+        with patch.object(patches.reference_run, "validate", return_value=(manifest, "123")), \
+                patch.object(patches.prophoto, "read_tiff", read):
+            rows = patches.score_stress(capture, self.source, self.root)["frames"]
+            errors = [row["delta_e_00"] for row in rows]
+            self.assertEqual([e["count"] for e in errors], [384, 384, 96, 96])
+            self.assertGreater(errors[0]["mean"], 0)
+            self.assertEqual(errors[2]["mean"], 0)
+            with self.assertRaisesRegex(ValueError, "complete"):
+                patches.measure(capture, self.source, self.root)
+
     def test_fit_ignores_clipped_steps(self):
         x = patches.LEVELS
         y = np.minimum(x, .25) - .9 * np.expm1(-np.maximum(x - .25, 0) / .9)

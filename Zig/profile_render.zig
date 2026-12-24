@@ -9,6 +9,7 @@ const enhanced = @import("enhanced_profile.zig");
 const headroom = @import("profile_headroom.zig");
 const wb = @import("dcp_neutral.zig");
 const Stage = enum(u8) { matrix, map, look, tone };
+const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover };
 
 const Response = [4097]f64;
 
@@ -65,8 +66,11 @@ export fn sg_camera_chroma(
     width: usize,
     top: usize,
     neutral: *const RGB,
+    cross: bool,
 ) c_int {
-    @import("camera_chroma.zig").smooth(input[0..input_count], output[0..output_count], width, top, neutral.*) catch return 4;
+    const chroma = @import("camera_chroma.zig");
+    const filter = if (cross) &chroma.cross else &chroma.smooth;
+    filter(input[0..input_count], output[0..output_count], width, top, neutral.*) catch return 4;
     return 0;
 }
 
@@ -138,8 +142,12 @@ export fn sg_profile_render(
         if (stage != .tone or profile.curve != null or profile.disable_black) return 5;
         if (!validResponse(samples)) return 4;
     }
-    const preserve = highlight_mode != 0;
-    if (highlight_mode > 2 or (preserve and (response == null or ev < 0 or linear_gain))) return 7;
+    if (highlight_mode > @backingInt(Highlights.early_recover)) return 7;
+    const mode: Highlights = @fromBackingInt(highlight_mode);
+    const preserve = mode != .none;
+    const recover = mode == .patch_recover or mode == .early_recover;
+    const early = mode == .early or mode == .early_recover;
+    if (preserve and (response == null or ev < 0 or linear_gain)) return 7;
     const look = if (blob) |bytes_look| blk: {
         if (response == null or ev < 0 or points == null or base_name == null) return 6;
         const base = std.mem.span(base_name.?);
@@ -149,7 +157,7 @@ export fn sg_profile_render(
     } else null;
     defer if (look) |l| l.deinit();
     const ramp = @exp2(if (linear_gain) ev else @max(0, ev));
-    const patch = if (highlight_mode == 2) headroom.PatchShoulder.init(transform.neutral, ramp) catch return 8 else null;
+    const patch = if (preserve and mode != .fixed) headroom.PatchShoulder.init(transform.neutral, ramp) catch return 8 else null;
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)
         curves.Curve.init(allocator, profile.curve.?) catch return 3
@@ -172,8 +180,9 @@ export fn sg_profile_render(
     for (input[0..count], output[0..count]) |src, *dst| {
         var camera: RGB = undefined;
         for (&camera, src) |*v, sample| v.* = @as(f64, @floatFromInt(sample)) / 65535;
+        if (recover) camera = headroom.recoverGreen(camera, transform.neutral);
         var rgb = if (preserve)
-            headroom.develop(transform, camera, ramp, profile.look, patch) catch return 4
+            headroom.develop(transform, camera, ramp, profile.look, patch, early) catch return 4
         else blk: {
             var mapped = (transform.stages(camera) catch return 4).mapped;
             if (stage == .look or stage == .tone) {

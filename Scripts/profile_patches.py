@@ -9,9 +9,9 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import baseline_metrics, prophoto, reference_capture, reference_run
+    from . import baseline_metrics, metrics, prophoto, reference_capture, reference_run
 else:
-    import baseline_metrics, prophoto, reference_capture, reference_run
+    import baseline_metrics, metrics, prophoto, reference_capture, reference_run
 
 
 PROFILE = "Adobe Standard v2"
@@ -26,7 +26,26 @@ LEVELS = np.array([0, .001, .002, .005, .01, .02, .03, .05, .08, .10, .125, .18,
                    .20, .25, .3, .4, .5, .6, .7, .8, .9, 1, 1.125, 1.25])
 
 
-def charts(folder, source):
+def stress_charts():
+    # Fixed red and blue per row. End at four, two and one sensor codes
+    # below green white, then at white itself.
+    green = [.2, .35, .5, .6, .65, .7, .75, .8, .825, .85, .875, .9, .925, .95, .96, .97,
+             .98, .99, .995, .999, 1 - 4/15871, 1 - 2/15871, 1 - 1/15871, 1]
+    pairs = [(x, x) for x in (.85, .95, 1, 1.025, 1.05, 1.1, 1.15, 1.2, 1.25, 1.35, 1.5)]
+    pairs += [(1.4, .8), (.8, 1.4), (1.4, 1.1), (1.1, 1.4), (1.5, .6)]
+    sweep = np.array([[(r, g, b) for g in green] for r, b in pairs])
+    for name, gains in GAINS[:2]:
+        yield "green-" + name, gains, sweep
+
+    grey = np.array([0, .0002, .0005, .00075, .001, .0015, .002, .003, .004, .005, .0075, .01,
+                     .015, .02, .03, .04, .05, .08, .1, .125, .18, .25, .4, .6])
+    for name, level in (("dark", .001), ("bright", .65)):
+        surround = np.full((16, 24, 3), level)
+        surround[2::4] = grey[:, None]
+        yield name, GAINS[0][1], surround
+
+
+def charts(folder, source, *, stress=False):
     # Read only camera identity and the two embedded calibration illuminants
     # and matrices. No image data, previews, serial number, EXIF or XMP.
     with tifffile.TiffFile(source) as image:
@@ -42,9 +61,10 @@ def charts(folder, source):
         tags = [(t.code, t.dtype, t.count, t.value, False) for t in page.tags
                 if t.code in (271, 272, 50708, 50721, 50722, 50778, 50779)]
 
-    for name, gains in GAINS:
-        neutral = 1024 / np.array(gains)
-        rgb = np.array(BANDS)[:, None, :] * LEVELS[None, :, None] * neutral
+    patches = np.array(BANDS)[:, None, :] * LEVELS[None, :, None]
+    controls = stress_charts() if stress else ((name, gains, patches) for name, gains in GAINS)
+    for name, gains, signal in controls:
+        rgb = signal * (1024 / np.array(gains))
         codes = np.rint(np.minimum(1, rgb) * (16383 - 512)) + 512
         raw = np.full((1156, 1668), 512, "<u2")
         # Two-pixel demosaic margin, 64-pixel border and 64x64 RGGB patches.
@@ -64,9 +84,9 @@ def charts(folder, source):
         yield path, PROFILE
 
 
-def prepare(root, source, lightroom, process, reuse_catalogue):
+def prepare(root, source, lightroom, process, reuse_catalogue, stress=False):
     with tempfile.TemporaryDirectory() as tmp:
-        reference_capture.prepare(root, list(charts(Path(tmp), source)), lightroom, process,
+        reference_capture.prepare(root, list(charts(Path(tmp), source, stress=stress)), lightroom, process,
                                   reuse_catalogue=reuse_catalogue)
 
 
@@ -105,17 +125,44 @@ def fit_shoulder(inverse):
     return dict(knee=float(knee), width=float(width), mae=float(loss[i, j]))
 
 
-def measure(root, source, measured_tone):
+def verified(root, source, *, stress=False):
     manifest, build = reference_run.validate(root)
     frames = manifest["frames"]
-    if len(frames) != len(GAINS) or manifest.get("lens_sweep") or manifest.get("look_pair"):
+    if len(frames) != (4 if stress else len(GAINS)) or manifest.get("lens_sweep") or manifest.get("look_pair"):
         raise ValueError("Expected the complete patch controls")
     with tempfile.TemporaryDirectory() as tmp:
-        for frame, (path, profile) in zip(frames, charts(Path(tmp), source)):
+        for frame, (path, profile) in zip(frames, charts(Path(tmp), source, stress=stress)):
             if frame["profile"] != profile or frame["sha256"] != reference_capture.digest(path):
                 raise ValueError(f"Expected generated {path.stem} chart and matching profile")
 
-    expected = manifest["lightroom"], manifest["process"], build
+    return frames, (manifest["lightroom"], manifest["process"], build)
+
+
+def patch_error(a, b):
+    errors = metrics._delta_e_00(np.moveaxis(prophoto.lab(a), -1, 0), np.moveaxis(prophoto.lab(b), -1, 0))
+    return dict(count=errors.size, mean=float(errors.mean()), p95=float(np.percentile(errors, 95)))
+
+
+def score_stress(root, source, candidates):
+    frames, version = verified(root, source, stress=True)
+    rows, surrounds = [], []
+    for frame, (name, _, _) in zip(frames, stress_charts()):
+        file = Path(frame["file"]).with_suffix(".tif")
+        neutral = prophoto.read_tiff(root / "neutral" / file, mmap=True)
+        if not np.array_equal(neutral, prophoto.read_tiff(root / "repeat" / file, mmap=True)):
+            raise ValueError(f"Neutral repeat changed for {name}")
+        ref = samples(neutral)
+        test = samples(prophoto.read_tiff(candidates / file, mmap=True))
+        if name in ("dark", "bright"):
+            ref, test = ref[2::4], test[2::4]
+            surrounds.append(ref)
+        rows.append(dict(chart=name, delta_e_00=patch_error(test, ref)))
+    return dict(lightroom=version[0], process=version[1], build=version[2], frames=rows,
+                reference_surround_delta_e_00=patch_error(*surrounds))
+
+
+def measure(root, source, measured_tone):
+    frames, expected = verified(root, source)
     ramp = baseline_metrics.measured_response(measured_tone, expected=expected)
     results = []
     for frame, (name, gains) in zip(frames, GAINS):
@@ -136,20 +183,26 @@ def measure(root, source, measured_tone):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for action in ("prepare", "measure"):
+    for action in ("prepare", "measure", "score-stress"):
         command = commands.add_parser(action)
         command.add_argument("root", type=Path)
         command.add_argument("--source", type=Path, required=True)
         if action == "prepare":
+            command.add_argument("--stress", action="store_true", help="Generate green and grey surround controls")
             command.add_argument("--lightroom", required=True)
             command.add_argument("--process", required=True)
             command.add_argument("--reuse-catalogue", type=Path, required=True)
+        elif action == "score-stress":
+            command.add_argument("--candidates", type=Path, required=True)
         else:
             command.add_argument("--measured-tone", type=Path, required=True)
     args = vars(parser.parse_args())
     try:
-        if args.pop("command") == "prepare":
+        action = args.pop("command")
+        if action == "prepare":
             prepare(**args)
+        elif action == "score-stress":
+            print(json.dumps(score_stress(**args), allow_nan=False))
         else:
             print(json.dumps(measure(**args), allow_nan=False))
     except (ValueError, OSError, KeyError, TypeError) as exc:

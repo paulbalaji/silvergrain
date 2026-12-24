@@ -107,8 +107,17 @@ class WarpProbeTests(unittest.TestCase):
         self.render()
         np.testing.assert_array_equal(prophoto.read_tiff(self.output), expected)
 
+    def test_off_axis_centre_and_rotated_margins(self):
+        for orientation, centre, offset in ((1, (17, 54.5), (3, 1)), (8, (54.5, 52), (1, 7))):
+            self.fixture(orientation, center=(.25, .75))
+            info, _ = warp_probe._geometry(self.source)
+            self.assertEqual((info["cx"], info["cy"]), centre)
+            self.assertEqual((info["cropX"], info["cropY"]), offset)
+            self.assertAlmostEqual(info["radius"], np.hypot(60, 55.5))
+
     def test_reject_unsupported_geometry(self):
-        for opts in (dict(orientation=6), dict(crop=(11, 2)), dict(center=(.6, .5)), dict(flags=1),
+        for opts in (dict(orientation=6), dict(crop=(11, 2)), dict(center=(1.01, .5)), dict(flags=1),
+                     dict(center=(.5, np.nan)), dict(center=(-.1, .5)),
                      dict(planes=b"\x02\x01\x00")):
             self.fixture(**opts)
             with self.assertRaises(ValueError):

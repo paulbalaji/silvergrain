@@ -49,7 +49,7 @@ def _kernel():
     smooth.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"), ct.c_size_t,
                        np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
                        ct.c_size_t, ct.c_size_t, ct.c_size_t,
-                       np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS")]
+                       np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"), ct.c_bool]
     smooth.restype = ct.c_int
     kernel.restype = ct.c_int
     return kernel, smooth, replay
@@ -109,58 +109,56 @@ def _srgb(linear):
     return np.rint(encoded * 65535).astype(np.uint16)
 
 
-def _warp_reader(rgb, dng, meta):
-    """Read warped strips from the upright, unbalanced camera crop."""
+def _warp_reader(folder, dng, meta, bicubic):
+    """Sample upright camera RGB from the entire active area, including the crop margins."""
     if __package__:
         from . import warp_probe
     else:
         import warp_probe
 
     info, k = warp_probe._geometry(dng)
-    h, w = rgb.shape[:2]
-    with tifffile.TiffFile(dng) as t:
-        main = t.pages[0]
-        raw, = (p for p in (main, *(main.pages or ())) if p.photometric == 32803)
-        top, left = meta["top"], meta["left"]
-        active = (top, left, top + meta["height"], left + meta["width"])
-        if ((raw.imagewidth, raw.imagelength) != (meta["rawWidth"], meta["rawHeight"])
-                or raw.tags.valueof(50829) != active or info["orientation"] != meta["orientation"]
-                or (info["height"], info["width"]) != (h, w)):
-            raise ValueError("Camera warp requires matching active area and upright crop")
-
-    # The inverse map needs random access. Back its RGBA input with an
-    # anonymous file and keep only the current output strip in memory.
-    warp = warp_probe._kernel()
-    with tempfile.TemporaryFile() as scratch:
-        for y in range(0, h, 128):
-            block = rgb[y:y+128]
-            buf = np.empty((len(block), w, 4), np.float32)
-            buf[..., :3] = block
-            buf[..., 3] = 1
-            scratch.write(buf)
-        scratch.flush()
-        rgba = np.memmap(scratch, mode="r", dtype=np.float32, shape=(h, w, 4))
+    left, top, aw, ah = info["active"]
+    x, y = left - meta["left"], top - meta["top"]
+    # A native CR3 can include additional pixels before the converted
+    # active area. read_reference has already matched the physical crop.
+    if (info["rawSize"] != (meta["rawWidth"], meta["rawHeight"])
+            or info["orientation"] != meta["orientation"]
+            or (x + aw, y + ah) != (meta["width"], meta["height"])
+            or ((x or y) and not meta.get("canonLevels"))):
+        raise ValueError("Camera warp requires matching active area and upright crop")
+    active, _, _ = _frame(folder, dict(meta, crop=[x, y, aw, ah]))
+    camera = np.ascontiguousarray(active)
+    _, warp = warp_probe._kernel()
+    dx, dy, w = info["cropX"], info["cropY"], info["width"]
 
     def read(start, stop):
         rows = stop - start
         dst = np.empty((rows, w, 3), np.float32)
-        status = warp(rgba, w, h, dst, start, rows, info["cx"], info["cy"], info["radius"], k)
-        if status or not 0 <= dst.min() <= dst.max() <= 65535:
+        status = warp(camera, camera.shape[1], camera.shape[0], dst, dx, dy + start, w, rows,
+                      info["cx"] + dx, info["cy"] + dy, info["radius"], k, bicubic)
+        if status or not np.isfinite(dst).all():
             raise ValueError(f"Invalid camera warp (status {status})")
-        return np.rint(dst).astype(np.uint16)
+        # Negative cubic lobes can push valid samples beyond the RGB16
+        # camera buffer. Bound once after both axes, before quantisation.
+        return np.rint(np.clip(dst, 0, 65535)).astype(np.uint16)
 
     return read
 
 
 def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, reference_dng=None,
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
-           enhanced_profile=None, preserve_highlights=False, patch_shoulder=False):
+           enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
+           early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if not 0 < profile.stat().st_size <= 64 << 20:
         raise ValueError("Invalid DCP size")
     data = profile.read_bytes()
     meta = json.loads((folder / "meta.json").read_text())
     signature, diagonal, scale = None, np.ones(3), 1
+    if bicubic and not camera_warp:
+        raise ValueError("Bicubic interpolation requires camera warp")
+    if smooth_chroma and cross_chroma:
+        raise ValueError("Choose one chroma filter")
     if camera_warp and reference_dng is None:
         raise ValueError("Camera warp requires a reference DNG")
     if reference_dng is not None:
@@ -178,7 +176,13 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         diagonal = np.ascontiguousarray(ref["diagonal"], dtype=np.float64)
     if patch_shoulder and preserve_highlights:
         raise ValueError("Choose one highlight experiment")
-    highlight_mode = 2 if patch_shoulder else int(preserve_highlights)
+    if (early_shoulder or recover_green) and not patch_shoulder:
+        raise ValueError("Early shoulder and green recovery require the patch shoulder")
+    highlight_mode = int(preserve_highlights)
+    if patch_shoulder:
+        # Match Highlights in Zig/profile_render.zig. Each shoulder position
+        # has a plain mode followed by the corresponding recovery mode.
+        highlight_mode = (4 if early_shoulder else 2) + int(recover_green)
     if highlight_mode and scale != 1:
         raise ValueError("Highlight experiment requires unit reference scale")
     rgb, model, neutral = _frame(folder, meta)
@@ -211,21 +215,21 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         if linear:
             raise ValueError("ProPhoto reference requires TIFF output")
         icc = prophoto.reference_icc(prophoto_reference, rgb.shape)
-    # Bound temporary buffers to one strip, even for transposed portrait frames.
+    # Only the random-access warp needs a contiguous full active frame.
     def strips():
-        warped = _warp_reader(rgb, reference_dng, meta) if camera_warp else None
+        warped = _warp_reader(folder, reference_dng, meta, bicubic) if camera_warp else None
         for y in range(0, len(rgb), 128):
             end = min(y + 128, len(rgb))
-            halo = 2 if smooth_chroma else 0
+            halo = 2 if smooth_chroma else int(cross_chroma)
             start = max(0, y - halo)
             stop = min(end + halo, len(rgb))
             src = warped(start, stop) if warped else np.ascontiguousarray(rgb[start:stop], dtype=np.uint16)
             if scale != 1:
                 src = np.rint(np.minimum(src * float(scale), 65535)).astype(np.uint16)
-            if smooth_chroma:
+            if halo:
                 filtered = np.empty((end - y, rgb.shape[1], 3), np.uint16)
                 if smooth(src, src.size // 3, filtered, filtered.size // 3,
-                          rgb.shape[1], y - start, neutral / neutral.max()):
+                          rgb.shape[1], y - start, neutral / neutral.max(), cross_chroma):
                     raise ValueError("Invalid chroma input")
                 src = filtered
             dst = np.empty(src.shape, np.float64)
@@ -265,6 +269,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 referenceScale=scale, calibrationApplied=bool(info[6]),
                 measuredTone=measured_tone is not None, linearGain=linear_gain, smoothChroma=smooth_chroma,
                 cameraWarp=camera_warp, preserveHighlights=preserve_highlights, patchShoulder=patch_shoulder,
+                earlyShoulder=early_shoulder, recoverGreen=recover_green, bicubic=bicubic, crossChroma=cross_chroma,
                 enhancedProfile=look and look["name"], enhancedSHA256=look and look["sha256"],
                 hasMap=bool(info[3]), hasLookTable=bool(info[4]), hasCurve=bool(info[5]))
 
@@ -287,5 +292,9 @@ if __name__ == "__main__":
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
     parser.add_argument("--camera-warp", action="store_true",
                         help="Apply the matching reference DNG warp in camera RGB before the profile")
+    parser.add_argument("--bicubic", action="store_true", help="Use cubic convolution for the camera warp")
+    parser.add_argument("--early-shoulder", action="store_true", help="Apply the patch shoulder before both DCP tables")
+    parser.add_argument("--recover-green", action="store_true", help="Estimate clipped green before the patch shoulder")
+    parser.add_argument("--cross-chroma", action="store_true", help="Filter camera chroma using four adjacent pixels")
     parser.add_argument("--smooth-chroma", action="store_true", help="Test camera chroma smoothing before the matrix")
     print(json.dumps(render(**vars(parser.parse_args())), allow_nan=False))

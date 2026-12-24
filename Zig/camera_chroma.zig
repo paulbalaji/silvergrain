@@ -21,10 +21,7 @@ fn quantize(value: f64) u16 {
     return lower + @as(u16, @intFromBool(fraction > 0.5 or (fraction == 0.5 and lower % 2 == 1)));
 }
 
-/// Write whole rows beginning at input row top into a separate buffer.
-/// Include two rows of input above and below the output wherever available.
-/// At frame edges the 5x5 mean uses only the available samples.
-pub fn smooth(input: []const Pixel, output: []Pixel, width: usize, top: usize, neutral: [3]f64) !void {
+fn validate(input: []const Pixel, output: []Pixel, width: usize, top: usize, neutral: [3]f64) !void {
     if (width == 0 or input.len == 0 or input.len % width != 0 or output.len % width != 0)
         return error.InvalidDimensions;
     const height = input.len / width;
@@ -32,7 +29,55 @@ pub fn smooth(input: []const Pixel, output: []Pixel, width: usize, top: usize, n
     if (top > height or rows > height - top) return error.InvalidDimensions;
     for (neutral) |n| if (!(n > 0 and n <= 1) or !std.math.isFinite(65535 / n)) return error.InvalidNeutral;
     if (@max(neutral[0], neutral[1], neutral[2]) != 1) return error.InvalidNeutral;
+}
 
+const Triplet = @Vector(3, f64);
+
+/// Filter a warped strip with a one-row halo. The four axial neighbours
+/// together contribute at most half the chroma. Subtracting the balanced
+/// luma difference preserves brightness detail before clipping and rounding.
+pub fn cross(input: []const Pixel, output: []Pixel, width: usize, top: usize, neutral: [3]f64) !void {
+    try validate(input, output, width, top, neutral);
+    const wb: Triplet = neutral;
+    for (output, top * width..) |*dst, i| {
+        const pixel = input[i];
+        const centre: Triplet = @floatFromInt(@as(@Vector(3, u16), pixel));
+        const level = luminance(centre, neutral);
+        // A small floor keeps the edge threshold useful in deep shadows.
+        const threshold = 128 + 0.3 * level;
+        var total: f64 = 4;
+        var sum: Triplet = @splat(0);
+        const x = i % width;
+        const neighbours = [_]usize{
+            if (x > 0) i - 1 else i,
+            if (x + 1 < width) i + 1 else i,
+            if (i >= width) i - width else i,
+            if (i + width < input.len) i + width else i,
+        };
+        for (neighbours) |index| {
+            const other: Triplet = @floatFromInt(@as(@Vector(3, u16), input[index]));
+            const delta = other - centre;
+            const chroma = delta / wb - @as(Triplet, @splat(luminance(delta, neutral)));
+            const distance = @reduce(.Max, @abs(chroma)) / threshold;
+            const weight = 1 / (1 + distance * distance);
+            sum += chroma * @as(Triplet, @splat(weight));
+            total += weight;
+        }
+        // Fade out over the last 5% to preserve clipped sensor channels
+        // without a discontinuity at the final code.
+        const strength = @min(1, (65535 - @reduce(.Max, centre)) / (0.05 * 65535));
+        const result = centre + sum * @as(Triplet, @splat(strength / total)) * wb;
+        inline for (0..3) |j| dst[j] = quantize(@max(0, result[j]));
+    }
+}
+
+/// Write whole rows beginning at input row top into a separate buffer.
+/// Include two rows of input above and below the output wherever available.
+/// At frame edges the 5x5 mean uses only the available samples.
+pub fn smooth(input: []const Pixel, output: []Pixel, width: usize, top: usize, neutral: [3]f64) !void {
+    try validate(input, output, width, top, neutral);
+    const height = input.len / width;
+    const rows = output.len / width;
     for (top..top + rows) |y| {
         const first = y -| 2;
         const end = @min(y + 3, height);
@@ -110,4 +155,32 @@ test "a constant-luminance impulse has a clipped 5x5 footprint" {
     try testing.expectEqual(Pixel{ 400, 4800, 0 }, out[2 * 6 + 2]);
     try testing.expectEqual(Pixel{ 0, 5000, 0 }, out[2 * 6 + 3]);
     try testing.expectEqual(Pixel{ 0, 5000, 0 }, out[35]);
+}
+
+test "cross preserves balanced brightness detail and the sensor ceiling" {
+    const input = [_]Pixel{ .{ 0, 0, 0 }, .{ 100, 200, 150 }, .{ 200, 400, 300 } };
+    var out: [3]Pixel = undefined;
+    try cross(&input, &out, 1, 0, .{ 0.5, 1, 0.75 });
+    try testing.expectEqualSlices(Pixel, &input, &out);
+    const clipped = [_]Pixel{ .{ 65535, 64000, 60000 }, .{ 64000, 64000, 64000 }, .{ 65534, 64000, 60000 } };
+    try cross(&clipped, &out, 3, 0, unity);
+    try testing.expectEqual(clipped[0], out[0]);
+    try testing.expectEqual(clipped[2], out[2]);
+}
+
+test "cross uses axial neighbours and respects coloured edges" {
+    var input: [9]Pixel = @splat(.{ 1000, 1000, 1000 });
+    input[0] = .{ 3000, 0, 0 };
+    input[4] = .{ 1100, 950, 1000 };
+    var out: [9]Pixel = undefined;
+    try cross(&input, &out, 3, 0, unity);
+    try testing.expectEqual(Pixel{ 1051, 974, 1000 }, out[4]);
+    input[4] = .{ 3000, 0, 1000 };
+    try cross(&input, &out, 3, 0, unity);
+    try testing.expect(out[4][0] > 2900);
+    var strip: [3]Pixel = undefined;
+    try cross(input[0..6], &strip, 3, 0, unity);
+    try testing.expectEqualSlices(Pixel, out[0..3], &strip);
+    try cross(input[3..], &strip, 3, 1, unity);
+    try testing.expectEqualSlices(Pixel, out[6..], &strip);
 }
