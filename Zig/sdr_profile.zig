@@ -25,7 +25,7 @@ const scene = @import("import_scene.zig");
 const sharpen = @import("import_sharpen.zig");
 const Treatment = enum { srgb, prophoto, monochrome, sony_mono_noise, imported };
 
-fn decodePixel(table: *const [65536]f64, rgb: Camera) RGB {
+pub fn decodePixel(table: *const [65536]f64, rgb: Camera) RGB {
     return .{ table[rgb[0]], table[rgb[1]], table[rgb[2]] };
 }
 
@@ -44,11 +44,11 @@ fn sharpenLightness(table: *const [65536]f64, rgb: Camera, sharp: Camera) Camera
     return result;
 }
 
-fn proPhoto(x: f64) u16 {
+pub fn proPhoto(x: f64) u16 {
     return quantize(std.math.pow(f64, std.math.clamp(x, 0, 1), 256.0 / 461.0) * 65535.0);
 }
 
-fn decodeTable(table: *[65536]f64) void {
+pub fn decodeTable(table: *[65536]f64) void {
     for (table, 0..) |*v, i| v.* = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 65535.0, 461.0 / 256.0);
 }
 
@@ -76,13 +76,13 @@ fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, 
     return camera;
 }
 
-const Render = struct {
+pub const Render = struct {
     camera: []Camera,
     rgba: [][4]u16,
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, detail }, canon5d4: ?headroom.PatchShoulder },
+    sensor: union(enum) { r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, detail }, canon5d4: ?headroom.PatchShoulder },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -98,7 +98,7 @@ const Render = struct {
     fn linearPixel(self: *const Render, i: usize) !RGB {
         const src = headroom.unpack(self.camera[i]);
         var linear = switch (self.sensor) {
-            .q3, .a7iv, .zr => |patch| blk: {
+            .r6, .q3, .a7iv, .zr => |patch| blk: {
                 const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
                 break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
             },
@@ -217,6 +217,7 @@ const Render = struct {
             const code = switch (self.sensor) {
                 .q3, .a7iv, .zr => sharpenLightness(table, original, sharp),
                 .gr3, .canon5d4 => sharp,
+                .r6 => unreachable,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
         }
@@ -305,7 +306,7 @@ const Render = struct {
         ok.* = true;
     }
 
-    fn render(self: *const Render) !void {
+    pub fn render(self: *const Render) !void {
         var ok: [workers]bool = @splat(false);
         var threads: [workers - 1]std.Thread = undefined;
         var started: usize = 0;
@@ -330,7 +331,7 @@ fn supportsLook(name: []const u8) bool {
     return std.mem.eql(u8, name, "Adobe Standard") or std.mem.eql(u8, name, "Adobe Standard v2");
 }
 
-fn readLook(table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool) !?enhanced.Look {
+pub fn readLook(table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool) !?enhanced.Look {
     if (table_len == 0 and points_len == 0 and !mono) return null;
     if (table == null or points == null) return error.MissingLook;
     return try enhanced.init(table.?[0..table_len], points.?[0..points_len]);
@@ -724,7 +725,7 @@ fn percentile(sorted: []const f64, fraction: f64) f64 {
 
 /// Sample the upright, warped RGB16 crop before chroma filtering.
 /// The offset is in linear camera units, before exposure and the 1/256 cap.
-fn estimateBlack(allocator: std.mem.Allocator, pixels: []const Camera, width: usize, neutral: RGB) !f64 {
+pub fn estimateBlack(allocator: std.mem.Allocator, pixels: []const Camera, width: usize, neutral: RGB) !f64 {
     return estimateFloor(allocator, pixels, width, neutral, false);
 }
 

@@ -38,11 +38,15 @@ pub fn sampleCubic(input: [*]const Camera, width: usize, height: usize, c: usize
 }
 
 pub fn sample4x4(input: [*]const Camera, width: usize, height: usize, c: usize, i: usize, j: usize, wx: [4]f64, wy: [4]f64) ?f64 {
+    return sample4x4Strided(input, width, height, width, c, i, j, wx, wy);
+}
+
+fn sample4x4Strided(input: [*]const Camera, width: usize, height: usize, stride: usize, c: usize, i: usize, j: usize, wx: [4]f64, wy: [4]f64) ?f64 {
     if (i == 0 or i + 2 >= width or j == 0 or j + 2 >= height) return null;
     var value: f64 = 0;
     for (wy, 0..) |weight, y| {
         if (weight == 0) continue;
-        const row = (j + y - 1) * width;
+        const row = (j + y - 1) * stride;
         var line: f64 = 0;
         for (wx, 0..) |w, x| {
             if (w != 0) line += w * @as(f64, @floatFromInt(input[row + i + x - 1][c]));
@@ -71,7 +75,7 @@ pub export fn sg_warp_rectilinear(
     radius: f64,
     k: ?*const Radial,
 ) c_int {
-    return warp(RGBA, rgba, width, height, rgb_out, 0, top, width, rows, cx, cy, radius, k, false, false);
+    return warp(RGBA, rgba, width, height, width, rgb_out, 0, top, width, rows, cx, cy, radius, k, false, false);
 }
 
 /// Camera RGB16 includes active margins. Crop and centre use the same
@@ -92,7 +96,27 @@ pub export fn sg_warp_camera(
     bicubic: bool,
     rotated: bool,
 ) c_int {
-    return warp(Camera, camera, width, height, rgb_out, left, top, columns, rows, cx, cy, radius, k, bicubic, rotated);
+    return warp(Camera, camera, width, height, width, rgb_out, left, top, columns, rows, cx, cy, radius, k, bicubic, rotated);
+}
+
+/// Upright bicubic camera warp. The source starts at the active origin.
+/// Stride counts camera pixels, including columns outside the active area.
+pub fn warpCameraStrided(
+    camera: [*]const Camera,
+    width: usize,
+    height: usize,
+    stride: usize,
+    rgb_out: [*]RGB,
+    left: usize,
+    top: usize,
+    columns: usize,
+    rows: usize,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    k: *const Radial,
+) c_int {
+    return warp(Camera, camera, width, height, stride, rgb_out, left, top, columns, rows, cx, cy, radius, k, true, false);
 }
 
 fn warp(
@@ -100,6 +124,7 @@ fn warp(
     source: ?[*]const Pixel,
     width: usize,
     height: usize,
+    stride: usize,
     rgb_out: ?[*]RGB,
     left: usize,
     top: usize,
@@ -117,7 +142,7 @@ fn warp(
     const coeffs = k orelse return 1;
     if (columns == 0 or left >= width or columns > width - left or rows == 0 or top >= height or rows > height - top or
         width > std.math.maxInt(u32) or height > std.math.maxInt(u32) or
-        width > std.math.maxInt(usize) / @sizeOf(RGBA) / height) return 1;
+        stride < width or stride > std.math.maxInt(usize) / @sizeOf(RGBA) / height) return 1;
     const r2 = radius * radius;
     if (!std.math.isFinite(cx) or !std.math.isFinite(cy) or radius <= 0 or
         !std.math.isFinite(r2) or r2 == 0) return 1;
@@ -141,7 +166,7 @@ fn warp(
                 // A nonidentity polynomial can still map a pixel exactly
                 // onto the grid and must use its phase-zero neighbours.
                 if (Pixel == Camera and bicubic and p[0] == 1 and p[1] == 0 and p[2] == 0 and p[3] == 0) {
-                    dst[c] = @floatFromInt(input[y * width + x][c]);
+                    dst[c] = @floatFromInt(input[y * stride + x][c]);
                     continue;
                 }
                 const scale = p[0] + r * (p[1] + r * (p[2] + r * p[3]));
@@ -160,15 +185,15 @@ fn warp(
                     // upright y, so flooring the sensor phase rounds y up.
                     const tx = @floor(u * 32) / 32;
                     const ty = (if (rotated) @ceil(v * 32) else @floor(v * 32)) / 32;
-                    dst[c] = @floatCast(sampleCubic(input, width, height, c, i, j, tx, ty) orelse return 2);
+                    dst[c] = @floatCast(sample4x4Strided(input, width, height, stride, c, i, j, cubic(tx), cubic(ty)) orelse return 2);
                     continue;
                 }
                 const right = i + @as(usize, @intFromBool(u != 0));
                 const bottom = j + @as(usize, @intFromBool(v != 0));
-                const a = input[j * width + i];
-                const b = input[j * width + right];
-                const d = input[bottom * width + i];
-                const e = input[bottom * width + right];
+                const a = input[j * stride + i];
+                const b = input[j * stride + right];
+                const d = input[bottom * stride + i];
+                const e = input[bottom * stride + right];
                 if (Pixel == RGBA and (a[3] != 1 or b[3] != 1 or d[3] != 1 or e[3] != 1)) return 3;
                 const value = if (Pixel == RGBA)
                     mix(mix(a[c], b[c], u), mix(d[c], e[c], u), v)
@@ -202,6 +227,25 @@ test "camera warp uses active margins and rejects unsupported footprints" {
     k[0][0] = 1.1;
     try testing.expectEqual(2, sg_warp_camera(&input, 8, 6, &out, 2, 3, 5, 1, 2, 3, radius, &k, true, false));
     try testing.expectEqual(1, sg_warp_camera(&input, 8, 6, &out, 4, 0, 5, 1, 2, 3, radius, &k, false, false));
+}
+
+test "strided camera warp skips the four extra columns and excludes them from the footprint" {
+    var tight: [8 * 6]Camera = undefined;
+    var padded: [12 * 6]Camera = @splat(@splat(65535));
+    const active = padded[4..];
+    for (&tight, 0..) |*pixel, i| {
+        pixel.* = @splat(@intCast(i * i));
+        active[i / 8 * 12 + i % 8] = pixel.*;
+    }
+    var k = identity;
+    k[0][0] = 1.125;
+    var expected: [6]RGB = undefined;
+    var actual: [6]RGB = undefined;
+    try testing.expectEqual(0, sg_warp_camera(&tight, 8, 6, &expected, 2, 2, 3, 2, 3, 2.5, 5, &k, true, false));
+    try testing.expectEqual(0, warpCameraStrided(active, 8, 6, 12, &actual, 2, 2, 3, 2, 3, 2.5, 5, &k));
+    try testing.expectEqual(expected, actual);
+    try testing.expectEqual(2, warpCameraStrided(active, 8, 6, 12, &actual, 6, 2, 1, 1, 3, 2.5, 5, &k));
+    try testing.expectEqual(1, warpCameraStrided(active, 8, 6, 7, &actual, 2, 2, 1, 1, 3, 2.5, 5, &k));
 }
 
 test "camera cubic uses neighbours even at phase zero and returns signed overshoot" {

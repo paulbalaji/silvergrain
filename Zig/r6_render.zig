@@ -1,0 +1,187 @@
+//! Controlled ISO 100 R6 Mark III render after the LibRaw camera probe.
+//! The caller validates the conversion and supplies calibration from that same DNG.
+const std = @import("std");
+const sdr = @import("sdr_profile.zig");
+const profile = @import("profile_render.zig");
+const headroom = @import("profile_headroom.zig");
+const camera = @import("r6_camera.zig");
+const detail = @import("r6_detail.zig");
+const Pixel = [3]u16;
+const RGB = [3]f64;
+const count = camera.width * camera.height;
+
+// Release the mapped camera input after warping and before allocating
+// the development strips. The output buffer is shared by both passes.
+export fn sg_r6_prepare(
+    input: [*]const Pixel,
+    input_count: usize,
+    output: [*]Pixel,
+    output_count: usize,
+    planes: *const [3][4]f64,
+    radius: f64,
+    neutral: *const RGB,
+    floor: *f64,
+) c_int {
+    if (input_count != 6986 * 4664 or output_count != count or
+        !std.mem.eql(f64, &planes[1], &.{ 1, 0, 0, 0 })) return 1;
+    floor.* = camera.prepare(std.heap.page_allocator, input[0..input_count], output[0..count], planes.*, radius, neutral.*) catch return 4;
+    return 0;
+}
+
+export fn sg_r6_render(
+    output: [*]Pixel,
+    output_count: usize,
+    planes: *const [3][4]f64,
+    radius: f64,
+    floor: f64,
+    neutral: *const RGB,
+    diagonal: *const RGB,
+    signature: [*:0]const u8,
+    baseline: f64,
+    dcp: [*]const u8,
+    dcp_len: usize,
+    base: ?[*:0]const u8,
+    table: ?[*]const u8,
+    table_len: usize,
+    points: ?[*]const u8,
+    points_len: usize,
+    mono: bool,
+    wide: bool,
+    info: *[8]f64,
+) c_int {
+    if (output_count != count or !(floor >= 0 and std.math.isFinite(floor)) or
+        !std.mem.eql(f64, &planes[1], &.{ 1, 0, 0, 0 })) return 1;
+    const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 2;
+    if (!std.mem.eql(u8, p.calibration_signature, std.mem.span(signature)) or
+        p.curve != null or p.disable_black) return 2;
+    var reference: RGB = undefined;
+    for (&reference, neutral.*, diagonal.*) |*n, v, factor| {
+        if (!std.math.isFinite(factor) or factor <= 0) return 2;
+        n.* = v / factor;
+    }
+    const ev = baseline + p.exposure_offset;
+    if (!(ev >= 0 and ev <= 32)) return 2;
+    const temperature = @import("dcp_neutral.zig").infer(p, reference) catch return 2;
+    const transform = @import("profile_probe.zig").Transform.init(p, "Canon EOS R6 Mark III", temperature, neutral.*) catch return 2;
+    const ramp = @exp2(ev);
+    const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 2;
+    const look = sdr.readLook(table, table_len, points, points_len, mono) catch return 3;
+    defer if (look) |l| l.deinit();
+    if (look != null) {
+        const name = std.mem.span(base orelse return 3);
+        if (!std.mem.eql(u8, p.name, name) and
+            !(std.mem.eql(u8, name, "Adobe Standard") and std.mem.eql(u8, p.name, "Adobe Standard v2"))) return 3;
+    }
+
+    const allocator = std.heap.page_allocator;
+    const pixels = output[0..count];
+    const black = @min(1.0 / 256.0, floor * ramp);
+    var response: profile.Response = undefined;
+    profile.sg_fitted_response(&response);
+    develop(allocator, pixels, .{
+        .sensor = .{ .r6 = patch },
+        .treatment = if (mono) .monochrome else .prophoto,
+        .look = look,
+        .camera = &.{},
+        .rgba = &.{},
+        .width = camera.width,
+        .transform = transform,
+        .ramp = ramp,
+        .response = &response,
+        .black = black,
+    }) catch return 5;
+    if (!mono) detail.apply(allocator, pixels, camera.width, planes.*, radius, wide) catch return 6;
+    info.* = .{
+        transform.kelvin,             transform.share,              p.exposure_offset,
+        if (p.map1 != null) 1 else 0, if (p.look != null) 1 else 0, 0,
+        1,                            black,
+    };
+    return 0;
+}
+
+// The cross needs one original row on each side. Green recovery needs
+// one filtered row. Delay replacing two original rows at each seam
+// until the following strip has finished reading them.
+fn develop(allocator: std.mem.Allocator, pixels: []Pixel, settings: sdr.Render) !void {
+    const w = settings.width;
+    const strip = 256 * w;
+    const filtered = try allocator.alloc(Pixel, strip + 2 * w);
+    defer allocator.free(filtered);
+    const rgba = try allocator.alloc([4]u16, strip + 2 * w);
+    defer allocator.free(rgba);
+    var pending: []const [4]u16 = &.{};
+    var start: usize = 0;
+    while (start < pixels.len) : (start += strip) {
+        const end = @min(start + strip, pixels.len);
+        const first = start -| w;
+        const last = @min(end + w, pixels.len);
+        var job = settings;
+        job.camera = filtered[0 .. last - first];
+        job.rgba = rgba[0 .. last - first];
+        try @import("camera_chroma.zig").cross(pixels, job.camera, w, first / w, job.transform.neutral, true);
+        for (pixels[start - pending.len .. start], pending) |*dst, src| dst.* = src[0..3].*;
+        try job.render();
+        const stop = if (end == pixels.len) end else end - 2 * w;
+        for (pixels[start..stop], rgba[start - first .. stop - first]) |*dst, src| dst.* = src[0..3].*;
+        pending = rgba[stop - first .. end - first];
+    }
+}
+
+test "R6 validates geometry and profile before reading camera samples or writing output" {
+    var out = [1]Pixel{.{ 10, 20, 30 }};
+    const unity: RGB = @splat(1);
+    var planes: [3][4]f64 = @splat(.{ 1, 0, 0, 0 });
+    var info: [8]f64 = @splat(0);
+    var black: f64 = 0;
+    try std.testing.expectEqual(@as(c_int, 1), sg_r6_prepare(&out, 1, &out, count, &planes, 4200, &unity, &black));
+    const full = count;
+    const call = struct {
+        fn run(n: usize, k: *const [3][4]f64, target: *[1]Pixel, metadata: *[8]f64) c_int {
+            return sg_r6_render(target, n, k, 4200, 0, &unity, &unity, "", 0, "", 0, null, null, 0, null, 0, false, false, metadata);
+        }
+    };
+    try std.testing.expectEqual(@as(c_int, 1), call.run(full - 1, &planes, &out, &info));
+    try std.testing.expectEqual(@as(c_int, 2), call.run(full, &planes, &out, &info));
+    planes[1][1] = 0.001;
+    try std.testing.expectEqual(@as(c_int, 1), call.run(full, &planes, &out, &info));
+    try std.testing.expectEqual(Pixel{ 10, 20, 30 }, out[0]);
+}
+
+test "R6 cross and recovery retain two rows of context through a one-row final strip" {
+    const matrix = [9]f64{ 0.7977, 0.1352, 0.0313, 0.2880, 0.7119, 0.0001, 0, 0, 0.8249 };
+    const p = @import("dcp.zig").Profile{ .model = "Test", .matrix1 = matrix, .forward1 = matrix };
+    const transform = try @import("profile_probe.zig").Transform.init(p, "Test", 5000, .{ 0.5, 1, 0.5 });
+    const w = 5;
+    var original: [w * 513]Pixel = undefined;
+    for (&original, 0..) |*v, i| {
+        const offset: u16 = @intCast(613 * i % 10000);
+        v.* = .{ 28000 + offset, 65535 - offset, 34500 };
+    }
+    var response: profile.Response = undefined;
+    profile.sg_fitted_response(&response);
+    var filtered: [original.len]Pixel = undefined;
+    try @import("camera_chroma.zig").cross(&original, &filtered, w, 0, transform.neutral, true);
+    const seam = 256 * w;
+    const sample = headroom.unpack(filtered[seam]);
+    const continuous = headroom.recoverAt(&filtered, w, seam, sample, transform.neutral);
+    const clipped = headroom.recoverAt(filtered[seam..], w, 0, sample, transform.neutral);
+    try std.testing.expect(continuous[1] != clipped[1]);
+    var reference: [original.len][4]u16 = undefined;
+    var job = sdr.Render{
+        .camera = &filtered,
+        .rgba = &reference,
+        .width = w,
+        .transform = transform,
+        .ramp = 1,
+        .sensor = .{ .r6 = try headroom.PatchShoulder.init(transform.neutral, 1) },
+        .response = &response,
+        .treatment = .prophoto,
+    };
+    for (0..2) |mode| {
+        if (mode == 1) job.treatment = .monochrome;
+        try job.render();
+        var actual = original;
+        try develop(std.testing.allocator, &actual, job);
+        for (reference, actual) |expected, value| try std.testing.expectEqual(expected[0..3].*, value);
+    }
+}

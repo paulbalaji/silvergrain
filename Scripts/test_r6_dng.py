@@ -7,10 +7,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 if __package__:
-    from . import profile_render, r6_lens
+    from . import dng_reference, profile_render, r6_detail, r6_lens
 else:
+    import dng_reference
     import profile_render
+    import r6_detail
     import r6_lens
 
 
@@ -121,3 +125,43 @@ class R6DngTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "R6 detail"):
                 profile_render.render(root, dcp, reference_dng=self.source, **options)
             self.assertEqual({p.name for p in root.iterdir()}, {"test.dcp", "meta.json"})
+
+    def test_controlled_profile_dispatch_preserves_crop_and_treatment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dcp = root / "test.dcp"
+            dcp.write_bytes(b"DCP")
+            meta = dict(model=r6_lens.MODEL, decoder="lossless_dng_load_raw()", width=6986, height=4664,
+                        crop=[14, 12, 6960, 4640], orientation=1)
+            (root / "meta.json").write_text(json.dumps(meta))
+            ref = dict(crop=meta["crop"], baseline=.26, diagonal=[1, 1, 1], signature="test", scale=1)
+            pixels = np.full((3, 4, 3), 19000, np.uint16)
+            frame = pixels, r6_lens.MODEL.encode(), np.ones(3)
+
+            def render(*args):
+                args[-1][:] = [5200, .25, 0, 1, 1, 0, 1, .0002]
+                return pixels
+
+            for mono in (False, True):
+                output = root / ("mono.tif" if mono else "color.tif")
+                look = dict(name="Adobe Monochrome" if mono else "Adobe Color", sha256="test",
+                            camera_profile="Adobe Standard", adjustments={})
+                with patch.object(dng_reference, "read_reference", return_value=ref), \
+                        patch.object(profile_render, "_frame", return_value=frame) as read, \
+                        patch.object(profile_render, "_look", return_value=(look, ())), \
+                        patch.object(profile_render.prophoto, "reference_icc", return_value=None), \
+                        patch.object(r6_detail, "geometry"), patch.object(profile_render, "_library"), \
+                        patch.object(r6_detail, "prepare", return_value=(pixels, .0002)), \
+                        patch.object(r6_detail, "render", side_effect=render) as native:
+                    result = profile_render.render(
+                        root, dcp, output, _r6_source=self.source, r6_detail=not mono,
+                        monochrome_profile=self.source if mono else None,
+                        enhanced_profile=None if mono else self.source, prophoto_reference=self.source,
+                        camera_warp=True, bicubic=True, fitted_tone=True, auto_black=True,
+                        cross_chroma=True, green_detail=True, patch_shoulder=True,
+                        early_shoulder=True, recover_green=True)
+                self.assertTrue(result["r6Native"])
+                self.assertEqual(result.get("r6Detail", False), not mono)
+                self.assertEqual(read.call_args.args[1]["crop"], [0, 0, 6986, 4664])
+                self.assertEqual(native.call_args.args[-3], mono)
+                np.testing.assert_array_equal(profile_render.tifffile.imread(output), pixels)

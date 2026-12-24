@@ -7,15 +7,15 @@ Indices 1 and 2 are Photography Blog 02 and 05, respectively. Output axes are
 The fit uses the uncorrected baseline and controlled exports only.
 """
 import argparse
+import re
 from pathlib import Path
 
 import numpy as np
 
 if __package__:
-    from . import prophoto, r6_detail
+    from . import prophoto
 else:
     import prophoto
-    import r6_detail
 
 
 def patches(src, ref, index):
@@ -124,5 +124,11 @@ if __name__ == '__main__':
     parser.add_argument('ref_dir', type=Path)
     args = parser.parse_args()
     result = combined(args.render_dir, args.ref_dir)
-    np.testing.assert_array_equal(result, r6_detail._WEIGHTS)
+    # Read the literal triples from the native renderer to avoid keeping
+    # an independent copy of the fit here.
+    source = (Path(__file__).resolve().parents[1] / "Zig/r6_detail.zig").read_text()
+    block = source.split("const weights = [3][21][3]f64{", 1)[1].split("};", 1)[0]
+    rows = re.findall(r"\.\{([^{}]+)\}", block)
+    values = np.array([[float(v) for v in row.split(",")] for row in rows])
+    np.testing.assert_array_equal(result, values.reshape(3, 21, 3))
     print("Reproduced all R6 detail coefficients")

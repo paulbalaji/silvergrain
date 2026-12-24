@@ -796,6 +796,33 @@ at zero. One tile each on 40 Adobe Color and Monochrome was ambiguous.
 All four +1 EV controls brightened. Untouched repeats changed at 177,
 248, 165 and 128 pixels in table order. Exclude all four imports.
 
+### Verify the R6 camera RGB conversion in Zig
+
+Use the [single-DNG command](#render-a-converted-r6-mark-iii-dng)
+with `--r6-detail` on the tested neutral and Adobe Color recipes. For
+Adobe Monochrome, use the same settings with only `--monochrome-profile`
+in place of the colour Look and detail options. Check that the JSON
+report contains `"r6Native": true` on each run. The native detail pass
+is off for Monochrome. Monochrome conversions with an off-centre warp
+or a shifted green plane continue through the general renderer.
+
+LibRaw still supplies the demosaiced camera RGB. Python reads the
+conversion metadata, local profiles and reference ICC and writes the
+TIFF. Zig handles the full camera buffer from the active-area warp
+through ProPhoto RGB16. Measure black on the warped crop before the
+cross filter. Release the mapped input once the warp completes.
+Process 256 rows at a time and keep the last two original
+rows until the next strip has read them. Cross filtering and green
+recovery each need one row on either side. For Bayer detail, retain
+five rows of unmodified Lab values and reflect at the four frame edges.
+
+Compare the decoded RGB16 arrays against the same commands at
+`253c271`. Each of the 36 pixel hashes matched, covering 1,162,598,400
+pixels over twelve exposures and three treatments. This reproduces
+the controlled scores above, including both ambiguous dense tiles.
+No new Lightroom reference, untouched import or desktop result enters
+this comparison.
+
 ### Read embedded R6 Mark III lens corrections
 
 The offline renderer can apply distortion and shading from the matching

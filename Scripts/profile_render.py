@@ -260,19 +260,23 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         reference_dng = _r6_source
     if meta.get("demosaic") == "5d4-mono-noise" and monochrome_profile is None:
         raise ValueError("The 5D Mark IV noise experiment requires --monochrome-profile")
-    if r6_detail:
-        if (not converted_r6 or meta.get("orientation") != 1 or meta.get("crop") != [14, 12, 6960, 4640]
-                or not (bicubic and camera_warp and fitted_tone and auto_black and green_detail and cross_chroma
-                        and patch_shoulder and early_shoulder and recover_green)
-                or stage != "tone" or output.suffix.lower() not in (".tif", ".tiff") or prophoto_reference is None
-                or monochrome_profile is not None or import_detail or import_iso is not None
-                or r6_lens or linear_gain or neutralize_white or kelvin):
-            raise ValueError("R6 detail requires the controlled neutral or Adobe Color ProPhoto DNG recipe")
+    r6_control = (converted_r6 and meta.get("orientation") == 1 and meta.get("crop") == [14, 12, 6960, 4640]
+                  and bicubic and camera_warp and fitted_tone and auto_black and green_detail and cross_chroma
+                  and patch_shoulder and early_shoulder and recover_green and stage == "tone"
+                  and output.suffix.lower() in (".tif", ".tiff") and prophoto_reference is not None
+                  and not import_detail and import_iso is None and not r6_lens and not linear_gain
+                  and not neutralize_white and not kelvin)
+    if r6_detail and (not r6_control or monochrome_profile is not None):
+        raise ValueError("R6 detail requires the controlled neutral or Adobe Color ProPhoto DNG recipe")
+    native_r6 = r6_control and (r6_detail or monochrome_profile is not None)
+    if native_r6:
         if __package__:
             from . import r6_detail as detail
         else:
             import r6_detail as detail
-        geometry = detail.geometry(reference_dng)
+        # The general Monochrome path also accepts off-centre warps.
+        geometry = detail.geometry(reference_dng, required=r6_detail)
+        native_r6 = geometry is not None
     if canon_color_detail:
         if (meta["model"] != "Canon EOS 5D Mark IV" or meta.get("decoder") != "silvergrain-cr2"
                 or meta.get("demosaic") != "5d4-directional" or not 2500 <= meta.get("iso", 0) <= 8000
@@ -360,7 +364,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     if auto_black and measured_tone is None and not fitted_tone:
         raise ValueError("Automatic black requires a tone response")
     response = None
-    if fitted_tone or measured_tone is not None:
+    if not native_r6 and (fitted_tone or measured_tone is not None):
         if stage != "tone":
             raise ValueError("A tone response requires the tone stage")
         if fitted_tone:
@@ -386,7 +390,6 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         if canon_color_detail and look["name"] != "Adobe Color":
             raise ValueError("5D Mark IV colour detail requires Adobe Color")
         base = look["camera_profile"].encode()
-    kernel, smooth, _ = _kernel()
     linear = output.suffix.lower() == ".npy"
     if not linear and output.suffix.lower() not in (".tif", ".tiff"):
         raise ValueError("Expected a .tif or .npy output")
@@ -402,7 +405,13 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             lens["sonyMonoContrast"] = .08
     if dng_gain_map:
         lens["vignetteCorrection"] = "dng-gain-map"
-    if lens_source is not None:
+    if native_r6:
+        if scale != 1:
+            raise ValueError("R6 requires unit reference scale")
+        lens["r6Native"] = True
+        if r6_detail:
+            lens["r6Detail"] = True
+    elif lens_source is not None:
         if meta["model"] == "Nikon ZR":
             if __package__:
                 from .nikon_warp import reader
@@ -444,6 +453,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         chroma_mode = 3
 
     def strips():
+        kernel, smooth, _ = _kernel()
         camera_black = _camera_black(rgb, warped, neutral, scale, canon=canon_detail) if auto_black else 0.0
         if zr_import:
             # The full floor estimate clips deep shadows on the paired
@@ -516,16 +526,22 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 yield _srgb(dst)
 
     def encoded_strips():
-        if not (canon_color_detail or r6_detail):
+        if native_r6:
+            full = dict(meta, crop=[0, 0, meta["width"], meta["height"]])
+            library = _library("r6_render.zig")
+            # Release the full probe mapping before allocating the filter strips.
+            frame, floor = detail.prepare(library, _frame(folder, full)[0], geometry, neutral)
+            frame = detail.render(library, frame, floor, geometry, neutral, diagonal, signature,
+                                  baseline, data, base, args, monochrome_profile is not None, _r6_wide, info)
+            for y in range(0, len(frame), 128):
+                yield frame[y:y+128]
+            return
+        if not canon_color_detail:
             yield from strips()
             return
         frame = np.empty(rgb.shape, dtype=np.uint16)
         for y, strip in enumerate(strips()):
             frame[128*y:128*(y+1)] = strip
-        if r6_detail:
-            yield from detail.strips(frame, *geometry, wide=_r6_wide)
-            lens["r6Detail"] = True
-            return
         if __package__:
             from . import canon_phase
         else:
