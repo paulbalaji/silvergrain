@@ -1202,3 +1202,35 @@ Y from 0.04 to 0.90 and a fourth-order central gradient magnitude from
 0.02 inclusive to 0.25 exclusive per pixel. The offline change also
 added nine white endpoint disagreements on one frame. Keep the fractional
 centre in both renderers.
+
+### Isolate reconstruction with matched RGGB and LinearRaw inputs
+
+Prepare two synthetic DNGs in a new run directory. Use the existing
+[SilvergrainReference catalogue](reference-rendering.md#reuse-the-silvergrain-catalogue)
+and run its capture script before measuring.
+
+```sh
+python Scripts/bayer_controls.py prepare "$run" --lightroom 16.1 --process 15.4 --reuse-catalogue "$previous"
+python Scripts/bayer_controls.py measure "$run"
+```
+
+Both inputs have the same embedded profile, unit neutral, black level
+512 and white level 16383. Every RGGB reading equals the corresponding
+channel of the full RGB input. The top rows provide flats and isolated
+or paired impulses. The first edge grid contains steps and 1.5-pixel
+lines at four orientations and four sampling phases. The second grid
+shifts the same targets by one row and one column.
+
+Measurement validates the capture, regenerates the first two inputs
+to check their hashes and requires identical import and neutral repeats.
+Only the neutral pair contributes to the score. Use the first grid,
+exclude 12 pixels at each tile boundary and retain pixels within three
+pixels of the step or line centre. Each of eight combinations of
+geometry, colour and pixel coverage contributes 12,190 pixels.
+
+On Lightroom Classic 16.1 build 202612111216, process 15.4, the two
+neutral exports differed by 5.8554 mean and 24.9962 p95 ΔE00.
+Of 97,520 pixels, 39,728 reached ΔE00 of at least 3. This measures
+Lightroom against itself with different sensor inputs. It includes
+any input-dependent processing and does not count towards the public
+camera pass totals.
