@@ -154,24 +154,29 @@ fn diagonal(rgb: []const [3]u16, neutral: [3]f64, centre: [3]u16, c: usize, indi
     return quantize(base + (first + second) / 2);
 }
 
+// In scaled camera codes the three-sigma test is a comparison of
+// integer products. The largest product is 65535² × 15871.
+inline fn excessEnergy(a: u16, b: u16) i64 {
+    const delta: i64 = @as(i32, b) - a;
+    const sum: i64 = @as(i32, a) + b;
+    return delta * delta * (white - black) - 9 * (16 * (white - black) + 65535 * sum);
+}
+
 // The usual colour-difference estimate fixes the colour versus green slope
 // at the camera neutral. On a resolved edge, blend toward the observed
 // slope only when the channels move together and green is bracketed.
 // The target lies between the two measured colours.
 inline fn slopeCorrection(a: [3]u16, b: [3]u16, green: i32, c: usize, n: f64) f64 {
-    // Test for a resolved green jump before checking the colour pair.
+    if (@min(excessEnergy(a[1], b[1]), excessEnergy(a[c], b[c])) <= 0) return 0;
+    if ((a[1] < b[1]) != (a[c] < b[c]) or @min(a[c], b[c], a[1], b[1]) == 0 or @max(a[c], b[c], a[1], b[1]) == 65535 or
+        green < @min(a[1], b[1]) or green > @max(a[1], b[1])) return 0;
     const scale16 = 65535.0 / @as(f64, white - black);
     const dg: f64 = @floatFromInt(@as(i32, b[1]) - a[1]);
+    const dc: f64 = @floatFromInt(@as(i32, b[c]) - a[c]);
     const sum: f64 = @floatFromInt(@as(i32, a[1]) + b[1]);
     const variance = 16 + sum * scale16;
-    if (dg * dg <= 9 * variance) return 0;
-
-    const dc: f64 = @floatFromInt(@as(i32, b[c]) - a[c]);
-    if (dc * dg <= 0 or @min(a[c], b[c], a[1], b[1]) == 0 or @max(a[c], b[c], a[1], b[1]) == 65535 or
-        green < @min(a[1], b[1]) or green > @max(a[1], b[1])) return 0;
     const colour_sum: f64 = @floatFromInt(@as(i32, a[c]) + b[c]);
     const colour_variance = 16 + colour_sum * scale16;
-    if (dc * dc <= 9 * colour_variance) return 0;
     // Use the weaker channel for the blend.
     const strength = @min(@abs(dg) / @sqrt(variance), @abs(dc) / @sqrt(colour_variance));
     const offset = @as(f64, @floatFromInt(green)) - sum / 2;
@@ -182,7 +187,7 @@ fn quantize(value: f64) u16 {
     return @intFromFloat(@round(std.math.clamp(value, 0, 65535)));
 }
 
-fn average(rgb: []const [3]u16, neutral: [3]f64, green: i32, channel: usize, indices: anytype) f64 {
+inline fn average(rgb: []const [3]u16, neutral: [3]f64, green: i32, channel: usize, indices: anytype) f64 {
     var sum: f64 = 0;
     inline for (indices) |i| {
         const delta: f64 = @floatFromInt(green - rgb[i][1]);
@@ -307,4 +312,20 @@ test "colour reversals, small jumps, clipping and extrapolation keep the neutral
     try testing.expectEqual(0, slopeCorrection(a, b, 42000, 0, 0.5));
     try testing.expectEqual(0, slopeCorrection(a, b, 500, 0, 0.5));
     try testing.expectEqual(0, slopeCorrection(a, b, 21000, 0, 0.5));
+}
+
+test "integer noise gate matches the original threshold for every RGB16 pair sum" {
+    // At a fixed sum both tests are monotone in the absolute difference.
+    // Check the nearest attainable differences on either side of the boundary.
+    for (0..2 * 65535 + 1) |sum| {
+        const variance = 16 + @as(f64, @floatFromInt(sum)) * (65535.0 / @as(f64, white - black));
+        const threshold = 9 * variance;
+        const edge = @min(sum, 2 * 65535 - sum, @as(usize, @intFromFloat(@sqrt(threshold))));
+        for (edge -| 1..edge + 3) |delta| {
+            if (sum < delta or sum + delta > 2 * 65535 or (sum + delta) % 2 != 0) continue;
+            const a: u16 = @intCast((sum - delta) / 2);
+            const b: u16 = @intCast((sum + delta) / 2);
+            try testing.expectEqual(@as(f64, @floatFromInt(delta * delta)) > threshold, excessEnergy(a, b) > 0);
+        }
+    }
 }

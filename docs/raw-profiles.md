@@ -82,6 +82,13 @@ The [DHT/DCB experiment](#compare-dcb-against-aahd) averaged 1.202 mean ΔE00 on
 
 For missing red and blue, use the neighbouring colour slope only when the colour and green gradients agree in sign, both clear the noise threshold, neither endpoint clips and the two greens bracket the target. On sampled strips covering 7,866,624 pixels, strong-edge a*b* jump error fell from 2.919 to 2.636. Flat-region a*b* error rose from 0.3842 to 0.3845. On A, neutral Y SSIM fell from 0.999336 to 0.999332. Untouched import mean ΔE00 fell from 1.226 to 1.213 across the four frames but only A passed. This offline reconstruction costs more CPU. In four warmed runs per version on each frame, median CPU time to decode and write camera RGB rose from 1.034 to 1.708 seconds on A and from 0.962 to 1.720 seconds on D.
 
+The current probe checks both gradients in integer camera codes before converting eligible pairs to floating point. In a separate timing run, we alternated the preceding slope implementation, inlining alone and the combined change in all six orders after warmup. Each cell gives the median of six full decodes including writing camera RGB, using Zig 0.17.1 ReleaseSafe on the same Mac. Compilation and validation were excluded. The camera RGB and metadata matched byte for byte across A to D, and all 1,746 synthetic charts matched pixel for pixel.
+
+| Q3 | CPU before (s) | CPU after (s) | CPU reduction | Wall before (s) | Wall after (s) | Speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| A | 1.457 | 1.220 | 16.3% | 1.460 | 1.223 | 1.19× |
+| D | 1.601 | 1.331 | 16.9% | 1.604 | 1.334 | 1.20× |
+
 The diagonal change reduced alternating false colour on all 192 synthetic 45° green and magenta edges, but increased brightness variation there. The green change preserved that result and increased colour variation on all 96 full-contrast oblique edges with slopes 2 and 1/2. Recheck these cases, detailed foliage and new illuminants before app integration.
 
 
