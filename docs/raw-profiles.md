@@ -1414,6 +1414,88 @@ tile in all four comparisons and is excluded.
 | [Six further originals](#compare-the-5d-mark-iv-recipes-on-six-new-files) | 6 | 2 | 2 | 4 | 1 |
 | [High-ISO Dual Pixel](#check-the-recipes-on-high-iso-dual-pixel-frames) | 4 | 0 | 0 | 0 | 0 |
 
+For the native smoke tests, set `RENDER_PAIRS`, `CANON_CR2`,
+`CANON_CR2_DCP`, `CANON_CR2_COLOR_XMP`, `CANON_CR2_MONO_XMP` and
+`Q3_DCP` (the wrong-camera control). Run
+`"$py" -m unittest -v -k 5d4 Scripts.test_reference_render`.
+
+#### Compare ISO 100 shadow and highlight handling
+
+Use public 983, 980 and the [five ISO 100 dkamera files](#compare-the-5d-mark-iv-recipes-on-six-new-files).
+These cover two shoots with different bodies and lenses. All seven
+informed the experiments. They provide no independent holdout.
+
+For the first trial, add the existing automatic black estimate and
+gain-dependent shoulder to the directional probe. Recover green before
+the shoulder and apply the shoulder before both DCP tables. Keep the
+estimated +0.35 EV baseline. With `canon_sdr` and the files defined
+[above](#decode-a-5d-mark-iv-cr2-in-zig), run each treatment separately.
+
+```sh
+canon_range() {
+  canon_sdr "$@" --auto-black --patch-shoulder --early-shoulder --recover-green
+}
+canon_range .build/5d-range-neutral.tif --prophoto-reference "$neutral"
+canon_range .build/5d-range-color.tif --prophoto-reference "$controlled" --enhanced-profile "$color_xmp"
+canon_range .build/5d-range-mono.tif --prophoto-reference "$monochrome" --monochrome-profile "$mono_xmp"
+```
+
+| Controlled treatment | Original passes | Trial passes | Original mean ΔE00 | Trial mean ΔE00 | Original p95 ΔE00 | Trial p95 ΔE00 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Neutral | 4/7 | 7/7 | 0.87962 | 0.69555 | 1.95759 | 1.86996 |
+| Adobe Color | 4/7 | 6/7 | 0.90373 | 0.77059 | 2.23660 | 2.22888 |
+| Adobe Monochrome | 6/7 | 7/7 | 0.76815 | 0.57056 | 1.71204 | 1.72375 |
+
+Means and percentiles here average the seven full-frame values.
+Monochrome still omits +8 Clarity. Its average p95 rose. Sample 983
+also lost accuracy in neutral and Color. Keep this trial separate from
+the native path and untouched import.
+
+#### Test ISO 100 Adobe Color at fine transitions
+
+This second offline experiment takes the same upright **directional**
+probe directory, local Adobe Standard DCP, Adobe Color Look, controlled
+ProPhoto reference and a new TIFF path. The reference supplies only
+output geometry validation and the ICC profile.
+
+```sh
+"$py" Scripts/canon_color.py "$frame" "$dcp" "$color_xmp" "$controlled" .build/5d-iso100.tif
+"$py" Scripts/reference_score.py .build/5d-iso100.tif "$controlled" "$controlled_repeat" --gradients
+```
+
+The matched DNG for 983 has +0.13 EV, white 14008 and black 512.
+Translating just that span to the native scale gives
+`0.13 + log2((16383 - 511) / (14008 - 512))`, about +0.364 EV.
+Keep the measured plane blacks, As Shot balance and the first trial’s
+shadow and highlight settings. This approximates exposure only. It
+does not apply the DNG camera calibration.
+
+After encoding, compare L* with its four nearest neighbours. As the
+absolute difference from their mean rises from 0.5 to 2 L*, move a*
+and b* towards their respective means by up to 1/8 and 3/8. Taper
+proposed chroma changes from two to four Lab units, leaving larger
+steps alone. Preserve pixels with channel endpoints and reject any
+change that would create an endpoint.
+
+| ISO 100 Adobe Color | Directional | Adjusted exposure and range | With colour correction |
+| --- | ---: | ---: | ---: |
+| Frames passing | 4/7 | 6/7 | 7/7 |
+| Mean of frame means, ΔE00 | 0.90373 | 0.73257 | 0.72725 |
+| Mean of frame p95 values, ΔE00 | 2.23660 | 2.22439 | 2.19187 |
+| Pixels at ΔE00 ≥ 3 of 210,739,200 | 5,470,881 | 5,370,199 | 5,049,768 |
+| Reversed colour changes of 209,919,510 | 1,916,987 | 1,940,030 | 1,599,607 |
+| Missed colour changes of 209,919,510 | 421,361 | 405,491 | 426,495 |
+
+All 63 required and 539 dense tiles aligned at zero on the corrected
+outputs. The closest pass was dkamera 01 at mean 0.97140, p95 2.99770
+and Y SSIM 0.99851. The original p95 on that frame was 3.09192.
+The correction held every endpoint in the adjusted renders. Those
+renders missed all 62,146 pixels where Lightroom reached the high
+endpoint. Against the directional control, p95 and the count at
+ΔE00 ≥ 3 rose on both 983 and 980. On 983 mean error also rose from
+0.54109 to 0.55928. Keep this a manual comparison. Desktop rendering,
+native defaults and the high-ISO detail experiments are unchanged.
+
 ### Check the higher 5D Mark IV black level
 
 We repeated the sensor comparison on six [dkamera CR2s](https://www.dkamera.de/testbericht/canon-eos-5d-mark-iv/beispielaufnahmen.html)
