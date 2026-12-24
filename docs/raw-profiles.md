@@ -1163,3 +1163,42 @@ increased by up to 123 of 120,621,584 pairs per frame. With the Q3
 filter applied only to these controlled comparisons, the public
 offline total moves from 41/52 to 42/52. That includes 16/18 neutral,
 14/18 Adobe Color and the previous 12/16 untouched imports.
+
+### Check colour detail and lens alignment on lossless Nikon ZR files
+
+Use the [directional ZR renderer](#directional-interpolation-on-lossless-zr-files)
+with its fractional optical centre. Run the [same colour detail
+comparison](#check-colour-detail-on-controlled-q3-renders) on unsharpened
+neutral and Adobe Color exports separately. The original development
+exposure now has a repeated Adobe Color pair. All six public frames
+used the same zoom lens and Lightroom Classic 16.1, process 15.4.
+Each row weights the six 24,385,536-pixel frames equally and averages
+their individual p95 values.
+
+| Treatment | Mean ΔE00 before | Mean ΔE00 after | Average p95 before | Average p95 after | Passes before | Passes after |
+|---|---:|---:|---:|---:|---:|---:|
+| Neutral | 0.89042 | 0.87598 | 2.60588 | 2.54504 | 5/6 | 5/6 |
+| Adobe Color | 0.97449 | 0.95757 | 2.89712 | 2.82873 | 4/6 | 4/6 |
+
+The table uses the measured response. Both measured and fitted responses
+lowered mean and p95 ΔE00 on all 12 comparisons. Every comparison
+retained 9/9 registration tiles and 77/77 dense tiles at zero displacement.
+Black and white disagreement counts stayed fixed. Y SSIM changed by
+less than 0.00000003. Rebuilding the filter reproduced all 12 measured
+outputs exactly in RGB16.
+
+Keep this filter experimental. Across the 48,760,992 horizontal and
+vertical pairs per frame, missed colour transitions increased on eight
+of the 12 measured comparisons, by up to 1,506 using the Q3 definition
+above. Missed luminance edges increased by up to 50. The public offline
+pass count stays at 42/52. This test leaves untouched import, Monochrome
+and the app unchanged.
+
+A separate geometry test rounded the optical centre to the nearest
+sensor pixel while retaining the original radius. Across 44,035,538
+neutral reference edges, linear Y mean squared error fell 6.96% in the
+offline camera sampler and rose 0.23% in the app. The mask used reference
+Y from 0.04 to 0.90 and a fourth-order central gradient magnitude from
+0.02 inclusive to 0.25 exclusive per pixel. The offline change also
+added nine white endpoint disagreements on one frame. Keep the fractional
+centre in both renderers.
