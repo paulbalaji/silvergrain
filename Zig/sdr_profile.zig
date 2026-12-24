@@ -136,6 +136,33 @@ test "R6 Monochrome preserves midtones and tapers the correction at white" {
     }
 }
 
+// On GR III +1 EV Monochrome, projecting the Look to D50 luminance
+// leaves saturated blues too dark. Correct only strong blue excess.
+// Capping the multiplier at 1/8 keeps both red and green monotone:
+// the steepest negative slope is 1/4, less than either Y coefficient.
+fn gr3MonoLuminance(rgb: RGB) f64 {
+    const y = scene.luminance(rgb);
+    const blue = @max(0, rgb[2] - @max(1.0 / 3.0, 2 * rgb[0], 2 * rgb[1]));
+    return y + @min(y, 0.125) * blue;
+}
+
+test "GR III plus one Monochrome retains neutrals and lifts only strong blue" {
+    for ([_]RGB{ .{ 0, 0, 0 }, .{ 1, 1, 1 }, .{ 0.04, 0.05, 0.3 }, .{ 0.3, 0.1, 0.6 }, .{ 0.1, 0.3, 0.6 } }) |rgb|
+        try std.testing.expectEqual(scene.luminance(rgb), gr3MonoLuminance(rgb));
+    const blue = RGB{ 0.125, 0.125, 0.5 };
+    try std.testing.expectApproxEqAbs(scene.luminance(blue) + 1.0 / 48.0, gr3MonoLuminance(blue), 1e-12);
+    for (0..3) |channel| {
+        var previous: f64 = 0;
+        for (0..257) |i| {
+            var pixel = blue;
+            pixel[channel] = @as(f64, @floatFromInt(i)) / 256;
+            const y = gr3MonoLuminance(pixel);
+            try std.testing.expect(y >= previous and y <= 1);
+            previous = y;
+        }
+    }
+}
+
 pub const Render = struct {
     camera: []Camera,
     rgba: [][4]u16,
@@ -360,6 +387,7 @@ pub const Render = struct {
                     const rgb: Camera = switch (self.treatment) {
                         .srgb => encode(linear),
                         .monochrome => blk: {
+                            if (self.sensor == .gr3_plus) break :blk @splat(proPhoto(gr3MonoLuminance(linear)));
                             const code = proPhoto(monoLuminance(scene.luminance(linear), self.mono_noise));
                             if (!r6_mono or code <= r6_mono_start) break :blk @splat(code);
                             const alternate = proPhoto(scene.luminance(self.develop(i) catch return));

@@ -3318,34 +3318,50 @@ Highlight compression reduced that count to six.
 Neutral and Color also use a 3 × 3 colour detail pass. The centre
 pixel’s lightness difference from its local average limits the chroma
 correction in flat areas. On #3115 this reduced Adobe Color p95 ΔE00
-from 3.16780 to 2.99549. This file informed the adjustment and sits
-close to the limit of 3. Monochrome skips the colour pass and still
-omits +8 Clarity.
+from 3.16780 to 2.99549. All ten original scenes informed this
+adjustment. The limit is 3.
+
+Monochrome omits +8 Clarity. On sample 22, the D50 projection of
+the Monochrome Look rendered saturated blues too dark. For the GR III
+at +1 EV only, compute the excess of linear ProPhoto blue over the
+largest of one third, twice red and twice green. Add the positive
+excess times the smaller of Y and 1/8 to Y before encoding. The
+one-third cutoff is empirical. The bound keeps the result monotone
+in each channel and preserves neutral greys. On sample 22, mean ΔE00
+fell from 0.85012 to 0.71158 and p95 from 3.29973 to 2.34408.
 
 Use [the +1 EV capture procedure](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
-with both Adobe profiles. Both pairs repeated exactly on all ten
-scenes. Compare neutral against a second `perturbed` export of the
-same original. The ordinary `repeat` is at 0 EV. Eight scenes matched
-the next capture exactly. For samples 27 and 32, all five shared
-exports differed despite identical settings. We used a third capture
-for 27 and the earlier single-frame capture for 32. Both matched the
-profile run on all five shared exports.
+with both Adobe profiles. Compare neutral against another `perturbed`
+export of the same original. The ordinary `repeat` is at 0 EV.
+Samples 24, 27 and 32 varied across captures despite matching settings.
+Use only exact repeats. We paired 24 and 27 with separate single-frame
+captures and 32 with its earlier capture.
 
-All 30 native +1 EV renders repeated exactly. Each full 24 MP
-comparison aligned on nine required and 77 additional tiles. The
-table shows the worst value of each metric across the ten scenes.
+We added Photography Blog samples 20, 23, 21, 24, 37 and 22 to the
+original ten before choosing the blue correction. We then tested
+samples 17 and 25 from the same review with the correction fixed.
+Both passed Monochrome with lower mean and p95 errors. Sample 17
+missed both colour error limits in neutral and Adobe Color. All 54
+renders repeated exactly. All nine required tiles aligned on every
+24 MP comparison. Of 4,158 supplementary tiles, four were ambiguous
+and two on sample 17 shifted one pixel vertically.
 
 | +1 EV treatment | Passed | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest linear Y SSIM |
 |---|---:|---:|---:|---:|
-| Neutral | 10/10 | 0.842257 | 2.694180 | 0.997477 |
-| Adobe Color | 10/10 | 0.939896 | 2.995488 | 0.997225 |
-| Adobe Monochrome | 10/10 | 0.709136 | 2.205114 | 0.992714 |
+| Neutral | 17/18 | 1.034875 | 3.490522 | 0.996070 |
+| Adobe Color | 17/18 | 1.085542 | 3.669380 | 0.994781 |
+| Adobe Monochrome | 18/18 | 0.711576 | 2.344080 | 0.991548 |
 
 We also [measured the change from neutral](reference-rendering.md#measure-the-change-from-neutral).
-Both profiles reduced the RMS error relative to leaving the image
-neutral on every scene. This checks the Lab change for Color and
-the L* change for Monochrome. The 30 native 0 EV renders and ten
-default imports kept their previous RGB16 hashes.
+Both profiles reduced RMS error relative to leaving the image neutral
+on every scene. The blue correction reduced the number of Monochrome
+pixels at ΔE00 ≥ 3 by 1,953,694 across 432 million pixels. Across
+863,820,000 adjacent pairs it missed 11,913 fewer strong gradients and
+reversed 21,275 fewer, but added 4,019 spurious gradients. Of
+306,135,698 pixels with a strong Monochrome change from neutral,
+the correction missed 87,338 more changes and reversed 78,181 fewer.
+The 30 native 0 EV renders and ten default imports kept their RGB16
+hashes.
 
 #### Compare native GR III detail at ISO 500
 
