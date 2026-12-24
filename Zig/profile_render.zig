@@ -113,14 +113,23 @@ pub fn applyImportLook(allocator: std.mem.Allocator, strip: []RGB, width: usize,
     return plain;
 }
 
-export fn sg_look_replay(blob: [*]const u8, len: usize, points: [*]const u8, size: usize, samples: *const Response, rgb: [*]RGB, count: usize) c_int {
+export fn sg_look_replay(blob: [*]const u8, len: usize, points: [*]const u8, size: usize, samples: *const Response, rgb: [*]RGB, count: usize, gray: ?*const [72]f64) c_int {
+    if (gray) |weights| {
+        for (weights) |w| if (!(w >= 0 and w <= 1)) return 4;
+    }
     if (!validResponse(samples) or count > std.math.maxInt(usize) / @sizeOf(RGB)) return 4;
     const look = enhanced.init(blob[0..len], points[0..size]) catch return 6;
     defer look.deinit();
     for (rgb[0..count]) |*pixel| {
         for (pixel.*) |v| if (!(v >= 0 and v <= 1)) return 4;
         const linear = curves.applyTone(pixel.*, samples, inverse);
-        pixel.* = applyLook(look, samples, linear);
+        if (gray) |weights| {
+            // Project the mapped channels before the camera tone and Look curve.
+            const y = maps.grayByHue(maps.apply(look.table, linear), weights);
+            pixel.* = look.finish(@as(RGB, @splat(lookup(samples, y))));
+        } else {
+            pixel.* = applyLook(look, samples, linear);
+        }
     }
     return 0;
 }

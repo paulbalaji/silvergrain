@@ -299,7 +299,8 @@ class ReferenceCaptureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one neutral"):
             look_replay.run(self.root, xmp, self.root, monochrome=True, neutral_inputs=[])
 
-        def half_light(table, size, points, length, response, rgb, count):
+        def half_light(table, size, points, length, response, rgb, count, weights):
+            self.assertIsNone(weights)
             self.assertEqual(count, 15 * 19)
             rgb *= 0.5
             return 0
@@ -340,6 +341,105 @@ class ReferenceCaptureTests(unittest.TestCase):
         xmp.write_text(MONO + "\n")
         with self.assertRaisesRegex(ValueError, "same Monochrome"):
             look_replay.run(self.root, xmp, self.root, monochrome=True)
+
+    def test_hue_calibration_requires_the_exact_linear_chart(self):
+        response = look_replay.mono_response
+        path = self.root.parent / "mono.xmp"
+        path.write_text(MONO)
+
+        def reject():
+            with self.assertRaisesRegex(ValueError, "Adobe Standard"):
+                prepare(self.root.parent / "invalid", [(self.source, response.PROFILE)], "16.1", "15.4",
+                        look_pair="Adobe Color", monochrome=path, isolate_clarity=True)
+
+        reject()
+        chart = response.chart()
+        self.source.write_bytes(chart[:-1] + bytes([chart[-1] ^ 1]))
+        reject()
+        self.source.write_bytes(chart)
+        self.mono_capture(response.PROFILE, isolate_clarity=True)
+        expected = ("16.1", "15.4", "123")
+        sha = self.manifest["monochrome"]
+        for version, profile_sha in ((expected, "0" * 64), (("16.1", "15.4", "124"), sha)):
+            with self.assertRaisesRegex(ValueError, "matching Monochrome"):
+                response.measure(self.root, version, profile_sha, None, None)
+        with self.assertRaisesRegex(ValueError, "dimensions"):
+            response.measure(self.root, expected, sha, (None,) * 4, None)
+
+        # Supply a known constant projection. The kernel stub leaves both
+        # the measurement strip and the neutral ramp unchanged.
+        rgb = tifffile.imread(self.source)[2:-2, 2:-2].astype(float)
+        rgb = (rgb - 512) / (65535 - 512)
+        y = 0.75 * rgb.min(axis=2) + 0.25 * rgb.max(axis=2)
+        for stage in ("neutral", "repeat", "off", "off_repeat"):
+            values = np.repeat(y[..., None], 3, axis=2) if stage.startswith("off") else rgb
+            tifffile.imwrite(self.root / stage / "Frame001.tif", look_replay.prophoto.encode(values),
+                             iccprofile=profile(), photometric="rgb", metadata=None)
+        # Use the chart dimensions for all the remaining controls.
+        for stage in ("imported", "imported_repeat", "perturbed", "mono", "mono_repeat", "look", "look_repeat"):
+            level = 60000 if stage == "perturbed" else 30000 if stage.startswith("mono") else 27000
+            pixels = np.full(rgb.shape, level, dtype=np.uint16)
+            tifffile.imwrite(self.root / stage / "Frame001.tif", pixels,
+                             iccprofile=profile(), photometric="rgb", metadata=None)
+        weights = response.measure(self.root, expected, sha, (None,) * 4, lambda *args: 0)
+        np.testing.assert_allclose(weights, np.full(72, 0.25), atol=0.0001)
+        with self.assertRaisesRegex(ValueError, "invertible"):
+            response.measure(self.root, expected, sha, (None,) * 4, lambda *args: 1)
+
+    def test_hue_response_rejects_missing_sectors_or_inconsistent_gray(self):
+        response = look_replay.mono_response
+        colors = np.tile([0.9, 0.1, 0.3], (72, 1))
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            response.fit(colors, np.full(72, 0.5))
+        with self.assertRaisesRegex(ValueError, "chromatic"):
+            response.fit(np.ones_like(colors), np.full(72, 0.5))
+
+    def test_replay_without_clarity_requires_isolation(self):
+        self.mono_capture("Adobe Standard")
+        with self.assertRaisesRegex(ValueError, "Clarity isolation"):
+            look_replay.run(self.root, self.root.parent / "fixture.xmp", self.root,
+                            monochrome=True, without_clarity=True)
+
+    def test_replay_clarity_targets(self):
+        self.check_replay_targets(plus=False)
+
+    def test_replay_clarity_targets_at_plus_one(self):
+        self.check_replay_targets(plus=True)
+
+    def check_replay_targets(self, *, plus):
+        color = self.root.parent / "color.xmp"
+        color.write_text(COLOR)
+        self.mono_capture("Adobe Standard", color=color, look_plus_one=plus, isolate_clarity=True)
+        mono = self.root.parent / "fixture.xmp"
+        with self.assertRaisesRegex(ValueError, "--monochrome"):
+            look_replay.run(self.root, color, self.root, without_clarity=True, look_plus_one=plus)
+        with self.assertRaisesRegex(ValueError, "--look-plus-one"):
+            look_replay.run(self.root, mono, self.root, monochrome=True, look_plus_one=not plus)
+        for stage in ("off", "off_repeat") + (("neutral", "repeat") if plus else ("perturbed",)):
+            alias = self.root.parent / (stage + ".tif")
+            os.link(self.root / stage / "Frame001.tif", alias)
+            with self.assertRaisesRegex(ValueError, "separate"):
+                look_replay.run(self.root, mono, self.root, monochrome=True,
+                                neutral_inputs=[alias], look_plus_one=plus)
+        neutral = self.root / ("perturbed" if plus else "neutral") / "Frame001.tif"
+        for target in ("mono", "off", "look"):
+            with patch.object(look_replay, "replay") as render, \
+                 patch.object(look_replay.baseline_metrics, "measured_response"), \
+                 patch.object(look_replay.reference_score, "score") as score:
+                report = look_replay.run(self.root, color if target == "look" else mono, self.root,
+                                         monochrome=target != "look", without_clarity=target == "off",
+                                         look_plus_one=plus)
+                self.assertEqual(render.call_args.args[0], neutral)
+                for call in score.call_args_list:
+                    self.assertEqual(call.args[1:], (self.root / target / "Frame001.tif",
+                                                     self.root / (target + "_repeat") / "Frame001.tif"))
+                if plus or target == "off":
+                    self.assertEqual(report["target"], target)
+                    self.assertEqual(report["look_exposure_ev"], int(plus))
+                else:
+                    self.assertNotIn("target", report)
+                    self.assertNotIn("look_exposure_ev", report)
+        look_replay._check_neutral_inputs(self.root, self.manifest, [neutral])
 
     def test_supplied_neutrals_follow_capture_order_even_through_links(self):
         self.look_capture()

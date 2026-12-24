@@ -43,7 +43,8 @@ def _kernel():
     replay = library.sg_look_replay
     look_args = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_size_t]
     replay.argtypes = [*look_args, ct.POINTER(ct.c_double),
-                       np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"), ct.c_size_t]
+                       np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"), ct.c_size_t,
+                       ct.POINTER(ct.c_double)]
     replay.restype = ct.c_int
     kernel.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_double,
                        np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"),

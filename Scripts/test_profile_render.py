@@ -787,6 +787,35 @@ class ProfileRenderTests(unittest.TestCase):
                 self.assertAlmostEqual(_camera_black(rgb, None, np.ones(3), 1, canon=True), expected / 65535)
                 self.assertAlmostEqual(_camera_black(rgb, None, np.ones(3), 1), second / 10 / 65535)
 
+    def test_measured_gray_projection_precedes_both_tone_curves(self):
+        if __package__:
+            from . import look_replay, profile_render
+        else:
+            import look_replay
+            import profile_render
+
+        path = self.root / "mono.xmp"
+        path.write_text(MONO)
+        args = profile_render._look(path, monochrome=True)[1]
+        source = self.root / "neutral.tif"
+        out = self.root / "gray.tif"
+        # With the squared camera response, inverse extrema .1 and .9 project
+        # to .3. The non-linear Look curve must then see the neutral .09.
+        values = np.array([[[.81, .25, .01], [.09] * 3, [.16] * 3]])
+        tifffile.imwrite(source, prophoto.encode(values), photometric="rgb", iccprofile=profile(), metadata=None)
+        response = np.linspace(0, 1, 4097)**2
+        look_replay.replay(source, out, args, response, monochrome=True, weights=np.full(72, 0.25))
+        actual = prophoto.read_tiff(out)
+        baseline = self.root / "curve.tif"
+        look_replay.replay(source, baseline, args, response, monochrome=True)
+        reference = prophoto.read_tiff(baseline)
+        np.testing.assert_allclose(actual, reference[:, [1, 1, 2]], atol=2)
+        self.assertNotEqual(actual[0, 0, 0], prophoto.encode(values)[0, 1, 0])
+        for invalid in (np.full(72, np.nan), np.full(72, 1.01), np.zeros(71)):
+            with self.assertRaises(ValueError):
+                look_replay.replay(source, self.root / f"bad-{invalid[0]}.tif", args, response,
+                                   monochrome=True, weights=invalid)
+
     def test_monochrome_projects_after_the_look_before_encoding(self):
         xmp = self.root / "mono.xmp"
         table = bytearray(fixture.RAW)

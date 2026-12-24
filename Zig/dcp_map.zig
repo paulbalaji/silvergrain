@@ -53,6 +53,33 @@ const Lookup = struct {
     }
 };
 
+fn hueSector(r: f64, g: f64, b: f64, peak: f64, chroma: f64) f64 {
+    const sector = if (peak == r) (g - b) / chroma else if (peak == g) 2 + (b - r) / chroma else 4 + (r - g) / chroma;
+    return if (sector < 0) sector + 6 else sector;
+}
+
+pub fn grayByHue(rgb: [3]f64, weights: *const [72]f64) f64 {
+    const r, const g, const b = rgb;
+    const peak = @max(r, g, b);
+    const low = @min(r, g, b);
+    const chroma = peak - low;
+    if (chroma == 0) return low;
+    const h = Axis.index(hueSector(r, g, b, peak, chroma) / 6, weights.len, true);
+    const w = weights[h.lo] + (weights[h.hi] - weights[h.lo]) * h.t;
+    return low + chroma * w;
+}
+
+test "hue projection preserves neutrals, spans channel extrema and wraps red" {
+    var w: [72]f64 = @splat(0);
+    w[0] = 1;
+    w[24] = 0.25;
+    try std.testing.expectEqual(0.37, grayByHue(.{ 0.37, 0.37, 0.37 }, &w));
+    try std.testing.expectEqual(0.75, grayByHue(.{ 0.75, 0.25, 0.25 }, &w));
+    try std.testing.expectEqual(0.375, grayByHue(.{ 0.25, 0.75, 0.25 }, &w));
+    try std.testing.expectEqual(0.125, grayByHue(.{ 0.125, 0.125, 1 }, &w));
+    try std.testing.expectApproxEqAbs(0.5, grayByHue(.{ 1, 0, 1.0 / 24.0 }, &w), 1e-12);
+}
+
 pub fn apply(table: anytype, rgb: [3]f64) [3]f64 {
     return applyDual(table, table, 1, rgb);
 }
@@ -65,8 +92,7 @@ pub fn applyDual(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: 
     const chroma = peak - @min(r, g, b);
     // DNG requires unit value scale at zero saturation.
     if (chroma == 0) return .{ r, g, b };
-    const sector = if (peak == r) (g - b) / chroma else if (peak == g) 2 + (b - r) / chroma else 4 + (r - g) / chroma;
-    const hue = if (sector < 0) sector + 6 else sector;
+    const hue = hueSector(r, g, b, peak, chroma);
     const sat = chroma / peak;
     const encoded = first.vals > 1 and first.srgb;
     const value = if (encoded) encode(peak) else peak;

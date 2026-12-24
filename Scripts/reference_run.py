@@ -12,13 +12,13 @@ if __package__:
     from .compare import CRS, RDF, render
     from .exposure_sweep import identical
     from .prophoto import read_tiff, y
-    from .reference_capture import digest
+    from .reference_capture import digest, valid_bases
     from .reference_score import score
 else:
     from compare import CRS, RDF, render
     from exposure_sweep import identical
     from prophoto import read_tiff, y
-    from reference_capture import digest
+    from reference_capture import digest, valid_bases
     from reference_score import score
 
 
@@ -76,12 +76,14 @@ def validate(root, *, look_plus_one=False):
     elif "look_exposure_ev" in manifest:
         raise ValueError("Unexpected Look exposure without --look-plus-one")
     look_reference = "perturbed" if look_plus_one else "neutral"
+    if ("color" in manifest or mono) and not valid_bases(
+            [f.get("profile") for f in frames], isolate and not look_plus_one, lambda: frames[0].get("sha256")):
+        raise ValueError("Invalid Look camera profile")
     for key in ("color", "monochrome"):
         if key not in manifest:
             continue
         sha = manifest[key]
-        if (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha) or look != "Adobe Color"
-                or any(f.get("profile") not in ("Adobe Standard", "Adobe Standard v2") for f in frames)):
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha) or look != "Adobe Color":
             raise ValueError(f"Invalid {key} pair")
     if "look_pair" in manifest:
         if (not isinstance(look, str) or not look.strip() or not look.isprintable()

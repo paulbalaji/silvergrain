@@ -18,6 +18,18 @@ def digest(path):
         return checksum.hexdigest()
 
 
+def valid_bases(profiles, allow_chart, checksum):
+    if all(p in ("Adobe Standard", "Adobe Standard v2") for p in profiles):
+        return True
+    if not allow_chart or len(profiles) != 1:
+        return False
+    if __package__:
+        from . import mono_response
+    else:
+        import mono_response
+    return profiles[0] == mono_response.PROFILE and checksum() == mono_response.chart_digest()
+
+
 def quote(value):
     return json.dumps(value, ensure_ascii=False)
 
@@ -119,9 +131,9 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
 
     color_look = mono_look = "nil"
     if color is not None or monochrome is not None:
-        if look_pair != "Adobe Color" or any(p not in ("Adobe Standard", "Adobe Standard v2")
-                                            for _, _, p in sources):
-            raise ValueError("Local profiles require an Adobe Color pair with an Adobe Standard base")
+        if look_pair != "Adobe Color" or not valid_bases(
+                [p for _, _, p in sources], isolate_clarity and not look_plus_one, lambda: digest(sources[0][0])):
+            raise ValueError("Local profiles require an Adobe Color pair with an Adobe Standard base or hue chart")
     if color is not None:
         color_sha, color_look = adobe_look(color, mono=False)
     if monochrome is not None:

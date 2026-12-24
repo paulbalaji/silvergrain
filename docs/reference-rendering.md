@@ -830,6 +830,62 @@ It would also raise RMS error on Main and Ultra wide at +1 EV. Check
 the base tone response before adding contrast. This comparison leaves
 the renderer and desktop app unchanged.
 
+### Measure Monochrome by hue before tone
+
+The optional offline replay converts mapped RGB to gray before both tone
+curves. The default computes linear Y after both curves. Neither method
+adds Clarity. Use this comparison to separate errors in the grayscale
+conversion from the missing local contrast.
+
+Use the [paired capture setup](#check-adobe-color-and-adobe-monochrome-together).
+Choose a new private DNG path and a separate capture folder for the
+chart. Keep the chart at 0 EV even when the subject is at +1 EV.
+
+```sh
+"$py" Scripts/mono_response.py "$chart_dng"
+"$py" Scripts/reference_capture.py "$chart" --reuse-catalogue "$base" \
+  --lightroom 16.1 --process 15.4 --frame "$chart_dng" 'Silvergrain Linear Hue' \
+  --look-pair 'Adobe Color' --color "$color_xmp" --monochrome "$mono_xmp" --isolate-clarity
+```
+
+Run the generated script in the dedicated catalogue. Capture the subject
+separately with `--isolate-clarity`. Replay checks the chart DNG digest,
+profile, Lightroom build, process and repeat controls. It uses only the
+first band of the synthetic neutral and Clarity-cancelled images to fit
+72 weights spaced five degrees apart. For each mapped pixel it interpolates
+the weight by hue and applies it to the range between the lowest and
+highest channel. Equal channels stay equal. Keep the profiles and captures
+local. The report omits the weights.
+
+```sh
+"$py" Scripts/look_replay.py "$pair" "$mono_xmp" "$ramp" --monochrome \
+  --gradients --without-clarity --hue-chart "$chart"
+```
+
+Omit `--hue-chart` for the existing projection and `--without-clarity` to
+score against normal Monochrome. In each report `before` is plain neutral
+Y. Compare `after` across runs. For a +1 EV subject capture add
+`--look-plus-one` to replay as well. It reads the single +1 EV neutral
+(`perturbed`) and the repeated +1 EV profile exports. Check the exposure
+of any separately supplied neutral TIFFs.
+
+We replayed the same Lightroom neutrals at 0 and +1 EV from the three
+public iPhone 18 Pro scenes above. The scenes informed the experiment.
+All nine registration tiles aligned for each comparison. Each target
+covers 292,626,432 pixels and 585,168,192 horizontal and vertical pairs.
+Mean ΔE00 weights the six renders equally. A reversal requires opposite
+directions and absolute linear Y changes above 0.001 on both sides.
+
+| Target | Mean ΔE00 after tone | Mean ΔE00 before tone | Strong reference pairs | Reversals after tone | Reversals before tone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Clarity cancelled | 0.58522 | 0.12468 | 330,309,224 | 286,893 | 86 |
+| Normal +8 | 0.60945 | 0.60395 | 332,466,212 | 290,344 | 2,473 |
+
+The normal mean improved only on Telephoto. Main and Ultra Wide worsened
+at both exposures. Saturated dark blues also remain a weakness on synthetic
+controls. These results measure the Look on known neutral inputs. They
+add no app, untouched import or camera passes.
+
 ### Measure the isolated Monochrome detail response
 
 We repeated the Clarity comparison on seven more public exposures from the GR III, EOS 5D Mark IV, EOS R6 Mark III, ZR and Q3. On all nine frames, moving +8 from the profile to Develop gave identical pixels. Cancelling it in Develop matched setting both values to zero. Both EOS R6 Mark III untouched imports changed between repeats, so we excluded those import pairs. The controlled exports repeated exactly.
