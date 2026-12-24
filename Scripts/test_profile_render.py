@@ -336,6 +336,17 @@ class ProfileRenderTests(unittest.TestCase):
             shoulder = self.root / "shoulder.npy"
             render(self.root, self.profile, shoulder, measured_tone=self.root, preserve_highlights=True)
             self.assertAlmostEqual(float(np.load(shoulder)[2, 0, 0]), .75**2, places=5)
+            boosted = self.root / "boosted.npy"
+            options = dict(measured_tone=self.root, patch_shoulder=True)
+            render(self.root, self.profile, boosted, baseline=.26, **options)
+            gain = 2 ** .26
+            width = .811 + .001 * (3 * gain - 3)
+            expected = .213 - width * np.expm1((.213 - .2 * gain) / width)
+            self.assertAlmostEqual(float(np.load(boosted)[1, 0, 0]), expected ** 2, places=5)
+            with self.assertRaisesRegex(ValueError, "maximum channel gain"):
+                render(self.root, self.profile, self.root / "bad.npy", baseline=.5, **options)
+            with self.assertRaisesRegex(ValueError, "one highlight"):
+                render(self.root, self.profile, self.root / "bad.npy", preserve_highlights=True, **options)
             with self.assertRaisesRegex(ValueError, "zero EV"):
                 render(self.root, self.profile, self.root / "bad.npy", preserve_highlights=True,
                        measured_tone=self.root, baseline=-1)

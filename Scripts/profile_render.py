@@ -45,7 +45,7 @@ def _kernel():
                        ct.c_uint8, ct.c_double, np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"),
                        ct.c_size_t, np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
                        np.ctypeslib.ndpointer(np.float64, shape=(7,), flags="C_CONTIGUOUS,WRITEABLE"),
-                       ct.c_bool, ct.POINTER(ct.c_double), ct.c_bool, ct.c_char_p, *look_args]
+                       ct.c_bool, ct.POINTER(ct.c_double), ct.c_uint8, ct.c_char_p, *look_args]
     smooth.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"), ct.c_size_t,
                        np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
                        ct.c_size_t, ct.c_size_t, ct.c_size_t,
@@ -154,7 +154,7 @@ def _warp_reader(rgb, dng, meta):
 
 def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, reference_dng=None,
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
-           enhanced_profile=None, preserve_highlights=False):
+           enhanced_profile=None, preserve_highlights=False, patch_shoulder=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if not 0 < profile.stat().st_size <= 64 << 20:
         raise ValueError("Invalid DCP size")
@@ -176,7 +176,10 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         meta["crop"], baseline, scale = ref["crop"], ref["baseline"], ref["scale"]
         signature = ref["signature"].encode()
         diagonal = np.ascontiguousarray(ref["diagonal"], dtype=np.float64)
-    if preserve_highlights and scale != 1:
+    if patch_shoulder and preserve_highlights:
+        raise ValueError("Choose one highlight experiment")
+    highlight_mode = 2 if patch_shoulder else int(preserve_highlights)
+    if highlight_mode and scale != 1:
         raise ValueError("Highlight experiment requires unit reference scale")
     rgb, model, neutral = _frame(folder, meta)
     info = np.empty(7)
@@ -227,13 +230,14 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 src = filtered
             dst = np.empty(src.shape, np.float64)
             code = kernel(data, len(data), model, kelvin, neutral, signature, diagonal, index, baseline,
-                          src, src.size // 3, dst, info, linear_gain, response, preserve_highlights, base, *args)
+                          src, src.size // 3, dst, info, linear_gain, response, highlight_mode, base, *args)
             if code:
                 raise ValueError({1: "Invalid DCP", 2: "Camera model mismatch",
                                   3: "Unsupported calibration or curve", 4: "Invalid input",
                                   5: "Measured tone requires a missing curve and default black rendering",
-                                  6: "Look requires matching DCP, zero total EV and measured tone",
-                                  7: "Highlight experiment requires zero EV and measured tone without linear gain"}[code])
+                                  6: "Look requires matching DCP, nonnegative EV and measured tone",
+                                  7: "Highlight experiment requires zero EV or above and measured tone without linear gain",
+                                  8: "Patch shoulder requires maximum channel gain in [1.5, 4]"}[code])
             if linear:
                 yield dst.astype("<f4")
             elif prophoto_reference is not None:
@@ -260,7 +264,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 firstWeight=float(info[1]), baselineEV=baseline, profileOffsetEV=float(info[2]),
                 referenceScale=scale, calibrationApplied=bool(info[6]),
                 measuredTone=measured_tone is not None, linearGain=linear_gain, smoothChroma=smooth_chroma,
-                cameraWarp=camera_warp, preserveHighlights=preserve_highlights,
+                cameraWarp=camera_warp, preserveHighlights=preserve_highlights, patchShoulder=patch_shoulder,
                 enhancedProfile=look and look["name"], enhancedSHA256=look and look["sha256"],
                 hasMap=bool(info[3]), hasLookTable=bool(info[4]), hasCurve=bool(info[5]))
 
@@ -277,7 +281,9 @@ if __name__ == "__main__":
     parser.add_argument("--measured-tone", type=Path, help="Paired baseline chart TIFF directory for missing curves")
     parser.add_argument("--prophoto-reference", type=Path, help="Use the matched Lightroom RGB16 TIFF's ProPhoto profile")
     parser.add_argument("--enhanced-profile", type=Path, help="Local SDR Look XMP with HSV table and point curve")
-    parser.add_argument("--preserve-highlights", action="store_true", help="Test extended peaks and a fixed shoulder")
+    highlights = parser.add_mutually_exclusive_group()
+    highlights.add_argument("--preserve-highlights", action="store_true", help="Test extended peaks and a fixed shoulder")
+    highlights.add_argument("--patch-shoulder", action="store_true", help="Test the gain-dependent synthetic patch fit")
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
     parser.add_argument("--camera-warp", action="store_true",
                         help="Apply the matching reference DNG warp in camera RGB before the profile")

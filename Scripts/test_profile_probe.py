@@ -61,11 +61,41 @@ class ProfileProbeTests(unittest.TestCase):
             self.assertFalse(np.array_equal(rgb, other))
             for y, x, c in [(0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)]:
                 np.testing.assert_array_equal(other[y::2, x::2, c], expected[y::2, x::2])
+            self.assertNotIn("canonLevels", meta)
+            rejected = root / "rejected"
+            for flags, status in [(["--canon-levels"], 4), (["--dht", "--canon-levels"], 3)]:
+                with self.subTest(flags=flags):
+                    result = subprocess.run([*cmd[:-1], rejected, *flags], capture_output=True)
+                    self.assertEqual(result.returncode, status)
+                    self.assertFalse(rejected.exists())
+
             marker = b"keep"
             (dest / "camera.bin").write_bytes(marker)
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 4)
             self.assertEqual((dest / "camera.bin").read_bytes(), marker)
             self.assertEqual(raw.read_bytes(), original)
+
+    @unittest.skipUnless(os.getenv("CANON_CR3") and os.getenv("CANON_DCP"),
+                         "requires a Canon EOS R6 Mark III CR3 and matching DCP")
+    def test_canon_levels(self):
+        script = Path(__file__).with_name("profile-probe.sh").resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cmd = [script, os.environ["CANON_CR3"], os.environ["CANON_DCP"], "auto", "--output"]
+            subprocess.run([*cmd, root / "native", "--dht"], check=True, capture_output=True)
+            subprocess.run([*cmd, root / "notes", "--dht", "--canon-levels"], check=True, capture_output=True)
+            native, notes = [json.loads((root / mode / "meta.json").read_text()) for mode in ("native", "notes")]
+            self.assertNotIn("canonLevels", native)
+            self.assertTrue(notes["canonLevels"])
+            self.assertEqual(notes["model"], "Canon EOS R6 Mark III")
+            self.assertEqual(notes["nativeWhite"], native["white"])
+            self.assertEqual([notes["nativeBlack"]] * 4, native["black"])
+            self.assertEqual([notes["white"]] * 4, native["linearMax"])
+            self.assertEqual(notes["crop"], native["crop"])
+            self.assertEqual(notes["neutral"], native["neutral"])
+            self.assertEqual(notes["requestedQuality"], 11)
+            self.assertLess(0, notes["black"][0])
+            self.assertLess(notes["black"][0], notes["white"])
 
 
 if __name__ == "__main__":

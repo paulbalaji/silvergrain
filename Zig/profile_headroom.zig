@@ -1,5 +1,5 @@
-//! Offline Q3 experiment. Keep signed, extended ProPhoto RGB through both
-//! tables, then use a fixed shoulder before the measured SDR tone response.
+//! Offline highlight experiments. Keep signed, extended ProPhoto RGB through both
+//! tables, then compress peaks before the measured SDR tone response.
 //! This preserves existing highlight differences. It cannot reconstruct
 //! clipped sensor samples or undo clipping caused by an in-range table lookup.
 const std = @import("std");
@@ -36,9 +36,37 @@ fn shoulder(knee: f64, x: f64) f64 {
     return knee + d / (1 + d / (1 - knee));
 }
 
+// A compact fit to synthetic neutral patches only, measured at zero baseline.
+// Vary the maximum channel gain via AsShotNeutral. A positive baseline changes
+// both the input level and the available headroom. See docs/raw-profiles.md.
+pub const PatchShoulder = struct {
+    knee: f64,
+    width: f64,
+
+    pub fn init(neutral: RGB, ramp: f64) !PatchShoulder {
+        const peak = ramp / @min(neutral[0], neutral[1], neutral[2]);
+        if (!(peak >= 1.5 and peak <= 4)) return error.UnsupportedGain;
+        const knots = [_][3]f64{
+            .{ 1.5, 0.289, 1.222 },             .{ 2, 0.221, 0.959 }, .{ 2333.0 / 1024.0, 0.214, 0.874 },
+            .{ 2600.0 / 1024.0, 0.210, 0.824 }, .{ 3, 0.213, 0.811 }, .{ 4, 0.213, 0.812 },
+        };
+        for (knots[1..], 0..) |upper, i| {
+            if (peak > upper[0]) continue;
+            const lower = knots[i];
+            const t = (peak - lower[0]) / (upper[0] - lower[0]);
+            return .{ .knee = lower[1] + t * (upper[1] - lower[1]), .width = lower[2] + t * (upper[2] - lower[2]) };
+        }
+        unreachable;
+    }
+
+    fn eval(self: PatchShoulder, x: f64) f64 {
+        if (x <= self.knee) return x;
+        return @min(1, self.knee + self.width * (1 - @exp((self.knee - x) / self.width)));
+    }
+};
+
 /// Use the caller's deferred LookTable and linear exposure multiplier.
-/// The 0.5 knee is an experimental choice from two Q3 frames at zero EV.
-pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table) !RGB {
+pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table, patch: ?PatchShoulder) !RGB {
     if (!(ramp > 0) or !std.math.isFinite(ramp)) return error.InvalidGain;
     var rgb = try matrix.convert(transform.first, transform.second, transform.share, transform.neutral, camera);
     if (transform.map1) |a| rgb = mapped(a, transform.map2 orelse a, transform.share, rgb);
@@ -51,6 +79,7 @@ pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Ta
         if (!std.math.isFinite(v.*)) return error.InvalidSample;
         v.* = @max(0, v.*);
     }
+    if (patch) |curve| return curves.applyTone(rgb, curve, PatchShoulder.eval);
     return curves.applyTone(rgb, @as(f64, 0.5), shoulder);
 }
 
@@ -102,11 +131,11 @@ test "camera white is not a sensor clipping threshold" {
     const identity = [9]f64{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
     const p = dcp.Profile{ .model = "Test", .matrix1 = identity, .forward1 = identity };
     const t = try probe.Transform.init(p, "Test", 5000, .{ 1, 1, 0.5 });
-    const lower = try develop(t, .{ 1, 1, 0.5 }, 1, null);
-    const higher = try develop(t, .{ 1, 1, 1 }, 1, null);
+    const lower = try develop(t, .{ 1, 1, 0.5 }, 1, null, null);
+    const higher = try develop(t, .{ 1, 1, 1 }, 1, null, null);
     try std.testing.expectApproxEqAbs(@as(f64, 0.75), lower[2], 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, 0.875), higher[2], 1e-12);
-    try std.testing.expectError(error.InvalidGain, develop(t, lower, 0, null));
+    try std.testing.expectError(error.InvalidGain, develop(t, lower, 0, null, null));
 }
 
 test "map precedes linear exposure and deferred look precedes shoulder" {
@@ -114,8 +143,21 @@ test "map precedes linear exposure and deferred look precedes shoulder" {
     const p = dcp.Profile{ .model = "Test", .matrix1 = forward, .forward1 = forward, .map1 = fixture(1, 2) };
     const t = try probe.Transform.init(p, "Test", 5000, .{ 1, 1, 1 });
     // Blue at 0.75 reaches the table's SDR ceiling, then halves twice.
-    const blue = try develop(t, .{ 0, 0, 0.75 }, 0.5, fixture(1, 0.5));
+    const blue = try develop(t, .{ 0, 0, 0.75 }, 0.5, fixture(1, 0.5), null);
     try std.testing.expectApproxEqAbs(@as(f64, 0.25), blue[2], 1e-12);
-    const boosted = try develop(t, .{ 0, 0, 0.75 }, 4, fixture(1, 0.5));
+    const boosted = try develop(t, .{ 0, 0, 0.75 }, 4, fixture(1, 0.5), null);
     try std.testing.expectApproxEqAbs(@as(f64, 0.875), boosted[2], 1e-12);
+}
+
+test "patch shoulder varies with maximum channel gain and baseline" {
+    const n: RGB = .{ 0.5, 1, 0.75 };
+    const at_two = try PatchShoulder.init(n, 1);
+    try std.testing.expectEqual(0.18, at_two.eval(0.18));
+    try std.testing.expectApproxEqAbs(@as(f64, 0.7543), at_two.eval(1), 0.001);
+    const at_three = try PatchShoulder.init(n, 1.5);
+    try std.testing.expect(at_three.eval(1) < at_two.eval(1));
+    try std.testing.expectEqual(at_three, try PatchShoulder.init(.{ 1, 1.0 / 3.0, 0.7 }, 1));
+    try std.testing.expectEqual(1.0, at_three.eval(6));
+    try std.testing.expectError(error.UnsupportedGain, PatchShoulder.init(.{ 1, 1, 1 }, 1));
+    try std.testing.expectError(error.UnsupportedGain, PatchShoulder.init(n, 2.01));
 }

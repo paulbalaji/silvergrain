@@ -90,9 +90,37 @@ LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --o
 "$py" Scripts/reference_score.py .build/colour.tif "$ref" .build/paired/look_repeat/Frame001.tif
 ```
 
-Compare without `--enhanced-profile` against both the same Look target and the neutral control. The Look experiment requires zero total EV, a matching profile name (Adobe Standard also accepts Adobe Standard v2) and the measured response. Separately test `--preserve-highlights` with unit reference scale and zero total EV. This carries signed and above-white values through the DCP tables, then compresses peaks above 0.5 before the enhanced table and measured tone. It cannot reconstruct missing sensor samples. Compare fine detail on the original clipped mask, since a shoulder alone can turn a clipped plateau into a darker plateau.
+Compare without `--enhanced-profile` against both the same Look target and the neutral control. The Look experiment requires nonnegative total EV, a matching profile name (Adobe Standard also accepts Adobe Standard v2) and the measured response. Separately test `--preserve-highlights` with unit reference scale and nonnegative total EV. This carries signed and above-white values through the DCP tables, then compresses peaks above 0.5 before the enhanced table and measured tone. It cannot reconstruct missing sensor samples. Compare fine detail on the original clipped mask, since a shoulder alone can turn a clipped plateau into a darker plateau.
 
 **Synthetic controls.** Run `Scripts/profile_ramps.py prepare .build/scales --lightroom 16.1 --process 15.4 --reuse-catalogue "$base"` with the same Python environment. After capture, run `Scripts/profile_ramps.py compare .build/scales`. Compare four constant-hue bands at three map strengths and two baseline exposures. The Zig control starts from the analytic signal, bypassing demosaic and mosaic quantisation. Check ceiling columns, distinct late codes and late slope alongside linear peak error. Keep negative baseline results separate from Develop exposure.
+
+## Test sensor levels and highlight compression
+
+These switches affect only the offline probe. Keep the isolated Adobe Color replay unchanged and score controlled neutral first. Use the same Lightroom build, process and ramp. Compare the combined Look separately. Neither test measures untouched import.
+
+**Canon R6 Mark III.** Convert a copy of the same CR3 to a lossless mosaic DNG in the dedicated catalogue. Verify identical sensor samples and physical crop before pairing. Keep the native CR3 as the pixel source. The DNG provides the exposure offset and camera calibration. A matching model, crop and white balance alone cannot prove source identity.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$cr3" "$canon_dcp" auto \
+  --output .build/canon-levels --dht --canon-levels
+"$py" Scripts/profile_render.py .build/canon-levels "$canon_dcp" .build/canon-neutral.tif \
+  --reference-dng "$converted" --measured-tone .build/ramp --prophoto-reference "$neutral" --patch-shoulder
+"$py" Scripts/reference_score.py .build/canon-neutral.tif "$neutral" "$repeat"
+```
+
+Compare native DHT, then the recorded levels alone, then add the reference DNG, then the shoulder. The probe requires equal channel black levels matching the Canon average and a specular white level matching all four linear maxima. It sets the post-black span before interpolation. Check the decoder against the paired DNG every time. The two [initial comparisons](https://github.com/paulbalaji/silvergrain/issues/118) used ISO 100 and +0.26 EV. Other exposures, bodies and lenses need independent checks.
+
+**Leica Q3 synthetic controls.** Use a Q3 DNG for camera identity and calibration tags only. Run the [capture script](reference-rendering.md#reuse-the-silvergrain-catalogue) between these commands.
+
+```sh
+"$py" Scripts/profile_patches.py prepare .build/patches --source "$raw" --lightroom 16.1 \
+  --process 15.4 --reuse-catalogue "$base"
+"$py" Scripts/profile_patches.py measure .build/patches --source "$raw" --measured-tone .build/ramp
+```
+
+Each of eight Bayer charts varies As Shot gains and includes 16 bands at 24 input levels. The report checks the neutral repeat and inverts the measured tone on each grey patch. Fit only the first 22 neutral levels through unity. Reserve the two over-range steps, colour bands and +1 EV for diagnostics. The fit minimises mean absolute peak error over four successively finer grids.
+
+`--patch-shoulder` replaces the fixed `--preserve-highlights` curve. The [Zig experiment](../Zig/profile_headroom.zig) interpolates six rounded knee and width pairs using the largest white balance multiplier times the linear baseline gain. The warm chart checks interpolation. Gains outside 1.5 to 4 are unsupported. Above the knee, compress the peak towards the knee plus one width with an exponential curve, retaining the relative middle channel. This is a hypothesis about neutral highlights. Develop exposure remains a separate experiment.
 
 ## Compare baseline exposure
 

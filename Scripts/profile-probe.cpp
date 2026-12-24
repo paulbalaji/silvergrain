@@ -1,5 +1,5 @@
 // Optional local lab probe. Link the Zig probe object with LibRaw's libraw_r.a and -lz.
-// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--dht]]
+// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--dht [--canon-levels]]]
 #include <libraw/libraw.h>
 #include <algorithm>
 #include <cmath>
@@ -37,10 +37,30 @@ static bool compatible(const libraw_colordata_t &color) {
     return true;
 }
 
+// Compare the Canon MakerNote levels with lossless mosaic DNG exports.
+// LibRaw applies user_sat after subtracting black (dcraw_process.cpp).
+static bool useCanonLevels(LibRaw &raw, const std::string &model) {
+    auto &data = raw.imgdata;
+    const auto &notes = data.makernotes.canon;
+    const auto &color = data.rawdata.color;
+    const int black = notes.AverageBlackLevel, white = notes.SpecularWhiteLevel;
+    if (model != "Canon EOS R6 Mark III" || !raw.unpack_function_name() ||
+        std::strcmp(raw.unpack_function_name(), "crxLoadRaw()") || data.idata.raw_count != 1 ||
+        black <= 0 || white <= black || unsigned(white) > color.maximum ||
+        color.cblack[4] || color.cblack[5]) return false;
+    for (int i = 0; i < 4; ++i)
+        if (notes.ChannelBlackLevel[i] != black || color.linear_max[i] != unsigned(white) ||
+            color.cblack[i]) return false;
+    data.params.user_black = black;
+    data.params.user_sat = white - black;
+    return true;
+}
+
 // The optional export supports rectangular Bayer mosaics with a single
 // black-to-white scale. Read the unpacked metadata, which dcraw_process
 // copies and then changes (notably the flip, black and maximum fields).
-static int exportFrame(const char *folder, LibRaw &raw, const std::string &model, const double *neutral) {
+static int exportFrame(const char *folder, LibRaw &raw, const std::string &model,
+                       const double *neutral, bool canonLevels) {
     const auto &data = raw.imgdata;
     const auto &sensor = data.rawdata;
     const auto &s = sensor.sizes;
@@ -56,7 +76,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
         !(data.progress_flags & LIBRAW_PROGRESS_INTERPOLATE)) return 3;
     for (unsigned char c : model) if (c < 32 || c > 126) return 3;
 
-    const unsigned white = color.maximum;
+    unsigned white = color.maximum;
     uint64_t black = uint64_t(color.black) + color.cblack[0];
     for (int i = 0; i < 4; ++i) {
         if (color.cblack[i] != color.cblack[0] || data.color.pre_mul[i] != 1) return 3;
@@ -69,6 +89,11 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
         for (unsigned i = 1; i < levels[4] * levels[5]; ++i)
             if (levels[6 + i] != levels[6]) return 3;
         black += levels[6];
+    }
+    const auto nativeBlack = black;
+    if (canonLevels) {
+        black = data.params.user_black;
+        white = black + data.params.user_sat;
     }
     if (black >= white || white > 65535 || data.color.maximum != white - black) return 3;
     auto crop = s.raw_inset_crops[0];
@@ -127,8 +152,11 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
             << ",\"crop\":[" << crop.cleft - s.left_margin << ',' << crop.ctop - s.top_margin
             << ',' << crop.cwidth << ',' << crop.cheight << ']'
             << ",\"black\":[" << black << ',' << black << ',' << black << ',' << black << ']'
-            << ",\"white\":" << white
-            << ",\"linearMax\":[" << linear[0] << ',' << linear[1] << ',' << linear[2] << ',' << linear[3] << ']'
+            << ",\"white\":" << white;
+        if (canonLevels)
+            out << ",\"canonLevels\":true,\"nativeBlack\":" << nativeBlack
+                << ",\"nativeWhite\":" << color.maximum;
+        out << ",\"linearMax\":[" << linear[0] << ',' << linear[1] << ',' << linear[2] << ',' << linear[3] << ']'
             << ",\"requestedQuality\":" << data.params.user_qual
             << ",\"decoder\":" << std::quoted(raw.unpack_function_name())
             << ",\"libraw\":" << std::quoted(LibRaw::version())
@@ -145,7 +173,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
 }
 
 static int probe(const char *source, const char *profile, const char *temperature,
-                 const char *folder, bool dht, double *stats) {
+                 const char *folder, bool dht, bool canonLevels, double *stats) {
     double kelvin = 0;
     if (std::strcmp(temperature, "auto")) {
         char *end = nullptr;
@@ -210,6 +238,7 @@ static int probe(const char *source, const char *profile, const char *temperatur
         if (!id.make[0] || !id.model[0]) return 4;
         model = std::string(id.make) + " " + id.model;
     }
+    if (canonLevels && (!canon || !useCanonLevels(raw, model))) return 3;
     if (raw.dcraw_process() || raw.error_count() || !data.image || !color.maximum) return 4;
     if (id.colors != 3 || data.sizes.flip != 0 || data.sizes.iwidth != data.sizes.width ||
         data.sizes.iheight != data.sizes.height) return 3;
@@ -224,16 +253,17 @@ static int probe(const char *source, const char *profile, const char *temperatur
     const int status = sg_dcp_probe(bytes.data(), bytes.size(), model.c_str(), kelvin, neutral,
                                     data.image[0], pixels, stats);
     if (status || !folder) return status;
-    return exportFrame(folder, raw, model, neutral);
+    return exportFrame(folder, raw, model, neutral, canonLevels);
 }
 
 int main(int argc, char **argv) {
     int status = 4;
     double stats[4] = {};
     try {
-        const bool dht = argc == 7 && std::strcmp(argv[6], "--dht") == 0;
+        const bool canonLevels = argc == 8 && std::strcmp(argv[7], "--canon-levels") == 0;
+        const bool dht = (argc == 7 || canonLevels) && std::strcmp(argv[6], "--dht") == 0;
         if (argc == 4 || ((argc == 6 || dht) && std::strcmp(argv[4], "--output") == 0 && *argv[5]))
-            status = probe(argv[1], argv[2], argv[3], argc >= 6 ? argv[5] : nullptr, dht, stats);
+            status = probe(argv[1], argv[2], argv[3], argc >= 6 ? argv[5] : nullptr, dht, canonLevels, stats);
     } catch (...) {
         status = 4;
     }

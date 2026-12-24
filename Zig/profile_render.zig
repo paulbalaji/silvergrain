@@ -102,7 +102,7 @@ export fn sg_profile_render(
     info: *[7]f64,
     linear_gain: bool,
     response: ?*const Response,
-    preserve: bool,
+    highlight_mode: u8,
     base_name: ?[*:0]const u8,
     blob: ?[*]const u8,
     blob_len: usize,
@@ -138,9 +138,10 @@ export fn sg_profile_render(
         if (stage != .tone or profile.curve != null or profile.disable_black) return 5;
         if (!validResponse(samples)) return 4;
     }
-    if (preserve and (response == null or ev != 0 or linear_gain)) return 7;
+    const preserve = highlight_mode != 0;
+    if (highlight_mode > 2 or (preserve and (response == null or ev < 0 or linear_gain))) return 7;
     const look = if (blob) |bytes_look| blk: {
-        if (response == null or ev != 0 or points == null or base_name == null) return 6;
+        if (response == null or ev < 0 or points == null or base_name == null) return 6;
         const base = std.mem.span(base_name.?);
         if (!std.mem.eql(u8, profile.name, base) and
             !(std.mem.eql(u8, base, "Adobe Standard") and std.mem.eql(u8, profile.name, "Adobe Standard v2"))) return 6;
@@ -148,6 +149,7 @@ export fn sg_profile_render(
     } else null;
     defer if (look) |l| l.deinit();
     const ramp = @exp2(if (linear_gain) ev else @max(0, ev));
+    const patch = if (highlight_mode == 2) headroom.PatchShoulder.init(transform.neutral, ramp) catch return 8 else null;
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)
         curves.Curve.init(allocator, profile.curve.?) catch return 3
@@ -171,7 +173,7 @@ export fn sg_profile_render(
         var camera: RGB = undefined;
         for (&camera, src) |*v, sample| v.* = @as(f64, @floatFromInt(sample)) / 65535;
         var rgb = if (preserve)
-            headroom.develop(transform, camera, ramp, profile.look) catch return 4
+            headroom.develop(transform, camera, ramp, profile.look, patch) catch return 4
         else blk: {
             var mapped = (transform.stages(camera) catch return 4).mapped;
             if (stage == .look or stage == .tone) {
