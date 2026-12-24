@@ -1,4 +1,5 @@
 """Set LIBRAW_ROOT to the pinned build to exercise the optional camera export."""
+import filecmp
 import json
 import os
 from pathlib import Path
@@ -230,6 +231,22 @@ class ProfileProbeTests(unittest.TestCase):
                     result = subprocess.run([*command(name, rejected), *flags], capture_output=True)
                     self.assertEqual(result.returncode, 3)
                     self.assertFalse(rejected.exists())
+
+    @unittest.skipUnless(all(os.getenv(k) for k in ("CANON_CR3", "CANON_DCP", "R6_DNG")),
+                         "requires a matched R6 Mark III CR3, DNG and DCP")
+    def test_r6_conversion_matches_native_camera_rgb(self):
+        script = Path(__file__).with_name("profile-probe.sh").resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            native, converted = (Path(folder) / name for name in ("native", "converted"))
+            subprocess.run([script, os.environ["CANON_CR3"], os.environ["CANON_DCP"], "auto",
+                            "--output", native, "--dht-dcb", "--canon-levels"], check=True, capture_output=True)
+            subprocess.run([script, "--r6-dng", os.environ["R6_DNG"], converted], check=True)
+            self.assertTrue(filecmp.cmp(native / "camera.bin", converted / "camera.bin", shallow=False))
+            a, b = (json.loads((path / "meta.json").read_text()) for path in (native, converted))
+            for key in ("width", "height", "top", "left", "crop", "neutral", "black", "white", "dcbWeightsRGB"):
+                self.assertEqual(a[key], b[key], key)
+            self.assertEqual(b["decoder"], "lossless_dng_load_raw()")
+            self.assertNotIn("canonLevels", b)
 
     @unittest.skipUnless(os.getenv("CANON_CR3") and os.getenv("CANON_DCP"),
                          "requires a Canon EOS R6 Mark III CR3 and matching DCP")

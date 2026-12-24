@@ -44,6 +44,44 @@ static bool compatible(const libraw_colordata_t &color) {
     return true;
 }
 
+// The R6 lossless conversion keeps the entire CR3 raster. DHT and DCB
+// need the same real neighbours just outside its narrower ActiveArea.
+static bool prepareR6Dng(LibRaw &raw, const std::string &model, double *neutral) {
+    auto &data = raw.imgdata;
+    auto &sensor = data.rawdata;
+    auto &s = sensor.sizes;
+    const auto &crop = s.raw_inset_crops[0];
+    const auto &color = sensor.color;
+    if (model != "Canon EOS R6 Mark III" || !sensor.iparams.dng_version || data.other.iso_speed != 100 ||
+        !raw.unpack_function_name() || std::strcmp(raw.unpack_function_name(), "lossless_dng_load_raw()") ||
+        sensor.iparams.raw_count != 1 || sensor.iparams.filters != 0xb4b4b4b4 ||
+        !sensor.raw_image || s.raw_pitch != 7144 * sizeof(uint16_t) ||
+        s.raw_width != 7144 || s.raw_height != 4760 || s.flip ||
+        s.left_margin != 162 || s.top_margin != 98 || s.width != 6982 || s.height != 4662 ||
+        crop.cleft != 172 || crop.ctop != 108 || crop.cwidth != 6960 || crop.cheight != 4640 ||
+        color.black || color.maximum != 13995 || color.cblack[4] != 2 || color.cblack[5] != 2)
+        return false;
+    for (int c = 0; c < 4; ++c)
+        if (color.cblack[c] || color.cblack[6 + c] != 512) return false;
+
+    // Canon records integer red and blue gains relative to green = 1024.
+    // The converted AsShotNeutral has six decimal places. Only recover
+    // gains whose reciprocals agree at that precision.
+    if (neutral[1] != 1) return false;
+    for (int c : {0, 2}) {
+        const double gain = std::round(1024 / neutral[c]);
+        if (gain < 1024 || gain > 16383 || std::abs(1024 / gain - neutral[c]) > 6e-7) return false;
+        neutral[c] = 1024 / gain;
+    }
+
+    s.left_margin = 158;
+    s.top_margin = 96;
+    s.iwidth = s.width = 6986;
+    s.iheight = s.height = 4664;
+    data.sizes = s;
+    return true;
+}
+
 // Compare the Canon MakerNote levels with lossless mosaic DNG exports.
 // LibRaw applies user_sat after subtracting black (dcraw_process.cpp).
 static bool useCanonLevels(LibRaw &raw, const std::string &model) {
@@ -255,11 +293,17 @@ static int probe(const char *source, const char *profile, const char *temperatur
         if (*end || !std::isfinite(kelvin) || kelvin <= 0) return 4;
     }
 
-    std::ifstream file(profile, std::ios::binary | std::ios::ate);
-    const std::streamoff length = file.tellg();
-    if (length <= 0 || length > 64 * 1024 * 1024) return 1;
-    std::vector<uint8_t> bytes(static_cast<size_t>(length));
-    if (!file.seekg(0).read(reinterpret_cast<char *>(bytes.data()), length)) return 1;
+    // A raw-only R6 export supplies no matrix statistics. The profile
+    // renderer reads both calibration matrices from this same DNG.
+    const bool r6Dng = !profile;
+    std::vector<uint8_t> bytes;
+    if (profile) {
+        std::ifstream file(profile, std::ios::binary | std::ios::ate);
+        const std::streamoff length = file.tellg();
+        if (length <= 0 || length > 64 * 1024 * 1024) return 1;
+        bytes.resize(static_cast<size_t>(length));
+        if (!file.seekg(0).read(reinterpret_cast<char *>(bytes.data()), length)) return 1;
+    }
 
     LibRaw raw(LIBRAW_OPTIONS_NO_DATAERR_CALLBACK);
     auto &data = raw.imgdata;
@@ -281,7 +325,7 @@ static int probe(const char *source, const char *profile, const char *temperatur
     const auto &id = data.idata;
     const auto &color = data.color;
     if (!id.filters || id.colors != 3 || std::strncmp(id.cdesc, "RGB", 3) ||
-        color.as_shot_wb_applied || (id.dng_version && !compatible(color))) return 3;
+        color.as_shot_wb_applied || (!r6Dng && id.dng_version && !compatible(color))) return 3;
     if (color.maximum <= color.black || color.maximum > 65535 ||
         (data.process_warnings & LIBRAW_WARN_BAD_CAMERA_WB)) return 4;
 
@@ -313,6 +357,7 @@ static int probe(const char *source, const char *profile, const char *temperatur
         if (!id.make[0] || !id.model[0]) return 4;
         model = std::string(id.make) + " " + id.model;
     }
+    if (r6Dng && !prepareR6Dng(raw, model, neutral)) return 3;
     if (canonLevels && (!canon || !useCanonLevels(raw, model))) return 3;
     const bool blend = method == Demosaic::Blend || method == Demosaic::Green || method == Demosaic::Dcb;
     auto process = [&]() -> int {
@@ -356,6 +401,7 @@ static int probe(const char *source, const char *profile, const char *temperatur
         if (int error = exportFrame(nullptr, raw, model, neutral, canonLevels, method)) return error;
         if (!interpolate(data.rawdata.raw_image, data.image[0], neutral)) return 3;
     }
+    if (r6Dng) return exportFrame(folder, raw, model, neutral, false, method);
     // The synchronous probe reads RGB at a four-uint16 stride. LibRaw owns
     // the buffer through the call and releases it on destruction.
     const int status = sg_dcp_probe(bytes.data(), bytes.size(), model.c_str(), kelvin, neutral,
@@ -368,6 +414,8 @@ int main(int argc, char **argv) {
     int status = 4;
     double stats[4] = {};
     try {
+        if (argc == 4 && !std::strcmp(argv[1], "--r6-dng"))
+            return probe(argv[2], nullptr, "auto", argv[3], Demosaic::Dcb, false, stats);
         const bool canonLevels = argc == 8 && std::strcmp(argv[7], "--canon-levels") == 0;
         Demosaic method = Demosaic::Default;
         if (argc == 7 || canonLevels) {

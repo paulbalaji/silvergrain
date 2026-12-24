@@ -13,9 +13,10 @@ from PIL import ImageCms
 import tifffile
 
 if __package__:
-    from . import prophoto
+    from . import prophoto, r6_lens as canon
 else:
     import prophoto
+    import r6_lens as canon
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGES = ("matrix", "map", "look", "tone")
@@ -136,9 +137,8 @@ def _srgb_encode(rgb):
 def _warp_reader(folder, dng, meta, bicubic, sony_distortion=False, sony_vignette=None, r6_lens=False):
     """Sample upright camera RGB from the entire active area, including the crop margins."""
     if __package__:
-        from . import r6_lens as canon, sony_ca, warp_probe
+        from . import sony_ca, warp_probe
     else:
-        import r6_lens as canon
         import sony_ca
         import warp_probe
 
@@ -160,7 +160,7 @@ def _warp_reader(folder, dng, meta, bicubic, sony_distortion=False, sony_vignett
     if (info["rawSize"] != expected
             or info["orientation"] != meta["orientation"]
             or (x + aw, y + ah) != visible
-            or ((x or y) and not meta.get("canonLevels"))):
+            or ((x or y) and not (meta.get("canonLevels") or canon.converted(meta)))):
         raise ValueError("Camera warp requires matching active area and upright crop")
     active, _, _ = _frame(folder, dict(meta, crop=[x, y, aw, ah]))
     camera = np.ascontiguousarray(active)
@@ -239,7 +239,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
            fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False,
-           zr_detail=False, monochrome_profile=None, r6_lens=False, canon_color_detail=False):
+           zr_detail=False, monochrome_profile=None, r6_lens=False, canon_color_detail=False, _r6_source=None):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if monochrome_profile is not None and (enhanced_profile is not None or import_iso is not None or import_detail):
         raise ValueError("Monochrome requires a controlled render without a colour Look or import filters")
@@ -252,6 +252,11 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         raise ValueError("Invalid DCP size")
     data = profile.read_bytes()
     meta = json.loads((folder / "meta.json").read_text())
+    converted_r6 = canon.converted(meta)
+    if converted_r6 != (_r6_source is not None):
+        raise ValueError("Use --r6-dng directly on the conversion instead of a detached camera export")
+    if converted_r6:
+        reference_dng = _r6_source
     if meta.get("demosaic") == "5d4-mono-noise" and monochrome_profile is None:
         raise ValueError("The 5D Mark IV noise experiment requires --monochrome-profile")
     if canon_color_detail:
@@ -442,6 +447,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                                   7: "Highlight experiment requires zero EV or above and a tone response without linear gain",
                                   8: "Patch shoulder requires maximum channel gain in [1.5, 4]",
                                   9: "Invalid scene chroma input or insufficient memory"}[code])
+            if converted_r6 and not info[6]:
+                raise ValueError("Converted R6 requires a matching DCP calibration signature")
             return dst
 
         guard = 3 if zr_detail else 0
@@ -563,9 +570,41 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 hasMap=bool(info[3]), hasLookTable=bool(info[4]), hasCurve=bool(info[5]), **lens)
 
 
+def render_r6_dng(folder, **options):
+    """Use one lossless conversion for both the Bayer samples and calibration."""
+    if (options.pop("reference_dng", None) is not None or options.get("kelvin")
+            or not options.get("camera_warp") or not options.get("bicubic")):
+        raise ValueError("Use --camera-warp --bicubic with the R6 DNG as the only RAW input")
+    with tifffile.TiffFile(folder) as tif:
+        main, = tif.pages
+        raw, = (page for page in (main, *(main.pages or ())) if page.photometric == 32803)
+        exif = main.tags.valueof(34665, {})
+        if (main.tags.valueof(50708) != canon.MODEL or main.tags.valueof(274) != 1
+                or not isinstance(exif, dict) or exif.get("ISOSpeedRatings") != 100
+                or raw.shape != (4760, 7144)
+                or raw.sampleformat != 1 or raw.bitspersample != 16 or raw.compression != 7
+                or raw.tags.valueof(50711, 1) != 1 or (raw.tilewidth, raw.tilelength) != (256, 256)
+                or len(raw.dataoffsets) != 28 * 19 or len(raw.databytecounts) != len(raw.dataoffsets)
+                or raw.tags.valueof(33421) != (2, 2) or raw.tags.valueof(33422) != bytes((0, 1, 1, 2))
+                or raw.tags.valueof(50829) != (98, 162, 4760, 7144)
+                or any(code in raw.tags for code in (50830, 51008, 51009))):
+            raise ValueError("Expected an upright full-size lossless ISO 100 EOS R6 Mark III DNG")
+        # Compression 7 also covers lossy JPEG. These conversions put the
+        # 16-bit lossless frame header immediately after SOI in every tile.
+        for offset, size in zip(raw.dataoffsets, raw.databytecounts):
+            tif.filehandle.seek(offset)
+            if size < 7 or tif.filehandle.read(7) != bytes.fromhex("ffd8 ffc3 000e 10"):
+                raise ValueError("Expected lossless 16-bit JPEG tiles")
+    with tempfile.TemporaryDirectory() as tmp:
+        frame = Path(tmp) / "camera"
+        subprocess.run([ROOT / "Scripts/profile-probe.sh", "--r6-dng", folder, frame], check=True)
+        return render(frame, _r6_source=folder, **options)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path)
+    parser.add_argument("folder", type=Path, help="Probe directory, or the conversion itself with --r6-dng")
+    parser.add_argument("--r6-dng", action="store_true", help="Read a lossless EOS R6 Mark III DNG with LibRaw")
     parser.add_argument("profile", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--stage", choices=STAGES, default="tone")
@@ -616,4 +655,6 @@ if __name__ == "__main__":
     parser.add_argument("--green-detail", action="store_true",
                         help="Attenuate excess green edge contrast with --cross-chroma")
     parser.add_argument("--smooth-chroma", action="store_true", help="Test camera chroma smoothing before the matrix")
-    print(json.dumps(render(**vars(parser.parse_args())), allow_nan=False))
+    options = vars(parser.parse_args())
+    run = render_r6_dng if options.pop("r6_dng") else render
+    print(json.dumps(run(**options), allow_nan=False))

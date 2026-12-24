@@ -85,10 +85,14 @@ def _optics(packet, lens, focal, aperture, info):
     return radius, radial, knots
 
 
+def converted(meta):
+    return meta.get("model") == MODEL and meta.get("decoder") == "lossless_dng_load_raw()"
+
+
 def profile(dng, meta, info, planes):
     """Return crop radius, radial polynomial and source-radius illumination knots."""
-    if (meta["model"] != MODEL or meta.get("canonLevels") is not True
-            or meta.get("decoder") != "crxLoadRaw()" or meta.get("orientation") != 1
+    native = meta.get("canonLevels") is True and meta.get("decoder") == "crxLoadRaw()"
+    if (meta["model"] != MODEL or not (native or converted(meta)) or meta.get("orientation") != 1
             or meta["crop"] != [14, 12, 6960, 4640] or info["active"] != [162, 98, 6982, 4662]
             or (info["width"], info["height"], info["cx"], info["cy"]) != (6960, 4640, 3480, 2320)
             or (info["cropX"], info["cropY"]) != (10, 10) or not np.array_equal(planes[1], [1, 0, 0, 0])):

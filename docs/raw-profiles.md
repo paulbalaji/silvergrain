@@ -531,10 +531,69 @@ Each of eight Bayer charts varies As Shot gains and includes 16 bands at 24 inpu
 
 `--patch-shoulder` replaces the fixed `--preserve-highlights` curve. The [Zig experiment](../Zig/profile_headroom.zig) interpolates six rounded knee and width pairs using the largest white balance multiplier times the linear baseline gain. The warm chart checks interpolation. Gains outside 1.5 to 4 are unsupported. Above the knee, compress the peak towards the knee plus one width with an exponential curve, retaining the relative middle channel. This is a hypothesis about neutral highlights. Develop exposure remains a separate experiment.
 
+### Render a converted R6 Mark III DNG
+
+The offline renderer can take both sensor samples and calibration from one
+lossless Lightroom conversion. Use an upright, full-size ISO 100 mosaic
+with the tested tile layout and the [local LibRaw build](#run-the-camera-space-probe).
+The ProPhoto TIFF supplies the output colour profile. Keep the DCP, XMP
+and conversion local.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" "$py" Scripts/profile_render.py "$converted" "$canon_dcp" .build/r6-color.tif \
+  --r6-dng --camera-warp --bicubic --fitted-tone --auto-black --patch-shoulder \
+  --early-shoulder --recover-green --cross-chroma --green-detail \
+  --enhanced-profile "$look" --prophoto-reference "$controlled"
+"$py" Scripts/reference_score.py .build/r6-color.tif "$controlled" "$repeat"
+```
+
+For Adobe Monochrome replace `--enhanced-profile "$look"` with
+`--monochrome-profile "$mono_xmp"`. Omit both options for neutral.
+Use a fresh output and the matching reference and repeat each time.
+For the paired control, probe the original CR3 with `--dht-dcb --canon-levels`,
+pass its directory as the first argument and replace `--r6-dng` with
+`--reference-dng "$converted"`.
+
+Both public conversions preserved all 34,005,440 sensor samples per frame.
+The DNG active area starts at (162, 98) and the CR3 at (158, 96).
+Both crops start at (172, 108). Interpolating only the DNG active area
+changed 1,255 and 1,422 RGB channel values in the respective crops.
+Including the four real columns to the left and two rows above, and
+recovering the Canon gains from AsShotNeutral, reproduced the entire
+CR3 camera RGB buffer in each case.
+
+All six fitted renders reproduced the paired workflow pixel for pixel.
+All six Lightroom Classic 16.1 controlled comparisons passed on exact
+repeats at 6960 × 4640. All nine registration tiles and 77 dense tiles
+per comparison aligned at zero displacement. Monochrome used a separate
+reference batch with zero B&W Mix. Its +8 Clarity remains omitted.
+
+| Scene | Treatment | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
+|---|---|---:|---:|---:|
+| A | Neutral | 0.53753 | 1.20421 | 0.999545 |
+| A | Adobe Color | 0.63666 | 1.51523 | 0.999488 |
+| A | Adobe Monochrome | 0.40546 | 1.45503 | 0.997371 |
+| B | Neutral | 0.82983 | 2.12199 | 0.998778 |
+| B | Adobe Color | 0.91913 | 2.57239 | 0.998693 |
+| B | Adobe Monochrome | 0.70952 | 1.39022 | 0.994871 |
+
+On B, the renders missed every reference pixel with at least one channel
+at 65,535. There were 1,134 in neutral, 1,195 in Adobe Color and 1,110
+in Monochrome. Simple Monochrome endpoint curves raised gradient error
+on at least one scene. Applying the existing Monochrome replay filter to
+these direct renders lowered mean ΔE00 to 0.33500 on A and 0.57443 on B,
+but missed 1,304 more strong transitions out of 8,852,555 below 1/16
+linear Y on B. Keep both adjustments off.
+
+Both untouched imports remain excluded because Lightroom repeats changed.
+Two separate lens-corrected Adobe Color detail renders also matched the
+CR3 workflow exactly. These checks cover two development scenes and
+leave the desktop renderer unchanged.
+
 ### Read embedded R6 Mark III lens corrections
 
 The offline renderer can apply distortion and shading from the matching
-converted DNG with `--r6-lens`. The CR3 supplies the camera samples.
+converted DNG with `--r6-lens`. The original tests used CR3 camera samples.
 This was checked on two upright, full-size EOS R6 Mark III frames.
 A used the RF50mm F1.4 L VCM at f/7.1 and B the RF45mm F1.2 STM at
 f/5.6. The [reader](../Scripts/r6_lens.py) checks the lens, aperture,
