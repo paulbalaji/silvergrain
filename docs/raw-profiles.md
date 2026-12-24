@@ -1612,8 +1612,8 @@ After the Look, apply the [Monochrome detail experiment](reference-rendering.md#
 to the full grayscale ProPhoto frame. For each encoded RGB16 gray code,
 subtract the average of the four axial neighbours to get h. Add
 `h / (8 × (1 + (h / 2048)²))`, round to the nearest code and fade the
-change to zero over the top quarter of the range. Keep original and
-proposed endpoints unchanged. This last step recovered missed edges
+change to zero over the top quarter of the range. Reject changes that create or
+remove an endpoint. This last step recovered missed edges
 without the extra spurious edges measured near white on 06.
 
 Compare the same Lightroom pairs as above. These frames informed the
@@ -1637,6 +1637,62 @@ and missed black counts fell on every frame. White counts were
 unchanged in both directions. All six renders repeated exactly,
 including the excluded one. The directional and signed control camera
 buffers also stayed identical.
+
+#### Correct the remaining Bayer pattern in Monochrome
+
+The current `--mono-detail` command adds this final correction to
+the preceding experiment. To repeat the earlier result without it,
+use revision `04cedf7`. The correction only applies to the offline
+5D Mark IV detail probe. It uses the image's own grayscale neighbours
+and the sensor orientation.
+
+An 8 × 8 window diagnostic on 28 put Y SSIM at 0.987458 even with
+the window mean term set to one. The contrast and structure term
+still missed the 0.99 target. In flat midtones, differences from the
+reference repeated at the spacing of the four Bayer sites.
+
+Use a 9 × 9 window in sensor order. Rotate orientation 8 back before
+filtering and restore it afterwards. For every offset, average over
+reflections about both axes. At red and blue, group transposed offsets
+too. Transpose the green kernel between the two green phases. Subtract
+the centre from each group mean. This keeps a constant field unchanged.
+Multiply by the fitted weights, sum to get e, and add
+`e / (1 + (e / 1024)²)` to the centre in ProPhoto gray codes. This
+limits the change to 512 codes. Round once and reject any change that
+creates or removes black or white.
+
+Fit only on 06, 96 and 99. Use the preceding experiment's gray output
+and the matched Lightroom export, both divided by 65535. Sample centres
+at (24, 24) plus each site's column and row parity, stepping by 40 on
+each axis and stopping before the last 24 pixels. Keep centres between
+0.15 and 0.85 with population standard deviation between 0.002 and
+0.035 in the candidate window. Predict the reference minus candidate
+at the centre after subtracting the window mean of that difference.
+Accumulate normal equations for red, both greens together and blue.
+Add 0.00001 to each diagonal entry before solving, then round the
+weights to four decimals. Frames 28 and 97 were excluded from this
+fit. All five scenes informed earlier stages.
+
+| Frame | Detail mean ΔE00 | Corrected mean ΔE00 | Detail p95 ΔE00 | Corrected p95 ΔE00 | Detail Y SSIM | Corrected Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|
+| 28 | 0.75160 | 0.68093 | 1.85519 | 1.67033 | 0.986029 | 0.990137 |
+| 97 | 0.87256 | 0.80712 | 1.90841 | 1.72073 | 0.986337 | 0.990269 |
+| 06 | 0.54709 | 0.47628 | 1.59133 | 1.43913 | 0.992915 | 0.994872 |
+| 96 | 0.65454 | 0.61406 | 1.57912 | 1.46288 | 0.991051 | 0.992752 |
+| 99 | 0.61531 | 0.59555 | 1.33764 | 1.27984 | 0.993229 | 0.994691 |
+
+All four eligible Dual Pixel frames and the earlier standard RAW passed
+controlled Adobe Monochrome. Frame 54 stayed ineligible. On the four
+Dual Pixel frames, the count at ΔE00 ≥ 3 fell from 1,065,715 with the
+signed control to 350,102 before the phase correction and 252,720
+afterwards, out of 120,422,400 pixels. Across all five scored frames,
+the correction improved all 90 luminance gradient error counts and
+30 gradient error averages while preserving every endpoint count.
+All six full renders matched the independent calculation pixel for
+pixel. The two smallest SSIM margins were 0.000137 and 0.000269. Keep these results
+separate from untouched import, controlled neutral, Adobe Color and the
+desktop renderer. Check new exposures before drawing conclusions about
+the camera.
 
 ### Check high-ISO 5D Mark IV import
 

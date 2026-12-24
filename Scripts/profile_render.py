@@ -505,7 +505,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "profile.tif"
             write(source, icc)
-            mono_detail.render(source, output, canon=True)
+            mono_detail.render(source, output, canon_orientation=meta["orientation"])
         lens["canonMonoDetail"] = True
     elif import_detail:
         if __package__:

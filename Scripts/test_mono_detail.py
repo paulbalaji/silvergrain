@@ -167,10 +167,46 @@ class MonoDetailTests(unittest.TestCase):
         guard = (boost <= 0) | (boost >= 65535) | (z == 0) | (z == 65535)
         boost[guard] = z[guard]
         expected = np.rint(z + (boost - z) * np.minimum(1, (65535 - z) / 16384))
+
+        # Independent full 9x9 convolution. Build each phase's kernel
+        # from the absolute offsets, normalising by group size.
+        patches = np.lib.stride_tricks.sliding_window_view(np.pad(expected, 4, mode="reflect"), (9, 9))
+        filtered = np.empty_like(expected)
+        for row, col in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            groups = {}
+            for dy in range(-4, 5):
+                for dx in range(-4, 5):
+                    if dy == dx == 0:
+                        continue
+                    pair = abs(dy), abs(dx)
+                    if row == col:
+                        pair = tuple(sorted(pair))
+                    elif row:
+                        pair = pair[::-1]
+                    groups.setdefault(pair, []).append((dy + 4, dx + 4))
+            k = np.zeros((9, 9))
+            weights = mono_detail._CANON_PHASE[row + col]
+            self.assertEqual(len(groups), len(weights))
+            for offset, weight in zip(sorted(groups), weights):
+                for j, i in groups[offset]:
+                    k[j, i] = weight / len(groups[offset])
+            k[4, 4] = -k.sum()
+            box = np.s_[row::2, col::2]
+            delta = np.einsum("rcij,ij->rc", patches[box], k)
+            v = expected[box]
+            candidate = np.rint(v + delta / (1 + (delta / 1024)**2))
+            keep = (v == 0) | (v == 65535) | (candidate <= 0) | (candidate >= 65535)
+            filtered[box] = np.where(keep, v, candidate)
+        # The rotated crop starts on a different CFA phase.
+        rotated = np.rot90(expected.astype(np.uint16))
+        np.testing.assert_array_equal(mono_detail._canon_phase(rotated, 8), np.rot90(filtered))
+        with self.assertRaises(ValueError):
+            mono_detail._canon_phase(rotated, 6)
+        expected = filtered
         for row in (127, 128, 255, 256):
             self.assertTrue(np.any(expected[row] != z[row]))
 
-        mono_detail.render(self.source, self.output, canon=True)
+        mono_detail.render(self.source, self.output, canon_orientation=1)
         result = prophoto.read_tiff(self.output)
         np.testing.assert_array_equal(result, np.repeat(expected[..., None], 3, axis=-1))
         for code in (0, 65535):
@@ -179,7 +215,7 @@ class MonoDetailTests(unittest.TestCase):
     def test_reject_canon_with_replay(self):
         self.write(np.full((32, 33, 3), 32000, dtype=np.uint16))
         with self.assertRaises(ValueError):
-            mono_detail.render(self.source, self.output, canon=True, replay=True)
+            mono_detail.render(self.source, self.output, canon_orientation=1, replay=True)
         self.assertFalse(self.output.exists())
 
     def test_short_side_limit_and_first_coarse_band(self):
