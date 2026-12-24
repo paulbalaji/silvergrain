@@ -1250,6 +1250,69 @@ measurements matched the independent plane subtraction and scaling
 check. The earlier seven ISO 100 decodes, including Dual Pixel,
 retained identical camera RGB and metadata.
 
+### Compare the 5D Mark IV recipes on six new files
+
+We kept the six files separate from the earlier comparisons.
+Frame 06 informed the decoder’s additional black level. The first five
+use ISO 100 and the sixth ISO 6400. They all use the EF 24–105 mm
+f/4L IS USM. We reused the dedicated catalogue with Lightroom Classic
+16.1, build 202612111216, process 15.4. The six As Shot white balances
+ranged from 3250 K to 5650 K. Lightroom exported each treatment twice.
+Each +1 EV neutral control also brightened.
+
+The comparison covers two complete recipes. DHT/DCB enables cross
+chroma and green detail throughout. The native path uses those filters
+only for untouched import. Both use the fixed +0.35 EV estimate,
+fitted tone response and the recorded ISO for import noise reduction.
+
+The following table averages the six frame metrics for each treatment.
+The p95 columns average the six percentiles. Each frame has 30,105,600
+pixels. Pass counts are out of six for DHT/DCB (before) and the native
+probe (after).
+
+| Treatment | Passes before | Passes after | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Adobe Color | 0 | 2 | 1.81777 | 1.33852 | 4.54525 | 3.21183 | 0.993300 | 0.994961 |
+| Adobe Monochrome | 3 | 4 | 0.88409 | 0.85019 | 2.04020 | 1.93754 | 0.988332 | 0.990263 |
+| Neutral | 0 | 2 | 1.82129 | 1.34876 | 4.27623 | 3.07321 | 0.992794 | 0.994490 |
+| Untouched import | 1 | 1 | 1.99901 | 1.80559 | 4.81312 | 4.26283 | 0.983444 | 0.985387 |
+
+The native probe gained five passes and lost none. All 24 pairs were
+eligible. All nine required tiles aligned on each comparison. Of 1,848
+dense tiles per method, 62 were ambiguous before and 59 after. All
+other tiles aligned. The native renders repeated exactly.
+
+Across 722,534,400 pixel comparisons, the count at ΔE00 ≥ 3 fell from
+86,100,315 to 58,432,106. Frame 06 accounted for 43,144,661 of the
+remaining large errors. The native probe improved p95 on all 24 pairs
+and mean on 23. Frame 04 Monochrome mean rose from 0.90948 to 0.90980.
+Linear Y RMSE rose on five pairs. Import Y SSIM fell on 01 and 02,
+dropping below 0.99 on 01. High endpoint disagreements rose from
+32,310,109 to 32,317,931. Of 864 gradient event counts, 107 got worse
+across six brightness ranges for missed, reversed and spurious
+changes in luminance and colour.
+These failures rule out a default change.
+
+The controlled Adobe Color and neutral passes were frames 03 and 04.
+Monochrome passed on 01, 03, 04 and 05. Only 04 passed untouched import.
+On frame 06, Adobe Color mean ΔE00 fell from 3.90989 to 2.77921.
+Monochrome mean ΔE00 fell from 0.96189 to 0.82692 but Y SSIM only
+reached 0.976739. Untouched import remained the worst miss at mean
+ΔE00 5.24178 and Y SSIM 0.956530.
+
+We isolated the two camera filters by repeating native Adobe Color with
+`--cross-chroma --green-detail`. On frame 06, mean ΔE00 improved to
+2.17425 at the cost of 77,039 more missed colour changes. Mean error
+increased on all five ISO 100 frames. Only 04 passed. On frame 01,
+mean ΔE00 rose from 1.14669 to 1.29708.
+Frame 03 lost its pass as mean ΔE00 rose from 0.90590 to 1.04280.
+
+Removing the filters from untouched import raised mean ΔE00 from
+5.24178 to 5.64281 on 06 and from 1.11768 to 1.11879 on 05.
+Spurious colour changes increased by 1,182,057 and 121,144 respectively.
+Both still failed. Keep the tested settings separate for each treatment
+and leave the desktop unchanged.
+
 ### Test Q3 detail correction on the 5D Mark IV
 
 We froze the [Q3 replay and GR III blend](#check-q3-detail-transfer-on-the-gr-iii)
