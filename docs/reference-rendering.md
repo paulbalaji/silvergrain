@@ -414,6 +414,14 @@ All five scores improved on every frame. Both versions already passed the score 
 
 Keep this experiment separate from profile replay. Applying it after replay from the corresponding Lightroom neutrals increased reversals in eight of nine frames. After replay from six unsharpened Silvergrain neutrals, mean ΔE00 fell from 0.52975 to 0.44722 but reversals rose on every frame. The same trial increased reversals on Q3 E and F with the newer relative reconstruction, with and without the colour detail filter. It also raised mean ΔE00 on Q3 E. Only the standalone diagnostic applies this adjustment. These repeated exposures add no new camera passes.
 
+#### Why the replay trial failed
+
+We measured each horizontal and vertical neighbour pair once, taking the linear Y difference from left to right or top to bottom. The six unsharpened inputs were the GR III, EOS 5D Mark IV, EOS R6 Mark III A, α7 IV, ZR 5 and Q3 F neutrals from the [18-frame replay](#controlled-monochrome-measurements), before relative reconstruction or colour detail filtering. We held the normal Lightroom export fixed for each pair.
+
+Of 266,843,924 strong reference edges, 3,899,990 were reversed before the trial and 3,938,534 after it. The trial removed 9,101 reversals and added 47,645. **Every added reversal already had the wrong sign.** Its magnitude crossed the 0.001 threshold during the adjustment. A check that only counts sign changes between the two candidate images would miss these errors.
+
+To test whether the measured spatial response could help, we added the exact per-pixel Lightroom L\* difference between normal and cancelled Clarity to each original replay. We retained original pixels at existing or proposed RGB16 endpoints. Reversals fell to 3,664,274, with fewer on every frame. This diagnostic requires both reference exports. It cannot render a new exposure or qualify as a parity result.
+
 ## Diagnose lens repeatability
 
 Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.
