@@ -147,7 +147,7 @@ struct Dialog: View {
                     TextField("yyyy:MM:dd HH:mm:ss", text: $target).onAppear { target = lib.active?.displayCapture ?? "" }
                 }
                 if mode == .events {
-                    SharedEventFields(selection: lib.selection, engine: lib.viewer, events: $events)
+                    SharedEventFields(selection: lib.selection, engine: lib.viewer, originalRevision: lib.originalRevision, events: $events)
                 }
             case .credit:
                 TextField("Photographer · leave blank to remove", text: $name)

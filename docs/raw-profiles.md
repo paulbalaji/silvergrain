@@ -7,9 +7,11 @@ Silvergrain uses Core Image for RAW development. A preset can describe several d
 | Camera colour | The app uses the system decoder. A separate Zig probe evaluates local DCP forward matrices, HueSat maps and the DCP LookTable on camera RGB. |
 | White balance | As Shot resets relative temperature and tint to the decoder default. A preset that omits white balance preserves existing adjustments. Custom temperature and tint are still approximations. |
 | Creative look | The importer reports unsupported CameraProfile and Look fields. Adobe Color and Adobe Monochrome can be separate looks over a base profile. A monochrome treatment alone does not reproduce the look. |
-| Required lens geometry | Inspect full-resolution metadata for a mandatory, non-identity DNG WarpRectilinear operation or required Nikon ZR distortion correction. When an imported preset disables the optional profile, keep Apple correction enabled where supported and report the conflict. The manual switch remains available. |
-| Optional lens profile | Where available, map LensProfileEnable to Apple’s vendor correction. A named LCP, its strength controls and independent automatic lateral CA are still unsupported. |
+| Required lens geometry | Inspect full-resolution metadata for a mandatory, non-identity DNG WarpRectilinear operation or required Nikon ZR distortion correction. When an imported preset disables the optional profile, keep correction enabled where supported and report the conflict. The manual switch remains available. |
+| Optional lens profile | Where available, map LensProfileEnable to the lens correction switch. A named LCP, its strength controls and independent automatic lateral CA are still unsupported. |
 | Framing | Apply manual distortion and lens falloff around the original centre before an imported crop. Keep post-crop effects relative to the cropped image. |
+
+On [verified Q3 and ZR layouts](reference-rendering.md#embedded-lens-correction-in-the-app), Silvergrain disables vendor correction and uses the embedded distortion and channel coefficients. The app falls back to Apple if the layout, decoder or kernel is unsupported.
 
 The comparison report counts requests, available Apple switches, mapped switches, required warps, applied profiles and verified pixel effects separately. A decoder capability flag cannot establish which coefficients ran. The DNG reader inspects classic TIFF IFD0 and immediate SubIFDs. It recognises the original version 1.3 rectilinear opcode. It does not resample an already corrected image.
 
@@ -270,6 +272,22 @@ Run `--dht-aahd-green` instead of `--dht-aahd` in the preceding test. Keep the s
 Mean and p95 improved on all 24 comparisons. Y SSIM improved on 23. The α7 IV import fell from 0.97386 to 0.97368. The two R6 Mark III frames passed both controlled treatments. Frame B reached 0.968 mean ΔE00, 2.672 p95 and 0.99837 Y SSIM with Adobe Color. Neither untouched Canon repeat was stable. The four Q3 imports averaged 1.284 mean ΔE00 and all missed. The same-frame exposure fits on 5D IV and Sony still apply. These are development frames.
 
 On the same 2,586,636 pairs spanning green clipping, mean absolute ΔE00 jump error fell from 0.13473 to 0.13042. Excessive jumps over 3 fell from 2,144 to 1,253. Lost jumps over 3 rose from 1,578 to 1,652. The four clipping and surround chart scores stayed identical. Black endpoint disagreements changed by −39 neutral, +252 controlled Adobe Color and −164 import pixels. White disagreements changed by +2, 0 and −1 respectively. Keep the blend optional. In synthetic gratings below the green sampling limit, missing-green RMS error fell on grey bars but rose on opposing green and magenta bars.
+
+### Compare DCB against AAHD
+
+Run the same offline two-pass test with `--dht-dcb` in place of `--dht-aahd-green`. DHT remains the main estimate. DCB contributes 1/8 of red and blue and 3/8 of green. Both passes must preserve every measured photosite. Keep [lens shading](#check-lens-shading) enabled on both sides for the α7 IV import and both ZR comparisons. Keep the earlier scene-specific exposure settings for the α7 IV and 5D IV.
+
+All 24 full-size pairs passed the repeat and registration checks including 77 dense tiles each. Each frame has equal weight. The two R6 Mark III imports still have unstable Lightroom repeats.
+
+| Target | Frames | Mean ΔE00 AAHD | Mean ΔE00 DCB | p95 ΔE00 AAHD | p95 ΔE00 DCB | Y SSIM AAHD | Y SSIM DCB | Passes AAHD | Passes DCB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Neutral | 10 | 1.142 | 1.077 | 3.137 | 2.940 | 0.99773 | 0.99801 | 3 | 3 |
+| Controlled Adobe Color | 6 | 1.185 | 1.104 | 3.327 | 3.061 | 0.99882 | 0.99897 | 2 | 2 |
+| Untouched import | 8 | 1.221 | 1.206 | 3.359 | 3.293 | 0.99181 | 0.99139 | 1 | 1 |
+
+Mean and p95 improved for nine neutral frames and every controlled Adobe Color frame. The α7 IV neutral worsened on both. Across 2,586,636 fixed pairs spanning green clipping, mean absolute ΔE00 jump error fell from 0.13042 to 0.12510. Excessive jumps fell from 1,253 to 931 and lost jumps from 1,652 to 1,459. Neutral black endpoint disagreements rose by 1,118 pixels. All four clipping chart scores stayed unchanged.
+
+Keep this as an experiment. Import Y SSIM fell on all eight frames. The α7 IV and 5D IV imports also lost colour accuracy. On a development Q3 frame, raising the DCB weights to 1/4 red and blue and 1/2 green produced a narrow pass at mean ΔE00 0.99745. The other three Q3 frames missed and heavier weighting hurt other cameras in strip tests. These results do not change the application decoder.
 
 ### Compare untouched import detail
 

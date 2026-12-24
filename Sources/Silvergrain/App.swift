@@ -377,7 +377,7 @@ struct Workspace: View {
                         interactiveTile(photo) {
                             FilmstripCell(engine: lib.viewer, photo: photo, issue: lib.issue(for: photo), number: index + 1,
                                           current: lib.current == photo.id, selected: lib.selected.contains(photo.id),
-                                          side: layout.stripCell.width)
+                                          side: layout.stripCell.width, originalRevision: lib.originalRevision)
                         }
                     }
                 }
@@ -411,7 +411,7 @@ struct Workspace: View {
                                                : AnyLayout(HStackLayout(spacing: layout.gap))
                     split {
                         if lib.compare {
-                            FrameView(engine: lib.viewer, photo: photo, edge: 2048, before: true)
+                            FrameView(engine: lib.viewer, photo: photo, edge: 2048, originalRevision: lib.originalRevision, before: true)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity).overlay(alignment: .topLeading) { Text("Before").padding(4).background(.black.opacity(0.6)) }
                         }
                         let frame = FrameView(engine: lib.viewer, photo: lib.cropPreview(photo, showFullFrame: true), edge: 2048,
@@ -519,7 +519,7 @@ struct Workspace: View {
 
     func tile(_ item: Photo, height: CGFloat) -> some View {
         VStack(spacing: 0) {
-            FrameView(engine: lib.viewer, photo: item, edge: 640)
+            FrameView(engine: lib.viewer, photo: item, edge: 640, originalRevision: lib.originalRevision)
                 .labelStyle(.iconOnly)
                 .frame(maxWidth: .infinity).frame(height: height)
                 .overlay(alignment: .top) { gridBadges(item) }

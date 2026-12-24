@@ -55,6 +55,11 @@ extension Checks {
         let cached = try await engine.preview(photo, edge: 300, original: true)
         try expect(cached.width == 300, "previously cached lens mode stays available offline")
 
+        let jpeg = try cameraRecord(photo)
+        let legacy = Imaging(previews: cache)
+        let existing = try await legacy.preview(jpeg, edge: 640)
+        try expect(legacy.cachedPreview(jpeg, edge: 640) === existing && !jpeg.retryPreviewOnReconnect(edge: 640),
+                   "Q3 JPEG keeps its ordinary preview")
         try bytes.write(to: source)
         let regenerated = try await engine.preview(photo, edge: 300)
         try expect(regenerated.width == 300, "matching original can regenerate a missing preview")
@@ -63,6 +68,16 @@ extension Checks {
             guard path.hasPrefix("/") else { throw Failure("Use an absolute synthetic DNG path.") }
             try await rawPreviewChecks(input: URL(fileURLWithPath: path), folder: folder)
         }
+    }
+
+    private static func cameraRecord(_ photo: Photo) throws -> Photo {
+        guard var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(photo)) as? [String: Any] else {
+            throw Failure("Expected a photo record.")
+        }
+        record["camera"] = "LEICA Q3"
+        var migrated = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        migrated.edits.lens = true
+        return migrated
     }
 
     private static func rawPreviewChecks(input: URL, folder: URL) async throws {
@@ -176,6 +191,13 @@ extension Checks {
         try expect(try proxies() == initial, "exposed RAW previews leave the neutral JPEG cache untouched")
 
         try manager.removeItem(at: source)
+        let migrated = try cameraRecord(neutral)
+        let optics = Imaging(previews: cache)
+        let offline = try await optics.preview(migrated, edge: 640)
+        try expect(offline.width > 0 && optics.cachedPreview(migrated, edge: 640) == nil &&
+                   migrated.retryPreviewOnReconnect(edge: 640) && migrated.retryPreviewOnReconnect(edge: 2048, original: true),
+                   "offline Q3 proxy stays visible and retries when reconnected")
+
         let cold = Imaging(previews: cache)
         for frame in [unsharpened, noColorNoise] {
             try expect(frame.needsRawPreview(edge: 512) && frame.needsRawPreview(edge: 2048) &&
@@ -206,6 +228,10 @@ extension Checks {
                        "reconnected RAW replaces the offline approximation at edge \(edge)")
         }
         try expect(try proxies() == initial, "reconnecting preserves the neutral RAW proxy")
+        let updated = try await optics.preview(migrated, edge: 640)
+        try expect(optics.cachedPreview(migrated, edge: 640) === updated &&
+                   manager.fileExists(atPath: cache.appending(path: "\(migrated.digest)-optics.jpg").path),
+                   "reconnected Q3 regenerates its corrected preview under a separate key")
     }
 
     private static func rawReference(engine: isolated Imaging, photo: Photo, edge: Int,

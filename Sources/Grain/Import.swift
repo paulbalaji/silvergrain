@@ -179,7 +179,8 @@ extension Imaging {
         let sample = try render(CIImage(cgImage: image), edits: Edits(), edge: 512)
         let tags = Self.classify(sample)
         let sharpness = try Self.focus(sample)
-        let file = cache(digest, lens: true)
+        let camera = tiff[kCGImagePropertyTIFFModel] as? String ?? ""
+        let file = cache(digest, lens: true, optics: Photo.usesOpticsProxy(camera, input))
         try jpeg(image, quality: 0.94).write(to: file, options: .atomic)
 
         let url: URL
@@ -190,7 +191,7 @@ extension Imaging {
         var photo = Photo(url: url, digest: digest,
                      width: properties[kCGImagePropertyPixelWidth] as? Int ?? image.width,
                      height: properties[kCGImagePropertyPixelHeight] as? Int ?? image.height,
-                     camera: tiff[kCGImagePropertyTIFFModel] as? String ?? "",
+                     camera: camera,
                      lens: exif[kCGImagePropertyExifLensModel] as? String ?? aux[kCGImagePropertyExifAuxLensModel] as? String ?? "",
                      capture: exif[kCGImagePropertyExifDateTimeOriginal] as? String ?? "",
                      settings: settings.joined(separator: "  ·  "), tags: tags, focus: sharpness,

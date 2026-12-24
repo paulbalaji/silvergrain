@@ -32,7 +32,7 @@ Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row us
 | EOS 5D Mark IV | 6720 × 4480 | 2.873 | 2.868 | Miss |
 | GR III | 6000 × 4000 | 3.610 | 3.631 | Miss |
 | α7 IV | 7008 × 4672 | 3.934 | 3.429 | Miss |
-| ZR | 6048 × 4032 | Excluded | Excluded | Registration failed |
+| ZR | 6048 × 4032 | 3.092 | 2.959 | Miss |
 
 ### Explicit zero sharpening in the app
 
@@ -60,7 +60,25 @@ The same neutral recipe also asks for `ColorNoiseReduction=0`. At `a1ed55c` the 
 | EOS R6 Mark III A | 3.380 | 3.333 | 6.461 | 6.417 | 0.98379 | 0.98384 |
 | EOS R6 Mark III B | 2.393 | 2.251 | 5.302 | 5.177 | 0.99419 | 0.99446 |
 
-All five improved again and still missed. The GR III linear Y RMSE rose from 0.018285 to 0.018292. Sony white endpoint disagreements rose from 0.06615% to 0.06749%. Black disagreements rose slightly on the 5D IV, GR III and R6 Mark III A. All four Q3 frames and the ZR remain excluded. Q3 B fell from six to five aligned registration tiles out of nine. The three scored untouched imports kept their previous results.
+All five improved again and still missed. The GR III linear Y RMSE rose from 0.018285 to 0.018292. Sony white endpoint disagreements rose from 0.06615% to 0.06749%. Black disagreements rose slightly on the 5D IV, GR III and R6 Mark III A. At this stage all four Q3 frames and the ZR were excluded. Q3 B fell from six to five aligned registration tiles out of nine. The three scored untouched imports kept their previous results.
+
+### Embedded lens correction in the app
+
+With lens correction enabled, the [Zig reader](../Zig/dng_warp.zig) checks the file layout, crop, orientation and per-channel mappings. A [Core Image kernel](../Sources/Grain/EmbeddedWarp.swift) samples the Apple RAW frame once with Apple lens correction off. The DNG coordinates use active-area pixel indices. The Nikon optical centre uses continuous coordinates in the default crop. This operates on decoded RGB. It does not load an Adobe profile or reproduce camera-space sampling.
+
+The controls cover four 60 MP Q3 DNGs with a 9520 × 6336 default crop, orientations 1 and 8, and one upright 14-bit lossless ZR NEF with a 6048 × 4032 crop. Unsupported layouts, parameters or kernel creation fall back to Apple. Lens off bypasses both corrections. Existing lens-on previews for those camera and format pairs regenerate on request. A disconnected catalogue can show its previous preview until the source returns.
+
+Compare the app at `42c3ae5` with the embedded mapping on the same full-size exports. Both Lightroom repeats matched for each treatment. Each registration count is the number of reliable zero-offset tiles out of nine. The old geometry excluded all ten pairs from colour scoring.
+
+| Frame | Import before | Import after | Neutral before | Neutral after | Import mean ΔE00 | Neutral mean ΔE00 |
+|---|---:|---:|---:|---:|---:|---:|
+| Q3 A | 6 | 9 | 6 | 9 | 5.607 | 5.769 |
+| Q3 B | 6 | 9 | 5 | 9 | 4.688 | 4.983 |
+| Q3 C | 6 | 9 | 7 | 9 | 5.847 | 6.173 |
+| Q3 D | 7 | 9 | 6 | 9 | 5.256 | 5.476 |
+| ZR | 3 | 9 | 3 | 9 | 3.092 | 2.959 |
+
+The denser grid matched 768 of 770 tiles. Two tiles on Q3 B neutral had weak correlations. No reliable tile moved. Across all tested models, 10 neutral and 8 untouched app exports now qualify for scoring. None pass the colour and detail thresholds. The R6 Mark III untouched repeats still disagree. There is no iPhone 18 Pro Lightroom reference or matched Develop series.
 
 ### Additional capture modes
 

@@ -71,8 +71,8 @@ fn changed(a: RGB, b: RGB) bool {
 
 // Both RGBX inputs have already passed the same measured-site check. Blending
 // in camera space preserves their common samples and leaves the fourth slot alone.
-export fn sg_blend_aahd(dht: [*][4]u16, aahd: [*]const [4]u16, pixels: usize, green: bool) void {
-    for (dht[0..pixels], aahd[0..pixels]) |*dst, src| {
+export fn sg_blend_dht(dht: [*][4]u16, secondary: [*]const [4]u16, pixels: usize, green: bool) void {
+    for (dht[0..pixels], secondary[0..pixels]) |*dst, src| {
         inline for (0..3) |c| {
             const w: u32 = if (green and c == 1) 3 else 1;
             dst[c] = @intCast(((8 - w) * dst[c] + w * src[c] + 4) / 8);
@@ -80,18 +80,18 @@ export fn sg_blend_aahd(dht: [*][4]u16, aahd: [*]const [4]u16, pixels: usize, gr
     }
 }
 
-test "one eighth AAHD rounds RGB without overflow or touching the fourth slot" {
+test "one eighth secondary weight rounds RGB without overflow or touching the fourth slot" {
     var dht = [_][4]u16{ .{ 0, 65535, 42, 123 }, .{ 65535, 0, 0, 456 } };
-    const aahd = [_][4]u16{ .{ 65535, 65535, 42, 0 }, .{ 0, 3, 4, 0 } };
-    sg_blend_aahd(&dht, &aahd, dht.len, false);
+    const secondary = [_][4]u16{ .{ 65535, 65535, 42, 0 }, .{ 0, 3, 4, 0 } };
+    sg_blend_dht(&dht, &secondary, dht.len, false);
     try std.testing.expectEqual([4]u16{ 8192, 65535, 42, 123 }, dht[0]);
     try std.testing.expectEqual([4]u16{ 57343, 0, 1, 456 }, dht[1]);
 }
 
-test "heavier AAHD green changes only missing green and rounds in both directions" {
+test "heavier secondary green changes only missing green and rounds in both directions" {
     var dht = [_][4]u16{ .{ 42, 0, 0, 1 }, .{ 65535, 65535, 3, 2 }, .{ 0, 313, 0, 3 } };
-    const aahd = [_][4]u16{ .{ 42, 65535, 65535, 0 }, .{ 0, 0, 3, 0 }, .{ 4, 313, 3, 0 } };
-    sg_blend_aahd(&dht, &aahd, dht.len, true);
+    const secondary = [_][4]u16{ .{ 42, 65535, 65535, 0 }, .{ 0, 0, 3, 0 }, .{ 4, 313, 3, 0 } };
+    sg_blend_dht(&dht, &secondary, dht.len, true);
     try std.testing.expectEqual([4]u16{ 42, 24576, 8192, 1 }, dht[0]);
     try std.testing.expectEqual([4]u16{ 57343, 40959, 3, 2 }, dht[1]);
     try std.testing.expectEqual([4]u16{ 1, 313, 0, 3 }, dht[2]);

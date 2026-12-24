@@ -34,8 +34,17 @@ package struct ExportOptions: Sendable {
 }
 
 extension Photo {
-    // The view request and the renderer must agree on which previews need
-    // a retry when a disconnected original becomes available again.
+    static func usesOpticsProxy(_ camera: String, _ url: URL) -> Bool {
+        (camera == "LEICA Q3" && url.pathExtension.lowercased() == "dng") ||
+            (camera == "NIKON ZR" && url.pathExtension.lowercased() == "nef")
+    }
+
+    // A disconnected drive can leave either a RAW adjustment pending
+    // or an older lens-corrected proxy waiting for regeneration.
+    package func retryPreviewOnReconnect(edge: Int, original: Bool = false) -> Bool {
+        (Self.usesOpticsProxy(camera, url) && (original || edits.lens)) || needsRawPreview(edge: edge, original: original)
+    }
+
     package func needsRawPreview(edge: Int, original: Bool = false, geometryOnly: Bool = false) -> Bool {
         guard !original, edge == 2048 || edge == 512, isRaw else { return false }
         return edits.exposure != 0 || (!geometryOnly && Imaging.RawDetail(edits.finishing) != Imaging.RawDetail())
@@ -94,8 +103,9 @@ package actor Imaging {
         }
     }
 
-    func cache(_ digest: String, lens: Bool) -> URL {
-        previews.appending(path: "\(digest)-\(lens ? 1 : 0).jpg")
+    func cache(_ digest: String, lens: Bool, optics: Bool = false) -> URL {
+        if lens && optics { return previews.appending(path: "\(digest)-optics.jpg") }
+        return previews.appending(path: "\(digest)-\(lens ? 1 : 0).jpg")
     }
 
     static func thumbnail(_ source: CGImageSource, edge: Int) -> CGImage? {
@@ -111,7 +121,7 @@ package actor Imaging {
         if Self.raw.contains(url.pathExtension.lowercased()) {
             guard let filter = CIRAWFilter(imageURL: url) else { throw failed }
             if exposure != 0 { filter.exposure += Float(exposure) }
-            guard let output = Self.rawFrame(filter, edge: edge, lens: lens, detail: detail) else { throw failed }
+            guard let output = Self.rawFrame(filter, url: url, edge: edge, lens: lens, detail: detail) else { throw failed }
             return output
         }
         if edge > 0 {
@@ -123,13 +133,16 @@ package actor Imaging {
         return image
     }
 
-    private static func rawFrame(_ filter: CIRAWFilter, edge: Int, lens: Bool, detail: RawDetail) -> CIImage? {
+    private static func rawFrame(_ filter: CIRAWFilter, url: URL, edge: Int, lens: Bool, detail: RawDetail) -> CIImage? {
         let longest = max(filter.nativeSize.width, filter.nativeSize.height)
         guard longest > 0 else { return nil }
-        if filter.isLensCorrectionSupported { filter.isLensCorrectionEnabled = lens }
         if detail.disableSharpening, filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
         if detail.disableColorNoiseReduction, filter.isColorNoiseReductionSupported { filter.colorNoiseReductionAmount = 0 }
         if edge > 0 { filter.scaleFactor = Float(min(1, CGFloat(edge) / longest)) }
+        if filter.isLensCorrectionSupported {
+            if lens, let warped = EmbeddedWarp.apply(filter, url: url) { return warped }
+            filter.isLensCorrectionEnabled = lens
+        }
         guard let frame = filter.outputImage, !frame.extent.isEmpty else { return nil }
         return frame
     }
@@ -159,7 +172,7 @@ package actor Imaging {
             return decoded.frame
         }
         raw.filter.exposure = raw.base + Float(edits.exposure)
-        guard let source = Self.rawFrame(raw.filter, edge: 2048, lens: edits.lens, detail: detail) else { return nil }
+        guard let source = Self.rawFrame(raw.filter, url: raw.url, edge: 2048, lens: edits.lens, detail: detail) else { return nil }
         // Reuse the demosaiced pixels across the histogram, Navigator and
         // downstream slider edits. Only the last exposure is retained.
         let frame = source.insertingIntermediate(cache: true)
@@ -331,7 +344,19 @@ package actor Imaging {
                 // the original on the next request after reconnection.
                 cacheable = false
             }
-            return try makePreview(photo, edge: edge, original: original, geometryOnly: geometryOnly)
+            let edits = original ? Edits() : photo.edits
+            let optics = Photo.usesOpticsProxy(photo.camera, photo.url)
+            let file = cache(photo.digest, lens: edits.lens, optics: optics)
+            // Keep disconnected catalogues usable until the new proxy can
+            // be built. Never retain a legacy frame after reconnection.
+            if edits.lens, optics, !FileManager.default.fileExists(atPath: file.path),
+               (try? FileStamp(photo.url))?.placeholder != false,
+               let old = CGImageSourceCreateWithURL(cache(photo.digest, lens: true) as CFURL, nil),
+               let proxy = Self.thumbnail(old, edge: edge) {
+                cacheable = false
+                return try render(CIImage(cgImage: proxy), edits: edits, edge: edge, geometryOnly: geometryOnly)
+            }
+            return try makePreview(photo, file: file, edits: edits, edge: edge, geometryOnly: geometryOnly)
         }
         try Task.checkCancellation()
         if cacheable {
@@ -345,9 +370,7 @@ package actor Imaging {
         return image
     }
 
-    private func makePreview(_ photo: Photo, edge: Int, original: Bool, geometryOnly: Bool) throws -> CGImage {
-        let edits = original ? Edits() : photo.edits
-        let file = cache(photo.digest, lens: edits.lens)
+    private func makePreview(_ photo: Photo, file: URL, edits: Edits, edge: Int, geometryOnly: Bool) throws -> CGImage {
         let source: CIImage
         // Keep one decoded Develop frame for slider changes. Grid thumbnails never evict it.
         if edge == 2048, let activePreview, activePreview.file == file {

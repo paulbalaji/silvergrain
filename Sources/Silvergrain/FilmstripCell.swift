@@ -35,6 +35,7 @@ struct FilmstripCell: View {
     let current: Bool
     let selected: Bool
     let side: CGFloat
+    let originalRevision: Int
 
     private var developed: Bool {
         let edit = photo.edits
@@ -64,7 +65,7 @@ struct FilmstripCell: View {
 
         ZStack {
             tile
-            FrameView(engine: engine, photo: photo, edge: 640)
+            FrameView(engine: engine, photo: photo, edge: 640, originalRevision: originalRevision)
                 .labelStyle(.iconOnly)
                 .overlay { Rectangle().strokeBorder(.black.opacity(0.85), lineWidth: 0.75) }
                 .overlay(alignment: .bottomLeading) {

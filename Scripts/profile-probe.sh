@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 if [[ -z ${LIBRAW_ROOT:-} || $# -lt 3 || $# -gt 7 ]]; then
-    echo "Usage: LIBRAW_ROOT=/path/to/LibRaw $0 FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--dht|--dht-aahd|--dht-aahd-green [--canon-levels]]]" >&2
+    echo "Usage: LIBRAW_ROOT=/path/to/LibRaw $0 FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--dht|--dht-aahd|--dht-aahd-green|--dht-dcb [--canon-levels]]]" >&2
     exit 4
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)

@@ -28,6 +28,7 @@ struct SharedEvents {
 struct SharedEventFields: View {
     let selection: [Photo]
     let engine: Imaging
+    let originalRevision: Int
     @Binding var events: SharedEvents
 
     var body: some View {
@@ -104,7 +105,7 @@ struct SharedEventFields: View {
             ZStack {
                 Color.black
                 if let photo = frames[selection.wrappedValue] {
-                    FrameView(engine: engine, photo: photo, edge: 640)
+                    FrameView(engine: engine, photo: photo, edge: 640, originalRevision: originalRevision)
                         .help(photo.url.path)
                 } else {
                     Image(systemName: "photo").foregroundStyle(.secondary)

@@ -175,6 +175,288 @@ pub export fn sg_nef_requires_warp(bytes: [*]const u8, len: usize) bool {
     return directory(bytes[0..len], order, word(bytes[4..8], order), true, .nef) catch false;
 }
 
+// The renderer accepts a narrower range of layouts than the preset conflict check.
+const Ifd = struct {
+    data: []const u8,
+    order: Endian,
+    rows: []const [12]u8,
+
+    fn init(data: []const u8, order: Endian, offset: usize) !Ifd {
+        const rows = try entries(data, order, offset);
+        var previous: u16 = 0;
+        for (rows) |*row| {
+            const tag = short(row, order);
+            if (tag <= previous) return error.InvalidDirectory;
+            previous = tag;
+        }
+        return .{ .data = data, .order = order, .rows = rows };
+    }
+
+    fn find(self: Ifd, tag: u16) ?*const [12]u8 {
+        for (self.rows) |*row| {
+            if (short(row, self.order) == tag) return row;
+        }
+        return null;
+    }
+
+    fn read(self: Ifd, tag: u16, comptime kind: u16, comptime count: u32) ![]const u8 {
+        const row = self.find(tag) orelse return error.MissingTag;
+        if (short(row[2..], self.order) != kind or word(row[4..], self.order) != count)
+            return error.InvalidDirectory;
+        const size = count * @as(usize, switch (kind) {
+            1, 2, 7 => 1,
+            3 => 2,
+            4 => 4,
+            5 => 8,
+            else => unreachable,
+        });
+        return if (size <= 4) row[8..][0..size] else region(self.data, word(row[8..], self.order), size);
+    }
+
+    fn matches(self: Ifd, tag: u16, comptime expected: []const u16) !bool {
+        const bytes = try self.read(tag, 3, expected.len);
+        for (expected, 0..) |value, i| if (short(bytes[i * 2 ..], self.order) != value) return false;
+        return true;
+    }
+
+    fn unit(self: Ifd, tag: u16, comptime expected: []const u32) !bool {
+        if (self.find(tag) == null) return true;
+        const bytes = try self.read(tag, 5, expected.len);
+        for (expected, 0..) |value, i| {
+            const den = word(bytes[i * 8 + 4 ..], self.order);
+            if (den == 0 or word(bytes[i * 8 ..], self.order) != value * den) return false;
+        }
+        return true;
+    }
+};
+
+// WarpRectilinear uses indices inside the larger, unrotated active area.
+// Apple decodes the default crop in upright orientation.
+fn q3Geometry(data: []const u8) ![17]f64 {
+    const order = try byteOrder(data);
+    const main = try Ifd.init(data, order, word(data[4..], order));
+    const version = try main.read(50706, 1, 4);
+    const orientation = short(try main.read(274, 3, 1), order);
+    if (version[0] != 1 or version[1] < 3 or (orientation != 1 and orientation != 8) or
+        !std.mem.eql(u8, try main.read(272, 2, 9), "LEICA Q3\x00") or
+        !std.mem.eql(u8, try main.read(50708, 2, 9), "LEICA Q3\x00") or
+        word(try main.read(254, 4, 1), order) != 1) return error.UnsupportedDng;
+
+    // Accept only the verified 60 MP Bayer layout. Do not apply this to
+    // linear DNGs, digital zoom crops or other Q3 resolution modes.
+    const children = try main.read(330, 4, 3);
+    const raw = try Ifd.init(data, order, word(children, order));
+    for (1..3) |i| {
+        const extra = try Ifd.init(data, order, word(children[i * 4 ..], order));
+        if (word(try extra.read(254, 4, 1), order) != 1) return error.UnsupportedDng;
+    }
+    if (word(try raw.read(254, 4, 1), order) != 0 or
+        word(try raw.read(256, 4, 1), order) != 9536 or word(try raw.read(257, 4, 1), order) != 6344 or
+        !try raw.matches(262, &.{32803}) or !try raw.matches(277, &.{1}) or
+        !try raw.matches(33421, &.{ 2, 2 }) or !std.mem.eql(u8, try raw.read(33422, 1, 4), "\x00\x01\x01\x02") or
+        !try raw.matches(50829, &.{ 0, 0, 6344, 9536 }) or !try raw.matches(50719, &.{ 4, 4 }) or
+        !try raw.matches(50720, &.{ 9520, 6336 }) or !try raw.unit(50718, &.{ 1, 1 }) or
+        !try raw.unit(50780, &.{1}) or !try raw.unit(51125, &.{ 0, 0, 1, 1 }) or
+        raw.find(274) != null or raw.find(50710) != null or raw.find(51009) != null) return error.UnsupportedDng;
+    if (raw.find(51008) != null) {
+        const first = try raw.read(51008, 7, 28);
+        // The only companion opcode observed is FixBadPixelsConstant.
+        if (word(first, .big) != 1 or word(first[4..], .big) != 4 or word(first[8..], .big) != 0x01030000 or
+            word(first[12..], .big) != 0 or word(first[16..], .big) != 8)
+            return error.UnsupportedDng;
+    }
+    const list = try raw.read(51022, 7, 184);
+    if (!try required(list, 3) or word(list, .big) != 1 or
+        word(list[12..], .big) != 0) return error.InvalidWarp;
+    var result: [17]f64 = undefined;
+    const params = list[24..];
+    for (0..3) |i| {
+        const k = result[5 + i * 4 ..][0..4];
+        for (0..6) |j| {
+            const value: f64 = @bitCast(std.mem.readInt(u64, params[(i * 6 + j) * 8 ..][0..8], .big));
+            if (j < 4) k[j] = value else if (value != 0) return error.InvalidWarp;
+        }
+        // Conservative bounds for an inward, non-folding map on [0,1].
+        // The kernel ROI assumes a decreasing scale between 0.88 and 1.
+        if (k[0] > 1 or k[1] > 0 or 2 * k[2] + 3 * @max(0, k[3]) > 0 or
+            k[0] + k[1] + k[2] + k[3] < 0.88 or
+            k[0] + 3 * k[1] + 5 * k[2] + 7 * @min(0, k[3]) <= 0) return error.InvalidWarp;
+    }
+    for (0..2) |axis| {
+        const center: f64 = @bitCast(std.mem.readInt(u64, params[144 + axis * 8 ..][0..8], .big));
+        if (center != 0.5) return error.InvalidCenter;
+    }
+    const cx = 9536 / 2 - 4;
+    const cy = 6344 / 2 - 4;
+    result[0..4].* = if (orientation == 1) .{ 9520, 6336, cx, cy } else .{ 6336, 9520, cy, 9520 - 1 - cx };
+    result[4] = std.math.hypot(@as(f64, 9536 / 2), @as(f64, 6344 / 2));
+    return result;
+}
+
+pub export fn sg_q3_geometry(bytes: [*]const u8, len: usize, values: *[17]f64) bool {
+    values.* = q3Geometry(bytes[0..len]) catch return false;
+    return true;
+}
+
+// Nikon ZR lossless, upright full frame. A required correction alone does
+// not imply that the metadata or the decoder crop match this lens model.
+fn zrRatio(bytes: []const u8, offset: usize) !f64 {
+    const num = std.mem.readInt(i32, bytes[offset..][0..4], .little);
+    const den = std.mem.readInt(i32, bytes[offset + 4 ..][0..4], .little);
+    if (den <= 0) return error.InvalidWarp;
+    return @as(f64, @floatFromInt(num)) / @as(f64, @floatFromInt(den));
+}
+
+fn zrGeometry(data: []const u8) ![12]f64 {
+    if (try byteOrder(data) != .little) return error.UnsupportedNef;
+    const main = try Ifd.init(data, .little, word(data[4..], .little));
+    if (main.find(50706) != null or !try main.matches(274, &.{1}) or
+        !std.mem.eql(u8, try main.read(272, 2, 9), "NIKON ZR\x00") or
+        word(try main.read(254, 4, 1), .little) != 1) return error.UnsupportedNef;
+    const children = try main.read(330, 4, 6);
+    const raw = try Ifd.init(data, .little, word(children[4..], .little));
+    for (0..6) |i| {
+        if (i == 1) continue;
+        const preview = try Ifd.init(data, .little, word(children[4 * i ..], .little));
+        if (word(try preview.read(254, 4, 1), .little) != 1) return error.UnsupportedNef;
+    }
+    if (word(try raw.read(254, 4, 1), .little) != 0 or
+        word(try raw.read(256, 4, 1), .little) != 6064 or word(try raw.read(257, 4, 1), .little) != 4040 or
+        !try raw.matches(258, &.{14}) or !try raw.matches(259, &.{34713}) or
+        !try raw.matches(262, &.{32803}) or !try raw.matches(277, &.{1}) or raw.find(274) != null or
+        !try raw.matches(33421, &.{ 2, 2 }) or !std.mem.eql(u8, try raw.read(33422, 1, 4), "\x00\x01\x01\x02"))
+        return error.UnsupportedNef;
+
+    const info = try raw.read(0xc7d5, 7, 976);
+    if (!std.mem.startsWith(u8, info, "Nikon\x00\x01\x03\x00\x00II*\x00\x08\x00\x00\x00")) return error.UnsupportedNef;
+    const records = try Ifd.init(info[10..], .little, 8);
+    const d = try records.read(5, 7, 84);
+    const ca = try records.read(7, 7, 104);
+    const shift = try records.read(8, 7, 24);
+    const crop = try records.read(11, 7, 14);
+    const compression = try records.read(13, 7, 8);
+    if (!std.mem.startsWith(u8, d, "0100\x03\x01") or !std.mem.startsWith(u8, ca, "0100\x01\x02") or
+        !std.mem.startsWith(u8, shift, "0100") or !std.mem.startsWith(u8, compression, "0100\x03\x00") or
+        !std.mem.startsWith(u8, crop, "0100") or short(crop[4..], .little) != 8 or short(crop[6..], .little) != 4 or
+        short(crop[8..], .little) != 6048 or short(crop[10..], .little) != 4032 or
+        d[16] != 4 or ca[16] != 3 or ca[52] != 3 or
+        try zrRatio(d, 8) != 88474.0 / 4096.0 or try zrRatio(ca, 8) != 88474.0 / 4096.0 or
+        try zrRatio(d, 44) != 0 or try zrRatio(d, 52) != 0 or try zrRatio(ca, 36) != 0 or try zrRatio(ca, 72) != 0)
+        return error.UnsupportedNef;
+
+    const scale = try zrRatio(d, 64);
+    if (scale <= -1) return error.InvalidWarp;
+    const k = [12]f64{
+        try zrRatio(shift, 4),
+        try zrRatio(shift, 12),
+        1 / (1 + scale),
+        try zrRatio(d, 36),
+        try zrRatio(d, 28),
+        try zrRatio(d, 20),
+        try zrRatio(ca, 44),
+        try zrRatio(ca, 28),
+        try zrRatio(ca, 20),
+        try zrRatio(ca, 80),
+        try zrRatio(ca, 64),
+        try zrRatio(ca, 56),
+    };
+
+    // A one-pixel shift keeps r below 1.001. Require decreasing scale,
+    // positive radial derivative and a crop boundary inside the source.
+    const edge = 0.554; // lower bound at the short edge
+    if (@abs(k[0]) > 1 or @abs(k[1]) > 1 or k[2] < 1 or k[2] > 1.1 or
+        k[3] >= 0 or k[4] < 0 or k[5] > 0 or 2 * k[3] + 3.01 * k[4] > 0 or
+        k[2] * (1 + 1.003 * k[3] + k[4] + 1.005 * k[5]) < 0.89 or
+        1 + 3.01 * k[3] + 5.03 * k[5] < 0.1 or
+        k[2] * (1 + edge * edge * (k[3] + edge * (k[4] + edge * k[5]))) > 0.998) return error.InvalidWarp;
+    for ([_]usize{ 6, 9 }) |i| {
+        if (@abs(k[i]) + 1.01 * (@abs(k[i + 1]) + @abs(k[i + 2])) > 0.0012) return error.InvalidWarp;
+    }
+    return k;
+}
+
+pub export fn sg_zr_geometry(bytes: [*]const u8, len: usize, values: *[12]f64) bool {
+    values.* = zrGeometry(bytes[0..len]) catch return false;
+    return true;
+}
+
+fn zrPair(data: []u8, offset: usize, num: i32, den: u32) void {
+    put(data, offset, @bitCast(num), .little);
+    put(data, offset + 4, den, .little);
+}
+
+test "ZR geometry requires upright lossless capture and bounded per-channel map" {
+    var data: [248 + 976]u8 = @splat(0);
+    @memcpy(data[0..4], "II*\x00");
+    put(&data, 4, 8, .little);
+    data[8] = 4;
+    field(&data, 10, .little, 254, 4, 1, 1);
+    field(&data, 22, .little, 272, 2, 9, 64);
+    field(&data, 34, .little, 274, 3, 1, 1);
+    field(&data, 46, .little, 330, 4, 6, 76);
+    @memcpy(data[64..73], "NIKON ZR\x00");
+    for (0..6) |i| put(&data, 76 + 4 * i, if (i == 1) 120 else 100, .little);
+    data[100] = 1;
+    field(&data, 102, .little, 254, 4, 1, 1);
+    data[120] = 10;
+    field(&data, 122, .little, 254, 4, 1, 0);
+    field(&data, 134, .little, 256, 4, 1, 6064);
+    field(&data, 146, .little, 257, 4, 1, 4040);
+    field(&data, 158, .little, 258, 3, 1, 14);
+    field(&data, 170, .little, 259, 3, 1, 34713);
+    field(&data, 182, .little, 262, 3, 1, 32803);
+    field(&data, 194, .little, 277, 3, 1, 1);
+    field(&data, 206, .little, 33421, 3, 2, 0x00020002);
+    field(&data, 218, .little, 33422, 1, 4, 0x02010100);
+    field(&data, 230, .little, 0xc7d5, 7, 976, 248);
+    @memcpy(data[248..262], "Nikon\x00\x01\x03\x00\x00II*\x00");
+    const info = data[258..];
+    put(info, 4, 8, .little);
+    info[8] = 5;
+    field(info, 10, .little, 5, 7, 84, 80);
+    field(info, 22, .little, 7, 7, 104, 164);
+    field(info, 34, .little, 8, 7, 24, 268);
+    field(info, 46, .little, 11, 7, 14, 292);
+    field(info, 58, .little, 13, 7, 8, 306);
+    @memcpy(info[80..86], "0100\x03\x01");
+    @memcpy(info[164..170], "0100\x01\x02");
+    @memcpy(info[268..272], "0100");
+    @memcpy(info[292..296], "0100");
+    @memcpy(info[306..312], "0100\x03\x00");
+    put(info, 296, 0x00040008, .little);
+    put(info, 300, 4032 * 65536 + 6048, .little);
+    info[96] = 4;
+    info[180] = 3;
+    info[216] = 3;
+    zrPair(info, 88, 88474, 4096);
+    zrPair(info, 172, 88474, 4096);
+    zrPair(info, 272, -1, 2);
+    zrPair(info, 280, 1, 4);
+    for ([_]i32{ -1, 6, -12, 0, 0 }, 0..) |n, i| zrPair(info, 100 + 8 * i, n, 64);
+    zrPair(info, 144, -1, 32);
+    for ([_]i32{ 1, 2, 0, 3, 4, 5, 0, 6 }, 0..) |n, i| zrPair(info, 184 + 8 * i + (i / 4) * 4, n, 65536);
+    var result: [12]f64 = undefined;
+    try std.testing.expect(sg_zr_geometry(&data, data.len, &result));
+    try std.testing.expectEqual([12]f64{
+        -0.5,          0.25,          32.0 / 31.0,   -12.0 / 64.0,  6.0 / 64.0,    -1.0 / 64.0,
+        3.0 / 65536.0, 2.0 / 65536.0, 1.0 / 65536.0, 6.0 / 65536.0, 5.0 / 65536.0, 4.0 / 65536.0,
+    }, result);
+    const sentinel: [12]f64 = @splat(-99);
+    result = sentinel;
+    for (0..data.len) |len| try std.testing.expect(!sg_zr_geometry(&data, len, &result));
+    // Orientation, model, subfile, mosaic, directory length, correction
+    // flags, unbounded scale, zero denominator, CA order, shift and crop.
+    for ([_]usize{
+        42,        64,        110,       142,       166,       226,       234, 258 + 84, 258 + 100, 258 + 276, 258 + 144,
+        258 + 168, 258 + 200, 258 + 216, 258 + 273, 258 + 296, 258 + 310,
+    }) |offset| {
+        data[offset] ^= 2;
+        try std.testing.expect(!sg_zr_geometry(&data, data.len, &result));
+        try std.testing.expectEqual(sentinel, result);
+        data[offset] ^= 2;
+    }
+}
+
 fn put(data: []u8, offset: usize, value: u32, order: Endian) void {
     std.mem.writeInt(u32, data[offset..][0..4], value, order);
 }
@@ -324,4 +606,80 @@ test "NEF rejects other models, previews, unsupported versions and invalid neste
     var truncated = original;
     put(&truncated, 112, 119, .little); // Last byte lies outside NEFInfo but inside the file.
     try std.testing.expect(!sg_nef_requires_warp(&truncated, truncated.len));
+}
+
+fn q3Fixture() [520]u8 {
+    var b: [520]u8 = @splat(0);
+    @memcpy(b[0..4], "II*\x00");
+    put(&b, 4, 8, .little);
+    b[8] = 6;
+    field(&b, 10, .little, 254, 4, 1, 1);
+    field(&b, 22, .little, 272, 2, 9, 92);
+    field(&b, 34, .little, 274, 3, 1, 1);
+    field(&b, 46, .little, 330, 4, 3, 298);
+    field(&b, 58, .little, 50706, 1, 4, 0x401);
+    field(&b, 70, .little, 50708, 2, 9, 92);
+    put(&b, 298, 144, .little);
+    put(&b, 302, 104, .little);
+    put(&b, 306, 124, .little);
+    @memcpy(b[92..101], "LEICA Q3\x00");
+    for ([_]usize{ 104, 124 }) |i| {
+        b[i] = 1;
+        field(&b, i + 2, .little, 254, 4, 1, 1);
+    }
+    b[144] = 11;
+    field(&b, 146, .little, 254, 4, 1, 0);
+    field(&b, 158, .little, 256, 4, 1, 9536);
+    field(&b, 170, .little, 257, 4, 1, 6344);
+    field(&b, 182, .little, 262, 3, 1, 32803);
+    field(&b, 194, .little, 277, 3, 1, 1);
+    field(&b, 206, .little, 33421, 3, 2, (2 << 16) | 2);
+    field(&b, 218, .little, 33422, 1, 4, 0x02010100);
+    field(&b, 230, .little, 50719, 3, 2, (4 << 16) | 4);
+    field(&b, 242, .little, 50720, 3, 2, (6336 << 16) | 9520);
+    field(&b, 254, .little, 50829, 3, 4, 284);
+    put(&b, 288, (9536 << 16) | 6344, .little);
+    field(&b, 266, .little, 51022, 7, 184, 336);
+    put(&b, 336, 1, .big);
+    put(&b, 340, 1, .big);
+    put(&b, 344, 0x01030000, .big);
+    put(&b, 352, 164, .big);
+    put(&b, 356, 3, .big);
+    for ([_]f64{ -0.04, -0.05, -0.06 }, 0..) |v, i| {
+        put(&b, 360 + i * 48, 0x3ff00000, .big);
+        std.mem.writeInt(u64, b[368 + i * 48 ..][0..8], @bitCast(v), .big);
+    }
+    put(&b, 504, 0x3fe00000, .big);
+    put(&b, 512, 0x3fe00000, .big);
+    return b;
+}
+
+test "Q3 upright optical centre and per-channel radial mapping" {
+    var b = q3Fixture();
+    var geometry: [17]f64 = undefined;
+    try std.testing.expect(sg_q3_geometry(&b, b.len, &geometry));
+    try std.testing.expectEqualSlices(f64, &.{ 9520, 6336, 4764, 3168 }, geometry[0..4]);
+    try std.testing.expectApproxEqAbs(5726.72751229, geometry[4], 1e-7);
+    b[42] = 8;
+    try std.testing.expect(sg_q3_geometry(&b, b.len, &geometry));
+    try std.testing.expectEqualSlices(f64, &.{ 6336, 9520, 3168, 4755 }, geometry[0..4]);
+    try std.testing.expectEqualSlices(f64, &.{ 1, -0.04, 0, 0, 1, -0.05, 0, 0, 1, -0.06, 0, 0 }, geometry[5..]);
+}
+
+test "Q3 declines unsupported crops, orientations, opcodes and unbounded maps without output" {
+    const original = q3Fixture();
+    var out: [17]f64 = @splat(42);
+    const before = out;
+    for (0..original.len) |n| try std.testing.expect(!sg_q3_geometry(&original, n, &out));
+    for ([_]usize{ 22, 30, 42, 50, 298, 92, 166, 190, 226, 238, 250, 288, 270, 339, 343, 351, 359, 392, 504 }) |offset| {
+        var b = original;
+        b[offset] ^= 2;
+        try std.testing.expect(!sg_q3_geometry(&b, b.len, &out));
+    }
+    for ([_]f64{ 0.01, -0.121, std.math.inf(f64), std.math.nan(f64) }) |v| {
+        var b = original;
+        std.mem.writeInt(u64, b[368..376], @bitCast(v), .big);
+        try std.testing.expect(!sg_q3_geometry(&b, b.len, &out));
+    }
+    try std.testing.expectEqualSlices(f64, &before, &out);
 }

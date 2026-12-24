@@ -14,7 +14,7 @@ struct SettingsPicker: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 if let source = lib.active {
-                    FrameView(engine: lib.viewer, photo: source, edge: 640)
+                    FrameView(engine: lib.viewer, photo: source, edge: 640, originalRevision: lib.originalRevision)
                         .frame(width: 72, height: 48).background(Color.stage).border(.black)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {

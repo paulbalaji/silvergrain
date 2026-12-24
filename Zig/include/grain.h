@@ -25,6 +25,13 @@ extern "C" {
 // True when a DNG declares a mandatory full-resolution rectilinear warp.
 bool sg_dng_requires_warp(const uint8_t *bytes, size_t len);
 
+// Upright width, height, optical centre x/y, active radius and four radial
+// coefficients per RGB channel. Unsupported DNGs leave the result untouched.
+bool sg_q3_geometry(const uint8_t *bytes, size_t len, double values[17]);
+
+// Optical centre shift (x, y), radial polynomial (4) and red/blue offsets (3 each).
+bool sg_zr_geometry(const uint8_t *bytes, size_t len, double values[12]);
+
 // True only for a recognized Nikon ZR NEF declaring required distortion correction.
 bool sg_nef_requires_warp(const uint8_t *bytes, size_t len);
 

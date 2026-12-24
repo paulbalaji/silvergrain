@@ -86,6 +86,19 @@ class ProfileProbeTests(unittest.TestCase):
             for y, x in [(0, 1), (1, 0)]:
                 np.testing.assert_array_equal(weighted[y::2, x::2, 1], expected[y::2, x::2])
 
+            dcb = root / "dcb"
+            subprocess.run([*cmd[:-1], dcb, "--dht-dcb"], check=True, capture_output=True)
+            info = json.loads((dcb / "meta.json").read_text())
+            self.assertEqual(info["dcbWeightsRGB"], [.125, .375, .125])
+            self.assertEqual(info["requestedQuality"], 11)
+            self.assertNotIn("aahdWeightsRGB", info)
+            samples = np.fromfile(dcb / "camera.bin", dtype="<u2").reshape(rgb.shape)
+            for control in (other, result, weighted):
+                self.assertFalse(np.array_equal(samples[..., 1], control[..., 1]))
+                self.assertFalse(np.array_equal(samples[..., ::2], control[..., ::2]))
+            for y, x, c in [(0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)]:
+                np.testing.assert_array_equal(samples[y::2, x::2, c], expected[y::2, x::2])
+
             self.assertNotIn("canonLevels", meta)
             rejected = root / "rejected"
             for flags, status in [(["--canon-levels"], 4), (["--dht", "--canon-levels"], 3),
