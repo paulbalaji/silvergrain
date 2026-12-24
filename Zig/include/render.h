@@ -39,6 +39,7 @@ typedef struct {
     uint32_t has_vibrance;
     uint32_t has_finishing;
     uint32_t geometry_only;
+    uint32_t monochrome;
 } sg_render_settings;
 
 // Run in this order: orientation, finishing geometry, crop, exposure, temperature,

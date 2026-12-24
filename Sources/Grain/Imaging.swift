@@ -240,7 +240,7 @@ package actor Imaging {
             saturation: edits.saturation, warmth: edits.warmth, tint: edits.tint ?? 0,
             vibrance: edits.vibrance ?? 0, has_tint: edits.tint == nil ? 0 : 1,
             has_vibrance: edits.vibrance == nil ? 0 : 1, has_finishing: edits.finishing == nil ? 0 : 1,
-            geometry_only: geometryOnly ? 1 : 0)
+            geometry_only: geometryOnly ? 1 : 0, monochrome: edits.basic?.profile == .mono ? 1 : 0)
         var steps = sg_render_steps()
         try Self.planned(sg_render_plan(&settings, &steps))
         let orientations: [CGImagePropertyOrientation] = [.up, .right, .down, .left]

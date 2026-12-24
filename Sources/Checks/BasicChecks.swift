@@ -44,6 +44,25 @@ extension Checks {
         edit.edits.basic = tone
         let mono = try await pixels(edit)
         try expect(mono != presence && abs(Int(mono[0]) - Int(mono[2])) < 2, "monochrome output")
+        edit.edits.contrast = 1.15
+        let contrast = try await pixels(edit)
+        try expect(contrast != mono, "Monochrome retains contrast")
+        edit.edits.vibrance = 1
+        edit.edits.saturation = 0
+        let mixed = try await pixels(edit)
+        try expect(mixed == contrast, "Monochrome ignores global vibrance and saturation before tone edits")
+        for profile in Profile.allCases where profile != .mono {
+            var colour = edit
+            colour.edits.basic?.profile = profile
+            colour.edits.saturation = 1
+            let vibrant = try await pixels(colour)
+            colour.edits.vibrance = nil
+            let plain = try await pixels(colour)
+            colour.edits.saturation = 0
+            let desaturated = try await pixels(colour)
+            try expect(vibrant != plain, "colour profiles retain global vibrance")
+            try expect(desaturated != plain, "colour profiles retain global saturation")
+        }
         try await framingChecks(photo, engine: engine)
     }
 

@@ -508,9 +508,11 @@ struct Inspector: View {
             DevelopSlider("Texture", value: values.texture)
             DevelopSlider("Clarity", value: values.clarity)
             DevelopSlider("Dehaze", value: values.dehaze)
-            PanelRule(soft: true).padding(.vertical, 5)
-            DevelopSlider("Vibrance", value: stage(\.vibranceAmount), colors: rainbow)
-            DevelopSlider("Saturation", value: stage(\.saturationAmount), colors: rainbow)
+            if values.wrappedValue.profile != .mono {
+                PanelRule(soft: true).padding(.vertical, 5)
+                DevelopSlider("Vibrance", value: stage(\.vibranceAmount), colors: rainbow)
+                DevelopSlider("Saturation", value: stage(\.saturationAmount), colors: rainbow)
+            }
         }
         .environment(\.basicWidth, max(1, panelWidth - 2 * inset))
     }

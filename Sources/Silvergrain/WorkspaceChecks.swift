@@ -223,6 +223,9 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
     second.edits.basic = BasicEdits()
     second.edits.basic?.shadows = 40
     second.edits.basic?.clarity = 12
+    second.edits.basic?.profile = .mono
+    second.edits.vibrance = 0.25
+    second.edits.saturation = 0.8
     second.edits.warmth = 500
     try catalogue.save([first, second])
     let lib = try Library(catalogue: catalogue)
@@ -264,8 +267,11 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
     // Both photos now have different Presence adjustments.
     undo.groupsByEvent = false
     reset(.presence)
-    guard lib.photos.allSatisfy({ $0.edits.vibrance == nil && $0.edits.basic == nil }),
-          lib.active?.edits.tint == 20 else { throw Failure("Presence reset across selection") }
+    expected.basic?.clarity = 0
+    guard lib.active?.edits.vibrance == nil, lib.active?.edits.basic == nil, lib.active?.edits.tint == 20,
+          lib.photos.first(where: { $0.id == second.id })?.edits == expected else {
+        throw Failure("Presence reset must preserve hidden Monochrome controls on each recipient")
+    }
     undo.undo()
     guard lib.photos.map(\.edits) == after else { throw Failure("One undo must restore both photos") }
 }

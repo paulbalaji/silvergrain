@@ -21,14 +21,18 @@ const ResetFields = extern struct {
     saturation: bool = false,
 };
 
-pub export fn sg_basic_reset_fields(presence: bool) ResetFields {
-    if (presence) return .{ .texture = true, .clarity = true, .dehaze = true, .vibrance = true, .saturation = true };
+pub export fn sg_basic_reset_fields(presence: bool, monochrome: bool) ResetFields {
+    if (presence) return .{ .texture = true, .clarity = true, .dehaze = true, .vibrance = !monochrome, .saturation = !monochrome };
     return .{ .exposure = true, .contrast = true, .highlights = true, .shadows = true, .whites = true, .blacks = true };
 }
 
 test "Tone and Presence each reset a distinct group of Basic sliders" {
-    const tone = sg_basic_reset_fields(false);
-    const presence = sg_basic_reset_fields(true);
+    const tone = sg_basic_reset_fields(false, false);
+    const presence = sg_basic_reset_fields(true, false);
+    const mono = sg_basic_reset_fields(true, true);
+    try std.testing.expect(mono.texture and mono.clarity and mono.dehaze);
+    try std.testing.expect(!mono.vibrance and !mono.saturation);
+    try std.testing.expectEqualDeep(tone, sg_basic_reset_fields(false, true));
     try std.testing.expect(tone.exposure and tone.contrast and tone.highlights and tone.shadows and tone.whites and tone.blacks);
     try std.testing.expect(presence.texture and presence.clarity and presence.dehaze and presence.vibrance and presence.saturation);
     inline for (@typeInfo(ResetFields).@"struct".field_names) |name| {

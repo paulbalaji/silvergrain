@@ -29,7 +29,7 @@ package enum BasicGroup: Sendable {
 
 extension Edits {
     package mutating func reset(_ group: BasicGroup) {
-        let fields = sg_basic_reset_fields(group == .presence)
+        let fields = sg_basic_reset_fields(group == .presence, basic?.profile == .mono)
         let defaults = Edits(), neutral = BasicEdits()
         // Imported presets can explicitly store neutral values. Leave those
         // records intact when there is nothing to reset.

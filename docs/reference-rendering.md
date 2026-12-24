@@ -134,6 +134,41 @@ and blue by up to 32 codes out of 65,535. Lightroom had equal channels
 throughout. Replacing green with red changed each frame’s mean ΔE00 by
 less than 0.000003 and worsened three frames. Leave the export unchanged.
 
+#### Check global colour sliders in Monochrome
+
+On fresh copies of the GR III and α7 IV controls, we applied Adobe
+Monochrome, then requested Vibrance +100, Vibrance −100 and Saturation
++100 separately. We set the other slider to zero each time, then
+restored both to zero. Lightroom Classic 16.1 returned neither control
+in the Monochrome readback. The profile, gray mix and other settings
+stayed fixed. All 16 trial and repeat exports matched the corresponding
+Monochrome baseline exactly.
+
+For Silvergrain, apply the same settings with `ConvertToGrayscale="True"`
+and compare each full-size RGB16 TIFF with the app’s zero-slider output.
+Count a pixel once if any channel changes. Every output repeated exactly.
+
+| Camera | Setting | Pixels tested | Changed before | Changed after |
+| --- | --- | ---: | ---: | ---: |
+| GR III | Vibrance +100 | 24,000,000 | 23,865,812 | 0 |
+| GR III | Vibrance −100 | 24,000,000 | 23,782,299 | 0 |
+| GR III | Saturation +100 | 24,000,000 | 591 | 0 |
+| α7 IV | Vibrance +100 | 32,741,376 | 32,145,503 | 0 |
+| α7 IV | Vibrance −100 | 32,741,376 | 32,113,635 | 0 |
+| α7 IV | Saturation +100 | 32,741,376 | 1,093 | 0 |
+
+The app now skips these global colour adjustments in Monochrome while
+preserving their stored values and applying contrast. Both colour
+controls, with sliders at zero and at +100 together, stayed pixel-identical
+to their previous renders. The six zero-slider Monochrome results above
+remain unchanged.
+
+Against the fresh Lightroom exports, the app still misses on both cameras.
+Vibrance +100 previously reduced the GR III mean ΔE00 from 2.71589 to
+2.38289 while increasing its p95
+from 4.39500 to 4.95632. At −100 the α7 IV p95 was 9.70055. With the
+fix it stays at 4.75176 at Vibrance −100, 0 and +100.
+
 ### Embedded lens correction in the app
 
 With lens correction enabled, the [Zig reader](../Zig/dng_warp.zig) checks the file layout, crop, orientation and per-channel mappings. A [Core Image kernel](../Sources/Grain/EmbeddedWarp.swift) samples the Apple RAW frame once with Apple lens correction off. Both maps use active-area pixel indices and account for the default crop. This operates on decoded RGB. It does not load an Adobe profile or reproduce camera-space sampling.

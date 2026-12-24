@@ -96,7 +96,15 @@ struct Workspace: View {
     @FocusState private var browsing: Bool
     private var state: sg_workspace { lib.workspace }
     @ViewState private var secondary = SecondaryPreview()
-    @ViewState private var adjustment: AdjustmentTarget?
+    @ViewState private var selectedAdjustment: AdjustmentTarget?
+
+    // A target can outlive a profile change or a change of photo.
+    private var adjustment: AdjustmentTarget? {
+        guard let target = selectedAdjustment else { return nil }
+        if target.name == "Basic/Vibrance" || target.name == "Basic/Saturation",
+           let photo = lib.active, lib.previewPhoto(photo).edits.basic?.profile == .mono { return nil }
+        return target
+    }
 
     func module(_ title: String, develop: Bool, height: CGFloat) -> some View {
         let active = lib.develop == develop
@@ -184,7 +192,7 @@ struct Workspace: View {
                     Inspector(lib: lib, photo: photo)
                         .environment(\.activeAdjustment, adjustment?.name)
                         .environment(\.targetAdjustment, { name, value, range, digits in
-                            adjustment = AdjustmentTarget(name: name, value: value, scale: SliderScale(range, digits: digits))
+                            selectedAdjustment = AdjustmentTarget(name: name, value: value, scale: SliderScale(range, digits: digits))
                         })
                         .frame(width: layout.right).background(Color.panel).clipped()
                 }

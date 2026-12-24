@@ -29,6 +29,7 @@ pub const Settings = extern struct {
     has_vibrance: u32,
     has_finishing: u32,
     geometry_only: u32,
+    monochrome: u32,
 };
 
 pub const Steps = extern struct {
@@ -70,17 +71,21 @@ fn greatest(a: f64, b: f64) f64 {
 pub export fn sg_render_plan(settings: ?*const Settings, result: ?*Steps) i32 {
     const s = settings orelse return 1;
     const out = result orelse return 1;
-    if (s.has_tint > 1 or s.has_vibrance > 1 or s.has_finishing > 1 or s.geometry_only > 1) return 1;
+    if (s.has_tint > 1 or s.has_vibrance > 1 or s.has_finishing > 1 or
+        s.geometry_only > 1 or s.monochrome > 1) return 1;
     const quarter = @rem(s.turns, 4);
     if (quarter < 0) return 1;
     const tint: f64 = if (s.has_tint == 1) s.tint else 0;
-    const vibrance: f64 = if (s.has_vibrance == 1) s.vibrance else 0;
+    // Global colour controls are dormant in Monochrome. Keep the stored
+    // edits so switching back to a colour profile restores both.
+    const vibrance: f64 = if (s.monochrome == 0 and s.has_vibrance == 1) s.vibrance else 0;
+    const saturation: f64 = if (s.monochrome == 0) s.saturation else 1;
     out.* = .{
         .quarter_turns = @intCast(quarter),
         .apply_exposure = @intFromBool(s.exposure != 0),
         .apply_temperature = @intFromBool(s.warmth != 0 or tint != 0),
         .apply_vibrance = @intFromBool(vibrance != 0),
-        .apply_controls = @intFromBool(s.saturation != 1 or s.contrast != 1),
+        .apply_controls = @intFromBool(saturation != 1 or s.contrast != 1),
         .apply_finishing = @intFromBool(s.geometry_only == 0 and s.has_finishing == 1),
         .exposure = s.exposure,
         .neutral_temperature = daylight + s.warmth,
@@ -89,7 +94,7 @@ pub export fn sg_render_plan(settings: ?*const Settings, result: ?*Steps) i32 {
         .target_tint = 0,
         .vibrance = vibrance,
         .contrast = s.contrast,
-        .saturation = s.saturation,
+        .saturation = saturation,
     };
     return 0;
 }
@@ -209,6 +214,7 @@ const neutral = Settings{
     .has_vibrance = 0,
     .has_finishing = 0,
     .geometry_only = 0,
+    .monochrome = 0,
 };
 
 fn planned(settings: Settings) !Steps {
@@ -295,6 +301,33 @@ test "each adjustment applies alone with its parameters" {
     try expectApplied(steps, .{ 0, 0, 0, 1, 0 });
     try testing.expectEqual(@as(f64, 1), steps.contrast);
     try testing.expectEqual(@as(f64, 0), steps.saturation);
+}
+
+test "monochrome skips global colour controls while retaining contrast" {
+    var settings = neutral;
+    settings.has_vibrance = 1;
+    settings.vibrance = -1;
+    settings.saturation = 2;
+    settings.monochrome = 1;
+    try expectApplied(try planned(settings), .{ 0, 0, 0, 0, 0 });
+
+    settings.contrast = 1.25;
+    const gray = try planned(settings);
+    try expectApplied(gray, .{ 0, 0, 0, 1, 0 });
+    try testing.expectEqual(@as(f64, 1.25), gray.contrast);
+    try testing.expectEqual(@as(f64, 1), gray.saturation);
+    try testing.expectEqual(@as(f64, 0), gray.vibrance);
+
+    settings.monochrome = 0;
+    const colour = try planned(settings);
+    try expectApplied(colour, .{ 0, 0, 1, 1, 0 });
+    try testing.expectEqual(settings.saturation, colour.saturation);
+    try testing.expectEqual(settings.vibrance, colour.vibrance);
+
+    settings.monochrome = 2;
+    var output = colour;
+    try testing.expectEqual(@as(i32, 1), sg_render_plan(&settings, &output));
+    try testing.expectEqualDeep(colour, output);
 }
 
 test "geometry-only skips finishing and keeps other adjustments" {

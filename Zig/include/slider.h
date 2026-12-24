@@ -14,7 +14,7 @@ typedef struct {
 } sg_reset_fields;
 
 // false selects Tone, true selects Presence.
-sg_reset_fields sg_basic_reset_fields(bool presence);
+sg_reset_fields sg_basic_reset_fields(bool presence, bool monochrome);
 
 typedef struct { double aperture, iso, shutter; } sg_capture_exposure;
 

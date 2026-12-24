@@ -380,6 +380,19 @@ extension Checks {
                    treatment.basic?.clarity == 0 && treatment.exposure == 0,
                    "Look parameters supply only a monochrome hint and retain unsupported profile warnings")
         let colour = try read(#"c:ConvertToGrayscale="False""#, parameters)
+        var sliders = fixed
+        try read(#"c:ConvertToGrayscale="True" c:Vibrance="-100" c:Saturation="100""#).apply(to: &sliders)
+        let mixedMono = try await jpeg(sliders, "mono-sliders")
+        try expect(mixedMono == native && sliders.edits.vibrance == -1 && sliders.edits.saturation == 2,
+                   "Monochrome stores global colour controls without changing the exported JPEG")
+        colour.apply(to: &sliders)
+        let restored = try await jpeg(sliders, "restored-colour")
+        var direct = fixed
+        try read(#"c:Vibrance="-100" c:Saturation="100""#).apply(to: &direct)
+        let explicitColour = try await jpeg(direct, "explicit-colour")
+        try expect(sliders.edits.vibrance == -1 && sliders.edits.saturation == 2 &&
+                   restored == explicitColour && restored != baseline,
+                   "returning to colour restores both XMP controls")
         colour.apply(to: &treatment)
         try expect(treatment == Edits(), "explicit colour overrides the monochrome Look and resets native monochrome")
         for preset in [try read("", "<c:ConvertToGrayscale>1</c:ConvertToGrayscale>"),
