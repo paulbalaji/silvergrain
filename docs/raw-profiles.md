@@ -2095,3 +2095,102 @@ mean exceeded the lowest by 13% to 42%. In the corresponding controlled
 neutral exports the spread stayed below 0.4%. All pairs repeated
 exactly. The highest group varied with the frame. For quick trials,
 sample every alignment equally. Use full frames for acceptance.
+
+### Calibrate an offline Q3 import replay
+
+This local experiment estimates how much detail the two Silvergrain
+renders can recover together. It fits a small convolutional model on
+paired exports. The app and `--q3-import` stay unchanged. Keep originals,
+exports, profiles and fitted weights local. The weights depend on the
+training images. Use only public fixtures for the comparison below.
+
+Use the [native Q3 import](#compare-a-q3-untouched-import) as the first
+input. For the second, use the same sensor reconstruction, fitted tone
+response and Adobe Color Look without noise reduction or sharpening.
+Both TIFFs must be upright, full-size ProPhoto RGB16 renders. The second
+command below uses the first render for its profile and dimensions.
+
+```sh
+.build/toolchain/bin/python-zig run Zig/q3_render.zig -OReleaseSafe -- "$raw" "$frame" --relative
+.build/metrics-env/bin/python Scripts/profile_render.py "$frame" "$dcp" "$plain" \
+  --reference-dng "$raw" --camera-warp --bicubic --auto-black \
+  --patch-shoulder --early-shoulder --recover-green --fitted-tone \
+  --enhanced-profile "$color_xmp" --prophoto-reference "$native"
+```
+
+For calibration, supply each pair with the matching untouched Lightroom
+import and repeat. The script checks dimensions, nine registration tiles
+and repeat pixels. Use a separate Apple Silicon environment. The run
+used Python 3.14, MLX 0.33.0, NumPy 2.5.5, Pillow 13.0.0 and tifffile
+2026.12.12. Keep each frame in its own folder A through G with the
+filenames below. Run these commands from the repository root.
+
+```sh
+python3.14 -m venv .build/q3-env
+py=.build/q3-env/bin/python
+"$py" -m pip install mlx==0.33.0 numpy==2.5.5 Pillow==13.0.0 tifffile==2026.12.12
+weights=.build/q3.safetensors
+set --
+for name in A B E F G; do
+  dir=".build/q3/$name"
+  set -- "$@" --example "$dir/native.tif" "$dir/plain.tif" "$dir/imported.tif" "$dir/repeat.tif"
+done
+"$py" -m Scripts.q3_replay train "$weights" "$@"
+```
+
+Apply the same weights to all seven pairs. Specify the original DNG
+orientation, 1 for landscape or 8 for the rotated frame C. The replay
+reads only the two Silvergrain renders and the weights. Score the result
+separately against both Lightroom exports.
+
+```sh
+for name in A B C D E F G; do
+  dir=".build/q3/$name"
+  orientation=1
+  if [ "$name" = C ]; then orientation=8; fi
+  "$py" -m Scripts.q3_replay apply "$weights" "$dir/native.tif" "$dir/plain.tif" \
+    "$dir/replay.tif" --orientation "$orientation"
+  "$py" Scripts/reference_score.py "$dir/replay.tif" "$dir/imported.tif" "$dir/repeat.tif" --gradients
+done
+```
+
+Calibration samples 1,152 patches of 52×52 pixels per frame from A, B,
+E, F and G. Patches may overlap. The model groups the four pixel
+alignments before estimating a correction in D50 Lab. It first fits
+colour and gradient errors, then gives extra weight to smooth regions.
+Replay averages both axis orders and protects deep shadow, bright
+highlights and channel endpoints.
+
+C and D supplied no training pixels. Their scores informed development,
+so the seven known scenes cannot establish performance on new subjects.
+Keep this calibrated experiment separate from the 51/52 offline
+comparison and from desktop output.
+
+The table compares full frames against Lightroom Classic 16.1,
+process 15.4, at the untouched Adobe Color import settings. Each
+column covers 422,231,040 pixels. Each row uses 60,318,720 pixels.
+
+| Q3 | Native mean ΔE00 | Replay mean ΔE00 | Native p95 ΔE00 | Replay p95 ΔE00 | Native Y SSIM | Replay Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|
+| A | 0.787128 | 0.691730 | 2.358942 | 2.088636 | 0.997545 | 0.998831 |
+| B | 0.938724 | 0.825635 | 2.384609 | 2.109052 | 0.997588 | 0.998899 |
+| C | 0.931403 | 0.820576 | 2.117567 | 1.898801 | 0.995587 | 0.998162 |
+| D | 1.050740 | 0.943223 | 3.420945 | 2.995815 | 0.997305 | 0.998567 |
+| E | 0.945402 | 0.854807 | 2.869768 | 2.576983 | 0.997120 | 0.998129 |
+| F | 0.571435 | 0.482897 | 1.245672 | 1.123568 | 0.998321 | 0.999102 |
+| G | 0.746386 | 0.635451 | 2.015989 | 1.748018 | 0.996992 | 0.998876 |
+
+All seven replays passed. D cleared the p95 limit by just 0.004185.
+Changing the first training crop from 36×36 to 32×32 pushed its p95
+to 3.003318. Both runs used the same 32×32 crop in the second pass.
+All 63 required tiles and all 538 reliable dense tiles aligned at zero
+shift. One further dense tile on E remained ambiguous.
+
+Across 844,351,088 adjacent pixel pairs, every frame reduced missed,
+reversed and spurious edges and mean absolute gradient error in both
+luminance and colour. Channel clipping masks and gradient scores in the
+darkest band stayed unchanged. Splitting the eight gradient measures
+into six luminance bands revealed 18 regressions in 336 comparisons.
+For example, C added 3,452 spurious colour transitions in the brightest
+band. Check a new shoot with frozen weights before drawing conclusions
+about other Q3 images.
