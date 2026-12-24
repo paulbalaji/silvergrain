@@ -186,6 +186,37 @@ def prepare(raw_dir, exports, scratch, preset=None, sidecars=None, stage=None):
     return pairs, skipped
 
 
+def monochrome_hint(desc):
+    """Match Preset's explicit treatment or a single positive Look hint."""
+    key = CRS + "ConvertToGrayscale"
+    outer = desc.find(key)
+    if outer is not None and len(outer):
+        return None
+    value = desc.get(key) if outer is None else (outer.text or "")
+    if value is not None:
+        return {"true": True, "1": True, "false": False, "0": False}.get(value.strip().lower())
+
+    # Only follow the direct Look path. Masks can carry their own settings.
+    node = desc
+    hints = []
+    for tag in (CRS + "Look", RDF + "Description", CRS + "Parameters", RDF + "Description"):
+        children = node.findall(tag)
+        if not children:
+            break
+        if len(children) != 1:
+            return None
+        node = children[0]
+        if key in node.attrib:
+            hints.append(node.get(key))
+        for field in node.findall(key):
+            if len(field):
+                return None
+            hints.append(field.text or "")
+    if len(hints) == 1 and hints[0].strip().lower() in ("true", "1"):
+        return True
+    return None
+
+
 def project_pairs(project, pairs, skipped):
     """Use saved edits, with no reapplication of reference XMP or presets."""
     from urllib.parse import unquote, urlsplit
@@ -203,15 +234,8 @@ def project_pairs(project, pairs, skipped):
         candidates = by_path[pair["raw"]]
         if len(candidates) > 1:
             # A colour and a B&W version can share a RAW. Never guess by file order.
-            rdf = RDF + "Description"
-            desc = description(Path(pair["settings"]).read_bytes())
-            hint = desc.get(CRS + "ConvertToGrayscale")
-            if hint is None:
-                node = desc.find(f"{CRS}Look/{rdf}/{CRS}Parameters/{rdf}")
-                if node is not None:
-                    hint = node.get(CRS + "ConvertToGrayscale")
-            if hint is not None and hint.lower() in ("true", "false", "1", "0"):
-                mono = hint.lower() in ("true", "1")
+            mono = monochrome_hint(description(Path(pair["settings"]).read_bytes()))
+            if mono is not None:
                 candidates = [c for c in candidates
                               if (c["edits"].get("basic", {}).get("profile") == "Monochrome") == mono]
         if len(candidates) != 1:
