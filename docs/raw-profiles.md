@@ -2372,11 +2372,13 @@ on the zoom. The first camera warp retains two real pixels around the
 crop for the second pass. Apply shading after distortion using the
 measured square sensor pitch of 64,449,339/32,768 pixels/cm.
 
-Both layouts measured 1.33 BaselineSharpness. Filter scene colour at
-the original ISO, apply the Look and tone, then sharpen lightness while
-retaining D50 chroma and protecting channel endpoints. The wider kernel
-needs four rows of context outside each output strip, in addition to
-the seven rows for scene colour.
+Both layouts measured 1.33 BaselineSharpness. The [scene colour
+filter](../Zig/import_chroma.zig) uses the original ISO, limited to
+100 through 500 for its noise estimate. The ISO 12800 exposure
+therefore uses the ISO 500 estimate. After the Look and tone,
+sharpen lightness while retaining D50 chroma and protecting channel
+endpoints. The wider kernel needs four rows of context outside each
+output strip, in addition to the seven rows for scene colour.
 
 The original ARW and LCP reproduced all 28 shading values exactly and
 the 28 distortion coefficients within 2 × 10⁻¹⁸ after crop scaling.
@@ -3571,3 +3573,10 @@ All 54 required tiles and 461 of 462 additional tiles aligned before
 and after. The same H5 tile remained ambiguous.
 Seven imports at ISO 100 to 250 stayed pixel-identical, including a
 rotated DNG. The desktop renderer is unchanged.
+
+Correcting only clipped output pixels cannot close the import gap.
+On H2 and H3, set ΔE00 to zero wherever either RGB16 image has a
+channel at zero or 65,535. Keep all 60,318,720 pixels per frame in
+the denominator. The mean would still be 1.18583 on H2 and 1.70502
+on H3. Earlier clipping in the camera pipeline can also change
+nearby pixels that never reach an output endpoint.
