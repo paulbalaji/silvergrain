@@ -1,4 +1,4 @@
-// As-shot SDR exports at zero user EV, using a caller-supplied standalone DCP.
+// As-shot SDR exports, using a caller-supplied standalone DCP.
 const std = @import("std");
 const dng = @import("dng_warp.zig");
 const cr2 = @import("cr2_ifd.zig");
@@ -142,7 +142,7 @@ pub const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { iphone, r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, detail }, canon5d4: ?headroom.PatchShoulder },
+    sensor: union(enum) { iphone, gr3_plus: headroom.PatchShoulder, r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, detail }, canon5d4: ?headroom.PatchShoulder },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -158,7 +158,7 @@ pub const Render = struct {
     fn linearPixel(self: *const Render, i: usize) !RGB {
         const src = headroom.unpack(self.camera[i]);
         var linear = switch (self.sensor) {
-            .r6, .q3, .a7iv, .zr => |patch| blk: {
+            .gr3_plus, .r6, .q3, .a7iv, .zr => |patch| blk: {
                 const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
                 break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
             },
@@ -277,9 +277,8 @@ pub const Render = struct {
             // Ricoh and Canon keep the full RGB result at unit sharpness.
             const code = switch (self.sensor) {
                 .q3, .a7iv, .zr => sharpenLightness(table, original, sharp),
-                .iphone => unreachable,
+                .iphone, .gr3_plus, .r6 => unreachable,
                 .gr3, .canon5d4 => sharp,
-                .r6 => unreachable,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
         }
@@ -348,7 +347,8 @@ pub const Render = struct {
                     }
                     if (i >= start and i < end) self.rgba[i] = .{ codes[0], codes[1], codes[2], 65535 };
                 }
-                if (detail.sg_colour_detail(input.ptr, input.len, output.ptr, output.len, self.width, (start - first) / self.width) != 0) return;
+                const mode: detail.Mode = if (self.sensor == .gr3_plus) .gr3_plus else .standard;
+                if (detail.render(input, output, self.width, (start - first) / self.width, mode) != 0) return;
                 for (self.rgba[start..end], output) |*dst, rgb| {
                     const code = Camera{ proPhoto(rgb[0]), proPhoto(rgb[1]), proPhoto(rgb[2]) };
                     if (@reduce(.Min, @as(@Vector(3, u16), code)) != 0 and @reduce(.Max, @as(@Vector(3, u16), code)) != 65535)
@@ -706,9 +706,9 @@ pub export fn sg_gr3_dimensions(bytes: [*]const u8, len: usize, width: *usize, h
     return true;
 }
 
-pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, detail_import: bool) c_int {
+pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, detail_import: bool, perturbed: bool) c_int {
     if (detail_import and !imported) return 8;
-    if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
+    if (imported and (perturbed or mono or table_len == 0 or points_len == 0)) return 8;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const input = gr3.parse(bytes[0..len]) catch return 1;
@@ -718,9 +718,15 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     if (detail_import and !gr3_detail.supported(iso, input.black, input.white)) return 9;
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
-    const ev = input.baseline + p.exposure_offset;
+    const exposure: f64 = if (perturbed) 1 else 0;
+    const ev = input.baseline + p.exposure_offset + exposure;
     if (p.curve != null or p.disable_black or !std.math.isFinite(ev) or @abs(ev) > 32) return 4;
     const transform = Transform.init(p, "RICOH GR III", 0, input.neutral) catch return 4;
+    const ramp = @exp2(ev);
+    // Keep the +1 EV gain through the full render. Only the measured
+    // shoulder selection stops at the largest calibrated peak gain.
+    const limit = 4 * @min(transform.neutral[0], transform.neutral[1], transform.neutral[2]);
+    const patch = if (perturbed) headroom.PatchShoulder.init(transform.neutral, @min(ramp, limit)) catch return 4 else null;
     const allocator = std.heap.page_allocator;
     const frame = ricoh.cameraFrame(allocator, input) catch return 5;
     defer allocator.free(frame);
@@ -728,7 +734,10 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     profile.sg_fitted_response(&response);
     return runProfile(.{
         .response = &response,
-        .sensor = .{ .gr3 = if (detail_import) .detail else .standard },
+        .sensor = if (patch) |curve|
+            .{ .gr3_plus = curve }
+        else
+            .{ .gr3 = if (detail_import) .detail else .standard },
         .import_iso = iso,
         .look = look,
         .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
@@ -736,7 +745,7 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         .rgba = rgba[0 .. w * h],
         .width = w,
         .transform = transform,
-        .ramp = @exp2(ev),
+        .ramp = ramp,
     });
 }
 
@@ -744,17 +753,17 @@ test "GR III SDR rejects wrong dimensions, invalid inputs and missing Looks befo
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
     var w: usize = 1;
     var h: usize = 2;
-    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false, true, false));
     var data = gr3.fixture();
     data[54] = 8; // Orientation 8.
     try std.testing.expect(!sg_gr3_dimensions("", 0, &w, &h));
     try std.testing.expectEqual([2]usize{ 1, 2 }, [2]usize{ w, h });
     try std.testing.expect(sg_gr3_dimensions(&data, data.len, &w, &h));
     try std.testing.expectEqual([2]usize{ 4000, 6000 }, [2]usize{ w, h });
-    try std.testing.expectEqual(@as(c_int, 2), sg_gr3_sdr(&data, data.len, "", 0, &pixel, h, w, null, 0, null, 0, false, false, false));
-    try std.testing.expectEqual(@as(c_int, 1), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, true, false));
+    try std.testing.expectEqual(@as(c_int, 2), sg_gr3_sdr(&data, data.len, "", 0, &pixel, h, w, null, 0, null, 0, false, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, true, false, false));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
@@ -840,7 +849,7 @@ fn runProfile(settings: Render) c_int {
     if (job.camera_chroma > 0) {
         @import("camera_guide.zig").filter(allocator, job.camera, job.width, job.transform.neutral, job.camera_chroma) catch return 6;
     }
-    if (job.treatment == .imported or ((job.sensor == .q3 or job.sensor == .zr) and job.treatment == .prophoto)) {
+    if (job.treatment == .imported or ((job.sensor == .q3 or job.sensor == .zr or job.sensor == .gr3_plus) and job.treatment == .prophoto)) {
         const table = allocator.create([65536]f64) catch return 7;
         decodeTable(table);
         job.decode = table;
@@ -1042,6 +1051,16 @@ test "green recovery sees adjacent rows across strips and writes the last partia
     }
     try std.testing.expectEqual([4]u16{ 58218, 48290, 34946, 65535 }, rgba[31 * w + 1]);
     try std.testing.expectEqual([4]u16{ 53202, 40612, 41500, 65535 }, rgba[32 * w + 1]);
+
+    // Hold the gain and shoulder fixed to isolate Ricoh colour detail.
+    const standard = rgba;
+    try std.testing.expectEqual(0, detail.render(&input, &output, w, 0, .gr3_plus));
+    filtered.sensor = .{ .gr3_plus = job.sensor.q3 };
+    try filtered.render();
+    try std.testing.expect(!std.mem.eql([4]u16, &standard, &rgba));
+    for (rgba, output) |actual, expected| {
+        try std.testing.expectEqual([4]u16{ proPhoto(expected[0]), proPhoto(expected[1]), proPhoto(expected[2]), 65535 }, actual);
+    }
 }
 
 test "imports at both sharpening radii match one continuous pass across every worker boundary" {

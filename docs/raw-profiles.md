@@ -3272,6 +3272,7 @@ below-black values.
 On each file, all 24,839,168 decoded samples matched LibRaw and all
 24,000,000 measured sites in the oriented crop matched the scaled
 sensor codes. The four #3115 outputs stayed identical in RGB16.
+The table covers controlled renders at 0 EV and untouched import.
 We scored full frames against separate, pixel-repeatable Lightroom
 Classic 16.1 exports at process 15.4. All nine required and 77 extra
 registration tiles aligned on each pair. The worst values in each
@@ -3294,6 +3295,57 @@ For the optional native tests in `Scripts.test_reference_render`, set
 to local absolute paths. Run the separate LibRaw comparator in
 `Scripts.test_profile_probe` with `GR3_DNG` set to #3115. That probe
 still expects the upright 64/16314 layout.
+
+#### Compare the GR III at +1 EV
+
+Append `--perturbed` after the optional Look. Both GR III import modes
+reject the flag. Use the same local profiles as for 0 EV.
+
+```sh
+Scripts/zig.sh render -- --gr3-sdr "$raw" "$dcp" .build/gr3-plus.tif --perturbed
+Scripts/zig.sh render -- --gr3-sdr "$raw" "$dcp" .build/gr3-color-plus.tif "$color_xmp" --perturbed
+Scripts/zig.sh render -- --gr3-sdr "$raw" "$dcp" .build/gr3-mono-plus.tif "$mono_xmp" --perturbed
+```
+
+At +1 EV the renderer recovers green near sensor white and compresses
+exposed highlights before the profile hue and saturation maps. Above
+the calibrated peak gain of four, only the curve selection stops at
+four. The full gain still applies to the scene and the black estimate.
+Simply doubling the gain clipped at least one channel on 1,119,507
+pixels that Lightroom kept below white in sample 32’s neutral render.
+Highlight compression reduced that count to six.
+
+Neutral and Color also use a 3 × 3 colour detail pass. The centre
+pixel’s lightness difference from its local average limits the chroma
+correction in flat areas. On #3115 this reduced Adobe Color p95 ΔE00
+from 3.16780 to 2.99549. This file informed the adjustment and sits
+close to the limit of 3. Monochrome skips the colour pass and still
+omits +8 Clarity.
+
+Use [the +1 EV capture procedure](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
+with both Adobe profiles. Both pairs repeated exactly on all ten
+scenes. Compare neutral against a second `perturbed` export of the
+same original. The ordinary `repeat` is at 0 EV. Eight scenes matched
+the next capture exactly. For samples 27 and 32, all five shared
+exports differed despite identical settings. We used a third capture
+for 27 and the earlier single-frame capture for 32. Both matched the
+profile run on all five shared exports.
+
+All 30 native +1 EV renders repeated exactly. Each full 24 MP
+comparison aligned on nine required and 77 additional tiles. The
+table shows the worst value of each metric across the ten scenes.
+
+| +1 EV treatment | Passed | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest linear Y SSIM |
+|---|---:|---:|---:|---:|
+| Neutral | 10/10 | 0.842257 | 2.694180 | 0.997477 |
+| Adobe Color | 10/10 | 0.939896 | 2.995488 | 0.997225 |
+| Adobe Monochrome | 10/10 | 0.709136 | 2.205114 | 0.992714 |
+
+We also [measured the change from neutral](reference-rendering.md#measure-the-change-from-neutral).
+Both profiles reduced the RMS error relative to leaving the image
+neutral on every scene. This checks the Lab change for Color and
+the L* change for Monochrome. The 30 native 0 EV renders and ten
+default imports kept their previous RGB16 hashes.
 
 #### Compare native GR III detail at ISO 500
 

@@ -30,7 +30,9 @@ fn bounded(src: Pixel, dst: Pixel) Pixel {
     return result;
 }
 
-fn adjust(lab: []const Pixel, linear: []const Pixel, width: usize, i: usize) Pixel {
+pub const Mode = enum { standard, gr3_plus };
+
+fn adjust(lab: []const Pixel, linear: []const Pixel, width: usize, i: usize, mode: Mode) Pixel {
     const src = linear[i];
     if (scene.atEndpoint(src)) return src;
     const point = lab[i];
@@ -70,25 +72,43 @@ fn adjust(lab: []const Pixel, linear: []const Pixel, width: usize, i: usize) Pix
 
     // Restore the a*, b* detail predicted by the local L* change.
     // Pull towards proportional colour only in regions with contrast.
-    // Attenuate around neutrals and cap the shift at two Lab units.
+    // Attenuate around neutrals and bound the shift in Lab units.
     const v = @max(0, light - m[0] * m[0]);
     const mean = Pair{ m[1], m[2] };
-    const shift = mean * @as(Pair, @splat((point[0] - m[0]) / (16 + m[0])));
+    const contrast = point[0] - m[0];
+    const shift = mean * @as(Pair, @splat(contrast / (16 + m[0])));
     const d = mean + shift - c;
-    const delta = shift + d * @as(Pair, @splat(0.2 * v / (v + 16)));
-    const gain = gate * sq(c) / (sq(c) + sq(d) + 4) / (1 + sq(delta) / 16);
+    // The GR III +1 pass responds to the centre pixel's contrast.
+    // A flat centre beside an edge gets no correction from its neighbours.
+    const strength = contrast * contrast / (contrast * contrast + 4);
+    const pull = switch (mode) {
+        .standard => 0.2 * v / (v + 16),
+        .gr3_plus => 0.5 * strength,
+    };
+    const delta = shift + d * @as(Pair, @splat(pull));
+    // The denominator limits the shift to four Lab units on the GR III
+    // and two on the standard pass, before the gamut guard.
+    const scale: f64 = if (mode == .gr3_plus) 64 else 16;
+    const weight = if (mode == .gr3_plus) gate * strength else gate;
+    const gain = weight * sq(c) / (sq(c) + sq(d) + 4) / (1 + sq(delta) / scale);
     const out = c + delta * @as(Pair, @splat(gain));
     return bounded(src, scene.fromLab(.{ point[0], out[0], out[1] }));
 }
 
 // Supply one extra row on either side except at the image boundaries.
 pub export fn sg_colour_detail(input: [*]const Pixel, n: usize, output: [*]Pixel, len: usize, width: usize, top: usize) c_int {
-    if (width == 0 or n == 0 or n > std.math.maxInt(usize) / @sizeOf(Pixel) or n % width != 0 or len % width != 0 or top > 1 or len > n - top * width) return 1;
+    if (n > std.math.maxInt(usize) / @sizeOf(Pixel) or len > n) return 1;
+    return render(input[0..n], output[0..len], width, top, .standard);
+}
+
+pub fn render(input: []const Pixel, output: []Pixel, width: usize, top: usize, mode: Mode) c_int {
+    const n = input.len;
+    if (width == 0 or n == 0 or n % width != 0 or output.len % width != 0 or top > 1 or output.len > n - top * width) return 1;
     const allocator = std.heap.page_allocator;
     const lab = allocator.alloc(Pixel, n) catch return 2;
     defer allocator.free(lab);
-    for (input[0..n], lab) |src, *dst| dst.* = scene.toLab(src);
-    for (output[0..len], top * width..) |*p, i| p.* = adjust(lab, input[0..n], width, i);
+    for (input, lab) |src, *dst| dst.* = scene.toLab(src);
+    for (output, top * width..) |*p, i| p.* = adjust(lab, input, width, i, mode);
     return 0;
 }
 

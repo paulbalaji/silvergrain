@@ -112,7 +112,7 @@ class ReferenceRenderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RENDER_PAIRS"), "requires a local RenderPairs build")
 class SDRTests(unittest.TestCase):
-    perturbed_modes = ("--iphone-sdr", "--5d4-sdr")
+    perturbed_modes = ("--iphone-sdr", "--5d4-sdr", "--gr3-sdr")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -198,10 +198,6 @@ class SDRTests(unittest.TestCase):
 
     def test_5d4_import_requires_color_and_a_new_tiff(self):
         self.command[-1] = "--5d4-import"
-        args = ["original.CR2", "local.dcp", self.output]
-        usage = b"--5d4-import ORIGINAL.CR2 PROFILE.dcp NEW.tif COLOR.xmp"
-        self.assertIn(usage, self.reject(*args, "--perturbed"))
-        self.assertIn(usage, self.reject(*args, "color.xmp", "--perturbed"))
         self.check_import_inputs(b"Expected a supported full-size 5D Mark IV CR2", "bad.CR2")
 
     def test_a7iv_import_requires_color_lens_and_a_new_tiff(self):
@@ -239,6 +235,9 @@ class SDRTests(unittest.TestCase):
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, self.output]
         usage = f"{self.command[-1]} ORIGINAL{raw.suffix} PROFILE.dcp NEW.tif COLOR.xmp".encode()
+        if self.command[-1] in ("--gr3-import", "--gr3-import-detail", "--5d4-import"):
+            self.assertIn(usage, self.reject(*args, "--perturbed"))
+            self.assertIn(usage, self.reject(*args, look, "--perturbed"))
         self.assertIn(usage, self.reject(*args))
         self.assertIn(usage, self.reject(*args, look, look))
         look.write_text(MONO)
@@ -366,6 +365,7 @@ class SDRTests(unittest.TestCase):
         if self.command[-1] in self.perturbed_modes:
             args = [raw, dcp, self.output, "--perturbed"]
             self.assertIn(geometry, self.reject(*args))
+            self.assertIn(usage, self.reject(raw, dcp, "--perturbed", self.output))
             for extra in ("--perturbed", "look.xmp"):
                 with self.subTest(extra=extra):
                     self.assertIn(usage + b" [--perturbed]", self.reject(*args, extra))
@@ -589,13 +589,14 @@ class SDRTests(unittest.TestCase):
         def check_exposure(base, *look):
             path = self.root / "plus.tif"
             brighter = render(path, *look, "--perturbed")
-            self.assertGreater(np.mean(prophoto.y(brighter[::32, ::32])), np.mean(prophoto.y(base[::32, ::32])))
+            sample = brighter[::32, ::32].copy()
+            self.assertGreater(np.mean(prophoto.y(sample)), np.mean(prophoto.y(base[::32, ::32])))
             path.unlink()
+            return sample
 
         neutral = render(self.output)
         self.assertFalse(identical(neutral[..., 0], neutral[..., 1]))
-        if self.command[-1] in self.perturbed_modes:
-            check_exposure(neutral)
+        plus = check_exposure(neutral) if self.command[-1] in self.perturbed_modes else None
         for variable in (f"{camera}_COLOR_XMP", f"{camera}_MONO_XMP"):
             with self.subTest(look=variable):
                 if not os.getenv(variable):
@@ -609,8 +610,13 @@ class SDRTests(unittest.TestCase):
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
-                if self.command[-1] in self.perturbed_modes:
-                    check_exposure(rgb, os.environ[variable])
+                if plus is not None:
+                    brighter = check_exposure(rgb, os.environ[variable])
+                    self.assertFalse(identical(brighter, plus))
+                    gray = variable == f"{camera}_MONO_XMP"
+                    self.assertEqual(identical(brighter[..., 0], brighter[..., 1]), gray)
+                    if gray:
+                        self.assertTrue(identical(brighter[..., 1], brighter[..., 2]))
                 if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "IPHONE"):
                     full = render(self.root / "import.tif", os.environ[variable], imported=True)
                     self.assertEqual(full.shape, rgb.shape)
