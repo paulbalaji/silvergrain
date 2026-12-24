@@ -295,6 +295,28 @@ The black and white masks remained identical. Both replays missed all 1,784,813 
 
 A separate contrast trial used a 3×3 Gaussian against the 48-pixel radius mean with a taper for local variance and a correction for fine detail. Across the original 18 frames, mean ΔE00 fell from 0.5798 to 0.5261. Strong gradient reversals increased on six frames and a synthetic step from L\* 40 to 60 showed halos on both sides. We rejected that adjustment.
 
+### Isolate the Clarity built into Adobe Monochrome
+
+On two public RAWs, the profile’s +8 and the Develop slider’s +8 were interchangeable. In a separate Lightroom Classic 16.1 batch (build 202612111216, process 15.4), we changed only the Clarity values on fresh reference copies. The installed profile stayed unchanged. We checked both values in the Develop readback, kept the other Monochrome parameters and gray mixers fixed, exported each combination twice, then restored and repeated the normal profile. All within-run repeats and restorations matched pixel for pixel.
+
+| Profile Clarity | Develop Clarity | RGB16 result on ZR 5 and α7 IV |
+| ---: | ---: | --- |
+| +8 | 0 | Normal Adobe Monochrome |
+| 0 | +8 | Exact match to normal |
+| 0 | 0 | Control without Clarity |
+| +8 | −8 | Exact match to the control |
+
+To isolate replay error, use the Lightroom neutral from the **same batch** and score the unchanged replay against both targets. Each comparison retained all nine registration tiles at zero displacement. The lower errors with Clarity cancelled measure how closely the table, curve and grayscale projection alone reproduce the control.
+
+| Input | Pixels | Mean ΔE00 normal | Mean ΔE00 cancelled | p95 ΔE00 normal | p95 ΔE00 cancelled | Y SSIM normal | Y SSIM cancelled |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ZR 5 | 24,385,536 | 0.43933 | 0.08125 | 1.19502 | 0.28264 | 0.998084 | 0.999737 |
+| α7 IV | 32,741,376 | 0.47694 | 0.20370 | 1.07079 | 0.60486 | 0.998135 | 0.999555 |
+
+These are two additional captures of existing exposures. They do not change the 18-frame result. Relative to the earlier batch, the ZR 5 normal Monochrome export changed at 2,805,600 pixels by up to 36 RGB16 codes despite matching recorded controls, ICC and alignment. Its neutral and Adobe Color exports also changed. Its untouched import and all four α7 IV exports matched across batches.
+
+A separate synthetic Develop check used linear DNGs with an identity tone curve at 2,048 and 4,096 pixels square. Each +8 export repeated exactly and returning the slider to zero restored the neutral pixels. At the 40 to 60 L\* step, the nearest samples shifted by −1.35 and +0.17 L\* at the smaller size and −1.33 and +0.20 L\* at the larger size. The response was asymmetric. On sine waves centred at L\* 50 with amplitude 4, +8 increased the standard deviation of lightness by 8.60% to 8.80% across periods of 4 to 256 pixels. These checks constrain the spatial response independently of the camera renders.
+
 ## Diagnose lens repeatability
 
 Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.
