@@ -95,7 +95,7 @@ def reader(folder, source, meta, library, shading=False):
     quality = meta.get("requestedQuality")
     method = meta.get("demosaic")
     supported = (method is None and quality == 11) or (
-        method == "zr-directional" and quality == -1 and meta.get("black") == [1008] * 4)
+        method in ("zr-directional", "zr-relative") and quality == -1 and meta.get("black") == [1008] * 4)
     if (meta["model"] != "Nikon ZR" or meta["orientation"] != 1 or meta.get("decoder") != "nikon_load_raw()"
             or not supported or meta.get("white") != 16383
             or meta["crop"] != [8, 4, 6048, 4032]

@@ -170,7 +170,7 @@ These seven models are required for [RAW support](https://github.com/paulbalaji/
 
 On macOS 27.3, at least one original from each model passed full-size JPEG export at both 0 and +1 EV. Results apply only to the samples tested. No model has cleared the full Lightroom comparison yet.
 
-On 18 public scenes from six bodies, the [offline camera pipelines](docs/raw-profiles.md#preserve-colour-when-sharpening-a-q3-import) passed 46 of 52 comparisons with Lightroom Classic. That covers 17/18 controlled neutral, 16/18 controlled Adobe Color and 13/16 untouched imports. Separate [calibrated Adobe Monochrome replays](docs/reference-rendering.md#controlled-monochrome-measurements) passed 18/18. Highlight clipping and Clarity still differ.
+On 18 public scenes from six bodies, the [offline camera pipelines](docs/raw-profiles.md#compare-relative-reconstruction-on-lossless-nikon-zr-files) passed 49 of 52 comparisons with Lightroom Classic. That covers 18/18 controlled neutral, 18/18 controlled Adobe Color and 13/16 untouched imports. Separate [calibrated Adobe Monochrome replays](docs/reference-rendering.md#controlled-monochrome-measurements) passed 18/18. Highlight clipping and Clarity still differ.
 
 The app uses macOS RAW decoding. On [six public frames](docs/reference-rendering.md#test-both-sdr-looks-from-app-neutral), the app passed 0/11 eligible import and neutral comparisons. Offline profile replays from that neutral output passed 0/12. The app’s own Monochrome treatment passed 0/6. These tests lack an iPhone 18 Pro reference.
 

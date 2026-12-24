@@ -1379,3 +1379,58 @@ below. The neutral render missed 535 more colour transitions, and
 untouched Y SSIM fell from 0.9971242 to 0.9971234. The correction
 remains an offline option. All eight comparisons already passed.
 It adds no passes to the six-camera result above.
+
+### Compare relative reconstruction on lossless Nikon ZR files
+
+For the six [directional ZR comparisons](#directional-interpolation-on-lossless-zr-files),
+replace the sensor export with the following command and use a new
+frame directory.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output "$frame" --zr-relative
+```
+
+This optional probe keeps the existing lossless layout checks, measured
+photosites and black level of 1008. At each missing channel it averages
+the directional and relative estimates in camera RGB16, rounding halves
+up. The two demosaic passes reuse one RGB buffer. Using the relative estimate
+alone increased Adobe Color mean ΔE00 on one frame from 1.06183 to
+1.06937. Averaging reduced it to 0.98659. The original probe and app
+decoder are unchanged.
+
+Hold the fractional lens centre, vignette correction, local DCP and
+measured response fixed. For controlled renders apply the
+[colour detail filter](#check-colour-detail-and-lens-alignment-on-lossless-nikon-zr-files)
+after rendering. For untouched imports use the scene colour filter at
+the recorded ISO, then `Scripts/import_detail.py --stage sharpen`.
+Lightness-only sharpening increased p95 on four of the six directional
+imports and is excluded here.
+
+| Six frames per treatment | Mean ΔE00 before | Mean ΔE00 after | Average p95 before | Average p95 after | Passes before | Passes after |
+|---|---:|---:|---:|---:|---:|---:|
+| Neutral | 0.87598 | 0.78640 | 2.54504 | 2.20707 | 5/6 | 6/6 |
+| Adobe Color | 0.95757 | 0.86261 | 2.82873 | 2.48084 | 4/6 | 6/6 |
+| Untouched import | 0.94503 | 0.90531 | 2.76277 | 2.60575 | 4/6 | 4/6 |
+
+Each image contains 24,385,536 pixels. All 18 comparisons improved mean
+and p95 ΔE00, linear Y RMSE and Y SSIM. All repeats matched and every
+comparison retained 9/9 coarse and 77/77 dense tiles at zero shift.
+On the 12 controlled comparisons, black endpoint disagreements
+rose from 172,152 to 172,154 and white disagreements fell from
+22,263 to 22,226 across 292,626,432 pixels.
+
+On controlled Adobe Color, missed luminance edges fell from 1,285,813
+to 1,116,688 and missed colour transitions fell from 451,501 to
+352,195. The same checks improved on neutral. Untouched imports
+missed more luminance edges on all six frames, rising from 3,449,994
+to 3,559,899 in total. Each treatment covers 292,565,952 neighbouring
+pixel pairs, measured with `reference_score.py --gradients`.
+Keep the directional probe for imports in the public count.
+
+The [previous public set](#preserve-colour-when-sharpening-a-q3-import)
+now passes 49 of 52 offline comparisons. All 18 neutral and 18
+controlled Adobe Color comparisons pass. The three remaining misses
+are untouched imports. The Q3 missed at 1.05021 mean and 3.42095
+p95 ΔE00. The two directional ZR imports measured 1.08551 mean and
+3.52424 p95, and 1.06043 mean and 2.72506 p95 respectively. These are
+measured-response results on known scenes from six bodies. They exclude Monochrome and app output.

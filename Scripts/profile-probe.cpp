@@ -1,5 +1,5 @@
 // Optional local lab probe. Link the Zig probe object with LibRaw's libraw_r.a and -lz.
-// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--zr-directional|--gr3-directional|--a7iv-directional|--dht|--dht-aahd|--dht-aahd-green|--dht-dcb [--canon-levels]]]
+// Usage: probe FILE.RAW PROFILE.dcp KELVIN|auto [--output NEW_DIRECTORY [--zr-directional|--zr-relative|--gr3-directional|--a7iv-directional|--dht|--dht-aahd|--dht-aahd-green|--dht-dcb [--canon-levels]]]
 #include <libraw/libraw.h>
 #include <algorithm>
 #include <cmath>
@@ -21,6 +21,7 @@ extern "C" int sg_dcp_probe(const uint8_t *bytes, size_t len, const char *model,
 extern "C" bool sg_a7iv_directional(const uint16_t *raw, uint16_t *rgbx, const double *neutral);
 extern "C" bool sg_gr3_directional(const uint16_t *raw, uint16_t *rgbx, const double *neutral);
 extern "C" bool sg_zr_directional(const uint16_t *raw, uint16_t *rgbx, const double *neutral);
+extern "C" bool sg_zr_relative(const uint16_t *raw, uint16_t *rgbx, const double *neutral);
 extern "C" void sg_blend_dht(uint16_t *dht, const uint16_t *secondary, size_t pixels, bool green);
 
 // The matrix probe assumes identity CameraCalibration and unity AnalogBalance.
@@ -62,11 +63,12 @@ static bool useCanonLevels(LibRaw &raw, const std::string &model) {
     return true;
 }
 
-enum class Demosaic { Default, Dht, Blend, Green, Dcb, Zr, Gr3, A7iv };
+enum class Demosaic { Default, Dht, Blend, Green, Dcb, Zr, ZrRelative, Gr3, A7iv };
 
 static auto directional(Demosaic method) -> decltype(&sg_zr_directional) {
     switch (method) {
         case Demosaic::Zr: return sg_zr_directional;
+        case Demosaic::ZrRelative: return sg_zr_relative;
         case Demosaic::Gr3: return sg_gr3_directional;
         case Demosaic::A7iv: return sg_a7iv_directional;
         default: return nullptr;
@@ -131,7 +133,8 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
 
     // Only the validated unrotated, lossless 14-bit NEF. Require a contiguous
     // RGGB active area with no margins before passing the native buffer to Zig.
-    if (method == Demosaic::Zr && (model != "Nikon ZR" || sensor.iparams.dng_version ||
+    const bool zr = method == Demosaic::Zr || method == Demosaic::ZrRelative;
+    if (zr && (model != "Nikon ZR" || sensor.iparams.dng_version ||
         sensor.iparams.maker_index != LIBRAW_CAMERAMAKER_Nikon || data.makernotes.nikon.NEFCompression != 3 ||
         std::strcmp(raw.unpack_function_name(), "nikon_load_raw()") ||
         s.width != 6064 || s.height != 4040 || s.raw_width != s.width || s.raw_height != s.height ||
@@ -209,6 +212,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
             << ",\"black\":[" << black[0] << ',' << black[1] << ',' << black[2] << ',' << black[3] << ']'
             << ",\"white\":" << white;
         if (method == Demosaic::Zr) out << ",\"demosaic\":\"zr-directional\"";
+        if (method == Demosaic::ZrRelative) out << ",\"demosaic\":\"zr-relative\"";
         if (method == Demosaic::Gr3) out << ",\"demosaic\":\"gr3-directional\"";
         if (method == Demosaic::A7iv) out << ",\"demosaic\":\"a7iv-directional\"";
         if (method == Demosaic::Green) out << ",\"aahdWeightsRGB\":[0.125,0.375,0.125]";
@@ -359,6 +363,7 @@ int main(int argc, char **argv) {
         Demosaic method = Demosaic::Default;
         if (argc == 7 || canonLevels) {
             if (!std::strcmp(argv[6], "--zr-directional")) method = Demosaic::Zr;
+            if (!std::strcmp(argv[6], "--zr-relative")) method = Demosaic::ZrRelative;
             if (!std::strcmp(argv[6], "--gr3-directional")) method = Demosaic::Gr3;
             if (!std::strcmp(argv[6], "--a7iv-directional")) method = Demosaic::A7iv;
             if (!std::strcmp(argv[6], "--dht")) method = Demosaic::Dht;

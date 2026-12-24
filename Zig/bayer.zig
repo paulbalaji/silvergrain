@@ -44,6 +44,10 @@ pub fn zr(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutr
     return interpolate(zr_levels, raw, width, height, output, neutral);
 }
 
+pub fn zrRelative(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
+    return interpolate(.{ .black = zr_levels.black, .relative = true }, raw, width, height, output, neutral);
+}
+
 pub fn gr3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
     return interpolate(gr3_levels, raw, width, height, output, neutral);
 }
@@ -77,7 +81,7 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
                 const interior = x >= 2 and y >= 2 and x + 2 < width and y + 2 < height;
                 const n = if (y & 1 == 0) neutral[0] else neutral[2];
                 const green = if (levels.relative and interior and c != levels.white) green: {
-                    const code = relativeGreen(c, n, rows, x, left, right, left2, right2);
+                    const code = relativeGreen(levels, c, n, rows, x, left, right, left2, right2);
                     // Both fades can apply on a saturated coloured edge.
                     const shadow = if (code < 1024) blend(greenEstimate(levels, c, n, h, v, true), code, code) else code;
                     const headroom = 65535 - measured;
@@ -108,14 +112,14 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
                 if ((x ^ y) & 1 == 0) {
                     const indices = [4]usize{ above + l, above + r, below + l, below + r };
                     const headroom = 65535 - pixel[row];
-                    const relative = relativeDiagonal(output, neutral, pixel[1], 2 - row, indices);
+                    const relative = relativeDiagonal(levels, output, neutral, pixel[1], 2 - row, indices);
                     pixel[2 - row] = if (headroom < 1024)
                         blend(quantize(average(levels, output, neutral, pixel[1], 2 - row, indices)), relative, headroom)
                     else
                         relative;
                 } else {
-                    pixel[row] = relativePair(output, neutral, pixel[1], row, mid + l, mid + r);
-                    pixel[2 - row] = relativePair(output, neutral, pixel[1], 2 - row, above + x, below + x);
+                    pixel[row] = relativePair(levels, output, neutral, pixel[1], row, mid + l, mid + r);
+                    pixel[2 - row] = relativePair(levels, output, neutral, pixel[1], 2 - row, above + x, below + x);
                 }
             } else if ((x ^ y) & 1 == 0) {
                 pixel[2 - row] = diagonal(levels, output, neutral, pixel.*, 2 - row, .{
@@ -130,19 +134,19 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
 }
 
 // Work in positive camera codes, retaining a pedestal to limit shadow gain.
-fn lifted(code: i32) f64 {
-    return @as(f64, @floatFromInt(@max(0, code - q3_levels.black))) + 192;
+fn lifted(comptime levels: Levels, code: i32) f64 {
+    return @as(f64, @floatFromInt(@max(0, code - levels.black))) + 192;
 }
 
 const Estimate = struct {
     value: f64,
     cost: f64,
 
-    fn along(centre: f64, n: f64, a: u16, b: u16, l: u16, r: u16) Estimate {
-        const gl = lifted(a);
-        const gr = lifted(b);
-        const cl = lifted(l);
-        const cr = lifted(r);
+    fn along(comptime levels: Levels, centre: f64, n: f64, a: u16, b: u16, l: u16, r: u16) Estimate {
+        const gl = lifted(levels, a);
+        const gr = lifted(levels, b);
+        const cl = lifted(levels, l);
+        const cr = lifted(levels, r);
         const green = @sqrt(gl * gr);
         const colour = @sqrt(cl * cr);
         const delta = centre - colour;
@@ -158,16 +162,16 @@ const Estimate = struct {
     }
 };
 
-fn relativeGreen(c: i32, n: f64, rows: [5][]const u16, x: usize, l: usize, r: usize, l2: usize, r2: usize) u16 {
-    const h = Estimate.along(lifted(c), n, rows[2][l], rows[2][r], rows[2][l2], rows[2][r2]);
-    const v = Estimate.along(lifted(c), n, rows[1][x], rows[3][x], rows[0][x], rows[4][x]);
+fn relativeGreen(comptime levels: Levels, c: i32, n: f64, rows: [5][]const u16, x: usize, l: usize, r: usize, l2: usize, r2: usize) u16 {
+    const h = Estimate.along(levels, lifted(levels, c), n, rows[2][l], rows[2][r], rows[2][l2], rows[2][r2]);
+    const v = Estimate.along(levels, lifted(levels, c), n, rows[1][x], rows[3][x], rows[0][x], rows[4][x]);
     // Use a common floor when neither axis is resolved. On a sharp
     // stripe a flat axis should win without contamination from across it.
     const floor = @max(0, 0.375 - @max(h.cost, v.cost));
     const wh = @max(floor, v.cost) * @max(floor, v.cost);
     const wv = @max(floor, h.cost) * @max(floor, h.cost);
     const value = (h.value * wh + v.value * wv) / (wh + wv);
-    return scale(q3_levels, @intFromFloat(@round(std.math.clamp(16 * (value + q3_levels.black - 192), 0, 16 * q3_levels.white))));
+    return scale(levels, @intFromFloat(@round(std.math.clamp(16 * (value + levels.black - 192), 0, 16 * levels.white))));
 }
 
 fn blend(base: u16, value: u16, distance: u16) u16 {
@@ -175,13 +179,13 @@ fn blend(base: u16, value: u16, distance: u16) u16 {
     return quantize(w * @as(f64, @floatFromInt(value)) + (1 - w) * @as(f64, @floatFromInt(base)));
 }
 
-fn relativePair(rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, i: usize, j: usize) u16 {
+fn relativePair(comptime levels: Levels, rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, i: usize, j: usize) u16 {
     const a = rgb[i];
     const b = rgb[j];
     const s: f64 = @floatFromInt(@as(u32, a[1]) + b[1]);
     const m: f64 = @floatFromInt(@as(u32, a[c]) + b[c]);
     const d = @as(f64, @floatFromInt(g)) - s / 2;
-    const base = average(q3_levels, rgb, n, g, c, .{ i, j });
+    const base = average(levels, rgb, n, g, c, .{ i, j });
     // Fade back to the additive estimate across clipped or poorly supported edges.
     const floor: f64 = @floatFromInt(@min(a[1], b[1], a[c], b[c], g));
     if (floor == 0 or @abs(d) * 4 >= s) return quantize(base);
@@ -191,10 +195,10 @@ fn relativePair(rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, i: usize, j: u
     return quantize(base + support * (ratio - base));
 }
 
-fn relativeDiagonal(rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, indices: [4]usize) u16 {
+fn relativeDiagonal(comptime levels: Levels, rgb: []const [3]u16, n: [3]f64, g: u16, c: usize, indices: [4]usize) u16 {
     const nw, const ne, const sw, const se = indices;
-    const ac = relativePair(rgb, n, g, c, nw, se);
-    const bc = relativePair(rgb, n, g, c, ne, sw);
+    const ac = relativePair(levels, rgb, n, g, c, nw, se);
+    const bc = relativePair(levels, rgb, n, g, c, ne, sw);
     const ga: f64 = @floatFromInt(@abs(@as(i32, rgb[nw][1]) - rgb[se][1]));
     const gb: f64 = @floatFromInt(@abs(@as(i32, rgb[ne][1]) - rgb[sw][1]));
     const t = @as(f64, @floatFromInt(g)) / 8 + 256;

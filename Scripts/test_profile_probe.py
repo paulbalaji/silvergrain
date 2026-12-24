@@ -106,8 +106,9 @@ class ProfileProbeTests(unittest.TestCase):
 
             self.assertNotIn("canonLevels", meta)
             rejected = root / "rejected"
-            for flags, status in [(["--zr-directional"], 3), (["--gr3-directional"], 3),
-                                  (["--a7iv-directional"], 3),
+            for flags, status in [(["--zr-directional"], 3), (["--zr-relative"], 3),
+                                  (["--zr-directional", "--zr-relative"], 4),
+                                  (["--gr3-directional"], 3), (["--a7iv-directional"], 3),
                                   (["--canon-levels"], 4), (["--dht", "--canon-levels"], 3),
                                   (["--dht", "--dht-aahd"], 4), (["--dht-aahd", "--canon-levels"], 3)]:
                 with self.subTest(flags=flags):
@@ -121,13 +122,13 @@ class ProfileProbeTests(unittest.TestCase):
             self.assertEqual((dest / "camera.bin").read_bytes(), marker)
             self.assertEqual(raw.read_bytes(), original)
 
-    def check_directional(self, raw, model, directional, shape, black, white, crop):
+    def check_directional(self, raw, model, directional, shape, black, white, crop, *, control="dht-dcb"):
         script = Path(__file__).with_name("profile-probe.sh").resolve()
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             profile = root / "identity.dcp"
             identity_profile(profile, model)
-            for method in ("dht-dcb", directional):
+            for method in (control, directional):
                 subprocess.run([script, raw, profile, "auto", "--output", root / method,
                                 "--" + method], check=True, capture_output=True)
             meta = json.loads((root / directional / "meta.json").read_text())
@@ -137,7 +138,7 @@ class ProfileProbeTests(unittest.TestCase):
             self.assertEqual(meta["black"], [black] * 4)
             self.assertEqual(meta["crop"], crop)
             a, b = (np.memmap(root / name / "camera.bin", mode="r", dtype="<u2", shape=shape)
-                    for name in ("dht-dcb", directional))
+                    for name in (control, directional))
             for y, x, channel in ((0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)):
                 np.testing.assert_array_equal(a[y::2, x::2, channel], b[y::2, x::2, channel])
             self.assertFalse(np.array_equal(a, b))
@@ -167,21 +168,30 @@ class ProfileProbeTests(unittest.TestCase):
         self.check_directional(Path(os.environ["GR3_DNG"]), "RICOH GR III", "gr3-directional",
                                (4024, 6020, 3), 64, 16314, [10, 12, 6000, 4000])
 
-    @unittest.skipUnless(os.getenv("ZR_SAMPLES"), "requires the lossless ZR and HE star samples")
-    def test_zr_directional_preserves_every_measured_site(self):
+    def check_zr(self, method, control):
         samples = Path(os.environ["ZR_SAMPLES"])
-        self.check_directional(samples / "ZR.NEF", "Nikon ZR", "zr-directional",
-                               (4040, 6064, 3), 1008, 16383, [8, 4, 6048, 4032])
+        self.check_directional(samples / "ZR.NEF", "Nikon ZR", method,
+                               (4040, 6064, 3), 1008, 16383, [8, 4, 6048, 4032], control=control)
         script = Path(__file__).with_name("profile-probe.sh").resolve()
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             profile = root / "identity.dcp"
             identity_profile(profile, "Nikon ZR")
             dest = root / "rejected"
-            rejected = subprocess.run([script, samples / "ZR-HEstar.NEF", profile, "auto", "--output",
-                                       dest, "--zr-directional"], capture_output=True)
+            he_star = samples / "ZR-HEstar.NEF"
+            self.assertTrue(he_star.is_file())
+            rejected = subprocess.run([script, he_star, profile, "auto", "--output", dest,
+                                       "--" + method], capture_output=True)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertFalse(dest.exists())
+
+    @unittest.skipUnless(os.getenv("ZR_SAMPLES"), "requires the lossless ZR and HE star samples")
+    def test_zr_directional_preserves_every_measured_site(self):
+        self.check_zr("zr-directional", "dht-dcb")
+
+    @unittest.skipUnless(os.getenv("ZR_SAMPLES"), "requires the lossless ZR and HE star samples")
+    def test_zr_relative_preserves_every_measured_site(self):
+        self.check_zr("zr-relative", "zr-directional")
 
     @unittest.skipUnless(os.getenv("CANON_CR2_SAMPLES") and os.getenv("CANON_CR2_DCP"),
                          "requires the Canon EOS 5D Mark IV CR2 fixtures and matching DCP")
