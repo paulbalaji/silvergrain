@@ -60,6 +60,80 @@ class LookEffectTests(unittest.TestCase):
         self.assertEqual(result["reversed"], result["pixels"])
         self.assertLess(result["gain"], 0)
 
+    def test_reference_clarity_change_can_cancel_base_error(self):
+        normal = self.image + 4000
+        self.write(self.look, normal, normal)
+        off = [self.neutral[0].parent / name for name in ("off.tif", "repeat.tif")]
+        self.write(off, self.image, self.image)
+        stream = io.StringIO()
+        with redirect_stdout(stream):
+            look_effect.main(["--monochrome", "--neutral", *map(str, self.neutral),
+                              "--look", *map(str, self.look), "--without-clarity", *map(str, off)])
+        result = json.loads(stream.getvalue())
+        self.assertEqual(result["residual_rms"], 0)
+        split = result["clarity"]
+        self.assertGreater(split["base_rms"], 1)
+        self.assertAlmostEqual(split["base_rms"], split["change_rms"])
+        self.assertAlmostEqual(split["cross_term"], -2 * split["base_rms"]**2)
+        self.write(self.look, self.image - 1000, normal)
+        result = look_effect.measure(self.neutral, self.look, monochrome=True, without_clarity=off)
+        split = result["clarity"]
+        self.assertEqual(result["reversed"], result["strong"])
+        self.assertEqual(split["reversed_with_reference_change"], 0)
+        self.assertGreater(split["cross_term"], 0)
+        self.assertAlmostEqual(result["residual_rms"]**2,
+                               split["base_rms"]**2 + split["change_rms"]**2 + split["cross_term"])
+
+    def test_clarity_needs_its_own_aligned_grayscale_pair_at_the_same_exposure(self):
+        self.write(self.look, self.image, self.image)
+        root = self.neutral[0].parent
+        off = [root / "off.tif", root / "off_repeat.tif"]
+
+        def compare(pair):
+            return look_effect.measure(self.neutral, self.look, monochrome=True, without_clarity=pair)
+
+        self.write(off, self.image, self.image)
+        with self.assertRaisesRegex(ValueError, "requires --monochrome"):
+            look_effect.measure(self.neutral, self.look, without_clarity=off)
+        with self.assertRaisesRegex(ValueError, "separate"):
+            compare([self.neutral[0], off[1]])
+        with self.assertRaisesRegex(ValueError, "separate"):
+            compare([off[0], off[0]])
+        shifted = np.roll(self.image, 5, axis=1)
+        self.write(off, shifted, self.image)
+        with self.assertRaisesRegex(ValueError, "repeat"):
+            compare(off)
+        self.write(off, shifted, shifted)
+        with self.assertRaisesRegex(ValueError, "align"):
+            compare(off)
+        tinted = self.image.copy()
+        tinted[..., 1] += 1
+        self.write(off, tinted, tinted)
+        with self.assertRaisesRegex(ValueError, "equal-channel"):
+            compare(off)
+        (root / "manifest.json").write_text("{}")
+        mixed = []
+        for stage, path in zip(("off", "perturbed"), off):
+            (root / stage).mkdir()
+            mixed.append(path.rename(root / stage / path.name))
+        with self.assertRaisesRegex(ValueError, "Match Look exposure"):
+            compare(mixed)
+
+    def test_cannot_swap_normal_and_cancelled_captures(self):
+        root = self.neutral[0].parent
+        (root / "manifest.json").write_text('{"isolate_clarity":true}')
+        pairs = []
+        for name in ("mono", "off"):
+            paths = [root / stage / "frame.tif" for stage in (name, name + "_repeat")]
+            for path in paths:
+                path.parent.mkdir()
+            self.write(paths, self.image, self.image)
+            pairs.append(paths)
+        self.write(self.look, self.image, self.image)
+        normal, off = pairs
+        with self.assertRaisesRegex(ValueError, "Expected mono"):
+            look_effect.measure(self.neutral, [self.look[0], *off], monochrome=True, without_clarity=normal)
+
     def test_zero_change_is_not_a_perfect_direction_match(self):
         self.write(self.look, self.image, self.image)
         result = look_effect.measure(self.neutral, self.look)

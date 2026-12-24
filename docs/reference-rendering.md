@@ -778,6 +778,58 @@ These are two additional captures of existing exposures. They do not change the 
 
 A separate synthetic Develop check used linear DNGs with an identity tone curve at 2,048 and 4,096 pixels square. Each +8 export repeated exactly and returning the slider to zero restored the neutral pixels. At the 40 to 60 L\* step, the nearest samples shifted by −1.35 and +0.17 L\* at the smaller size and −1.33 and +0.20 L\* at the larger size. The response was asymmetric. On sine waves centred at L\* 50 with amplitude 4, +8 increased the standard deviation of lightness by 8.60% to 8.80% across periods of 4 to 256 pixels. These checks constrain the spatial response independently of the camera renders.
 
+#### Measure Clarity separately from the profile
+
+Add `--isolate-clarity` to the [paired capture](#check-adobe-color-and-adobe-monochrome-together)
+with `--monochrome`. After the normal pair the script keeps the profile’s
++8, sets Develop Clarity to −8 and exports `off` and `off_repeat`. The
+validator checks the slider, other recorded controls, grayscale channels,
+matching repeats and a change from the normal pair. It rejects a flat
+control if the adjustment changes no pixels. The following comparison
+uses a validated capture at 0 EV and two offline renders of the same RAW.
+
+```sh
+f=Frame001.tif
+"$py" Scripts/look_effect.py --monochrome \
+  --neutral "$neutral" "$pair/neutral/$f" "$pair/repeat/$f" \
+  --look "$mono" "$pair/mono/$f" "$pair/mono_repeat/$f" \
+  --without-clarity "$pair/off/$f" "$pair/off_repeat/$f"
+```
+
+For +1 EV also pass `--look-plus-one` during capture and validation.
+Use the two [matched +1 EV neutral references](#measure-the-change-from-neutral)
+and both Monochrome pairs from the +1 EV run. Check the settings of
+standalone TIFFs manually.
+
+Compare each renderer’s Monochrome change from its own neutral in L\*.
+Let E be Silvergrain’s change minus Lightroom’s cancelled change, and D
+be Lightroom’s normal minus cancelled lightness. The normal error is
+E − D. The `clarity` fields satisfy
+`residual_rms² = base_rms² + change_rms² + cross_term`, where
+`cross_term` is the mean of −2ED. Negative values indicate cancellation.
+`reversed_with_reference_change` counts reversals after adding D to
+Silvergrain’s change on the original strong reference mask. This uses
+Lightroom pixels for diagnosis only.
+
+On three public iPhone 18 Pro linear DNGs, each row covers 48,771,072
+pixels. Lightroom Classic 16.1 build 202612111216, process 15.4.
+At both exposures, moving +8 to Develop, cancelling it with −8 and
+restoring the profile all matched their respective controls exactly.
+
+| Rear camera | EV | Normal error RMS (L\*) | Cancelled error RMS (L\*) | Clarity RMS (L\*) | Cross term (L\*²) | Reversed pixels | Reversed with reference change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Main | 0 | 1.0904 | 1.0247 | 0.9124 | -0.6937 | 664,031 | 88,374 |
+| Main | +1 | 1.0604 | 1.3730 | 0.9893 | -1.7393 | 882,085 | 275,832 |
+| Ultra wide | 0 | 0.7167 | 0.6927 | 0.6568 | -0.3976 | 85,695 | 10,643 |
+| Ultra wide | +1 | 1.0162 | 1.2055 | 0.7912 | -1.0467 | 437,754 | 73,740 |
+| Telephoto | 0 | 0.9146 | 0.6861 | 0.6101 | -0.0063 | 112,031 | 56,110 |
+| Telephoto | +1 | 1.1230 | 0.6234 | 0.8047 | 0.2251 | 32,927 | 15,716 |
+
+Adding the exact reference change would reduce reversals in every row.
+It would also raise RMS error on Main and Ultra wide at +1 EV. Check
+the base tone response before adding contrast. This comparison leaves
+the renderer and desktop app unchanged.
+
 ### Measure the isolated Monochrome detail response
 
 We repeated the Clarity comparison on seven more public exposures from the GR III, EOS 5D Mark IV, EOS R6 Mark III, ZR and Q3. On all nine frames, moving +8 from the profile to Develop gave identical pixels. Cancelling it in Develop matched setting both values to zero. Both EOS R6 Mark III untouched imports changed between repeats, so we excluded those import pairs. The controlled exports repeated exactly.

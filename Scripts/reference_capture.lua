@@ -75,7 +75,8 @@ local function capture(photo, name, stage, settings, lensBase)
     end
     assert(actual.Temperature and actual.Tint, 'Missing white balance in ' .. stage)
     local isLook = stage == 'look' or stage == 'look_repeat'
-    local isMono = stage == 'mono' or stage == 'mono_repeat'
+    local off = stage == 'off' or stage == 'off_repeat'
+    local isMono = off or stage == 'mono' or stage == 'mono_repeat'
     local look = type(actual.Look) == 'table' and actual.Look.Name or '-'
     local fields = {name, stage, look}
     for _, key in ipairs(keys) do table.insert(fields, tostring(actual[key])) end
@@ -84,7 +85,8 @@ local function capture(photo, name, stage, settings, lensBase)
     -- The two switch columns are last. Preserve every other recorded field,
     -- including the actual imported Look, even if it differs between frames.
     local fixed = table.concat(fields, '\t', 3, #fields - 2)
-    local file = isMono and 'mono.tsv' or isLook and 'look.tsv' or lensBase and 'lens.tsv' or 'readback.tsv'
+    local file = off and 'off.tsv' or isMono and 'mono.tsv' or isLook and 'look.tsv'
+                 or lensBase and 'lens.tsv' or 'readback.tsv'
     local trace = assert(io.open(root .. file, 'a'))
     trace:write(record, '\n')
     trace:close()
@@ -92,7 +94,7 @@ local function capture(photo, name, stage, settings, lensBase)
     if lensBase then
         assert(fixed == lensBase, 'Other settings changed in ' .. stage)
     elseif isMono then
-        checkLook(actual, {Look = monochrome, ConvertToGrayscale = true, Clarity2012 = 0,
+        checkLook(actual, {Look = monochrome, ConvertToGrayscale = true, Clarity2012 = off and -8 or 0,
                            ToneCurvePV2012 = {0, 0, 255, 255}})
         assert(actual.Vibrance == nil and actual.Saturation == nil and not actual.AutoGrayscaleMix,
                'Unexpected colour controls in ' .. stage)
@@ -158,7 +160,7 @@ local function run()
     trace:write(header)
     trace:close()
     if lookPair then
-        for _, file in ipairs({'look.tsv', monochrome and 'mono.tsv'}) do
+        for _, file in ipairs({'look.tsv', monochrome and 'mono.tsv', isolateClarity and 'off.tsv' or nil}) do
             assert(not files.exists(root .. file), 'Look readback exists')
             local extra = assert(io.open(root .. file, 'w'))
             extra:write(header)
@@ -200,6 +202,10 @@ local function run()
                 local gray = capture(photo, name, 'mono', {
                     CameraProfile = profile, Exposure2012 = lookExposure, ConvertToGrayscale = true, Look = copyLook(monochrome)})
                 assert(capture(photo, name, 'mono_repeat') == gray, 'Monochrome readback changed')
+                if isolateClarity then
+                    local cancelled = capture(photo, name, 'off', {Clarity2012 = -8})
+                    assert(capture(photo, name, 'off_repeat') == cancelled, 'Clarity readback changed')
+                end
                 settings.ConvertToGrayscale = false
             end
             settings.Look = {}

@@ -157,10 +157,11 @@ class ReferenceCaptureTests(unittest.TestCase):
         (base / "SilvergrainReference.lua").write_text("unrelated")
         reject(base)
 
-    def look_capture(self, monochrome=None, *, color=None, imported=None, look_plus_one=False):
+    def look_capture(self, monochrome=None, *, color=None, imported=None, look_plus_one=False, isolate_clarity=False):
         self.root = self.root.parent / "paired"
         self.manifest = prepare(self.root, self.frames, "16.1", "15.4", look_pair="Adobe Color",
-                                color=color, monochrome=monochrome, look_plus_one=look_plus_one)
+                                color=color, monochrome=monochrome, look_plus_one=look_plus_one,
+                                isolate_clarity=isolate_clarity)
         self.capture(imported)
         _, header, _, _, neutral, perturbed, _ = (self.root / "readback.tsv").read_text().splitlines()
         if look_plus_one:
@@ -172,11 +173,12 @@ class ReferenceCaptureTests(unittest.TestCase):
                 self.write(stage, 28000)
         return header, neutral
 
-    def mono_capture(self, base, *, color=None, look_plus_one=False):
+    def mono_capture(self, base, *, color=None, look_plus_one=False, isolate_clarity=False):
         path = self.root.parent / "fixture.xmp"
         path.write_text(MONO)
         self.frames = [(self.source, base)]
-        header, neutral = self.look_capture(monochrome=path, color=color, look_plus_one=look_plus_one)
+        header, neutral = self.look_capture(monochrome=path, color=color, look_plus_one=look_plus_one,
+                                            isolate_clarity=isolate_clarity)
         self.assertEqual(self.manifest["monochrome"], sha256(path.read_bytes()).hexdigest())
         row = dict(zip(header.split("\t"), neutral.split("\t")))
         with (self.root / "mono.tsv").open("w", newline="") as stream:
@@ -185,7 +187,45 @@ class ReferenceCaptureTests(unittest.TestCase):
             for stage in ("mono", "mono_repeat"):
                 writer.writerow(dict(row, stage=stage, look="Adobe Monochrome", Vibrance="nil", Saturation="nil"))
                 self.write(stage, 30000)
+        if isolate_clarity:
+            with (self.root / "off.tsv").open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=row, delimiter="\t")
+                writer.writeheader()
+                for stage in ("off", "off_repeat"):
+                    writer.writerow(dict(row, stage=stage, look="Adobe Monochrome", Clarity2012="-8",
+                                         Vibrance="nil", Saturation="nil"))
+                    self.write(stage, 29000)
         self.assertEqual(validate(self.root, look_plus_one=look_plus_one), (self.manifest, "123"))
+
+    def test_clarity_cancellation_requires_a_monochrome_profile_and_exact_repeat(self):
+        with self.assertRaisesRegex(ValueError, "requires --monochrome"):
+            prepare(self.root.parent / "invalid", self.frames, "16.1", "15.4", isolate_clarity=True)
+        self.mono_capture("Adobe Standard", isolate_clarity=True)
+        self.assertIs(self.manifest["isolate_clarity"], True)
+        self.assertIn("local isolateClarity = true", (self.root / "SilvergrainReference.lua").read_text())
+        self.write("off_repeat", 30000)
+        with self.assertRaisesRegex(ValueError, "repeat pixels"):
+            validate(self.root)
+        self.write("off", 30000)
+        with self.assertRaisesRegex(ValueError, "distinct grayscale"):
+            validate(self.root)
+
+    def test_clarity_cancellation_at_plus_one_preserves_other_controls(self):
+        color = self.root.parent / "color.xmp"
+        color.write_text(COLOR)
+        self.mono_capture("Adobe Standard", color=color, look_plus_one=True, isolate_clarity=True)
+        path = self.root / "off.tsv"
+        original = path.read_text()
+        for key, bad in (("Clarity2012", "0"), ("Exposure2012", "0"), ("Texture", "-8")):
+            fields = [row.split("\t") for row in original.splitlines()]
+            fields[1][fields[0].index(key)] = bad
+            path.write_text("".join("\t".join(row) + "\n" for row in fields))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Monochrome controls"):
+                validate(self.root, look_plus_one=True)
+        path.write_text(original)
+        (self.root / "manifest.json").write_text(json.dumps(dict(self.manifest, isolate_clarity=1)))
+        with self.assertRaisesRegex(ValueError, "Clarity control"):
+            validate(self.root, look_plus_one=True)
 
     def test_look_plus_one_requires_explicit_profiles_and_matching_exposures(self):
         self.capture()

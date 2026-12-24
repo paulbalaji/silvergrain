@@ -65,6 +65,9 @@ def validate(root, *, look_plus_one=False):
         raise ValueError("Incomplete readback")
     look = manifest.get("look_pair")
     mono = "monochrome" in manifest
+    isolate = manifest.get("isolate_clarity", False)
+    if type(isolate) is not bool or (isolate and not mono):
+        raise ValueError("Invalid Monochrome Clarity control")
     if look_plus_one:
         exposure = manifest.get("look_exposure_ev")
         if (type(exposure) is not int or exposure != 1 or look != "Adobe Color"
@@ -91,6 +94,8 @@ def validate(root, *, look_plus_one=False):
         look_rows = _pair_rows(root / "look.tsv", "Look", header, len(frames))
         if mono:
             mono_rows = _pair_rows(root / "mono.tsv", "Monochrome", header, len(frames))
+        if isolate:
+            off_rows = _pair_rows(root / "off.tsv", "Clarity", header, len(frames))
     seen = set()
     for i, frame in enumerate(frames):
         name = frame["file"]
@@ -109,6 +114,9 @@ def validate(root, *, look_plus_one=False):
         if mono:
             stages += ("mono", "mono_repeat")
             records += mono_rows[2*i:2*i+2]
+        if isolate:
+            stages += ("off", "off_repeat")
+            records += off_rows[2*i:2*i+2]
         images = {}
         for stage, row in zip(stages, records):
             if (row["file"], row["stage"], row["ProcessVersion"]) != (name, stage, manifest["process"]):
@@ -133,8 +141,10 @@ def validate(root, *, look_plus_one=False):
                 if row != dict(look_controls, stage=stage, look=look):
                     raise ValueError("Look controls differ from neutral")
                 continue
-            if stage in ("mono", "mono_repeat"):
-                if row != dict(look_controls, stage=stage, look="Adobe Monochrome", Vibrance="nil", Saturation="nil"):
+            if stage in ("mono", "mono_repeat", "off", "off_repeat"):
+                clarity = "-8" if stage in ("off", "off_repeat") else "0"
+                if row != dict(look_controls, stage=stage, look="Adobe Monochrome",
+                               Clarity2012=clarity, Vibrance="nil", Saturation="nil"):
                     raise ValueError("Monochrome controls differ from neutral")
                 continue
             expected = dict.fromkeys(ZERO, "0")
@@ -167,6 +177,12 @@ def validate(root, *, look_plus_one=False):
             # Compare R to G and G to B in the same strips used for repeats.
             if not identical(gray[..., :2], gray[..., 1:]):
                 raise ValueError("Monochrome RGB channels differ")
+        if isolate:
+            off = images["off"]
+            if off.shape != gray.shape or not identical(off, images["off_repeat"]):
+                raise ValueError("Clarity control geometry or repeat pixels differ")
+            if not identical(off[..., :2], off[..., 1:]) or identical(off, gray):
+                raise ValueError("Expected a distinct grayscale Clarity control")
         if plus.shape != base.shape:
             raise ValueError("Exposure control geometry changed")
         if not brightened(base, plus):
@@ -183,7 +199,7 @@ def run(root, *, look_plus_one=False):
                   lens_sweep=manifest.get("lens_sweep", False), reuse_catalogue=manifest.get("reuse_catalogue", False))
     if "look_pair" in manifest:
         report["look_pair"] = manifest["look_pair"]
-    for key in ("color", "monochrome", "look_exposure_ev"):
+    for key in ("color", "monochrome", "look_exposure_ev", "isolate_clarity"):
         if key in manifest:
             report[key] = manifest[key]
     with tempfile.TemporaryDirectory() as folder:

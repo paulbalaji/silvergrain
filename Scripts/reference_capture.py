@@ -91,7 +91,10 @@ def adobe_look(path, *, mono):
 
 
 def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalogue=None,
-            look_pair=None, color=None, monochrome=None, reverse_lens_sweep=False, look_plus_one=False):
+            look_pair=None, color=None, monochrome=None, reverse_lens_sweep=False,
+            look_plus_one=False, isolate_clarity=False):
+    if isolate_clarity and monochrome is None:
+        raise ValueError("--isolate-clarity requires --monochrome")
     if look_plus_one and (color is None or monochrome is None):
         raise ValueError("--look-plus-one requires both --color and --monochrome")
     if lens_sweep and reverse_lens_sweep:
@@ -142,6 +145,10 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
         manifest["monochrome"] = mono_sha
         for stage in ("mono", "mono_repeat"):
             (root / stage).mkdir()
+    if isolate_clarity:
+        manifest["isolate_clarity"] = True
+        for stage in ("off", "off_repeat"):
+            (root / stage).mkdir()
     if switches:
         manifest["lens_sweep"] = True
         for prefix in ("I", "N"):
@@ -163,6 +170,7 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     header += f"local lookExposure = {int(look_plus_one)}\n"
     header += f"local colorLook = {color_look}\n"
     header += f"local monochrome = {mono_look}\n"
+    header += f"local isolateClarity = {'true' if isolate_clarity else 'false'}\n"
     header += lens_line(switches) + "\n"
     script = Path(__file__).with_name("reference_capture.lua").read_text()
     (root / "SilvergrainReference.lua").write_text(header + script)
@@ -182,6 +190,8 @@ if __name__ == "__main__":
                         help="Set Adobe Color explicitly for --look-pair 'Adobe Color' when import uses another Look")
     parser.add_argument("--monochrome", type=Path, metavar="XMP",
                         help="Add a controlled Adobe Monochrome pair using a local profile with --look-pair 'Adobe Color'")
+    parser.add_argument("--isolate-clarity", action="store_true",
+                        help="Also export Monochrome twice with Develop Clarity -8 to cancel the profile's +8")
     sweep = parser.add_mutually_exclusive_group()
     sweep.add_argument("--lens-sweep", action="store_true",
                        help="Diagnostic run with 24 additional lens and lateral CA exports per frame")
@@ -192,4 +202,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     prepare(args.root, args.frame, args.lightroom, args.process, lens_sweep=args.lens_sweep,
             reverse_lens_sweep=args.reverse_lens_sweep, look_plus_one=args.look_plus_one,
+            isolate_clarity=args.isolate_clarity,
             reuse_catalogue=args.reuse_catalogue, look_pair=args.look_pair, color=args.color, monochrome=args.monochrome)
