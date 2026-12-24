@@ -1,6 +1,8 @@
 // As-shot SDR exports at zero user EV, using a caller-supplied standalone DCP.
 const std = @import("std");
 const dng = @import("dng_warp.zig");
+const cr2 = @import("cr2_ifd.zig");
+const canon = @import("canon_frame.zig");
 const gr3 = @import("gr3_dng.zig");
 const ricoh = @import("gr3_frame.zig");
 const bayer = @import("bayer.zig");
@@ -78,7 +80,7 @@ const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, gr3 },
+    sensor: union(enum) { q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, gr3, canon5d4 },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -96,9 +98,9 @@ const Render = struct {
                 const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
                 break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
             },
-            .gr3 => blk: {
-                // GR III uses linear exposure and sensor clipping. Defer its
-                // camera LookTable until after the gain, as in sg_profile_render.
+            .gr3, .canon5d4 => blk: {
+                // Clip in camera space, then defer the LookTable until
+                // after exposure, as in sg_profile_render.
                 var transform = self.transform;
                 transform.look = null;
                 break :blk profile.applyGain((try transform.stages(src)).mapped, self.ramp, self.transform.look);
@@ -144,10 +146,10 @@ const Render = struct {
             return error.InvalidSample;
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
             // The Q3 and Sony controls restore the original chroma after sharpening.
-            // GR III uses the complete unit-BaselineSharpness RGB result.
+            // Ricoh and Canon keep the full RGB result at unit sharpness.
             const code = switch (self.sensor) {
                 .q3, .a7iv => sharpenLightness(table, original, sharp),
-                .gr3 => sharp,
+                .gr3, .canon5d4 => sharp,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
         }
@@ -328,6 +330,57 @@ test "Sony rejects mismatched dimensions, treatments and malformed originals bef
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
+pub export fn sg_5d4_dimensions(bytes: [*]const u8, len: usize, width: *usize, height: *usize) bool {
+    const input = cr2.parse(bytes[0..len]) catch return false;
+    width.*, height.* = canon.dimensions(input.orientation);
+    return true;
+}
+
+pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
+    if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
+    const input = cr2.parse(bytes[0..len]) catch return 1;
+    const width, const height = canon.dimensions(input.orientation);
+    if (w != width or h != height) return 2;
+    const look = readLook(table, table_len, points, points_len, mono) catch return 8;
+    defer if (look) |l| l.deinit();
+    const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
+    if (look != null and !std.mem.eql(u8, p.name, "Adobe Standard") and !std.mem.eql(u8, p.name, "Adobe Standard v2")) return 8;
+    // Match the measured standard and Dual Pixel controls. The standalone
+    // DCP supplies its own offset on top of the 5D Mark IV baseline.
+    const ev = 0.35 + p.exposure_offset;
+    if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
+    const transform = Transform.init(p, "Canon EOS 5D Mark IV", 0, input.neutral) catch return 4;
+    const allocator = std.heap.page_allocator;
+    const camera = canon.cameraFrame(allocator, input, imported) catch return 5;
+    defer allocator.free(camera);
+    var response: profile.Response = undefined;
+    profile.sg_fitted_response(&response);
+    return runProfile(.{
+        .response = &response,
+        .sensor = .canon5d4,
+        .import_iso = if (imported) input.iso else 0,
+        .look = look,
+        .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
+        .camera = camera,
+        .rgba = rgba[0 .. w * h],
+        .width = w,
+        .transform = transform,
+        .ramp = @exp2(ev),
+    });
+}
+
+test "5D IV invalid source or import treatment leaves dimensions and pixels alone" {
+    var w: usize = 1;
+    var h: usize = 2;
+    var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
+    try std.testing.expect(!sg_5d4_dimensions("", 0, &w, &h));
+    try std.testing.expectEqual([2]usize{ 1, 2 }, [2]usize{ w, h });
+    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, true, true));
+    try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
+}
+
 pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
     if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
     if (w != gr3.width or h != gr3.height) return 2;
@@ -437,8 +490,11 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h
 fn runProfile(settings: Render) c_int {
     const allocator = std.heap.page_allocator;
     var job = settings;
-    const black = estimateBlack(allocator, job.camera, job.width, job.transform.neutral) catch return 6;
-    job.black = @min(1.0 / 256.0, job.ramp * black);
+    // The directional CR2 control uses the measured optical black only.
+    if (job.sensor != .canon5d4) {
+        const black = estimateBlack(allocator, job.camera, job.width, job.transform.neutral) catch return 6;
+        job.black = @min(1.0 / 256.0, job.ramp * black);
+    }
     if (job.sensor == .q3 and job.treatment == .imported) {
         const strength = bayer.isoStrength(job.import_iso);
         if (strength > 0) @import("q3_chroma.zig").filter(allocator, job.camera, job.width, job.transform.neutral, strength) catch return 6;

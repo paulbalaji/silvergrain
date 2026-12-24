@@ -134,6 +134,10 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-import"
         self.check_import_inputs(b"Expected a supported upright full-size GR III DNG")
 
+    def test_5d4_import_requires_color_and_a_new_tiff(self):
+        self.command[-1] = "--5d4-import"
+        self.check_import_inputs(b"Expected a supported full-size 5D Mark IV CR2", "bad.CR2")
+
     def test_a7iv_import_requires_color_lens_and_a_new_tiff(self):
         self.command[-1] = "--a7iv-import"
         raw, dcp, look, lens = (self.root / n for n in ("bad.ARW", "bad.dcp", "look.xmp", "lens.lcp"))
@@ -157,12 +161,12 @@ class SDRTests(unittest.TestCase):
         self.assertIn(b"already exists", self.reject(*args, lens))
         self.assertEqual(self.output.read_bytes(), b"keep")
 
-    def check_import_inputs(self, geometry):
-        raw, dcp, look = (self.root / n for n in ("bad.dng", "bad.dcp", "look.xmp"))
+    def check_import_inputs(self, geometry, name="bad.dng"):
+        raw, dcp, look = (self.root / n for n in (name, "bad.dcp", "look.xmp"))
         raw.write_bytes(b"invalid")
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, self.output]
-        usage = self.command[-1].encode()
+        usage = f"{self.command[-1]} ORIGINAL{raw.suffix} PROFILE.dcp NEW.tif COLOR.xmp".encode()
         self.assertIn(usage, self.reject(*args))
         self.assertIn(usage, self.reject(*args, look, look))
         look.write_text(MONO)
@@ -232,6 +236,10 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-sdr"
         self.check_sdr_inputs(b"Expected a supported upright full-size GR III DNG")
 
+    def test_5d4_sdr_requires_a_new_tiff_and_a_supported_input(self):
+        self.command[-1] = "--5d4-sdr"
+        self.check_sdr_inputs(b"Expected a supported full-size 5D Mark IV CR2", "other.CR2")
+
     def test_a7iv_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--a7iv-sdr"
         self.check_sdr_inputs("Expected a supported upright full-size α7 IV ARW".encode(), "other.ARW")
@@ -259,7 +267,7 @@ class SDRTests(unittest.TestCase):
         dcp = self.root / "other.dcp"
         raw.write_bytes(b"not a supported mosaic")
         dcp.write_bytes(b"not a camera profile")
-        usage = self.command[-1].encode()
+        usage = f"{self.command[-1]} ORIGINAL{raw.suffix} PROFILE.dcp NEW.tif [LOOK.xmp]".encode()
         self.assertIn(usage, self.reject(raw, dcp))
         self.assertIn(usage, self.reject(raw, dcp, self.output, "one.xmp", "two.xmp"))
         self.assertIn(geometry, self.reject(raw, dcp, self.output))
@@ -286,6 +294,18 @@ class SDRTests(unittest.TestCase):
     def test_gr3_sdr_rejects_invalid_profiles_without_fallback(self):
         self.command[-1] = "--gr3-sdr"
         self.check_invalid_profiles(os.environ["GR3_DNG"], os.environ["GR3_DCP"])
+
+    @unittest.skipUnless(os.getenv("CANON_CR2") and os.getenv("CANON_CR2_DCP"),
+                         "requires a supported 5D Mark IV CR2 and matching local profile")
+    def test_5d4_sdr_rejects_invalid_profiles_without_fallback(self):
+        self.command[-1] = "--5d4-sdr"
+        self.check_invalid_profiles(os.environ["CANON_CR2"], os.environ["CANON_CR2_DCP"])
+
+    @unittest.skipUnless(os.getenv("CANON_CR2") and os.getenv("Q3_DCP"),
+                         "requires a supported 5D Mark IV CR2 and a Q3 profile")
+    def test_5d4_rejects_another_cameras_dcp(self):
+        self.command[-1] = "--5d4-sdr"
+        self.assertIn(b"profile", self.reject(os.environ["CANON_CR2"], os.environ["Q3_DCP"], self.output))
 
     @unittest.skipUnless(os.getenv("A7IV_ARW") and os.getenv("A7IV_DCP"),
                          "requires an upright α7 IV ARW and matching local profile")
@@ -323,11 +343,17 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-sdr"
         self.check_sdr_looks("GR3")
 
+    @unittest.skipUnless(os.getenv("CANON_CR2") and os.getenv("CANON_CR2_DCP"),
+                         "requires a supported 5D Mark IV CR2 and matching local profile")
+    def test_5d4_sdr_prophoto_and_optional_looks(self):
+        self.command[-1] = "--5d4-sdr"
+        self.check_sdr_looks("CANON_CR2", "CANON_CR2")
+
     @unittest.skipUnless(os.getenv("A7IV_ARW") and os.getenv("A7IV_DCP"),
                          "requires an upright α7 IV ARW and matching local profile")
     def test_a7iv_sdr_prophoto_and_optional_looks(self):
         self.command[-1] = "--a7iv-sdr"
-        self.check_sdr_looks("A7IV")
+        self.check_sdr_looks("A7IV", "A7IV_ARW")
 
     @unittest.skipUnless(all(os.getenv(key) for key in (
         "A7IV_ARW", "A7IV_DCP", "A7IV_COLOR_XMP", "A7IV_LCP", "A7IV_ZOOM_ARW", "A7IV_ZOOM_LCP")),
@@ -373,18 +399,23 @@ class SDRTests(unittest.TestCase):
             images.append(rgb)
         self.assertFalse(identical(*images))
 
-    def check_sdr_looks(self, camera):
-        raw = os.environ["A7IV_ARW" if camera == "A7IV" else f"{camera}_DNG"]
+    def check_sdr_looks(self, camera, raw_key=None):
+        raw = os.environ[raw_key or f"{camera}_DNG"]
         dcp = os.environ[f"{camera}_DCP"]
 
         def render(output, *look, imported=False):
-            mode = f"--{camera.lower()}-import" if imported else self.command[-1]
+            mode = self.command[-1].replace("-sdr", "-import") if imported else self.command[-1]
             result = subprocess.run([self.command[0], mode, raw, dcp, output, *look],
                                     check=True, capture_output=True, timeout=300 if imported else 180)
             self.assertEqual(b"untouched import" in result.stdout, imported)
             rgb = prophoto.read_tiff(output, mmap=True)
             if camera == "GR3":
                 self.assertEqual(rgb.shape, (4000, 6000, 3))
+            elif camera == "CANON_CR2":
+                self.assertIn(b"5D Mark IV directional", result.stdout)
+                with tifffile.TiffFile(raw) as original:
+                    orientation = original.pages[0].tags.valueof(274)
+                self.assertEqual(rgb.shape, {1: (4480, 6720, 3), 8: (6720, 4480, 3)}[orientation])
             elif camera == "A7IV":
                 self.assertEqual(rgb.shape, (4672, 7008, 3))
             else:

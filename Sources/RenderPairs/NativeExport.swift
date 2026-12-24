@@ -11,14 +11,23 @@ enum NativeExport {
         case q3Import = "--q3-import"
         case gr3SDR = "--gr3-sdr"
         case gr3Import = "--gr3-import"
+        case eos5d4SDR = "--5d4-sdr"
+        case eos5d4Import = "--5d4-import"
         case a7ivImport = "--a7iv-import"
         case a7ivSDR = "--a7iv-sdr"
         case a7ivMonoNoise = "--a7iv-mono-noise"
 
         var isGR3: Bool { self == .gr3SDR || self == .gr3Import }
+        var is5D4: Bool { self == .eos5d4SDR || self == .eos5d4Import }
         var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise || self == .a7ivImport }
-        var isImport: Bool { self == .q3Import || self == .gr3Import || self == .a7ivImport }
-        var camera: String { isA7IV ? "α7 IV" : isGR3 ? "GR III" : "Q3" }
+        var isImport: Bool { self == .q3Import || self == .gr3Import || self == .eos5d4Import || self == .a7ivImport }
+        var camera: String {
+            if is5D4 { return "5D Mark IV" }
+            if isA7IV { return "α7 IV" }
+            return isGR3 ? "GR III" : "Q3"
+        }
+
+        var original: String { isA7IV ? "ORIGINAL.ARW" : is5D4 ? "ORIGINAL.CR2" : "ORIGINAL.dng" }
     }
 
     static func run(_ arguments: [String], mode: Mode) async throws {
@@ -33,12 +42,11 @@ enum NativeExport {
             }
         } else if mode.isImport {
             guard arguments.count == 4 else {
-                throw Failure("Expected \(mode.rawValue) ORIGINAL.dng PROFILE.dcp NEW.tif COLOR.xmp")
+                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp NEW.tif COLOR.xmp")
             }
         } else if sdr {
             guard (3...4).contains(arguments.count) else {
-                let original = mode.isA7IV ? "ORIGINAL.ARW" : "ORIGINAL.dng"
-                throw Failure("Expected \(mode.rawValue) \(original) PROFILE.dcp NEW.tif [LOOK.xmp]")
+                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp NEW.tif [LOOK.xmp]")
             }
         } else if arguments.count != 3 {
             throw Failure("Expected --q3-profile ORIGINAL.dng PROFILE.dcp NEW.tif|NEW.jpg")
@@ -75,7 +83,7 @@ enum NativeExport {
         let interpolation = switch mode {
         case .q3SDR, .q3Import: "relative"
         case .a7ivMonoNoise: "signed reconstruction"
-        case .q3Profile, .gr3SDR, .gr3Import, .a7ivSDR, .a7ivImport: "directional"
+        case .q3Profile, .gr3SDR, .gr3Import, .eos5d4SDR, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
         }
         let treatment = sdr ? "ProPhoto RGB · " + (look?.name ?? "neutral") : "sRGB"
         let note = mode.isImport ? " · untouched import" : look?.monochrome == true ? " · omits +8 Clarity" : ""
@@ -112,8 +120,12 @@ enum NativeExport {
         let shading = try lens.map(SonyShading.init)
         return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
-            let width: Int, height: Int
-            if mode.isA7IV {
+            var width = 0, height = 0
+            if mode.is5D4 {
+                guard sg_5d4_dimensions(source, bytes.count, &width, &height) else {
+                    throw Failure("Expected a supported full-size 5D Mark IV CR2.")
+                }
+            } else if mode.isA7IV {
                 (width, height) = (7008, 4672)
             } else if mode.isGR3 {
                 // Zig accepts only the upright, full-size GR III crop.
@@ -144,7 +156,13 @@ enum NativeExport {
                                                    mode == .a7ivMonoNoise, shading?.samples,
                                                    (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false)
                             }
-                            let renderSDR = mode.isGR3 ? sg_gr3_sdr : sg_q3_sdr
+                            let renderSDR = if mode.is5D4 {
+                                sg_5d4_sdr
+                            } else if mode.isGR3 {
+                                sg_gr3_sdr
+                            } else {
+                                sg_q3_sdr
+                            }
                             return renderSDR(source, bytes.count, profile, input.count, rgba, width, height,
                                              table.baseAddress, table.count, points, curve.count, mono, mode.isImport)
                         }

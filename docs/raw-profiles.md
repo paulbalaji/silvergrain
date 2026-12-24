@@ -1381,6 +1381,39 @@ We also tried `--auto-black` with the new Adobe Color settings. It
 increased p95 from 1.386 to 1.501 and from 1.548 to 1.596, so it
 remains off.
 
+### Render a 5D Mark IV SDR comparison
+
+RenderPairs can run the [directional recipe](#decode-a-5d-mark-iv-cr2-in-zig)
+directly from the original CR2. Supply the matching local Adobe Standard
+DCP and fixed Looks. Each output must be a new file. This offline path
+writes upright 16-bit ProPhoto RGB TIFFs without a Lightroom export,
+a DNG conversion or an intermediate camera RGB file.
+
+```sh
+Scripts/zig.sh render -- --5d4-sdr "$raw" "$dcp" .build/5d4-neutral.tif
+Scripts/zig.sh render -- --5d4-sdr "$raw" "$dcp" .build/5d4-color.tif "$color_xmp"
+Scripts/zig.sh render -- --5d4-sdr "$raw" "$dcp" .build/5d4-mono.tif "$mono_xmp"
+Scripts/zig.sh render -- --5d4-import "$raw" "$dcp" .build/5d4-import.tif "$color_xmp"
+```
+
+All four use As Shot balance, zero user exposure, an estimated +0.35 EV
+baseline, measured optical black and the fitted SDR response. Orientation
+8 rotates the crop to 4480 × 6720. Monochrome omits +8 Clarity. Only the
+untouched import comparison uses cross chroma, green detail, ISO-based
+scene colour filtering and unit-strength RGB sharpening. The high-ISO
+reconstruction experiments below remain separate.
+
+Across 13 public originals, all 52 decoded RGB16 arrays matched the
+earlier directional outputs exactly. The table counts passes against
+repeated Lightroom references. Sample 54 had an ambiguous required
+tile in all four comparisons and is excluded.
+
+| Public set | Eligible frames | Neutral passes | Adobe Color passes | Adobe Monochrome passes | Untouched import passes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Standard and Dual Pixel from one shoot | 2 | 2 | 2 | 2 | 2 |
+| [Six further originals](#compare-the-5d-mark-iv-recipes-on-six-new-files) | 6 | 2 | 2 | 4 | 1 |
+| [High-ISO Dual Pixel](#check-the-recipes-on-high-iso-dual-pixel-frames) | 4 | 0 | 0 | 0 | 0 |
+
 ### Check the higher 5D Mark IV black level
 
 We repeated the sensor comparison on six [dkamera CR2s](https://www.dkamera.de/testbericht/canon-eos-5d-mark-iv/beispielaufnahmen.html)
