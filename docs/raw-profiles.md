@@ -1525,8 +1525,62 @@ a Monochrome pass. Y SSIM fell from 0.991808 to 0.989860. The scenes
 differ as well as the ISO. On 06, a separate controlled Adobe Color
 pilot reduced mean ΔE00 from 2.77921 to 2.37897 but raised reversed
 colour changes from 4,027,010 to 4,534,403. Keep this opt-in experiment
-separate from the defaults and the independent comparison set. Check
-other high-pedestal scenes before drawing conclusions about the camera.
+separate from the defaults and the independent comparison set.
+
+#### Check the recipes on high-ISO Dual Pixel frames
+
+Use the [five additional Dual Pixel files](#verify-rotated-and-high-iso-dual-pixel-files)
+separately from the six earlier comparisons. Lightroom Classic 16.1
+build 202612111216, process 15.4, produced 45 full-size SDR exports.
+All 20 reference pairs repeated exactly and all five +1 EV controls
+brightened. The untouched Adobe Color imports used sharpening 40 and
+colour noise reduction 25. Keep those settings separate from the
+controlled Looks and Adobe Standard neutral.
+
+Use the same +0.35 EV and fitted tone as above. All 25 offline renders
+repeated exactly. On sample 54 the required tile at (672, 3360) was
+ambiguous in every comparison. Even between the two identical Lightroom
+imports, its peak margin was 0.02721 against a minimum of 0.03. Exclude
+that frame. On 28, 96, 97 and 99 all nine required tiles aligned at
+zero. Each row averages four frame scores, including four separate
+p95 values. The last column gives a count out of 120,422,400 pixels.
+
+| Reference | Reconstruction | Mean ΔE00 | Mean p95 ΔE00 | Mean Y SSIM | Pixels at ΔE00 ≥ 3 |
+|---|---|---:|---:|---:|---:|
+| Untouched import | Directional with import filters | 5.12895 | 11.14123 | 0.931680 | 81,087,994 |
+| Controlled neutral | Directional | 2.39278 | 5.02046 | 0.975909 | 32,640,153 |
+| Controlled Adobe Color | Directional | 2.54678 | 5.41860 | 0.974951 | 37,061,194 |
+| Controlled Adobe Monochrome | Directional | 1.07158 | 2.59250 | 0.965623 | 3,672,106 |
+| Controlled Adobe Monochrome | `--mono-noise` | 0.91465 | 2.08463 | 0.983342 | 1,065,715 |
+
+None of these recipes passed on any of the four frames. The signed
+Monochrome fit reduced the large error count by 71.0% and low endpoint
+disagreements from 106,604 to 92,027. High endpoint disagreements rose
+from 120,780 to 121,607. Y SSIM stayed below 0.99 on every frame.
+
+Blue sites accounted for 137,097 of the 227,655 false blacks on the
+earlier standard RAW 06. A bounded shadow lift at those sites recovered
+9,669 false blacks without losing a true black on 06. On the four new
+frames it reduced total low endpoint disagreements to 88,728 but
+increased them on 96 and 99. Y SSIM fell slightly on all four.
+Reject the lift.
+
+In a separate experiment, use the square root of the blue As Shot
+Neutral value for the signed fit and its inverse step. Keep the
+original metadata for the profile. That change improved mean ΔE00,
+p95 and Y SSIM on all four, but even 99 reached only 0.989995. Adding
+the Sony probe's 8% point contrast brought 96 and 99 over all three
+thresholds. On 96, linear Y RMSE rose from 0.012088 to 0.013292
+against the signed recipe and four luminance gradient counts worsened.
+On 06 mean ΔE00 rose from 0.61928 to 0.69619.
+
+After inspecting those results, we tried moving the contrast pivot
+to 0.30. For encoded ProPhoto gray z in [0, 1], add
+`0.30 × (z − 0.30) × (1 − z)² × z / (z + 0.35)` to the blue-adjusted
+render. The curve was monotonic over all 65,536 codes and preserved
+both endpoints. On 96 mean ΔE00 reached 0.54668 and Y SSIM reached
+0.992299. On 06 Y SSIM fell to 0.989827, losing a pass. Keep these
+experiments out of the recipe.
 
 ### Check high-ISO 5D Mark IV import
 
