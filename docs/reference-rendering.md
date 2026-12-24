@@ -231,6 +231,41 @@ After `complete`, measure the two profiles separately. The normal `reference_run
 
 The first two commands take Lightroom neutral pixels to isolate the Look. The third takes a separately rendered neutral ProPhoto RGB16 TIFF. Repeat `--neutral` once per frame in capture order and verify the source, profile and geometry independently. The scorer checks the local Monochrome profile digest against the capture. It compares plain linear ProPhoto Y with Y after the HSV table, measured base tone and composite curve. Each output is quantised once at RGB16. This offline approximation omits the profile’s local Clarity adjustment. It does not enable these profiles in the app.
 
+### Controlled Monochrome measurements
+
+On 18 public exposures from six required bodies, plain luminance passed 0/18 and Monochrome replay passed 18/18. These are offline profile measurements. Keep them separate from app, import and Adobe Color scores. No public iPhone 18 Pro pair was available.
+
+Lightroom Classic 16.1 build 202612111216, process 15.4. We compared grayscale placement on the GR III, ZR 5 and Q3 B, then kept it fixed for the other 15 frames. We regenerated the Silvergrain neutral TIFFs with `f292fb4` and matched the 18 earlier [profile experiment](raw-profiles.md) RGB16 pixel digests. We used those neutral renders for both methods with the replay from `e847afe`. The renderer used a measured Lightroom chart response and the reference ICC profile. The EOS 5D Mark IV retains its same-frame +0.35 EV estimate. These are calibrated comparisons. Each Monochrome pair repeated exactly within its batch. Every comparison passed all nine registration checks. The table covers 719,980,032 pixels per method, with one score per exposure.
+
+| Frame | Pixels | Plain Y mean ΔE00 | Replay mean ΔE00 | Replay p95 ΔE00 | Replay Y SSIM | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| GR III | 24,000,000 | 2.020 | 0.406 | 1.110 | 0.996357 | Pass |
+| ZR 5 | 24,385,536 | 1.790 | 0.686 | 2.022 | 0.993187 | Pass |
+| Q3 B | 60,318,720 | 1.511 | 0.597 | 2.113 | 0.995026 | Pass |
+| EOS 5D Mark IV | 30,105,600 | 2.093 | 0.648 | 1.789 | 0.994961 | Pass |
+| α7 IV | 32,741,376 | 1.955 | 0.555 | 1.345 | 0.996047 | Pass |
+| EOS R6 Mark III A | 32,294,400 | 1.181 | 0.405 | 1.455 | 0.997371 | Pass |
+| ZR 2 | 24,385,536 | 1.504 | 0.733 | 2.422 | 0.995025 | Pass |
+| Q3 D | 60,318,720 | 1.366 | 0.580 | 2.188 | 0.995253 | Pass |
+| Q3 E | 60,318,720 | 1.165 | 0.742 | 2.491 | 0.993269 | Pass |
+| EOS R6 Mark III B | 32,294,400 | 2.078 | 0.710 | 1.390 | 0.994870 | Pass |
+| ZR 0 | 24,385,536 | 1.805 | 0.540 | 1.575 | 0.995981 | Pass |
+| Q3 A | 60,318,720 | 1.308 | 0.483 | 1.964 | 0.995643 | Pass |
+| ZR 1 | 24,385,536 | 1.370 | 0.444 | 1.431 | 0.996659 | Pass |
+| Q3 C | 60,318,720 | 1.560 | 0.508 | 1.643 | 0.996537 | Pass |
+| ZR 3 | 24,385,536 | 1.271 | 0.666 | 2.009 | 0.994597 | Pass |
+| Q3 F | 60,318,720 | 1.805 | 0.479 | 1.566 | 0.998166 | Pass |
+| ZR 4 | 24,385,536 | 1.618 | 0.807 | 2.165 | 0.992919 | Pass |
+| Q3 G | 60,318,720 | 1.530 | 0.447 | 1.111 | 0.997221 | Pass |
+
+**Repeatability.** All 54 neutral, Adobe Color and Monochrome repeats matched exactly within the three scored batches. Comparing with earlier captures of the same RAWs, 15 of 18 neutral and 12 of 14 available Adobe Color exports matched pixel for pixel. The controlled differences affected the GR III, ZR 1 and ZR 2 despite unchanged recorded settings and zero displacement.
+
+Across two batches the GR III changed at 4,436,313 of 24,000,000 Monochrome pixels by up to 36 RGB16 codes despite matching recorded controls and ICC bytes. Mean ΔE00 moved from 0.404 to 0.406. ZR 5 and Q3 B Monochrome exports matched across those batches. Only the untouched R6 Mark III imports failed their repeats in the three scored batches. They changed at 244 and 136 pixels respectively and remain excluded from import scoring.
+
+**Clipping and detail.** Q3 E passed the numerical thresholds, yet Lightroom clipped 1,782,609 pixels to white (2.96%) and the replay clipped none. On 1,779,978 of those pixels Silvergrain neutral clipped exactly one channel. Lightroom neutral clipped all three channels on 1,683,401 of the target whites. Sampling every eighth target-white pixel, the same replay on Lightroom neutral reached white on 95.25% of the sample. This points to a difference in the upstream neutral render. In a separate native patch check, the Q3 D replay increased strong gradient reversals from 5,838 to 6,025 of 585,655 strong reference pairs compared with plain luminance. The numerical pass leaves clipping and local detail unresolved.
+
+**Local contrast.** We screened a 4% lightness boost relative to a 48-pixel radius box mean on 409,600 native pixels per frame in the first six scenes. It improved mean ΔE00 but increased 5D Mark IV p95 from 1.634 to 1.665. Tapering the adjustment at endpoints and strong edges still increased that frame’s mean absolute gradient error by 1.06%. We rejected all three variants. The replay still omits Clarity +8.
+
 ## Diagnose lens repeatability
 
 Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.
