@@ -2764,6 +2764,40 @@ light sources and exposure levels before changing the desktop renderer.
 The comparison covers controlled SDR only. The default Apple ProRaw
 import, mosaic files and Develop edits remain separate.
 
+#### Check iPhone neutral at +1 EV
+
+The reference capture already exports a neutral frame with
+`Exposure2012=1` in `perturbed`. Use a second capture of the same files
+and settings as `pair2`. The ordinary `repeat` directory contains
+zero-exposure controls. Compare against the two +1 EV exports.
+
+```sh
+"$py" Scripts/profile_render.py --iphone-dng "$pair/inputs/$frame.DNG" "$dcp" \
+  .build/phone-plus.tif --auto-black --fitted-tone --perturbed \
+  --prophoto-reference "$pair/perturbed/$frame.tif"
+"$py" Scripts/reference_score.py .build/phone-plus.tif "$pair/perturbed/$frame.tif" \
+  "$pair2/perturbed/$frame.tif"
+```
+
+The renderer adds one stop to the DNG baseline before the profile
+tone response. The report keeps the recorded `baselineEV` and the
+requested `exposureEV` separate. This control rejects both Adobe Looks.
+
+| Rear camera | App mean ΔE00 | Offline mean ΔE00 | Offline p95 ΔE00 | Offline linear Y SSIM |
+| --- | ---: | ---: | ---: | ---: |
+| Main | 15.251559 | 0.823245 | 1.621418 | 0.997766 |
+| Ultra wide | 6.726029 | 0.585925 | 1.661265 | 0.998827 |
+| Telephoto | 6.215034 | 0.481662 | 1.215510 | 0.997954 |
+
+The same three public frames repeated exactly in RGB16. All 27 required
+and 231 supplementary tiles aligned for the offline comparison. All
+three passed the thresholds, though the main frame still missed
+3,551 pixels where Lightroom reached white in at least one channel.
+In the app, both exposure routes produced identical pixels and missed
+the thresholds on every frame. The app cannot apply the requested
+Adobe Standard profile. This test covers one exposure change on three
+development frames. Other exposure values and Develop edits remain open.
+
 ### Render a GR III SDR comparison
 
 RenderPairs can decode the [GR III sensor layout](#directional-interpolation-on-the-ricoh-gr-iii)
