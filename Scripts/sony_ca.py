@@ -8,7 +8,7 @@ import numpy as np
 import tifffile
 
 
-def _tables(source, meta, distortion):
+def check_probe(meta):
     method, quality = meta.get("demosaic"), meta.get("requestedQuality")
     supported = (method is None and quality == 11) or (
         method == "a7iv-directional" and quality == -1 and meta.get("black") == [512] * 4 and meta.get("white") == 16383)
@@ -18,6 +18,10 @@ def _tables(source, meta, distortion):
             or (meta["width"], meta["height"], meta["rawWidth"], meta["rawHeight"],
                 meta["left"], meta["top"]) != (7028, 4688, 7040, 4688, 0, 0)):
         raise ValueError("Expected upright full-frame Sony ILCE-7M4 ARW2 DHT or directional probe")
+
+
+def _tables(source, meta, distortion):
+    check_probe(meta)
     with tifffile.TiffFile(source) as tif:
         main = tif.pages[0]
         raw, = (p for p in (main.pages or ()) if p.photometric == 32803 and not p.is_reduced)

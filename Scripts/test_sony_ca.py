@@ -8,9 +8,11 @@ from unittest.mock import patch
 import numpy as np
 
 if __package__:
-    from . import sony_ca
+    from . import profile_render, sony_ca, warp_probe
 else:
+    import profile_render
     import sony_ca
+    import warp_probe
 
 
 class Tags(dict):
@@ -46,6 +48,42 @@ class SonyCATests(unittest.TestCase):
                             dict(black=[64] * 4), dict(white=16314)]:
                 with self.subTest(change=invalid), patch.dict(self.meta, **invalid), self.assertRaises(ValueError):
                     self.tables()
+
+    def test_converted_warp_keeps_stored_centre_and_rejects_padding(self):
+        # The crop begins 12 columns into a 7040-wide DNG, but the probe
+        # has only 7028 columns. Exercise the real Zig sampler on one row.
+        meta = dict(self.meta, demosaic="a7iv-directional", requestedQuality=-1)
+        info = dict(active=[0, 0, 7040, 4688], rawSize=(7040, 4688), orientation=1,
+                    cropX=12, cropY=8, width=7008, height=4672,
+                    cx=3508., cy=2336., radius=np.hypot(3520, 2344))
+        planes = np.zeros((3, 4))
+        planes[:, 0] = [.5, 1, 1]
+        planes[2, 1] = -.5
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+                warp_probe, "_geometry", return_value=(info, planes)):
+            root = Path(folder)
+            frame = np.memmap(root / "camera.bin", mode="w+", shape=(4688, 7028, 3), dtype="<u2")
+            frame[2344, :, 0] = np.arange(7028) * 8
+            frame[2344, :, 1:] = np.arange(7028)[:, None]
+            frame.flush()
+            read = profile_render._warp_reader(root, None, meta, False)
+            row = read(2336, 2337)[0]
+            x = np.arange(7008) + 12
+            np.testing.assert_array_equal(row[:, 0], 4 * (3520 + x))
+            np.testing.assert_array_equal(row[:, 1], x)
+            # Using the visible half-diagonal would give 5819.
+            self.assertEqual(row[-1, 2], 5821)
+            # Last output centre maps to column 7026. Its cubic support
+            # reaches column 7028, which is outside the decoded buffer.
+            planes[0, 0] = 1 + 7.25 / (7019 - 3520)
+            with self.assertRaisesRegex(ValueError, "Invalid camera warp"):
+                profile_render._warp_reader(root, None, meta, True)(2336, 2337)
+            for bad in (dict(width=7027), dict(orientation=8), dict(decoder="other")):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    profile_render._warp_reader(root, None, dict(meta, **bad), True)
+            info["active"] = [0, 0, 7039, 4688]
+            with self.assertRaisesRegex(ValueError, "active area"):
+                profile_render._warp_reader(root, None, meta, True)
 
     def test_vignette_matches_raw_lens_and_apex_aperture(self):
         exif = dict(LensModel="FE 50mm F2.5 G", FocalLength=(500, 10),

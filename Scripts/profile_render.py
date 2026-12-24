@@ -124,6 +124,18 @@ def _warp_reader(folder, dng, meta, bicubic):
     info, k = warp_probe._geometry(dng)
     left, top, aw, ah = info["active"]
     x, y = left - meta["left"], top - meta["top"]
+    # The full-size ARW2 conversion includes twelve columns that LibRaw
+    # omits. Retain the DNG centre and radius, but pass only real samples
+    # to Zig. The sampler rejects footprints reaching into the padding.
+    if meta["model"] == "Sony ILCE-7M4" and aw > meta["width"]:
+        if __package__:
+            from . import sony_ca
+        else:
+            import sony_ca
+        sony_ca.check_probe(meta)
+        if info["active"] != [0, 0, meta["rawWidth"], meta["rawHeight"]]:
+            raise ValueError("Expected full Sony DNG active area")
+        aw = meta["width"]
     # A native CR3 can include additional pixels before the converted
     # active area. read_reference has already matched the physical crop.
     if (info["rawSize"] != (meta["rawWidth"], meta["rawHeight"])

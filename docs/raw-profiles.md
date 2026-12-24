@@ -828,3 +828,20 @@ Directional interpolation with Keys alone missed at 1.150 mean and 3.458 p95. Ch
 Untouched import remains open. With directional interpolation and distortion enabled, replacing Keys with the same cubic sampler lowered Y SSIM from 0.98418 to 0.98272 and raised mean ΔE00 from 1.372 to 1.377. Keep that change out of the distortion path. Check another scene and lens before generalising.
 
 With this neutral result, the [six-camera offline comparison](#six-camera-offline-comparison) moves from 14/18 to 15/18 neutral passes. Adobe Color stays at 10/14 and untouched import at 7/16. There is still no iPhone 18 Pro comparison or Develop sign-off.
+
+#### Check the converted α7 IV warp
+
+For a second neutral measurement, replace `--lens-source "$raw"` above with `--camera-warp --bicubic`. Use the same directional probe and conversion. The DNG declares all 7040 columns active. Its optical centre is (3520, 2344) and its radius is half the stored diagonal. The decoder supplies only 7028 columns. Silvergrain keeps the DNG coordinates and rejects a sample if its filter needs any missing column.
+
+An independent check projected the two ARW tag 0x7035 tables onto the DNG radial polynomial. At each of the 16 radii r = i/15, fit the displacement r × knot[i] / 2,048,000 by least squares on r, r³, r⁵ and r⁷. Add one to the constant term of the resulting scale polynomial. On this exposure the eight coefficients matched the conversion within 2 × 10⁻¹⁵. The same cubic sampler produced identical camera values across all three planes. This check uses no Lightroom image pixels to determine the warp.
+
+| Controlled neutral, one exposure | ARW tables | Converted DNG |
+|---|---:|---:|
+| Mean ΔE00 | 0.81543 | 0.72958 |
+| p95 ΔE00 | 2.21253 | 1.90699 |
+| Y SSIM | 0.998660 | 0.998679 |
+| Linear Y RMSE | 0.004228 | 0.004192 |
+| Black disagreements per 32,741,376 pixels | 5,419 | 5,418 |
+| White disagreements per 32,741,376 pixels | 132 | 135 |
+
+Both tone methods passed and repeated exactly. All 9 required and 77 additional tiles aligned. Three additional red values rounded from 65,534 to 65,535. Keep the ARW path unchanged pending another exposure. The converted green plane is identity, so this test cannot verify optional import distortion. The two measurements count as one neutral pass.
