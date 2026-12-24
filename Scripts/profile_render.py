@@ -222,6 +222,12 @@ def _zr_shadows(original, detailed):
     return np.rint(original + weight * change).astype(np.uint16)
 
 
+def _sony_mono_contrast(gray):
+    """Experimental point contrast on encoded ProPhoto codes, preserving black and white."""
+    z = gray.astype(np.float64) / 65535
+    return np.rint(65535 * (z + .08 * z * (1 - z) * (2 * z - 1))).astype(np.uint16)
+
+
 def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, reference_dng=None,
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
@@ -243,6 +249,11 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     meta = json.loads((folder / "meta.json").read_text())
     if meta.get("demosaic") == "5d4-mono-noise" and monochrome_profile is None:
         raise ValueError("The 5D Mark IV noise experiment requires --monochrome-profile")
+    sony_mono = meta.get("demosaic") == "a7iv-mono-noise"
+    if sony_mono:
+        if (monochrome_profile is None or prophoto_reference is None or reference_dng is None
+                or lens_source is None or sony_distortion or meta["model"] != "Sony ILCE-7M4"):
+            raise ValueError("Sony noise experiment requires controlled ProPhoto Monochrome with ARW and DNG")
     signature, diagonal, scale = None, np.ones(3), 1
     if nikon_vignette and (lens_source is None or meta["model"] != "Nikon ZR"):
         raise ValueError("--nikon-vignette requires --lens-source with a lossless ZR NEF")
@@ -343,6 +354,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     lens = {}
     if monochrome_profile is not None:
         lens["omittedAdjustments"] = look["adjustments"]
+        if sony_mono:
+            lens["sonyMonoContrast"] = .08
     if dng_gain_map:
         lens["vignetteCorrection"] = "dng-gain-map"
     if lens_source is not None:
@@ -439,6 +452,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                     gray = gray.astype("<f4")
                 elif prophoto_reference is not None:
                     gray = prophoto.encode(gray)
+                    if sony_mono:
+                        gray = _sony_mono_contrast(gray)
                 else:
                     gray = _srgb_encode(np.clip(gray, 0, 1))
                 yield np.repeat(gray[..., None], 3, axis=-1)

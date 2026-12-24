@@ -1,4 +1,4 @@
-//! Offline high-ISO Monochrome experiment for the EOS 5D Mark IV.
+//! Offline high-ISO Monochrome reconstruction for RGGB cameras.
 //! Interpolate signed, white-balanced camera values. Keep the green
 //! correction separate until the local colour estimates are complete.
 const std = @import("std");
@@ -84,13 +84,26 @@ fn interpolate(rows: [5][]const f64, x: usize, y: usize, detail: *f64) Pair {
 /// Active RGGB mosaic, unpacked without clipping. Black levels use RGBG order.
 /// Compute one new row per stage, retaining only the rows needed downstream.
 pub fn reconstruct(allocator: std.mem.Allocator, raw: []const u16, width: usize, height: usize, black: [4]u16, neutral: [3]f64, rgb: [][3]u16) !void {
-    if (width < 4 or height < 4 or width % 2 != 0 or height % 2 != 0 or
-        raw.len != rgb.len or raw.len / width != height or raw.len % width != 0) return error.InvalidDimensions;
     if (neutral[1] != 1) return error.InvalidNeutral;
     for (neutral) |n| if (!(n >= 0.001 and n <= 1)) return error.InvalidNeutral;
     const common = std.mem.min(u16, &black);
     if ((common != 511 and common != 2047) or std.mem.max(u16, &black) > common + 1) return error.UnsupportedBlack;
     const scale = 65535.0 / @as(f64, @floatFromInt(16383 - common));
+    return signed(allocator, raw, width, height, black, neutral, scale, rgb);
+}
+
+/// The lossless Sony experiment uses half the white balance in stops
+/// during interpolation. Keep the original neutral for development.
+pub fn reconstructSony(allocator: std.mem.Allocator, raw: []const u16, width: usize, height: usize, neutral: [3]f64, rgb: [][3]u16) !void {
+    if (neutral[1] != 1) return error.InvalidNeutral;
+    for (neutral) |n| if (!(n >= 0.001 and n <= 1)) return error.InvalidNeutral;
+    const balance = [3]f64{ @sqrt(neutral[0]), 1, @sqrt(neutral[2]) };
+    return signed(allocator, raw, width, height, @splat(512), balance, 65535.0 / (16383.0 - 512.0), rgb);
+}
+
+fn signed(allocator: std.mem.Allocator, raw: []const u16, width: usize, height: usize, black: [4]u16, neutral: [3]f64, scale: f64, rgb: [][3]u16) !void {
+    if (width < 4 or height < 4 or width % 2 != 0 or height % 2 != 0 or
+        raw.len != rgb.len or raw.len / width != height or raw.len % width != 0) return error.InvalidDimensions;
     const stride = width + 4;
     const mosaic = try allocator.alloc(f64, 5 * stride);
     defer allocator.free(mosaic);

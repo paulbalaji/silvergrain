@@ -14,7 +14,7 @@ if __package__:
     from . import baseline_metrics, dng_reference, import_detail, nikon_warp, prophoto
     from . import test_enhanced_profile as fixture
     from .test_prophoto import profile
-    from .profile_render import render, _zr_shadows
+    from .profile_render import render, _sony_mono_contrast, _zr_shadows
     from .tone_metrics import read_tiff
 else:
     import baseline_metrics
@@ -24,7 +24,7 @@ else:
     import prophoto
     import test_enhanced_profile as fixture
     from test_prophoto import profile
-    from profile_render import render, _zr_shadows
+    from profile_render import render, _sony_mono_contrast, _zr_shadows
     from tone_metrics import read_tiff
 
 
@@ -735,6 +735,13 @@ class ProfileRenderTests(unittest.TestCase):
         np.testing.assert_array_equal(prophoto.read_tiff(result), prophoto.read_tiff(expected))
         self.assertFalse(np.array_equal(prophoto.read_tiff(result), prophoto.read_tiff(double)))
 
+    def test_sony_mono_contrast_preserves_order_symmetry_and_endpoints(self):
+        curve = _sony_mono_contrast(np.arange(65536, dtype=np.uint16))
+        np.testing.assert_array_equal(curve[[0, 1, 8192, 16384, 32767, 65534, 65535]],
+                                      [0, 1, 7762, 15892, 32767, 65534, 65535])
+        self.assertTrue(np.all(curve[1:] >= curve[:-1]))
+        np.testing.assert_array_equal(curve, 65535 - curve[::-1])
+
     def test_monochrome_projects_after_the_look_before_encoding(self):
         if __package__:
             from .test_reference_capture import MONO
@@ -773,6 +780,12 @@ class ProfileRenderTests(unittest.TestCase):
         ref = self.root / "ref.tif"
         tifffile.imwrite(ref, np.zeros(expected.shape, np.uint16), photometric="rgb", iccprofile=profile())
         meta = self.root / "meta.json"
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), demosaic="a7iv-mono-noise")))
+        for options in ({}, dict(enhanced_profile=colour), args, dict(**args, prophoto_reference=ref)):
+            dest = self.root / "wrong.tif"
+            with self.assertRaisesRegex(ValueError, "controlled ProPhoto Monochrome"):
+                render(self.root, self.profile, dest, **options)
+            self.assertFalse(dest.exists())
         meta.write_text(json.dumps(dict(json.loads(meta.read_text()), demosaic="5d4-mono-noise")))
         for look in (None, colour):
             with self.assertRaisesRegex(ValueError, "requires --monochrome-profile"):

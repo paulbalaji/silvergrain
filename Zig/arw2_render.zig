@@ -11,7 +11,7 @@ const width = arw.active_width;
 const height = arw.sensor_height;
 
 // Compact rows before interpolation. Both layouts share the visible area.
-fn reconstruct(raw: []u16, pitch: usize, w: usize, pixels: []Camera, neutral: [3]f64, tiled: bool, relative: bool) !void {
+fn compact(raw: []u16, pitch: usize, w: usize) ![]u16 {
     if (pitch < w or w < 2 or raw.len % pitch != 0) return error.InvalidDimensions;
     const h = raw.len / pitch;
     const active = raw[0 .. w * h];
@@ -20,6 +20,12 @@ fn reconstruct(raw: []u16, pitch: usize, w: usize, pixels: []Camera, neutral: [3
             dest.* = @min(code, arw.white);
         }
     }
+    return active;
+}
+
+fn reconstruct(raw: []u16, pitch: usize, w: usize, pixels: []Camera, neutral: [3]f64, tiled: bool, relative: bool) !void {
+    const active = try compact(raw, pitch, w);
+    const h = active.len / w;
     if (tiled)
         try bayer.sonyLossless(active, w, h, pixels, neutral, relative)
     else if (relative)
@@ -40,7 +46,8 @@ pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
     const relative = args.len == 4 and std.mem.eql(u8, args[3], "--relative");
-    if (args.len != 3 and !relative) return error.ExpectedArwAndNewOutputDirectory;
+    const mono = args.len == 4 and std.mem.eql(u8, args[3], "--mono-noise");
+    if (args.len != 3 and !relative and !mono) return error.ExpectedArwAndNewOutputDirectory;
     const io = init.io;
     const dir = std.Io.Dir.cwd();
     const allocator = std.heap.page_allocator;
@@ -48,6 +55,7 @@ pub fn main(init: std.process.Init) !void {
     defer allocator.free(bytes);
     const input = try arw.parse(bytes);
     const tiled = input.layout == .lossless;
+    if (mono and (!tiled or input.iso != 12800)) return error.ExpectedLosslessIso12800;
     const stride: usize = if (tiled) lossless.width else arw.sensor_width;
     const rows: usize = if (tiled) lossless.height else height;
     const pixels = try allocator.alloc(Camera, width * height);
@@ -59,7 +67,13 @@ pub fn main(init: std.process.Init) !void {
             .compressed => |curve| try compressed.decode(input.payload, curve, raw),
             .lossless => |*tiles| try lossless.decode(input.payload, tiles, raw),
         }
-        try reconstruct(raw[0 .. stride * height], stride, width, pixels, input.neutral, tiled, relative);
+        const visible = raw[0 .. stride * height];
+        if (mono) {
+            const active = try compact(visible, stride, width);
+            try @import("cr2_noise.zig").reconstructSony(allocator, active, width, height, input.neutral, pixels);
+        } else {
+            try reconstruct(visible, stride, width, pixels, input.neutral, tiled, relative);
+        }
     }
     const meta = try std.json.Stringify.valueAlloc(arena, .{
         .model = "Sony ILCE-7M4",
@@ -76,7 +90,7 @@ pub fn main(init: std.process.Init) !void {
         .neutral = input.neutral,
         .iso = input.iso,
         .decoder = if (tiled) @as([]const u8, "silvergrain-sony-ljpeg") else "silvergrain-arw2",
-        .demosaic = if (relative) @as([]const u8, "a7iv-relative") else "a7iv-directional",
+        .demosaic = if (mono) @as([]const u8, "a7iv-mono-noise") else if (relative) "a7iv-relative" else "a7iv-directional",
     }, .{});
     try output.write(io, dir, args[2], pixels, meta);
 }
@@ -129,4 +143,13 @@ test "Sony lossless retains zero-valued high ISO samples only in the tiled layou
         try std.testing.expectEqual(0, pixels[0][0]);
         try std.testing.expectError(error.InvalidSample, reconstruct(&raw, 2, 2, &pixels, neutral, false, relative));
     }
+}
+
+test "Sony Monochrome halves the white balance in stops and subtracts black before interpolation" {
+    const mono = @import("cr2_noise.zig").reconstructSony;
+    const raw = [_]u16{ 768, 1024, 768, 1024, 1024, 896, 1024, 896, 768, 1024, 768, 1024, 1024, 896, 1024, 896 };
+    var out: [16]Camera = undefined;
+    try mono(std.testing.allocator, &raw, 4, 4, .{ 0.25, 1, 0.5625 }, &out);
+    for (out) |pixel| try std.testing.expectEqual(Camera{ 1057, 2114, 1586 }, pixel);
+    try std.testing.expectError(error.InvalidNeutral, mono(std.testing.allocator, &raw, 4, 4, .{ 0.0001, 1, 1 }, &out));
 }

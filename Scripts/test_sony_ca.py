@@ -77,6 +77,12 @@ class SonyCATests(unittest.TestCase):
             with patch.dict(self.meta, demosaic=method):
                 actual, _ = self.tables()
                 np.testing.assert_array_equal(expected, actual)
+        with patch.dict(self.meta, demosaic="a7iv-mono-noise", iso=12800):
+            np.testing.assert_array_equal(expected, self.tables()[0])
+            for bad in (dict(iso=100), dict(iso=None), dict(iso=12800.), dict(requestedQuality=-1),
+                        dict(decoder="silvergrain-arw2", rawWidth=7040, rawHeight=4688)):
+                with self.subTest(bad=bad), patch.dict(self.meta, **bad), self.assertRaises(ValueError):
+                    sony_ca.check_probe(self.meta)
         for fields in [{28672: 2}, {28728: (7040, 4688)}]:
             with patch.dict(self.tags, fields), self.assertRaises(ValueError):
                 self.tables()

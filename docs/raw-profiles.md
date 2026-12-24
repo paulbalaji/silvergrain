@@ -1978,6 +1978,55 @@ None of the five eligible comparisons passed. Frame 04 at 42mm failed
 registration. We rejected that trial and kept the 50mm settings specific
 to the original exposure.
 
+#### Test lossless Sony Monochrome at ISO 12800
+
+For the sixth lossless α7 IV exposure only, try the offline
+`--mono-noise` option. Use new paths for both the probe and the TIFF.
+Supply the original ARW, its Lightroom DNG conversion, the matching Adobe
+Standard DCP, the local Adobe Monochrome XMP and both controlled
+Monochrome exports from the same batch.
+
+```sh
+.build/toolchain/bin/python-zig run Zig/arw2_render.zig -OReleaseSafe -- "$raw" "$frame" --mono-noise
+"$py" Scripts/profile_render.py "$frame" "$dcp" "$out" \
+  --reference-dng "$converted" --lens-source "$raw" --auto-black \
+  --patch-shoulder --early-shoulder --recover-green --fitted-tone \
+  --monochrome-profile "$mono" --prophoto-reference "$gray"
+"$py" Scripts/reference_score.py "$out" "$gray" "$gray_repeat" --gradients
+```
+
+The [signed reconstruction](../Zig/cr2_noise.zig) subtracts 512 before
+interpolating the two green phases and fitting local colour. It uses
+the square root of the as-shot gains during reconstruction and keeps the
+original neutral for development. It replaces measured samples, including
+those below black. After the usual projection to ProPhoto RGB16, apply
+`z + 0.08 z (1 − z) (2 z − 1)` to each encoded grey value scaled to
+[0, 1]. This point curve preserves both endpoints. We still omit
+the profile’s +8 Clarity adjustment.
+
+All three rows use the same 32,741,376 pixels. This exposure informed
+both the reconstruction and contrast experiments. It is the only
+ISO 12,800 example. Both final runs matched in RGB16 and aligned at zero
+on all nine primary and 77 dense tiles.
+
+| Method | Mean ΔE00 | p95 ΔE00 | Y SSIM | Pixels with ΔE00 ≥ 3 | Black disagreements |
+|---|---:|---:|---:|---:|---:|
+| Directional | 1.02918 | 2.93888 | 0.973476 | 1,528,235 | 589,145 |
+| Signed, before contrast | 0.73407 | 2.00120 | 0.989348 | 313,473 | 406,517 |
+| Signed with contrast | 0.67339 | 2.03415 | 0.990449 | 386,682 | 406,517 |
+
+Only the last row passed. Contrast increased p95 and added 73,209
+pixels with ΔE00 ≥ 3 over signed reconstruction alone. Compared with
+directional, missed, reversed and spurious luminance changes fell in
+each of six brightness bands. White disagreements stayed at 9,692.
+Pixels black only in the candidate rose from 3,625 to 35,419.
+
+On frame 05 at ISO 100 the same trial raised mean ΔE00 from 0.52103
+to 0.58108, worsened all 18 luminance event counts and left one dense
+tile ambiguous. The option accepts only lossless ISO 12,800. Keep the
+default for all other exposures. Controlled Adobe Color and untouched
+import at ISO 12,800 remain open.
+
 #### Correct Sony zoom geometry on import
 
 We repeated the six lossless exposures above with three Lightroom Classic

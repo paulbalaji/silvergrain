@@ -18,8 +18,10 @@ def check_probe(meta):
     size = (7168, 5120) if lossless else (7040, 4688)
     directional = ((libraw and method == "a7iv-directional" and quality == -1)
                    or (native and method in ("a7iv-directional", "a7iv-relative")))
+    mono = (native and lossless and method == "a7iv-mono-noise"
+            and type(meta.get("iso")) is int and meta["iso"] == 12800)
     supported = (libraw and method is None and quality == 11) or (
-        directional and meta.get("black") == [512] * 4 and meta.get("white") == 16383)
+        (directional or mono) and meta.get("black") == [512] * 4 and meta.get("white") == 16383)
     if (meta["model"] != "Sony ILCE-7M4" or meta["orientation"] != 1 or not supported
             or meta["crop"] != [12, 8, 7008, 4672]
             or (meta["width"], meta["height"], meta["rawWidth"], meta["rawHeight"],
@@ -199,7 +201,7 @@ def reader(folder, source, meta, library, distortion=False, profile=None):
     def read(start, stop):
         dst = np.empty((stop - start, meta["crop"][2], 3), np.uint16)
         if warp(frame, frame.shape[1], frame.shape[0], crop, dst, start, stop - start, tables, radial, shading,
-                meta.get("demosaic") in ("a7iv-directional", "a7iv-relative")):
+                meta.get("demosaic") in ("a7iv-directional", "a7iv-relative", "a7iv-mono-noise")):
             raise ValueError("Invalid Sony correction or insufficient camera margins")
         return dst
 
