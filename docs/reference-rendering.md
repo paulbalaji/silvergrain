@@ -635,7 +635,7 @@ Keep the absolute scores and measure how each renderer changed its
 own neutral image.
 
 Set `neutral`, `color` and `mono` to the candidate ProPhoto RGB16 exports
-for the same controlled exposure. Use separate files for both runs of
+for the same controlled exposure. These examples use 0 EV. Use separate files for both runs of
 each Lightroom reference. The three comparisons used for registration
 are neutral against neutral, Look against Look and the two Lightroom
 states against each other. Each needs nine reliable tiles at zero offset.
@@ -648,6 +648,18 @@ f=Frame001.tif
 "$py" Scripts/look_effect.py --monochrome \
   --neutral "$neutral" "$pair/neutral/$f" "$pair/repeat/$f" \
   --look "$mono" "$pair/mono/$f" "$pair/mono_repeat/$f"
+```
+
+For a validated `--look-plus-one` capture, both candidates must also
+use +1 EV. Use the `perturbed` neutral export from two separate captures
+of the same frame. The ordinary `repeat` is at zero. The tool rejects
+mixed exposures in the reference capture layout. With standalone TIFFs,
+verify the settings yourself before comparing.
+
+```sh
+"$py" Scripts/look_effect.py --monochrome \
+  --neutral "$neutral_plus" "$plus/perturbed/$f" "$pair/perturbed/$f" \
+  --look "$mono_plus" "$plus/mono/$f" "$plus/mono_repeat/$f"
 ```
 
 For Color, subtract the neutral D50 Lab vector from the rendered

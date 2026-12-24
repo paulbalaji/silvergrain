@@ -21,8 +21,32 @@ def _change(neutral, look, monochrome):
     return delta[..., :1] if monochrome else delta
 
 
+def _check_exposure(neutral, look):
+    # Only capture directories carry exposure information. Standalone
+    # ProPhoto TIFFs do not record the Lightroom control settings.
+    settings = set()
+    for path in (*neutral[1:], *look[1:]):
+        stage = path.parent.name
+        manifest = path.parent.parent / "manifest.json"
+        if not manifest.is_file():
+            continue
+        if stage in ("neutral", "repeat", "perturbed"):
+            settings.add(int(stage == "perturbed"))
+        elif stage in ("look", "look_repeat", "mono", "mono_repeat"):
+            capture = json.loads(manifest.read_text())
+            if not isinstance(capture, dict):
+                raise ValueError("Invalid capture manifest")
+            ev = capture.get("look_exposure_ev", 0)
+            if type(ev) is not int or ev not in (0, 1):
+                raise ValueError("Invalid Look exposure")
+            settings.add(ev)
+    if len(settings) > 1:
+        raise ValueError("Match Look exposure using neutral and repeat at 0 EV or two perturbed exports at +1 EV")
+
+
 def measure(neutral, look, *, monochrome=False):
     """Each triple contains a candidate, a Lightroom export and its repeat."""
+    _check_exposure(neutral, look)
     if any(left.samefile(right) for left in neutral for right in look):
         raise ValueError("Use separate neutral and Look files")
     a, b, base = reference_score.registered_pair(*neutral)

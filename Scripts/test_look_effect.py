@@ -82,3 +82,32 @@ class LookEffectTests(unittest.TestCase):
         self.write(self.neutral[2:], shifted, shifted)
         with self.assertRaisesRegex(ValueError, "repeat"):
             look_effect.measure(self.neutral, self.look)
+
+    def test_reference_capture_exposures_must_match(self):
+        root = self.look[0].parent
+        manifest = root / "manifest.json"
+        manifest.write_text('{"look_exposure_ev":1}')
+
+        def export(stage):
+            folder = root / stage
+            folder.mkdir(parents=True)
+            return folder / "Frame001.tif"
+
+        neutral = [self.neutral[0], export("neutral"), export("repeat")]
+        look = [self.look[0], export("look"), export("look_repeat")]
+        self.write(neutral, self.image, self.image)
+        self.write(look, self.image + 4000, self.image + 4000)
+        with self.assertRaisesRegex(ValueError, "two perturbed"):
+            look_effect.measure(neutral, look)
+        manifest.write_text('{}')
+        self.assertEqual(look_effect.measure(neutral, look)["gain"], 1)
+        plus = [neutral[0], export("perturbed"), export("second/perturbed")]
+        self.write(plus, self.image, self.image)
+        (root / "second/manifest.json").write_text('{}')
+        with self.assertRaisesRegex(ValueError, "Look exposure"):
+            look_effect.measure(plus, look)
+        manifest.write_text('{"look_exposure_ev":1}')
+        self.assertEqual(look_effect.measure(plus, look)["gain"], 1)
+        manifest.write_text('{"look_exposure_ev":true}')
+        with self.assertRaisesRegex(ValueError, "Invalid Look exposure"):
+            look_effect.measure(plus, look)
