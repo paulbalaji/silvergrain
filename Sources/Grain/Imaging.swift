@@ -49,9 +49,20 @@ extension Photo {
         Self.proxyRevision(camera, url, size: CGSize(width: width, height: height), lens: lens)
     }
 
+    // Import writes a lens-on proxy even for RAW decoders without a
+    // lens switch. Never substitute it for required or unknown optics.
+    fileprivate func canBorrowImportProxy(lens: Bool) -> Bool {
+        guard !lens, isRaw, !correctable, requiresLensWarp == false, !unresolvedWarp else { return false }
+        switch proxyRevision(lens: true) {
+        case nil, "edge-1": return true
+        default: return false
+        }
+    }
+
     // Revisit a disconnected RAW or a proxy waiting for regeneration.
     package func retryPreviewOnReconnect(edge: Int, original: Bool = false) -> Bool {
-        needsRawPreview(edge: edge) || proxyRevision(lens: original || edits.lens) != nil
+        let lens = original || edits.lens
+        return needsRawPreview(edge: edge) || proxyRevision(lens: lens) != nil || canBorrowImportProxy(lens: lens)
     }
 
     package func needsRawPreview(edge: Int) -> Bool {
@@ -367,11 +378,21 @@ package actor Imaging {
             let file = cache(photo.digest, lens: edits.lens, revision: revision)
             // Keep disconnected catalogues usable until the new proxy can
             // be built. Never retain a legacy frame after reconnection.
-            if revision != nil, !FileManager.default.fileExists(atPath: file.path),
+            let borrow = photo.canBorrowImportProxy(lens: edits.lens)
+            if revision != nil || borrow, !FileManager.default.fileExists(atPath: file.path),
                (try? FileStamp(photo.url))?.placeholder != false {
-                let previous: [String?] = revision == "zr-2" ? ["optics", nil] : [nil]
-                for key in previous {
-                    let url = cache(photo.digest, lens: edits.lens, revision: key)
+                var previous: [URL] = []
+                if revision == "zr-2" {
+                    previous.append(cache(photo.digest, lens: true, revision: "optics"))
+                }
+                if revision != nil { previous.append(cache(photo.digest, lens: edits.lens)) }
+                if borrow {
+                    if let key = photo.proxyRevision(lens: true) {
+                        previous.append(cache(photo.digest, lens: true, revision: key))
+                    }
+                    previous.append(cache(photo.digest, lens: true))
+                }
+                for url in previous {
                     if let old = CGImageSourceCreateWithURL(url as CFURL, nil),
                        let proxy = Self.thumbnail(old, edge: edge) {
                         cacheable = false

@@ -55,6 +55,8 @@ extension Checks {
         let cached = try await engine.preview(photo, edge: 300, original: true)
         try expect(cached.width == 300, "previously cached lens mode stays available offline")
 
+        try await offlineLensChecks(photo: photo, bytes: bytes, folder: folder)
+
         let jpeg = try cameraRecord(photo, camera: "LEICA Q3", url: photo.url)
         let legacy = Imaging(previews: cache)
         let existing = try await legacy.preview(jpeg, edge: 640)
@@ -87,10 +89,67 @@ extension Checks {
         }
     }
 
-    private static func cameraRecord(_ photo: Photo, camera: String, url: URL) throws -> Photo {
+    private static func offlineLensChecks(photo: Photo, bytes: Data, folder: URL) async throws {
+        let cache = folder.appending(path: "OfflineLens")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
+        let engine = Imaging(previews: cache)
+        // Construct a disconnected 3:2 RAW record with only an import proxy.
         guard var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(photo)) as? [String: Any] else {
             throw Failure("Expected a photo record.")
         }
+        record["url"] = folder.appending(path: "offline.dng").absoluteString
+        record["width"] = 6000
+        record["height"] = 4000
+        record["correctable"] = false
+        record["requiresLensWarp"] = false
+        let saved = try JSONSerialization.data(withJSONObject: record)
+        var raw = try JSONDecoder().decode(Photo.self, from: saved)
+        raw.edits.lens = false
+        let proxy = cache.appending(path: "\(raw.digest)-edge-1.jpg")
+        try bytes.write(to: proxy, options: .withoutOverwriting)
+        for edge in [640, 512, 2048] {
+            let restored = try await engine.preview(raw, edge: edge)
+            try expect(restored.width > 0 && engine.cachedPreview(raw, edge: edge) == nil &&
+                       raw.retryPreviewOnReconnect(edge: edge), "offline RAW without a lens toggle borrows the import proxy at \(edge)")
+        }
+        var required = raw
+        required.requiresLensWarp = true
+        try await expectError("mandatory lens correction cannot substitute for a lens-off preview") {
+            _ = try await engine.preview(required, edge: 640)
+        }
+        required.requiresLensWarp = nil
+        try await expectError("unknown lens correction cannot substitute for a lens-off preview") {
+            _ = try await engine.preview(required, edge: 640)
+        }
+        var special = try cameraRecord(raw, camera: "LEICA Q3", url: raw.url)
+        special.edits.lens = false
+        try bytes.write(to: cache.appending(path: "\(raw.digest)-optics.jpg"))
+        try await expectError("a corrected Q3 proxy cannot substitute for lens-off") {
+            _ = try await engine.preview(special, edge: 640)
+        }
+        record["correctable"] = true
+        var capable = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        capable.edits.lens = false
+        try await expectError("a correctable RAW cannot borrow the other lens mode") {
+            _ = try await engine.preview(capable, edge: 640)
+        }
+        let legacy = cache.appending(path: "\(raw.digest)-0.jpg")
+        try fixture(at: legacy, stripes: false)
+        let exact = try await engine.preview(capable, edge: 640)
+        let preferred = try await engine.preview(raw, edge: 640)
+        try expect(try pixels(exact) == pixels(preferred), "a matching older lens mode takes priority")
+        try FileManager.default.removeItem(at: legacy)
+        try Data([1]).write(to: raw.url)
+        try await expectError("a different mounted original cannot use the borrowed proxy") {
+            _ = try await engine.preview(raw, edge: 640)
+        }
+    }
+
+    private static func cameraRecord(_ photo: Photo, camera: String, url: URL, correctable: Bool? = nil) throws -> Photo {
+        guard var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(photo)) as? [String: Any] else {
+            throw Failure("Expected a photo record.")
+        }
+        if let correctable { record["correctable"] = correctable }
         record["camera"] = camera
         record["url"] = url.absoluteString
         var migrated = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
@@ -233,6 +292,14 @@ extension Checks {
         try expect(try proxies() == initial, "exposed RAW previews leave the neutral JPEG cache untouched")
 
         try manager.removeItem(at: source)
+        // Simulate an older RAW record without a versioned proxy.
+        var lensOff = try cameraRecord(neutral, camera: neutral.camera, url: source, correctable: false)
+        lensOff.edits.lens = false
+        lensOff.requiresLensWarp = false
+        let borrowed = Imaging(previews: cache)
+        _ = try await borrowed.preview(lensOff, edge: 640)
+        try expect(lensOff.retryPreviewOnReconnect(edge: 640) && borrowed.cachedPreview(lensOff, edge: 640) == nil,
+                   "an unversioned import proxy is temporary when the lens switch is unavailable")
         let migrated = try cameraRecord(neutral, camera: "LEICA Q3", url: source)
         let optics = Imaging(previews: cache)
         let offline = try await optics.preview(migrated, edge: 640)
@@ -270,6 +337,10 @@ extension Checks {
                        "reconnected RAW replaces the offline approximation at edge \(edge)")
         }
         try expect(try proxies() == initial, "reconnecting preserves the neutral RAW proxy")
+        let regenerated = try await borrowed.preview(lensOff, edge: 640)
+        try expect(borrowed.cachedPreview(lensOff, edge: 640) === regenerated &&
+                   manager.fileExists(atPath: cache.appending(path: "\(neutral.digest)-0.jpg").path),
+                   "reconnected RAW regenerates a matching lens-off proxy")
         let updated = try await optics.preview(migrated, edge: 640)
         try expect(optics.cachedPreview(migrated, edge: 640) === updated &&
                    manager.fileExists(atPath: cache.appending(path: "\(migrated.digest)-optics.jpg").path),
