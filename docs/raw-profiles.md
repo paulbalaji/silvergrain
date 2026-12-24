@@ -823,6 +823,52 @@ the controlled scores above, including both ambiguous dense tiles.
 No new Lightroom reference, untouched import or desktop result enters
 this comparison.
 
+### Check R6 neutral at +1 EV
+
+Repeat the [converted DNG comparison](#render-a-converted-r6-mark-iii-dng)
+with the tested lenses, no Look and a fresh destination. Use two
+independent `perturbed` exports of the same original. Verify identical
+neutral pixels at zero EV as well. The ordinary `repeat` export resets
+exposure to zero.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" "$py" Scripts/profile_render.py "$converted" "$canon_dcp" .build/r6-plus.tif \
+  --r6-dng --camera-warp --bicubic --fitted-tone --auto-black --patch-shoulder \
+  --early-shoulder --recover-green --cross-chroma --green-detail --r6-detail \
+  --perturbed --prophoto-reference "$plus"
+"$py" Scripts/reference_score.py .build/r6-plus.tif "$plus" "$plus_repeat" --gradients
+```
+
+The report separates the DNG baseline of +0.26 EV from the +1 EV
+edit. Double the exposure gain before highlight compression and scale
+the estimated black level before its 1/256 cap. All six exposures
+exceed peak gain four after white balance. Stop the shoulder lookup
+at the last measured knot and keep the full gain for the image.
+
+Lightroom Classic 16.1 build 202612111216, process 15.4, Adobe Standard,
+As Shot, 32,294,400 pixels per exposure. Five of the six comparisons
+passed. On 37 one required tile was ambiguous, so exclude it from all
+scores even though all 77 supplementary tiles aligned. The other five
+matched all 45 required tiles. Of 385 supplementary tiles, 383 aligned
+at zero and two on 40 were ambiguous.
+
+| Frame | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM | White endpoint disagreements (pixels) |
+| --- | ---: | ---: | ---: | ---: |
+| A | 0.53678 | 1.15612 | 0.999276 | 12,831 |
+| B | 0.66800 | 1.73928 | 0.998754 | 64,864 |
+| 02 | 0.79154 | 2.22719 | 0.999301 | 0 |
+| 03 | 0.63776 | 1.51079 | 0.997963 | 0 |
+| 40 | 0.70230 | 1.95358 | 0.998690 | 1,210,619 |
+
+Compare against choosing the shoulder at zero user EV with the same
+boosted black estimate. The last knot reduced white disagreements from
+1,646,545 to 1,288,314 of 161,472,000 pixels. It raised average frame
+mean ΔE00 from 0.66566 to 0.66728 and average p95 from 1.71350 to
+1.71739. Frame 40 still has extensive false clipping. Leaving both
+black and the shoulder at zero EV settings gave a mean of 0.68415.
+This opt-in diagnostic covers one neutral exposure edit. It does not
+measure either Adobe Look, other exposure values or desktop edits.
+
 ### Verify R6 sensor samples before demosaicing
 
 Use the same twelve upright ISO 100 conversions as the controlled

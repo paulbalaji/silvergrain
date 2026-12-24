@@ -45,18 +45,18 @@ def prepare(library, camera, geometry, neutral):
     return output, black.value
 
 
-def render(library, output, black, geometry, neutral, diagonal, signature, baseline, data, base, look, mono, wide, info):
+def render(library, output, black, geometry, neutral, diagonal, signature, baseline, data, base, look, perturbed, mono, wide, info):
     warp, planes = geometry
     native = library.sg_r6_render
     native.argtypes = [
         _FRAME, ct.c_size_t, _RADIAL, ct.c_double, ct.c_double,
         _TRIPLET, _TRIPLET, ct.c_char_p, ct.c_double, ct.c_char_p, ct.c_size_t, ct.c_char_p,
-        ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_size_t, ct.c_bool, ct.c_bool,
+        ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_size_t, ct.c_bool, ct.c_bool, ct.c_bool,
         np.ctypeslib.ndpointer(np.float64, shape=(8,), flags="C_CONTIGUOUS,WRITEABLE"),
     ]
     native.restype = ct.c_int
     status = native(output, output.size // 3, planes, warp["radius"], black, neutral,
-                    diagonal, signature, baseline, data, len(data), base, *look, mono, wide, info)
+                    diagonal, signature, baseline, data, len(data), base, *look, perturbed, mono, wide, info)
     if status:
         raise ValueError({1: "Invalid R6 geometry", 2: "Expected matching R6 DCP and calibration",
                           3: "Invalid R6 Look", 5: "R6 development failed", 6: "R6 detail failed"}[status])

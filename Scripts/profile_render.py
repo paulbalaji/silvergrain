@@ -240,7 +240,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
            fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False,
            zr_detail=False, monochrome_profile=None, r6_lens=False, canon_color_detail=False,
-           r6_detail=False, _r6_source=None, _r6_wide=False):
+           r6_detail=False, _r6_source=None, _r6_wide=False, perturbed=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if monochrome_profile is not None and (enhanced_profile is not None or import_iso is not None or import_detail):
         raise ValueError("Monochrome requires a controlled render without a colour Look or import filters")
@@ -266,6 +266,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                   and output.suffix.lower() in (".tif", ".tiff") and prophoto_reference is not None
                   and not import_detail and import_iso is None and not r6_lens and not linear_gain
                   and not neutralize_white and not kelvin)
+    if perturbed:
+        _check_r6_perturbation(r6_detail, enhanced_profile, monochrome_profile)
     if r6_detail and (not r6_control or monochrome_profile is not None):
         raise ValueError("R6 detail requires the controlled neutral or Adobe Color ProPhoto DNG recipe")
     native_r6 = r6_control and (r6_detail or monochrome_profile is not None)
@@ -409,6 +411,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         if scale != 1:
             raise ValueError("R6 requires unit reference scale")
         lens["r6Native"] = True
+        if perturbed:
+            lens["exposureEV"] = 1.0
         if r6_detail:
             lens["r6Detail"] = True
     elif lens_source is not None:
@@ -532,7 +536,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             # Release the full probe mapping before allocating the filter strips.
             frame, floor = detail.prepare(library, _frame(folder, full)[0], geometry, neutral)
             frame = detail.render(library, frame, floor, geometry, neutral, diagonal, signature,
-                                  baseline, data, base, args, monochrome_profile is not None, _r6_wide, info)
+                                  baseline, data, base, args, perturbed, monochrome_profile is not None, _r6_wide, info)
             for y in range(0, len(frame), 128):
                 yield frame[y:y+128]
             return
@@ -651,8 +655,16 @@ def render_iphone_dng(folder, profile, output, *, prophoto_reference=None, enhan
         return report
 
 
+def _check_r6_perturbation(detail, color, mono):
+    if not detail or color is not None or mono is not None:
+        raise ValueError("R6 +1 EV requires --r6-detail with the neutral profile")
+
+
 def render_r6_dng(folder, **options):
     """Use one lossless conversion for both the Bayer samples and calibration."""
+    if options.get("perturbed"):
+        _check_r6_perturbation(options.get("r6_detail"), options.get("enhanced_profile"),
+                               options.get("monochrome_profile"))
     if (options.pop("reference_dng", None) is not None or options.get("kelvin")
             or not options.get("camera_warp") or not options.get("bicubic")):
         raise ValueError("Use --camera-warp --bicubic with the R6 DNG as the only RAW input")
@@ -696,7 +708,7 @@ if __name__ == "__main__":
     source.add_argument("--iphone-dng", action="store_const", const=render_iphone_dng, dest="run",
                         help="Read a linear iPhone 18 Pro DNG for a controlled SDR comparison")
     parser.add_argument("--perturbed", action="store_true", default=argparse.SUPPRESS,
-                        help="Compare the +1 EV neutral reference with --iphone-dng")
+                        help="Compare +1 EV neutral with --iphone-dng or --r6-dng --r6-detail")
     parser.set_defaults(run=render)
     parser.add_argument("profile", type=Path)
     parser.add_argument("output", type=Path)
@@ -752,6 +764,6 @@ if __name__ == "__main__":
     parser.add_argument("--smooth-chroma", action="store_true", help="Test camera chroma smoothing before the matrix")
     options = vars(parser.parse_args())
     run = options.pop("run")
-    if options.get("perturbed") and run is not render_iphone_dng:
-        parser.error("--perturbed requires --iphone-dng")
+    if options.get("perturbed") and run not in (render_iphone_dng, render_r6_dng):
+        parser.error("--perturbed requires --iphone-dng or --r6-dng --r6-detail")
     print(json.dumps(run(**options), allow_nan=False))

@@ -10,6 +10,14 @@ const Pixel = [3]u16;
 const RGB = [3]f64;
 const count = camera.width * camera.height;
 
+// The patch fit ends at a peak gain of four. At +1 EV hold only
+// the curve lookup at the last measured knot. Leave the full exposure
+// in the camera gain, black estimate and subsequent tone processing.
+fn shoulder(neutral: RGB, ramp: f64, perturbed: bool) !headroom.PatchShoulder {
+    const limit = 4 * @min(neutral[0], neutral[1], neutral[2]);
+    return headroom.PatchShoulder.init(neutral, if (perturbed) @min(ramp, limit) else ramp);
+}
+
 // Release the mapped camera input after warping and before allocating
 // the development strips. The output buffer is shared by both passes.
 export fn sg_r6_prepare(
@@ -45,10 +53,12 @@ export fn sg_r6_render(
     table_len: usize,
     points: ?[*]const u8,
     points_len: usize,
+    perturbed: bool,
     mono: bool,
     wide: bool,
     info: *[8]f64,
 ) c_int {
+    if (perturbed and (mono or table != null or points != null or base != null)) return 3;
     if (output_count != count or !(floor >= 0 and std.math.isFinite(floor)) or
         !std.mem.eql(f64, &planes[1], &.{ 1, 0, 0, 0 })) return 1;
     const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 2;
@@ -63,8 +73,8 @@ export fn sg_r6_render(
     if (!(ev >= 0 and ev <= 32)) return 2;
     const temperature = @import("dcp_neutral.zig").infer(p, reference) catch return 2;
     const transform = @import("profile_probe.zig").Transform.init(p, "Canon EOS R6 Mark III", temperature, neutral.*) catch return 2;
-    const ramp = @exp2(ev);
-    const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 2;
+    const ramp = @exp2(ev + @as(f64, if (perturbed) 1 else 0));
+    const patch = shoulder(transform.neutral, ramp, perturbed) catch return 2;
     const look = sdr.readLook(table, table_len, points, points_len, mono) catch return 3;
     defer if (look) |l| l.deinit();
     if (look != null) {
@@ -134,10 +144,11 @@ test "R6 validates geometry and profile before reading camera samples or writing
     var info: [8]f64 = @splat(0);
     var black: f64 = 0;
     try std.testing.expectEqual(@as(c_int, 1), sg_r6_prepare(&out, 1, &out, count, &planes, 4200, &unity, &black));
+    try std.testing.expectEqual(@as(c_int, 3), sg_r6_render(&out, count, &planes, 4200, 0, &unity, &unity, "", 0, "", 0, null, null, 0, null, 0, true, true, false, &info));
     const full = count;
     const call = struct {
         fn run(n: usize, k: *const [3][4]f64, target: *[1]Pixel, metadata: *[8]f64) c_int {
-            return sg_r6_render(target, n, k, 4200, 0, &unity, &unity, "", 0, "", 0, null, null, 0, null, 0, false, false, metadata);
+            return sg_r6_render(target, n, k, 4200, 0, &unity, &unity, "", 0, "", 0, null, null, 0, null, 0, false, false, false, metadata);
         }
     };
     try std.testing.expectEqual(@as(c_int, 1), call.run(full - 1, &planes, &out, &info));
@@ -184,4 +195,13 @@ test "R6 cross and recovery retain two rows of context through a one-row final s
         try develop(std.testing.allocator, &actual, job);
         for (reference, actual) |expected, value| try std.testing.expectEqual(expected[0..3].*, value);
     }
+}
+
+test "R6 neutral +1 EV holds only the shoulder at the highest measured gain" {
+    const wb = RGB{ 0.5, 1, 0.625 };
+    const last = try headroom.PatchShoulder.init(wb, 2);
+    try std.testing.expectEqual(last, try shoulder(wb, 2.4, true));
+    try std.testing.expectEqual(last, try shoulder(wb, 2, true));
+    try std.testing.expectEqual(try headroom.PatchShoulder.init(wb, 1.75), try shoulder(wb, 1.75, true));
+    try std.testing.expectError(error.UnsupportedGain, shoulder(wb, 2.4, false));
 }

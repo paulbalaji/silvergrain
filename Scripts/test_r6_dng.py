@@ -85,6 +85,14 @@ class R6DngTests(unittest.TestCase):
                 profile_render.render(root, dcp, root / "out.tif", reference_dng=self.source,
                                       camera_warp=True, bicubic=True)
 
+    def test_perturbed_requires_neutral_detail_before_decode(self):
+        with patch.object(profile_render.subprocess, "run") as probe:
+            for options in ({}, {"r6_detail": True, "enhanced_profile": self.source},
+                            {"r6_detail": True, "monochrome_profile": self.source}):
+                with self.subTest(options=options), self.assertRaisesRegex(ValueError, "neutral profile"):
+                    self.run_conversion(perturbed=True, **options)
+            probe.assert_not_called()
+
     def test_detail_lens_scope_does_not_restrict_the_control(self):
         exif = self.tags[34665]
         with patch.object(profile_render.subprocess, "run") as probe, patch.object(profile_render, "render") as render:
@@ -142,8 +150,8 @@ class R6DngTests(unittest.TestCase):
                 args[-1][:] = [5200, .25, 0, 1, 1, 0, 1, .0002]
                 return pixels
 
-            for mono in (False, True):
-                output = root / ("mono.tif" if mono else "color.tif")
+            for mono, plus in ((False, False), (True, False), (False, True)):
+                output = root / ("plus.tif" if plus else "mono.tif" if mono else "color.tif")
                 look = dict(name="Adobe Monochrome" if mono else "Adobe Color", sha256="test",
                             camera_profile="Adobe Standard", adjustments={})
                 with patch.object(dng_reference, "read_reference", return_value=ref), \
@@ -156,10 +164,14 @@ class R6DngTests(unittest.TestCase):
                     result = profile_render.render(
                         root, dcp, output, _r6_source=self.source, r6_detail=not mono,
                         monochrome_profile=self.source if mono else None,
-                        enhanced_profile=None if mono else self.source, prophoto_reference=self.source,
+                        enhanced_profile=None if mono or plus else self.source, prophoto_reference=self.source,
+                        perturbed=plus,
                         camera_warp=True, bicubic=True, fitted_tone=True, auto_black=True,
                         cross_chroma=True, green_detail=True, patch_shoulder=True,
                         early_shoulder=True, recover_green=True)
+                self.assertEqual(result["baselineEV"], .26)
+                self.assertEqual(result.get("exposureEV", 0), 1 if plus else 0)
+                self.assertEqual(native.call_args.args[-4], plus)
                 self.assertTrue(result["r6Native"])
                 self.assertEqual(result.get("r6Detail", False), not mono)
                 self.assertEqual(read.call_args.args[1]["crop"], [0, 0, 6986, 4664])
