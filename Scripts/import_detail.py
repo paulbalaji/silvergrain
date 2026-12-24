@@ -16,8 +16,8 @@ else:
 STAGES = ("chroma", "sharpen", "both")
 
 
-def _chroma():
-    kernel = profile_render._library("import_chroma.zig").sg_import_chroma
+def _chroma(library):
+    kernel = library.sg_import_chroma
     kernel.argtypes = [np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS"), ct.c_size_t,
                        np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
                        ct.c_size_t, ct.c_size_t, ct.c_size_t]
@@ -25,8 +25,8 @@ def _chroma():
     return kernel
 
 
-def _sharpen():
-    kernel = profile_render._library("import_sharpen.zig").sg_import_sharpen
+def _sharpen(library):
+    kernel = library.sg_import_sharpen
     kernel.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"),
                        np.ctypeslib.ndpointer(np.float64, ndim=2, flags="C_CONTIGUOUS"), ct.c_size_t,
                        np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
@@ -41,8 +41,9 @@ def render(source, output, stage="both"):
     rgb = prophoto.read_tiff(source, mmap=True)
     with tifffile.TiffFile(source) as tiff:
         icc = tiff.pages[0].tags.valueof(34675)
-    chroma = _chroma() if stage != "sharpen" else None
-    sharpen = _sharpen() if stage != "chroma" else None
+    library = profile_render._library("import_detail.zig")
+    chroma = _chroma(library) if stage != "sharpen" else None
+    sharpen = _sharpen(library) if stage != "chroma" else None
     height, width, _ = rgb.shape
 
     def strips():
