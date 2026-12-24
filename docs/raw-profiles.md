@@ -338,6 +338,64 @@ At [b2b9310](https://github.com/paulbalaji/silvergrain/commit/b2b9310182ae31c615
 
 Neutral includes seven Q3, six lossless ZR, two R6 Mark III and one each from the 5D Mark IV, GR III and α7 IV. The controlled Look covers Q3, five ZR and both R6 Mark III scenes. Untouched import excludes both R6 Mark III references because Lightroom repeats differed. This public set excludes the iPhone 18 Pro. These are offline results with local profiles and the directional decoder for Q3 and ZR. They do not measure Develop edits.
 
+### Separate automatic black from the default tone curve
+
+The combined grey ramp measures output brightness along the neutral axis.
+It cannot tell us how to place the middle channel of a coloured pixel.
+[Generate four synthetic controls](../Scripts/tone_order.py) with identical
+mosaics. Use a fresh output directory and set `base` to the original
+[SilvergrainReference run](reference-rendering.md#reuse-the-silvergrain-catalogue).
+
+```sh
+py=.build/metrics-env/bin/python
+run=.build/tone-order
+"$py" Scripts/tone_order.py prepare "$run" --reuse-catalogue "$base" --lightroom 16.1 --process 15.4
+# Run SilvergrainReference once in the dedicated catalogue.
+"$py" Scripts/tone_order.py measure "$run"
+```
+
+The four embedded profiles switch automatic black and the default tone
+curve on and off independently. The off settings use no automatic black
+and a linear tone curve respectively. All four controlled zero-EV exports
+repeated exactly on Lightroom Classic 16.1 build 202612111216, process
+15.4. Take the median RGB16 value in the central 12×12 pixels of each
+32×32 patch. Of 1,152 patches, 712 had all three input channels within
+the 1,530 measured grey ramp samples. Exclude the other 440 to avoid
+extrapolation.
+
+With only automatic black enabled, applying its measured ramp to each
+linear ProPhoto channel gave mean ΔE00 0.00796. Mapping just the minimum
+and maximum while preserving the middle channel’s relative position
+gave 0.02959. For the fit below, let `x` be an input channel and solve
+`x = (1 − b)z + b(1 − max(1 − √(2z), 0)²)` for the output `z`. We estimated
+`b = 0.005` from the bright half of the grey ramp.
+
+With both settings enabled, first supply the measured output minimum
+and maximum for each patch. This isolates the middle channel. On the
+661 patches where both orders stay within the measured ramp, mapping
+each input channel through the black ramp before computing its relative
+position gave mean ΔE00 0.00584. Applying the same ramp to the tone-only
+output before computing that position gave 0.01098.
+
+| Output extremes for 712 patches | Fraction from | Mean ΔE00 | p95 ΔE00 | Maximum RGB16 error (codes) |
+|---|---|---:|---:|---:|
+| Measured patch | Input | 0.03044 | 0.13853 | 159 |
+| Measured patch | Fitted black | 0.00560 | 0.02379 | 8 |
+| Combined grey ramp | Input | 0.25848 | 1.25317 | 7,727 |
+| Combined grey ramp | Fitted black | 0.25628 | 1.24439 | 7,727 |
+
+The fitted black response improves the middle channel. The largest
+error remains in the predicted extremes. These synthetic comparisons
+isolate the default profile response. They do not establish camera,
+Adobe Color or Adobe Monochrome parity.
+
+We tried the fitted fraction between the Adobe Color table and the
+final Look curve on four high ISO Q3 exposures (Q6, H1, H4 and H5).
+For each exposure, 512 sampled 32×32 interiors matched the existing
+full render exactly before the change. The candidate reduced mean
+ΔE00 on all four samples, but p95 rose on three. H4 also lost 71
+more individual colour transitions. We kept the renderer unchanged.
+
 ### Separate Q3 camera calibration from the profile look
 
 We froze the Q3 sensor method after four development scenes and added three [public DNGs](https://www.photographyblog.com/reviews/leica_q3_review). Two of the three passed neutral, Adobe Color and untouched import. The other missed neutral p95 at 3.200. Of its pixels at or above ΔE00 3, 93.36% touched a luminance step of at least 5 L* in one of four axial directions. One extra registration tile was ambiguous. All nine required tiles aligned on each frame.

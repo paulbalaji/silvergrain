@@ -46,10 +46,7 @@ def _dcp(path, page, codes):
         out.write(header)
 
 
-def generate(root):
-    chart, dcp = root / 'chart', root / 'dcp'
-    for folder in (chart, dcp):
-        folder.mkdir(parents=True, exist_ok=True)
+def _target():
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / 'source.dng'
         write_target(target)
@@ -61,6 +58,15 @@ def generate(root):
             raw = np.pad(page.asarray(), 2, mode="reflect")
             tags = [(t.code, t.dtype, t.count, t.value, False) for t in page.tags
                     if t.code in (271, 272, 274) or t.code >= 33421]
+    tags.extend([(50719, 'I', 2, (2, 2), False), (50720, 'I', 2, (width, height), False)])
+    return raw, tags
+
+
+def generate(root):
+    chart, dcp = root / 'chart', root / 'dcp'
+    for folder in (chart, dcp):
+        folder.mkdir(parents=True, exist_ok=True)
+    raw, tags = _target()
     for group in ('Default', 'Identity', 'Tables', 'Offset'):
         for suffix, ev in [('M1', -1), ('0', 0), ('P1', 1)]:
             if group == 'Offset' and not ev:
@@ -68,11 +74,7 @@ def generate(root):
             name = group + suffix
             baseline = 0 if group == 'Offset' else ev
             profile = _profile(name, group, ev - baseline)
-            extra = tags + profile + [
-                (50719, 'I', 2, (2, 2), False),
-                (50720, 'I', 2, (width, height), False),
-                (50730, '2i', 1, (baseline, 1), False),
-            ]
+            extra = tags + profile + [(50730, '2i', 1, (baseline, 1), False)]
             path = chart / (name + '.dng')
             with path.open('xb') as out:
                 tifffile.imwrite(out, raw, photometric='CFA', subfiletype=0, byteorder='<',
