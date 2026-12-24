@@ -97,7 +97,7 @@ def _strength(top, stop, width, info, planes):
     return 1 / (1 + shift2 / .375**2)
 
 
-def strips(frame, info, planes):
+def strips(frame, info, planes, *, wide=False):
     """Correct a ProPhoto RGB16 frame, reflecting only at the image edges."""
     for top in range(0, len(frame), 128):
         stop = min(top + 128, len(frame))
@@ -105,6 +105,13 @@ def strips(frame, info, planes):
         pad = ((max(0, 2-top), max(0, stop+2-len(frame))), (2, 2), (0, 0))
         lab = np.pad(lab, pad, mode="reflect")
         delta = _delta(lab)
+        if wide:
+            # On the RF20mm, suppress overshoot near strong edges. Use
+            # the RMS difference to the four direct neighbours in L*.
+            light = lab[..., 0]
+            neighbours = (light[1:-3, 2:-2], light[3:-1, 2:-2], light[2:-2, 1:-3], light[2:-2, 3:-1])
+            energy = sum((light[2:-2, 2:-2] - other)**2 for other in neighbours) / 4
+            delta *= (.75 / np.sqrt(1 + energy / 4))[..., None]
         delta *= _strength(top, stop, frame.shape[1], info, planes)[..., None]
         out = lab[2:-2, 2:-2]
         # Reduce luminance gain in shadows. Bound lightness and chroma

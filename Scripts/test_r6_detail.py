@@ -11,10 +11,10 @@ else:
     import r6_detail
 
 
-def strips(frame, planes):
+def strips(frame, planes, *, wide=False):
     h, w = frame.shape[:2]
     info = dict(cx=w / 2, cy=h / 2, radius=np.hypot(h / 2, w / 2))
-    return list(r6_detail.strips(frame, info, planes))
+    return list(r6_detail.strips(frame, info, planes, wide=wide))
 
 
 class R6DetailTests(unittest.TestCase):
@@ -97,3 +97,18 @@ class R6DetailTests(unittest.TestCase):
         result = np.concatenate(strips(frame, self.planes))
         np.testing.assert_array_equal(result[mask.any(axis=-1)], frame[mask.any(axis=-1)])
         np.testing.assert_array_equal((result == 0) | (result == 65535), mask)
+
+    def test_wide_lens_attenuates_high_contrast_across_strip_boundaries(self):
+        frame = np.full((164, 34, 3), 18000, np.uint16)
+        frame[128:] = 42000
+        regular = np.concatenate(strips(frame, self.planes))
+        wide = np.concatenate(strips(frame, self.planes, wide=True))
+        transposed, = strips(frame.swapaxes(0, 1), self.planes, wide=True)
+        np.testing.assert_array_equal(wide, transposed.swapaxes(0, 1))
+        original = frame[127:129].astype(float)
+        before = np.linalg.norm(regular[127:129] - original)
+        after = np.linalg.norm(wide[127:129] - original)
+        self.assertGreater(after, 0)
+        self.assertLess(after, before / 4)
+        np.testing.assert_array_equal(wide[:126], frame[:126])
+        np.testing.assert_array_equal(wide[130:], frame[130:])

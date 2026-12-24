@@ -666,9 +666,10 @@ Add `--r6-detail` to the [single-DNG command](#render-a-converted-r6-mark-iii-dn
 for **neutral and Adobe Color only**. Score the new TIFF with
 `Scripts/reference_score.py` and `--gradients`. Leave the Monochrome
 command unchanged. This opt-in offline experiment requires upright
-ISO 100 mosaics from the RF45mm F1.2 STM or RF50mm F1.4 L VCM
-with the tested crop, As Shot, fitted tone and only
-the bicubic camera warp. The desktop renderer is unchanged.
+ISO 100 mosaics with the tested crop, As Shot, fitted tone and only
+the bicubic camera warp. The results here cover the RF45mm F1.2 STM
+and RF50mm F1.4 L VCM. See the [RF20mm measurements](#check-r6-detail-on-the-rf20mm-lens)
+for the additional contrast limit. The desktop renderer is unchanged.
 
 The colour errors on 02 depend on the pixel's position in the Bayer
 pattern. After the profile, compute differences between each Lab pixel
@@ -742,31 +743,52 @@ and 0.997929 Y SSIM on 03. On 06 it scored 0.23187, 0.67470 and
 the six on 03 and 06. Monochrome still omits +8 Clarity. Other shoots,
 sensitivities and Develop edits remain open.
 
-### Keep R6 wide-angle controls separate
+### Check R6 detail on the RF20mm lens
 
-Test the frozen coefficients on Photography Blog samples 32 and 40
-with the RF20mm F1.4 L VCM at ISO 100, f/8 and f/5. These sit outside
-the eight frames above. Both unfiltered controls passed all three
-treatments. The proposed detail pass reduced colour error but added
-283 false colour edges out of 2,802,731 flat pairs at linear Y ≥ 1/8
-on 32 neutral. On 40 it raised Y RMSE from 0.0037245 to 0.0037282 in
-Adobe Color and from 0.0028588 to 0.0028653 in neutral. Three of 192
-gradient checks worsened across the four comparisons. Keep the
-unfiltered path on this lens. The command rejects the detail option.
+Use the same controlled recipe with `--r6-detail` on Photography Blog
+RF20mm F1.4 L VCM samples 32 and 40 at ISO 100, f/8 and f/5. These
+sit outside the eight frames above. Applying the RF45mm correction
+directly added 283 false colour edges out of 2,802,731 flat pairs at
+linear Y ≥ 1/8 on 32 neutral. On 40 it raised Y RMSE from 0.0037245
+to 0.0037282 in Adobe Color and from 0.0028588 to 0.0028653 in neutral.
+Halving the correction still added 1,503 false luminance edges in the
+brightest band on 40 Adobe Color.
 
-| Sample | Unfiltered treatment | Mean ΔE00 | p95 ΔE00 | Y SSIM |
+Reduce the gain near high contrast instead. For the RF20mm only,
+multiply the predicted Lab change by 0.75 / √(1 + d²/4), where d is
+the RMS lightness difference from the four axial neighbours. Keep the
+displacement weighting and endpoint protection. Freeze the coefficients
+and test two further exposures at f/11 (33) and f/1.4 (37). These
+share the same review and lens. No Monochrome adjustment is applied.
+
+| Sample | Treatment | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 32 | Neutral | 0.60412 | 0.50060 | 1.70104 | 1.44374 | 0.999344 | 0.999460 |
+| 32 | Adobe Color | 0.62484 | 0.54023 | 1.95527 | 1.75714 | 0.999332 | 0.999452 |
+| 40 | Neutral | 0.71387 | 0.60230 | 2.06444 | 1.87670 | 0.998991 | 0.999164 |
+| 40 | Adobe Color | 0.72219 | 0.62751 | 2.18240 | 2.00643 | 0.998851 | 0.999044 |
+| 33 | Neutral | 0.56710 | 0.48066 | 1.63026 | 1.41837 | 0.999131 | 0.999273 |
+| 33 | Adobe Color | 0.58044 | 0.50591 | 1.78324 | 1.58845 | 0.999117 | 0.999262 |
+| 37 | Neutral | 0.60212 | 0.46582 | 1.54586 | 1.20140 | 0.999551 | 0.999670 |
+| 37 | Adobe Color | 0.73659 | 0.63013 | 2.12048 | 1.91415 | 0.999441 | 0.999563 |
+
+All eight comparisons improved Y RMSE and reduced the number of
+pixels at ΔE00 ≥ 3. Across 258,355,200 pixels the count fell from
+4,395,921 to 3,548,224. Of 384 brightness-band gradient checks, 382
+improved and two tied. Endpoint matrices stayed identical.
+
+| Sample | Unchanged treatment | Mean ΔE00 | p95 ΔE00 | Y SSIM |
 |---|---|---:|---:|---:|
-| 32 | Neutral | 0.60412 | 1.70104 | 0.999344 |
-| 32 | Adobe Color | 0.62484 | 1.95527 | 0.999332 |
 | 32 | Adobe Monochrome | 0.36300 | 1.17874 | 0.997611 |
-| 40 | Neutral | 0.71387 | 2.06444 | 0.998991 |
-| 40 | Adobe Color | 0.72219 | 2.18240 | 0.998851 |
 | 40 | Adobe Monochrome | 0.53819 | 1.87144 | 0.995708 |
+| 33 | Adobe Monochrome | 0.41011 | 1.20693 | 0.997505 |
+| 37 | Adobe Monochrome | 0.45758 | 1.81126 | 0.997051 |
 
-All 54 required tiles aligned at zero. Of 462 dense tiles, 460 aligned
+All 12 controlled Lightroom Classic 16.1 pairs repeated exactly.
+All 108 required tiles aligned at zero. Of 924 dense tiles, 922 aligned
 at zero. One tile each on 40 Adobe Color and Monochrome was ambiguous.
-Both +1 EV controls brightened. Untouched repeats changed at 177 and
-248 pixels, so exclude both imports.
+All four +1 EV controls brightened. Untouched repeats changed at 177,
+248, 165 and 128 pixels in table order. Exclude all four imports.
 
 ### Read embedded R6 Mark III lens corrections
 

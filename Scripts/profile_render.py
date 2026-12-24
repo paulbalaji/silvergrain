@@ -240,7 +240,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
            fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False,
            zr_detail=False, monochrome_profile=None, r6_lens=False, canon_color_detail=False,
-           r6_detail=False, _r6_source=None):
+           r6_detail=False, _r6_source=None, _r6_wide=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if monochrome_profile is not None and (enhanced_profile is not None or import_iso is not None or import_detail):
         raise ValueError("Monochrome requires a controlled render without a colour Look or import filters")
@@ -523,7 +523,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         for y, strip in enumerate(strips()):
             frame[128*y:128*(y+1)] = strip
         if r6_detail:
-            yield from detail.strips(frame, *geometry)
+            yield from detail.strips(frame, *geometry, wide=_r6_wide)
             lens["r6Detail"] = True
             return
         if __package__:
@@ -609,8 +609,11 @@ def render_r6_dng(folder, **options):
                 or raw.tags.valueof(50829) != (98, 162, 4760, 7144)
                 or any(code in raw.tags for code in (50830, 51008, 51009))):
             raise ValueError("Expected an upright full-size lossless ISO 100 EOS R6 Mark III DNG")
-        if options.get("r6_detail") and exif.get("LensModel") not in ("RF45mm F1.2 STM", "RF50mm F1.4 L VCM"):
-            raise ValueError("R6 detail requires a tested RF45mm or RF50mm lens")
+        if options.get("r6_detail"):
+            lens = exif.get("LensModel")
+            if lens not in ("RF20mm F1.4 L VCM", "RF45mm F1.2 STM", "RF50mm F1.4 L VCM"):
+                raise ValueError("R6 detail requires a tested RF20mm, RF45mm or RF50mm lens")
+            options["_r6_wide"] = lens == "RF20mm F1.4 L VCM"
         # Compression 7 also covers lossy JPEG. These conversions put the
         # 16-bit lossless frame header immediately after SOI in every tile.
         for offset, size in zip(raw.dataoffsets, raw.databytecounts):

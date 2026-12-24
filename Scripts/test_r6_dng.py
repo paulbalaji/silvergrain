@@ -83,17 +83,18 @@ class R6DngTests(unittest.TestCase):
 
     def test_detail_lens_scope_does_not_restrict_the_control(self):
         exif = self.tags[34665]
-        with patch.object(profile_render.subprocess, "run") as probe, patch.object(profile_render, "render"):
-            for lens in (None, "RF20mm F1.4 L VCM"):
+        with patch.object(profile_render.subprocess, "run") as probe, patch.object(profile_render, "render") as render:
+            for lens in (None, "RF20mm", "RF35mm F1.4 L VCM"):
                 with self.subTest(lens=lens), self.assertRaisesRegex(ValueError, "RF45mm"):
                     exif["LensModel"] = lens
                     self.run_conversion(r6_detail=True)
             probe.assert_not_called()
             self.run_conversion()
-            for lens in ("RF45mm F1.2 STM", "RF50mm F1.4 L VCM"):
+            for lens in ("RF45mm F1.2 STM", "RF50mm F1.4 L VCM", "RF20mm F1.4 L VCM"):
                 exif["LensModel"] = lens
                 self.run_conversion(r6_detail=True)
-            self.assertEqual(probe.call_count, 3)
+                self.assertEqual(render.call_args.kwargs["_r6_wide"], lens == "RF20mm F1.4 L VCM")
+            self.assertEqual(probe.call_count, 4)
 
     def test_detail_requires_the_controlled_conversion_recipe(self):
         with tempfile.TemporaryDirectory() as tmp:
