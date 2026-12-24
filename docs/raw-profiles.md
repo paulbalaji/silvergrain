@@ -316,7 +316,7 @@ At [b2b9310](https://github.com/paulbalaji/silvergrain/commit/b2b9310182ae31c615
 | Adobe Color | 9/14 | 9/14 | 0.00103 | 0.00075 | 0.000005 |
 | Untouched import | 7/16 | 7/16 | 0.00043 | 0.00045 | 0.000005 |
 
-Neutral includes seven Q3, six lossless ZR, two R6 Mark III and one each from the 5D Mark IV, GR III and α7 IV. The controlled Look covers Q3, five ZR and both R6 Mark III scenes. Untouched import excludes both R6 Mark III references because Lightroom repeats differed. The iPhone 18 Pro has no reference. These are offline results with local profiles and the directional decoder for Q3 and ZR. They do not measure Develop edits.
+Neutral includes seven Q3, six lossless ZR, two R6 Mark III and one each from the 5D Mark IV, GR III and α7 IV. The controlled Look covers Q3, five ZR and both R6 Mark III scenes. Untouched import excludes both R6 Mark III references because Lightroom repeats differed. This public set excludes the iPhone 18 Pro. These are offline results with local profiles and the directional decoder for Q3 and ZR. They do not measure Develop edits.
 
 ### Separate Q3 camera calibration from the profile look
 
@@ -462,13 +462,26 @@ on existing controls. They do not expand the 18-scene benchmark.
 | α7 IV | 32,741,376 | 0.55549 | 1.34454 | 0.996047 |
 | R6 Mark III A | 32,294,400 | 0.40546 | 1.45503 | 0.997371 |
 
+We used the GR III command above and the [5D IV settings](#check-the-5d-mark-iv-dual-pixel-primary-image)
+with the fitted curve for both CR2s. For the other four, enable
+`--patch-shoulder --early-shoulder --recover-green` and supply the
+matching DNG to `--reference-dng`. Use the original DNG on Q3 and
+the converted DNG for calibration on the other three.
+
+| Camera | Probe | Additional renderer options |
+| --- | --- | --- |
+| ZR | `--zr-directional` | `--lens-source "$raw" --nikon-vignette` |
+| Q3 | [Q3 sensor export](#render-without-a-lightroom-capture) | `--camera-warp --bicubic --auto-black` |
+| α7 IV | `--a7iv-directional` | `--lens-source "$raw" --auto-black` |
+| R6 Mark III | `--dht-dcb --canon-levels` | `--camera-warp --bicubic --auto-black --cross-chroma --green-detail` |
+
 Each Lightroom reference repeated exactly. All nine required and 77
 supplementary tiles per exposure aligned. We also exported all seven
 as sRGB16 with the fitted response and no reference TIFF. All channels
 were equal at every pixel in both formats. On the GR III and both CR2s
 the sRGB pixels repeated exactly. The ICC creation timestamps changed.
-The sRGB checks verify delivery only. No iPhone Lightroom pair was
-available.
+The sRGB checks verify delivery only. The public set has no iPhone
+18 Pro Lightroom pair.
 
 ## Test sensor levels and highlight compression
 

@@ -160,7 +160,7 @@ uses a different pipeline.
 All 12 additional Monochrome frames repeated exactly in both renderers.
 All 108 required tiles aligned. Of 924 supplementary tiles, 922 aligned.
 One on Q3 E was ambiguous and one on Q3 F was weak. None of the 18
-frames met the absolute gate. No iPhone reference was available.
+frames met the absolute gate. The public set has no iPhone 18 Pro reference.
 
 We tested the best possible error for **one shared curve applied after
 export**. This test allows any output gray for every distinct gray RGB16
