@@ -26,6 +26,7 @@ test {
     _ = @import("profile_probe.zig");
     _ = @import("profile_render.zig");
     _ = @import("dng_gain_map.zig");
+    _ = @import("arw2_render.zig");
     _ = @import("enhanced_profile.zig");
     _ = @import("local_tone.zig");
     _ = @import("import_detail.zig");

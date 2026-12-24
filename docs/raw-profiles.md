@@ -1523,6 +1523,84 @@ Untouched import remains open. With directional interpolation and distortion ena
 
 With this neutral result, the [six-camera offline comparison](#six-camera-offline-comparison) moves from 14/18 to 15/18 neutral passes. Adobe Color stays at 10/14 and untouched import at 7/16. There is still no iPhone 18 Pro comparison or Develop sign-off.
 
+#### Decode the compressed Sony mosaic in Zig
+
+The [native probe](../Zig/arw2_render.zig) reads one upright, full-size
+ILCE-7M4 compressed RAW layout. It writes the visible camera RGB16
+buffer and metadata consumed by the same offline renderer as the
+LibRaw probe. No desktop setting changes. Lossless compression,
+uncompressed RAW, smaller images and other orientations are untested.
+
+Use Zig 0.17.1 and a new private output directory. Keep the original
+and its matching DNG conversion together. Verify the sensor samples
+before reusing the conversion’s calibration, crop and warp.
+
+```sh
+.build/toolchain/bin/python-zig run Zig/arw2_render.zig -OReleaseSafe -- "$raw" "$frame"
+"$py" Scripts/profile_render.py "$frame" "$dcp" "$out" \
+  --reference-dng "$converted" --camera-warp --bicubic --auto-black \
+  --patch-shoulder --early-shoulder --recover-green --fitted-tone \
+  --enhanced-profile "$look" --prophoto-reference "$colour"
+"$py" Scripts/reference_score.py "$out" "$colour" "$colour_repeat" --gradients
+```
+
+Set `dcp` to Sony ILCE-7M4 Adobe Standard, `look` to Adobe Color and
+`colour` and `colour_repeat` to the controlled Adobe Color pair. For each
+other treatment use its own ProPhoto pair and a fresh destination.
+
+* For neutral, omit the enhanced profile. Test both the converted DNG
+  warp above and the original ARW optics. For the latter replace
+  `--camera-warp --bicubic` with `--lens-source "$raw"`.
+* For Adobe Monochrome, use the original lens source and replace the
+  enhanced profile with `--monochrome-profile "$mono"`. This direct
+  projection omits the profile’s +8 Clarity.
+* For untouched import, retain the converted warp and Adobe Color.
+  Add `--sony-distortion --sony-vignette "$lcp" --import-iso 250 --import-detail`
+  for the tested FE 50mm F2.5 G, ISO 250 frame. The conversion supplies
+  BaselineSharpness 1.33. The matching local lens profile supplies shading.
+
+The [unpacker](../Zig/arw2_decode.zig) reads alternating even and odd
+groups of 16 samples. The four knees in tag `0x7010` expand the stored
+codes. The [reader](../Zig/arw2_input.zig) validates both green gains
+in `0x7313` and takes the As Shot neutral from those RGGB gains.
+
+On raw.pixls.us 6932 the unpacked mosaic matched LibRaw on all
+33,003,520 samples, including padding. The paired DNG clipped 57,978
+above-white samples to 16383, including 57,780 visible samples. All
+other codes matched. The probe caps the visible copy before interpolation
+and restores measured channels with single-precision scaling and
+truncation. All 98,841,792 visible RGB16 channel values matched the
+LibRaw-backed directional probe. Compare the `camera.bin` files with
+`cmp` after running the two probes to separate directories.
+
+Append `--relative` after `"$frame"` to compare the relative interpolation
+used on the Q3 at these same sensor levels. Both methods keep the same
+32,947,264 measured sites. Here are the fitted SDR results against
+Lightroom Classic 16.1, process 15.4, on **one** public exposure. Each
+comparison covered 32,741,376 pixels.
+
+| Treatment | Mean ΔE00 before | Mean ΔE00 relative | p95 ΔE00 before | p95 ΔE00 relative | Y SSIM before | Y SSIM relative |
+|---|---:|---:|---:|---:|---:|---:|
+| Neutral, ARW optics | 0.81550 | 0.72782 | 2.21258 | 1.88387 | 0.998660 | 0.998927 |
+| Neutral, DNG optics | 0.72965 | 0.63355 | 1.90716 | 1.52175 | 0.998679 | 0.998948 |
+| Adobe Color | 0.81658 | 0.71889 | 2.09899 | 1.72909 | 0.998636 | 0.998911 |
+| Adobe Monochrome | 0.55549 | 0.50417 | 1.34454 | 1.17865 | 0.996047 | 0.997085 |
+| Untouched import | 0.98106 | 0.94429 | 2.29777 | 2.14325 | 0.994180 | 0.995028 |
+
+All comparisons passed and all nine primary and 77 dense tiles aligned.
+The two neutral rows share a reference. The original directional path
+reproduced all five existing RGB16 outputs exactly. Adobe Color and
+untouched import also passed with both methods on the measured ramp.
+
+Relative interpolation reduced the count of pixels at ΔE00 ≥ 3 from
+683,854 to 406,524 in Adobe Color and from 84,800 to 25,141 in Adobe
+Monochrome. It added two white disagreements in each neutral check
+and one black disagreement on untouched import.
+On untouched import it increased missed luminance transitions from
+661,478 to 687,936 and spurious colour transitions from 161,088 to
+173,694 over 65,471,072 adjacent pairs. Keep it opt-in pending another
+scene and a check of shadow detail.
+
 #### Check the converted α7 IV warp
 
 For a second neutral measurement, replace `--lens-source "$raw"` above with `--camera-warp --bicubic`. Use the same directional probe and conversion. The DNG declares all 7040 columns active. Its optical centre is (3520, 2344) and its radius is half the stored diagonal. The decoder supplies only 7028 columns. Silvergrain keeps the DNG coordinates and rejects a sample if its filter needs any missing column.

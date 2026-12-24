@@ -207,7 +207,7 @@ pub const Ifd = struct {
             return error.InvalidDirectory;
         const size = count * @as(usize, switch (kind) {
             1, 2, 7 => 1,
-            3 => 2,
+            3, 8 => 2,
             4 => 4,
             5, 10 => 8,
             else => unreachable,

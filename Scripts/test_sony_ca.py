@@ -44,10 +44,23 @@ class SonyCATests(unittest.TestCase):
         with patch.dict(self.meta, demosaic="a7iv-directional", requestedQuality=-1):
             actual, _ = self.tables()
             np.testing.assert_array_equal(expected, actual)
-            for invalid in [dict(requestedQuality=11), dict(demosaic="zr-directional"),
+            for invalid in [dict(requestedQuality=11), dict(demosaic="zr-directional"), dict(demosaic="a7iv-relative"),
                             dict(black=[64] * 4), dict(white=16314)]:
                 with self.subTest(change=invalid), patch.dict(self.meta, **invalid), self.assertRaises(ValueError):
                     self.tables()
+
+    def test_native_probe_keeps_directional_geometry_and_levels(self):
+        expected, _ = self.tables()
+        self.meta.update(decoder="silvergrain-arw2", demosaic="a7iv-directional")
+        self.meta.pop("requestedQuality")
+        for method in ("a7iv-directional", "a7iv-relative"):
+            with patch.dict(self.meta, demosaic=method):
+                actual, _ = self.tables()
+                np.testing.assert_array_equal(expected, actual)
+        for invalid in [dict(demosaic=None), dict(requestedQuality=11), dict(black=[64] * 4),
+                        dict(white=16314), dict(width=7040), dict(decoder="other")]:
+            with self.subTest(change=invalid), patch.dict(self.meta, **invalid), self.assertRaises(ValueError):
+                self.tables()
 
     def test_converted_warp_keeps_stored_centre_and_rejects_padding(self):
         # The crop begins 12 columns into a 7040-wide DNG, but the probe

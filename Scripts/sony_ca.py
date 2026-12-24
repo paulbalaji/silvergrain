@@ -11,10 +11,14 @@ import tifffile
 
 def check_probe(meta):
     method, quality = meta.get("demosaic"), meta.get("requestedQuality")
-    supported = (method is None and quality == 11) or (
-        method == "a7iv-directional" and quality == -1 and meta.get("black") == [512] * 4 and meta.get("white") == 16383)
-    if (meta["model"] != "Sony ILCE-7M4" or meta["orientation"] != 1
-            or meta.get("decoder") != "sony_arw2_load_raw()" or not supported
+    decoder = meta.get("decoder")
+    libraw = decoder == "sony_arw2_load_raw()"
+    native = decoder == "silvergrain-arw2" and quality is None
+    directional = ((libraw and method == "a7iv-directional" and quality == -1)
+                   or (native and method in ("a7iv-directional", "a7iv-relative")))
+    supported = (libraw and method is None and quality == 11) or (
+        directional and meta.get("black") == [512] * 4 and meta.get("white") == 16383)
+    if (meta["model"] != "Sony ILCE-7M4" or meta["orientation"] != 1 or not supported
             or meta["crop"] != [12, 8, 7008, 4672]
             or (meta["width"], meta["height"], meta["rawWidth"], meta["rawHeight"],
                 meta["left"], meta["top"]) != (7028, 4688, 7040, 4688, 0, 0)):
@@ -155,7 +159,7 @@ def reader(folder, source, meta, library, distortion=False, profile=None):
     def read(start, stop):
         dst = np.empty((stop - start, meta["crop"][2], 3), np.uint16)
         if warp(frame, frame.shape[1], frame.shape[0], crop, dst, start, stop - start, tables, radial, shading,
-                meta.get("demosaic") == "a7iv-directional"):
+                meta.get("demosaic") in ("a7iv-directional", "a7iv-relative")):
             raise ValueError("Invalid Sony correction or insufficient camera margins")
         return dst
 

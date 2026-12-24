@@ -34,8 +34,8 @@ pub fn demosaic(raw: []const u16, width: usize, height: usize, output: [][3]u16,
     return interpolate(q3_levels, raw, width, height, output, neutral);
 }
 
-/// Q3-only relative interpolation. Sony uses the same levels but retains
-/// the additive reconstruction above.
+/// Relative interpolation for the Q3 and the optional ILCE-7M4 comparison.
+/// Both have black 512 and white 16383.
 pub fn q3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
     return interpolate(.{ .black = q3_levels.black, .relative = true }, raw, width, height, output, neutral);
 }
