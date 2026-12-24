@@ -170,14 +170,18 @@ These seven models are required for [RAW support](https://github.com/paulbalaji/
 
 On macOS 27.3, at least one original from each model passed full-size JPEG export at both 0 and +1 EV. Results apply only to the samples tested. No model has cleared the full Lightroom comparison yet.
 
+On 18 public scenes from six bodies, the [offline camera pipelines](docs/raw-profiles.md#preserve-colour-when-sharpening-a-q3-import) passed 46 of 52 comparisons with Lightroom Classic. That covers 17/18 controlled neutral, 16/18 controlled Adobe Color and 13/16 untouched imports. Separate [calibrated Adobe Monochrome replays](docs/reference-rendering.md#controlled-monochrome-measurements) passed 18/18. Highlight clipping and Clarity still differ.
+
+The app uses macOS RAW decoding. On [six public frames](docs/reference-rendering.md#test-both-sdr-looks-from-app-neutral), the app passed 0/11 eligible import and neutral comparisons. Offline profile replays from that neutral output passed 0/12. The app’s own Monochrome treatment passed 0/6. These tests lack an iPhone 18 Pro reference.
+
 | Camera | Required original | Sample results |
 |---|---|---|
-| Leica Q3 | DNG | Passed. With a local camera profile, the [offline Zig sensor path](docs/raw-profiles.md#compare-the-q3-sensor-path-with-a-local-profile) passed neutral and Adobe Color on five of seven frames and untouched import on three of seven. |
-| Canon EOS R6 Mark III | CR3 | Passed |
-| Nikon ZR | NEF | Six upright lossless NEFs passed [lens alignment](docs/reference-rendering.md#nikon-zr-lens-alignment) with one zoom lens. The app missed the colour targets. A separate [offline directional decoder](docs/raw-profiles.md#directional-interpolation-on-lossless-zr-files) passed 5/6 neutral and 3/6 untouched comparisons. High Efficiency★ failed in the app. The [LibRaw diagnostic](docs/raw-profiles.md#nikon-zr-decode-check) is separate. |
-| Canon EOS 5D Mark IV | CR2 | Standard RAW, Dual Pixel RAW, mRAW and sRAW passed. A multiple-exposure CR2 failed. |
-| Sony α7 IV (ILCE-7M4) | ARW | Passed. The [offline ARW2 decoder](docs/raw-profiles.md#directional-interpolation-on-sony-α7-iv-arw2) met the neutral targets on one scene. Untouched import still missed. |
-| Ricoh GR III | DNG | Passed. The [offline directional decoder](docs/raw-profiles.md#directional-interpolation-on-the-ricoh-gr-iii) met the neutral targets on one scene. Untouched import still missed. |
+| Leica Q3 | DNG | Passed. The [offline sensor path](docs/raw-profiles.md#test-relative-interpolation-on-the-q3) passed 7/7 neutral, 7/7 Adobe Color and 6/7 untouched comparisons. |
+| Canon EOS R6 Mark III | CR3 | Passed. Two untouched imports were excluded from the offline comparison because the Lightroom repeats changed. |
+| Nikon ZR | NEF | Six upright lossless NEFs passed [lens alignment](docs/reference-rendering.md#nikon-zr-lens-alignment) with one zoom lens. The app missed the colour targets. A separate [offline directional decoder](docs/raw-profiles.md#directional-interpolation-on-lossless-zr-files) passed 5/6 neutral, 4/6 Adobe Color and 4/6 untouched comparisons. High Efficiency★ failed in the app. The [LibRaw diagnostic](docs/raw-profiles.md#nikon-zr-decode-check) is separate. |
+| Canon EOS 5D Mark IV | CR2 | Standard RAW, Dual Pixel RAW, mRAW and sRAW passed. A multiple-exposure CR2 failed. The offline comparison estimated exposure on the same frame. |
+| Sony α7 IV (ILCE-7M4) | ARW | Passed. The [offline ARW2 decoder](docs/raw-profiles.md#directional-interpolation-on-sony-α7-iv-arw2) passed neutral, Adobe Color and [untouched import](docs/raw-profiles.md#combine-scene-colour-and-dng-sharpening) on one scene. |
+| Ricoh GR III | DNG | Passed. The [offline directional decoder](docs/raw-profiles.md#directional-interpolation-on-the-ricoh-gr-iii) passed neutral, Adobe Color and untouched import on one scene. |
 | iPhone 18 Pro | DNG | Mosaic and linear RGB DNG passed. ProRAW rendering still needs a Lightroom comparison. |
 
 The [offline DNG rescue tool](docs/raw-profiles.md#recover-an-unsupported-mosaic) can make editable copies of two tested variants that macOS failed to open directly. Keep the originals. The [camera test procedure](docs/reference-rendering.md#verify-the-required-raw-cameras) tracks decoding and delivery separately from colour, lens correction and detail.

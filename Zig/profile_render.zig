@@ -10,7 +10,7 @@ const headroom = @import("profile_headroom.zig");
 const scene = @import("import_scene.zig");
 const wb = @import("dcp_neutral.zig");
 const Stage = enum(u8) { matrix, map, look, tone };
-const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover };
+const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover, early_white };
 
 pub const Response = [4097]f64;
 
@@ -211,11 +211,12 @@ export fn sg_profile_render(
         if (!validResponse(samples)) return 4;
     }
     if (!std.math.isFinite(camera_black) or camera_black < 0 or (camera_black > 0 and response == null)) return 4;
-    if (highlight_mode > @backingInt(Highlights.early_recover)) return 7;
+    if (highlight_mode > @backingInt(Highlights.early_white)) return 7;
     const mode: Highlights = @fromBackingInt(highlight_mode);
     const preserve = mode != .none;
-    const recover = mode == .patch_recover or mode == .early_recover;
-    const early = mode == .early or mode == .early_recover;
+    const white = mode == .early_white;
+    const recover = mode == .patch_recover or mode == .early_recover or white;
+    const early = mode == .early or mode == .early_recover or white;
     if (preserve and (response == null or ev < 0 or linear_gain)) return 7;
     const look = if (blob) |bytes_look| blk: {
         // A negative offset can precede the Look as a linear gain.
@@ -251,6 +252,12 @@ export fn sg_profile_render(
     // Reuse the existing clip/matrix/map path with the look deferred.
     transform.look = null;
     if (stage == .matrix) transform.map1 = null;
+    // Keep the fully clipped patch on the same camera path as the strip.
+    // The spatial term in recoverAt vanishes for a constant field.
+    const sensor_white = if (white) blk: {
+        const full = headroom.recoverGreen(.{ 1, 1, 1 }, transform.neutral);
+        break :blk headroom.develop(transform, full, ramp, profile.look, patch, early) catch return 4;
+    } else null;
     for (input[0..count], output[0..count], 0..) |src, *dst, i| {
         var camera = headroom.unpack(src);
         if (recover) camera = headroom.recoverAt(input[0..count], width, i, camera, transform.neutral);
@@ -264,6 +271,7 @@ export fn sg_profile_render(
             }
             break :blk mapped;
         };
+        if (sensor_white) |cast| rgb = headroom.neutralizeWhite(src, rgb, cast);
         if (black > 0) rgb = adjustBlack(rgb, black);
         if (import_iso != 0) {
             // Neighbours must still be in linear ProPhoto when filtering.

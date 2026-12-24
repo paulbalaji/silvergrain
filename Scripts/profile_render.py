@@ -200,7 +200,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
-           fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None):
+           fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if import_iso is not None:
         if type(import_iso) is not int or not 1 <= import_iso < 65535:
@@ -256,6 +256,10 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         # Match Highlights in Zig/profile_render.zig. Each shoulder position
         # has a plain mode followed by the corresponding recovery mode.
         highlight_mode = (4 if early_shoulder else 2) + int(recover_green)
+    if neutralize_white:
+        if not (early_shoulder and recover_green):
+            raise ValueError("White neutralization requires early shoulder and green recovery")
+        highlight_mode = 6
     # Lossless ZR probes keep the full 14-bit sensor range. For this
     # path the matched DNG white is applied to camera RGB after warp
     # and shading, before the shoulder.
@@ -413,7 +417,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 importISO=import_iso, linearGain=linear_gain, smoothChroma=smooth_chroma,
                 autoBlack=auto_black, shadowBlack=float(info[7]),
                 cameraWarp=camera_warp, preserveHighlights=preserve_highlights, patchShoulder=patch_shoulder,
-                earlyShoulder=early_shoulder, recoverGreen=recover_green, bicubic=bicubic, crossChroma=cross_chroma,
+                earlyShoulder=early_shoulder, recoverGreen=recover_green, neutralizeWhite=neutralize_white,
+                bicubic=bicubic, crossChroma=cross_chroma,
                 greenDetail=green_detail, enhancedProfile=look and look["name"], enhancedSHA256=look and look["sha256"],
                 hasMap=bool(info[3]), hasLookTable=bool(info[4]), hasCurve=bool(info[5]), **lens)
 
@@ -455,6 +460,8 @@ if __name__ == "__main__":
                         help="Apply the matching reference DNG warp in camera RGB before the profile")
     parser.add_argument("--bicubic", action="store_true", help="Use cubic convolution for the camera warp")
     parser.add_argument("--early-shoulder", action="store_true", help="Apply the patch shoulder before both DCP tables")
+    parser.add_argument("--neutralize-white", action="store_true",
+                        help="Reduce the measured sensor white cast in bright highlights")
     parser.add_argument("--recover-green", action="store_true", help="Estimate clipped green before the patch shoulder")
     parser.add_argument("--cross-chroma", action="store_true", help="Filter camera chroma using four adjacent pixels")
     parser.add_argument("--green-detail", action="store_true",

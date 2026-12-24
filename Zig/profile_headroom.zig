@@ -114,6 +114,37 @@ pub fn recoverAt(pixels: []const [3]u16, width: usize, i: usize, camera: RGB, ne
     return .{ camera[0], camera[1] + lift + gate * (3.0 / 32.0) * change, camera[2] };
 }
 
+/// A fully saturated camera patch can develop with a cast because green
+/// recovery and the profile treat its three channels differently. Project
+/// that cast onto the current pixel's colour direction, normalizing both
+/// by their peaks. Reduce only the aligned component, without changing
+/// channel order, hue or the peak passed to the tone curve.
+pub fn neutralizeWhite(sample: [3]u16, rgb: RGB, white: RGB) RGB {
+    const low = @min(sample[0], sample[1], sample[2]);
+    if (low < 32768) return rgb;
+
+    const peak = @max(rgb[0], rgb[1], rgb[2]);
+    const white_peak = @max(white[0], white[1], white[2]);
+    const mean = (rgb[0] + rgb[1] + rgb[2]) / 3;
+    const white_mean = (white[0] + white[1] + white[2]) / 3;
+    var dot: f64 = 0;
+    var norm: f64 = 0;
+    for (rgb, white) |c, w| {
+        const a = (c - mean) * white_peak;
+        const b = (w - white_mean) * peak;
+        dot += a * b;
+        norm += a * a;
+    }
+    if (dot <= 0) return rgb;
+
+    // Fade in over the last stop of the weakest camera channel.
+    const strength = 2 * @as(f64, @floatFromInt(low)) / 65535 - 1;
+    const weight = strength * @min(1, dot / norm);
+    var result: RGB = undefined;
+    for (&result, rgb) |*v, c| v.* = c + (peak - c) * weight;
+    return result;
+}
+
 /// Use the caller's deferred LookTable and linear exposure multiplier.
 pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table, patch: ?PatchShoulder, early_shoulder: bool) !RGB {
     if (!(ramp > 0) or !std.math.isFinite(ramp)) return error.InvalidGain;
@@ -277,5 +308,36 @@ test "green lift has bounded support and leaves dark and saturated neighbours al
     for ([_][3]u16{ .{ 20000, 9000, 20000 }, .{ 0, 65535, 0 }, .{ 1, 65535, 1 }, .{ 8191, 65535, 8191 }, .{ 1000, 65535, 49151 } }) |guard| {
         pixels[1] = guard;
         try std.testing.expectEqual(unpack(guard), recoverAt(&pixels, 3, 1, unpack(guard), n));
+    }
+}
+
+test "saturated camera white removes only a matching cast" {
+    const full: [3]u16 = @splat(65535);
+    const cast = RGB{ 1, 0.9375, 0.875 };
+    const opposite = RGB{ 0.875, 0.9375, 1 };
+    const grey: RGB = @splat(0.875);
+    try std.testing.expectEqual(@as(RGB, @splat(1)), neutralizeWhite(full, cast, cast));
+    try std.testing.expectEqual(opposite, neutralizeWhite(full, opposite, cast));
+    try std.testing.expectEqual(grey, neutralizeWhite(full, grey, cast));
+    try std.testing.expectEqual(cast, neutralizeWhite(full, cast, grey));
+    try std.testing.expectEqual(cast, neutralizeWhite(full, cast, .{ 0, 0, 0 }));
+    try std.testing.expectEqual(cast, neutralizeWhite(full, .{ 1, 0.875, 0.75 }, cast));
+}
+
+test "white correction fades with the weakest camera channel and never raises the peak" {
+    const cast = RGB{ 0.95, 0.98, 1.0 };
+    for (0..3) |channel| {
+        var previous = cast;
+        for ([_]u16{ 0, 32767, 32768, 49151, 65534, 65535 }) |level| {
+            var sample: [3]u16 = @splat(65535);
+            sample[channel] = level;
+            const rgb = neutralizeWhite(sample, cast, cast);
+            try std.testing.expectEqual(cast[2], rgb[2]);
+            try std.testing.expect(rgb[0] <= rgb[1] and rgb[1] <= rgb[2]);
+            if (level < 32768) try std.testing.expectEqual(cast, rgb);
+            for (rgb, previous) |value, old| try std.testing.expect(value >= old);
+            previous = rgb;
+        }
+        try std.testing.expectEqual(@as(RGB, @splat(1)), previous);
     }
 }

@@ -246,7 +246,7 @@ class ProfileRenderTests(unittest.TestCase):
     def test_experiment_dependencies(self):
         output = self.root / "bad.npy"
         for change in (dict(import_detail=True), dict(bicubic=True), dict(cross_chroma=True, smooth_chroma=True),
-                       dict(early_shoulder=True), dict(recover_green=True), dict(green_detail=True),
+                       dict(early_shoulder=True), dict(recover_green=True), dict(neutralize_white=True), dict(green_detail=True),
                        dict(sony_distortion=True), dict(sony_distortion=True, lens_source=self.profile),
                        dict(sony_vignette=self.profile), dict(nikon_vignette=True),
                        dict(nikon_vignette=True, lens_source=self.profile)):
@@ -329,6 +329,28 @@ class ProfileRenderTests(unittest.TestCase):
                 self.assertFalse(np.array_equal(frame[30], frame[31]))
                 for y in (127, 256):
                     np.testing.assert_array_equal(frame[y-1:y+3], frame[31:35])
+
+    def test_white_correction_preserves_peak_and_strip_boundaries(self):
+        self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)])
+        meta = dict(self.meta, orientation=1, height=260, crop=[0, 0, 5, 260])
+        (self.root / "meta.json").write_text(json.dumps(meta))
+        camera = np.full((260, 5, 3), 65535, dtype="<u2")
+        for y in (32, 128, 256):
+            camera[y, 1, 2] = 25000
+        camera.tofile(self.root / "camera.bin")
+        args = dict(fitted_tone=True, patch_shoulder=True, early_shoulder=True, recover_green=True)
+        plain = self.root / "plain.npy"
+        corrected = self.root / "corrected.npy"
+        render(self.root, self.profile, plain, **args)
+        info = render(self.root, self.profile, corrected, neutralize_white=True, **args)
+        self.assertTrue(info["neutralizeWhite"])
+        before, after = np.load(plain), np.load(corrected)
+        self.assertGreater(np.ptp(before[4, 2]), 0)
+        self.assertEqual(np.ptp(after[4, 2]), 0)
+        np.testing.assert_array_equal(after.max(axis=2), before.max(axis=2))
+        for y in (32, 128, 256):
+            np.testing.assert_array_equal(after[y, 1], before[y, 1])
+            np.testing.assert_array_equal(after[y-2:y+3], after[30:35])
 
     def test_camera_warp_precedes_profile_and_chroma_filter(self):
         # Each plane is a linear ramp. A constant radial factor maps it to

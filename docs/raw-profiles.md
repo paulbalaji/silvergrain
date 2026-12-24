@@ -1338,3 +1338,44 @@ disagreements. The remaining miss measured 1.05021 mean and 3.42095
 p95 ΔE00. Carrying forward the controlled scores gives 13/16 untouched
 and 46/52 overall. The additional pass is a Q3 import. This comparison
 excludes Monochrome, HDR and the app's rendering path.
+
+### Check the sensor white cast
+
+For the [relative Q3 comparison](#test-relative-interpolation-on-the-q3),
+run `Scripts/profile_render.py` twice with the same measured response,
+`--patch-shoulder --early-shoulder --recover-green` and separate outputs.
+Add `--neutralize-white` only on the second run. Keep colour detail on
+both controlled renders and lightness sharpening on both imports.
+For [Monochrome replay](reference-rendering.md#controlled-monochrome-measurements),
+use each neutral before colour detail, without Clarity.
+
+Green recovery and the camera profile can tint a fully clipped patch.
+The optional correction develops a synthetic white through those steps
+and reduces the matching tint in bright pixels. It leaves the largest
+channel unchanged before black adjustment and the creative Look.
+The correction fades out as the weakest camera channel falls from full
+to half scale. These are processed values after warp and filtering.
+They can reach full scale even when the original sensor sites did not.
+
+Two public Q3 frames with clipped highlights informed this experiment.
+Each comparison covers 60,318,720 RGB16 pixels. A white disagreement
+means that all three channels reached 65,535 in only one image.
+
+| Frame and treatment | White disagreements before | White disagreements after | Mean ΔE00 before | Mean ΔE00 after |
+|---|---:|---:|---:|---:|
+| E neutral | 1,683,401 | 248,827 | 0.79920 | 0.76525 |
+| E Adobe Color | 1,734,396 | 250,754 | 0.85458 | 0.84759 |
+| E untouched | 1,751,430 | 229,424 | 0.94538 | 0.93833 |
+| E Monochrome | 1,782,609 | 221,147 | 0.74583 | 0.74398 |
+| G neutral | 1,582 | 426 | 0.55766 | 0.55754 |
+| G Adobe Color | 1,686 | 496 | 0.67029 | 0.67025 |
+| G untouched | 1,760 | 422 | 0.74629 | 0.74625 |
+| G Monochrome | 2,202 | 231 | 0.432104 | 0.432098 |
+
+On E neutral, the correction missed 6,828 white pixels and turned
+241,999 others white. At those extra whites the weakest Lightroom
+channel was a median of two codes below white and at most 185 codes
+below. The neutral render missed 535 more colour transitions, and
+untouched Y SSIM fell from 0.9971242 to 0.9971234. The correction
+remains an offline option. All eight comparisons already passed.
+It adds no passes to the six-camera result above.
