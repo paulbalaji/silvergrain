@@ -719,6 +719,8 @@ On the seven public Q3 Monochrome outputs from the native RenderPairs diagnostic
 
 #### Test local brightness and contrast on direct Monochrome renders
 
+These tests use the earlier reconstruction, before the
+[high ISO Monochrome change](#reconstruct-green-for-high-iso-q3-monochrome).
 The ISO 8000 exposure Q6 from the [eight additional Q3 frames](raw-profiles.md#test-the-frozen-q3-replay-on-eight-new-frames)
 passed both ΔE00 limits but missed the linear Y SSIM threshold of 0.99.
 Even with a different brightness and contrast adjustment for every 8×8
@@ -785,6 +787,8 @@ pixels. Use the [direct SDR renderer](raw-profiles.md#render-a-q3-sdr-comparison
 with Adobe Standard v2 and the corresponding local Look. Keep sharpening
 and noise reduction at zero. The Monochrome renderer omits +8 Clarity.
 
+The following measurements use the reconstruction in `68a9fd2`.
+See the [updated Monochrome measurements](#reconstruct-green-for-high-iso-q3-monochrome) below.
 All twelve controlled Lightroom exports repeated exactly. All 108
 required tiles aligned. For each Look, 461 of 462 additional tiles
 aligned and one on H5 was ambiguous. All five new neutral exports matched
@@ -839,6 +843,57 @@ still failed. On H1 the number of missed colour edges in Adobe Color
 rose from 80,007 to 81,012 across the six gradient bands. On the ISO
 100 control Q1, Monochrome black endpoint disagreements rose from
 10,285 to 10,392 pixels. We rejected this change.
+
+#### Reconstruct green for high ISO Q3 Monochrome
+
+This change applies only to the direct `RenderPairs --q3-sdr` Adobe
+Monochrome comparison. It leaves the measured sensor sites in place.
+At red and blue sites, match the colour pedestal to the as-shot neutral
+and move the directional green estimate seven eighths of the way toward
+the mean of the two axes. For each axis let S be the geometric mean
+of the two lifted green samples minus their 192-code pedestal. Move
+the exponent on the colour ratio from half the channel neutral toward
+1/2 by a fraction `(1 + 2w) / 3`, where `w = S² / (S² + (ISO/4)²)`.
+
+After the Look, reduce the near-black lift by multiplying linear Y by
+`1 − (3/16) × (1 − Y) / (1 + 256Y)` inside (0, 1). Black and white stay
+fixed. We rejected a hard cutoff because it increased false clipping.
+
+These are the full corrections at ISO 3200 and above. Fade them in
+linearly with ISO from 800 to 3200. Missing or unsupported EXIF ISO
+leaves the output unchanged. The six full-size frames below come from
+one public collection and informed the fit. Treat them as calibration
+results. Each covers 60,318,720 pixels with the same controlled
+Lightroom pair and scoring thresholds as above.
+
+| Frame | ISO | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM | Pass |
+|---|---:|---:|---:|---:|---|
+| Q6 | 8000 | 0.506484 | 1.590765 | 0.993730 | Yes |
+| H1 | 8000 | 0.691806 | 1.780783 | 0.990780 | Yes |
+| H2 | 3200 | 0.466142 | 1.567437 | 0.995718 | Yes |
+| H3 | 6400 | 0.500674 | 1.596135 | 0.994992 | Yes |
+| H4 | 12500 | 0.678799 | 2.079044 | 0.991540 | Yes |
+| H5 | 5000 | 0.614081 | 1.557578 | 0.990419 | Yes |
+
+All 54 required and 462 supplementary tiles aligned. Across the six
+frames, mean frame ΔE00 fell from 0.844382 to 0.576331, mean frame
+p95 from 2.497276 to 1.695290 and mean linear Y SSIM rose from
+0.980022 to 0.992863. Of 361,912,320 pixels, 2,451,997 still had
+ΔE00 ≥ 3, down from 10,294,437.
+
+Mean absolute gradient error, misses, reversals and spurious edges
+were no worse on any frame in any of the six luminance bands. On
+421,638 adjacent pairs in the flat interiors defined above, absolute
+and squared error both fell on every frame. Splitting by direction
+and row and column parity, mean absolute error fell in all 48 groups.
+Mean squared error rose in five groups by at most 1.1%.
+
+Some shadow errors remain. Among dim reference pairs with one black
+pixel and both Y below 0.01, H2 had 18 reversed edges, up from 16.
+Across all six frames, false black pixels rose from 4,422 to 4,438
+while total black endpoint disagreements fell from 4,652,987 to
+4,639,451. Adobe Color still misses both colour limits on all six.
+The desktop app, untouched import and Develop scores are unchanged.
 
 ## Diagnose lens repeatability
 

@@ -3,6 +3,7 @@ const std = @import("std");
 const dng = @import("dng_warp.zig");
 const gr3 = @import("gr3_dng.zig");
 const ricoh = @import("gr3_frame.zig");
+const bayer = @import("bayer.zig");
 const q3 = @import("q3_render.zig");
 const matrix = @import("dcp_matrix.zig");
 const profiles = @import("dcp.zig");
@@ -49,9 +50,9 @@ fn decodeTable(table: *[65536]f64) void {
 
 // Keep the full active area until bicubic correction has sampled the margins.
 // Only the upright crop and one strip of floating point codes are needed here.
-fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, neutral: RGB, w: usize, h: usize, relative: bool) ![]Camera {
+fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, neutral: RGB, w: usize, h: usize, relative: bool, mono_iso: u16) ![]Camera {
     const frame = if (relative)
-        try q3.relativeFrame(allocator, data, h > w, neutral)
+        try q3.relativeFrame(allocator, data, h > w, neutral, mono_iso)
     else
         try q3.cameraFrame(allocator, data, h > w, neutral);
     defer allocator.free(frame);
@@ -86,6 +87,7 @@ const Render = struct {
     decode: ?*const [65536]f64 = null,
 
     import_iso: u16 = 0,
+    mono_noise: f64 = 0,
 
     fn linearPixel(self: *const Render, i: usize) !RGB {
         const src = headroom.unpack(self.camera[i]);
@@ -188,7 +190,7 @@ const Render = struct {
                     const linear = self.develop(i) catch return;
                     const rgb: Camera = switch (self.treatment) {
                         .srgb => encode(linear),
-                        .monochrome => @splat(proPhoto(scene.luminance(linear))),
+                        .monochrome => @splat(proPhoto(monoLuminance(scene.luminance(linear), self.mono_noise))),
                         .prophoto => .{
                             proPhoto(@as(f32, @floatCast(linear[0]))),
                             proPhoto(@as(f32, @floatCast(linear[1]))),
@@ -278,6 +280,33 @@ test "GR III SDR rejects wrong dimensions, invalid inputs and missing Looks befo
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
+fn monoLuminance(y: f64, noise: f64) f64 {
+    // Reduce the near-black lift smoothly without discarding dim
+    // transitions. The correction is bounded by 1/1024 in linear Y.
+    if (noise == 0 or y <= 0 or y >= 1) return y;
+    return y * (1 - 0.1875 * noise * (1 - y) / (1 + 256 * y));
+}
+
+test "Q3 Monochrome sensor response fades in and leaves white fixed" {
+    try std.testing.expectEqual(0, bayer.monoStrength(0));
+    try std.testing.expectEqual(0, bayer.monoStrength(800));
+    try std.testing.expectEqual(1.0 / 3.0, bayer.monoStrength(1600));
+    try std.testing.expectEqual(1, bayer.monoStrength(3200));
+    try std.testing.expectEqual(1, bayer.monoStrength(12500));
+    try std.testing.expectEqual(0.125, monoLuminance(0.125, 0));
+    try std.testing.expectEqual(0, monoLuminance(0, 1));
+    var previous: f64 = 0;
+    for (1..65536) |level| {
+        const y = @as(f64, @floatFromInt(level)) / 65535;
+        const mapped_y = monoLuminance(y, 1);
+        try std.testing.expect(mapped_y > previous and mapped_y <= y);
+        try std.testing.expect(y - mapped_y < 1.0 / 1024.0);
+        previous = mapped_y;
+    }
+    try std.testing.expect(monoLuminance(4.0 / 65535.0, 1) > 0);
+    try std.testing.expectEqual(1, monoLuminance(1, 1));
+}
+
 fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look) c_int {
     var geometry: [17]f64 = undefined;
     if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return 1;
@@ -293,12 +322,14 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h
     const ramp = @exp2(p.exposure_offset);
     const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
     const allocator = std.heap.page_allocator;
-    const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb) catch return 5;
+    const mono_iso: u16 = if (treatment == .monochrome) dng.q3ImportIso(data) catch 0 else 0;
+    const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb, mono_iso) catch return 5;
     defer allocator.free(camera);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
     return runProfile(.{
         .sensor = .{ .q3 = patch },
+        .mono_noise = bayer.monoStrength(mono_iso),
         .import_iso = iso,
         .look = look,
         .treatment = treatment,

@@ -150,8 +150,11 @@ The native path applies the Look table before the base tone response
 and the Look curve after it. Neutral and Adobe Color then use the
 [bounded colour detail pass](#check-colour-detail-on-controlled-q3-renders)
 with a row of context on each side of a strip. Monochrome projects the
-Look result to D50 luminance before encoding. It omits the profile’s
-+8 Clarity. This direct projection avoids inverting a previously
+Look result to D50 luminance before encoding. On the Q3, the
+[high ISO adjustment](reference-rendering.md#reconstruct-green-for-high-iso-q3-monochrome)
+changes green interpolation and the shadow response above ISO 800.
+Monochrome omits the profile’s +8 Clarity. This direct projection
+avoids inverting a previously
 quantised neutral image. Output uses a single gamma of 461/256,
 including in the shadows.
 
@@ -3081,7 +3084,7 @@ colour transitions. Q6 added 2,017 spurious luminance transitions and
 212 missed colour transitions. Mean absolute colour gradient error
 increased on both frames. Clipped channel counts were unchanged.
 
-The separate zero-detail native comparisons passed 7/8 for neutral,
+The original zero-detail native comparisons passed 7/8 for neutral,
 7/8 for Adobe Color and 7/8 for Adobe Monochrome without the profile’s
 +8 Clarity. Every control missed only Q6. The three respective mean
 ΔE00 scores on Q6 were 3.312, 3.175 and 0.774. Monochrome met both
@@ -3089,6 +3092,9 @@ colour limits but missed Y SSIM at 0.98277. All 24 controlled pairs
 had identical repeats and aligned on all nine required tiles. Each
 treatment had one ambiguous additional tile on Q5. All +1 EV checks
 brightened the neutral reference. Those checks do not score Develop.
+The [later Monochrome adjustment](reference-rendering.md#reconstruct-green-for-high-iso-q3-monochrome)
+raised Q6 above the SSIM threshold for a total of 8/8 controlled
+Monochrome passes on these exposures.
 
 ### Isolate the Q3 high ISO colour noise estimate
 
