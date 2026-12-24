@@ -3315,11 +3315,23 @@ Simply doubling the gain clipped at least one channel on 1,119,507
 pixels that Lightroom kept below white in sample 32’s neutral render.
 Highlight compression reduced that count to six.
 
+At red and blue sensor sites we blend the directional estimate of
+missing green with a relative estimate. The relative weight is
+`g² / (g² + 16s)`, rounded to the nearest 1/1024. Here `g` is the
+larger absolute difference between opposing green neighbours and
+`s` is the sum of the four green samples after subtracting the black
+level, with a minimum of one. The factor 16 is empirical. The blend
+keeps the directional estimate where the green samples agree.
+Using relative interpolation alone increased sampled Adobe Color
+error on samples 32 and 33. The GR III still uses the original red
+and blue interpolation and keeps measured samples.
+
 Neutral and Color also use a 3 × 3 colour detail pass. The centre
 pixel’s lightness difference from its local average limits the chroma
 correction in flat areas. On #3115 this reduced Adobe Color p95 ΔE00
-from 3.16780 to 2.99549. All ten original scenes informed this
-adjustment. The limit is 3.
+from 3.16780 to 2.99549 before the green change. With both changes
+it reached 2.73627. All ten original scenes informed the colour
+detail adjustment. The limit is 3.
 
 Monochrome omits +8 Clarity. On sample 22, the D50 projection of
 the Monochrome Look rendered saturated blues too dark. For the GR III
@@ -3327,8 +3339,9 @@ at +1 EV only, compute the excess of linear ProPhoto blue over the
 largest of one third, twice red and twice green. Add the positive
 excess times the smaller of Y and 1/8 to Y before encoding. The
 one-third cutoff is empirical. The bound keeps the result monotone
-in each channel and preserves neutral greys. On sample 22, mean ΔE00
-fell from 0.85012 to 0.71158 and p95 from 3.29973 to 2.34408.
+in each channel and preserves neutral greys. On sample 22, before
+the green change, mean ΔE00 fell from 0.85012 to 0.71158 and p95
+from 3.29973 to 2.34408.
 
 Use [the +1 EV capture procedure](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
 with both Adobe profiles. Compare neutral against another `perturbed`
@@ -3341,27 +3354,41 @@ We added Photography Blog samples 20, 23, 21, 24, 37 and 22 to the
 original ten before choosing the blue correction. We then tested
 samples 17 and 25 from the same review with the correction fixed.
 Both passed Monochrome with lower mean and p95 errors. Sample 17
-missed both colour error limits in neutral and Adobe Color. All 54
-renders repeated exactly. All nine required tiles aligned on every
-24 MP comparison. Of 4,158 supplementary tiles, four were ambiguous
-and two on sample 17 shifted one pixel vertically.
+initially missed both colour error limits in neutral and Adobe Color.
+It motivated the green blend, so the 18 scenes are a calibration set.
+On sample 17, neutral p95 fell from 3.49052 to 2.79087 and Adobe
+Color p95 from 3.66938 to 2.94260.
+
+All 54 renders repeated exactly. All nine required tiles aligned on
+each 24 MP comparison. Of 4,158 supplementary tiles, 4,154 aligned
+and four were ambiguous.
 
 | +1 EV treatment | Passed | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest linear Y SSIM |
 |---|---:|---:|---:|---:|
-| Neutral | 17/18 | 1.034875 | 3.490522 | 0.996070 |
-| Adobe Color | 17/18 | 1.085542 | 3.669380 | 0.994781 |
-| Adobe Monochrome | 18/18 | 0.711576 | 2.344080 | 0.991548 |
+| Neutral | 18/18 | 0.893308 | 2.790870 | 0.997036 |
+| Adobe Color | 18/18 | 0.943864 | 2.942598 | 0.995736 |
+| Adobe Monochrome | 18/18 | 0.699099 | 2.307306 | 0.993127 |
 
 We also [measured the change from neutral](reference-rendering.md#measure-the-change-from-neutral).
 Both profiles reduced RMS error relative to leaving the image neutral
-on every scene. The blue correction reduced the number of Monochrome
-pixels at ΔE00 ≥ 3 by 1,953,694 across 432 million pixels. Across
+on every scene. Before the green blend, the blue correction reduced
+the number of Monochrome pixels at ΔE00 ≥ 3 by 1,953,694 across
+432 million pixels. Across
 863,820,000 adjacent pairs it missed 11,913 fewer strong gradients and
 reversed 21,275 fewer, but added 4,019 spurious gradients. Of
 306,135,698 pixels with a strong Monochrome change from neutral,
 the correction missed 87,338 more changes and reversed 78,181 fewer.
-The 30 native 0 EV renders and ten default imports kept their RGB16
-hashes.
+
+The green blend lowered mean and p95 ΔE00 and improved linear Y SSIM
+in all 54 comparisons. Across 1,296,000,000 pixels it reduced the
+count at ΔE00 ≥ 3 from 19,659,685 to 13,321,101. Disagreements at
+black in any channel fell from 597,452 to 593,465. At white they
+rose from 696,125 to 699,467. Across 2,591,460,000 adjacent pairs,
+missed strong brightness gradients fell from 18,716,633 to 18,534,361,
+but increased on samples 02, 32, 33 and 44. Local errors remain
+even on aligned tiles. In the 320 × 320 tile centred at (3120, 3536)
+on sample 17, Adobe Color p95 rose from 6.116 to 8.261. The 30 native
+0 EV renders and ten default imports kept their RGB16 hashes.
 
 #### Compare native GR III detail at ISO 500
 

@@ -3,7 +3,7 @@
 //! Demosaicing of Bayer-Patterned Color Images" (ICASSP 2004).
 const std = @import("std");
 
-const Levels = struct { black: comptime_int, white: comptime_int = 16383, relative: bool = false, allow_zero: bool = false };
+const Levels = struct { black: comptime_int, white: comptime_int = 16383, relative: bool = false, allow_zero: bool = false, edge_green: bool = false };
 const q3_levels = Levels{ .black = 512 };
 const zr_levels = Levels{ .black = 1008 };
 
@@ -79,6 +79,11 @@ pub fn gr3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neut
     return interpolate(.{ .black = black, .white = white, .allow_zero = true }, raw, width, height, output, neutral, .{});
 }
 
+/// GR III +1 EV retains additive chroma and blends only missing green.
+pub fn gr3Plus(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, comptime black: u16, comptime white: u16) !void {
+    return interpolate(.{ .black = black, .white = white, .allow_zero = true, .edge_green = true }, raw, width, height, output, neutral, .{});
+}
+
 /// The 5D IV probe subtracts plane differences before interpolation.
 pub fn canon5d4(comptime black: comptime_int, comptime relative: bool, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
     return interpolate(.{ .black = black, .relative = relative }, raw, width, height, output, neutral, .{});
@@ -112,13 +117,22 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
                 const v = Axis.init(rows[1][x], rows[3][x], rows[0][x] + rows[4][x]);
                 const interior = x >= 2 and y >= 2 and x + 2 < width and y + 2 < height;
                 const n = if (y & 1 == 0) neutral[0] else neutral[2];
-                const green = if (levels.relative and interior and c != levels.white) green: {
+                const green = if ((levels.relative or levels.edge_green) and interior and c != levels.white) green: {
                     const code = relativeGreen(levels, c, n, noise, rows, x, left, right, left2, right2);
                     // Both fades can apply on a saturated coloured edge.
                     const shadow = if (code < 1024) blend(greenEstimate(levels, c, n, h, v, true), code, code) else code;
                     const headroom = 65535 - measured;
-                    if (headroom >= 1024) break :green shadow;
-                    break :green blend(greenEstimate(levels, c, n, h, v, false), shadow, headroom);
+                    const relative = if (headroom >= 1024) shadow else blend(greenEstimate(levels, c, n, h, v, false), shadow, headroom);
+                    if (!levels.edge_green) break :green relative;
+
+                    // In smooth GR III regions the relative estimate amplifies
+                    // noise. Compare the larger green difference squared with
+                    // a shot noise proxy from the same four samples.
+                    const gradient: f64 = @floatFromInt(@max(h.gradient, v.gradient));
+                    const signal: f64 = @floatFromInt(@max(1, h.greens + v.greens - 4 * levels.black));
+                    const energy = gradient * gradient;
+                    const weight = 1024 * energy / (energy + 16 * signal);
+                    break :green blend(greenEstimate(levels, c, n, h, v, true), relative, @intFromFloat(@round(weight)));
                 } else greenEstimate(levels, c, n, h, v, interior);
                 pixel.* = if (y & 1 == 0) .{ measured, green, 0 } else .{ 0, green, measured };
             } else {

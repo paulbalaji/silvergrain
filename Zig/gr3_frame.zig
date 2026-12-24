@@ -5,7 +5,7 @@ const jpeg = @import("gr3_jpeg.zig");
 const bayer = @import("bayer.zig");
 const Camera = [3]u16;
 
-fn reconstruct(active: []u16, width: usize, height: usize, out: []Camera, neutral: [3]f64, black: u16, white: u16) !void {
+fn reconstruct(active: []u16, width: usize, height: usize, out: []Camera, neutral: [3]f64, black: u16, white: u16, perturbed: bool) !void {
     for (active) |*code| {
         if (code.* > 16383) return error.InvalidSample;
         code.* = @min(code.*, white);
@@ -14,7 +14,11 @@ fn reconstruct(active: []u16, width: usize, height: usize, out: []Camera, neutra
     demosaic: {
         inline for (dng.levels) |pair| {
             if (black == pair[0] and white == pair[1]) {
-                try bayer.gr3(active, width, height, out, neutral, pair[0], pair[1]);
+                if (perturbed) {
+                    try bayer.gr3Plus(active, width, height, out, neutral, pair[0], pair[1]);
+                } else {
+                    try bayer.gr3(active, width, height, out, neutral, pair[0], pair[1]);
+                }
                 break :demosaic;
             }
         }
@@ -29,7 +33,7 @@ fn reconstruct(active: []u16, width: usize, height: usize, out: []Camera, neutra
     }
 }
 
-fn activeFrame(allocator: std.mem.Allocator, input: dng.Input) ![]Camera {
+fn activeFrame(allocator: std.mem.Allocator, input: dng.Input, perturbed: bool) ![]Camera {
     const raw = try allocator.alloc(u16, dng.sensor_width * dng.sensor_height);
     defer allocator.free(raw);
     try jpeg.decode(input.payload, raw);
@@ -43,7 +47,7 @@ fn activeFrame(allocator: std.mem.Allocator, input: dng.Input) ![]Camera {
     const n = dng.active_width * dng.active_height;
     const camera = try allocator.alloc(Camera, n);
     errdefer allocator.free(camera);
-    try reconstruct(raw[0..n], dng.active_width, dng.active_height, camera, input.neutral, input.black, input.white);
+    try reconstruct(raw[0..n], dng.active_width, dng.active_height, camera, input.neutral, input.black, input.white, perturbed);
     return camera;
 }
 
@@ -59,8 +63,8 @@ fn crop(active: []const Camera, stride: usize, out: []Camera, width: usize, heig
     }
 }
 
-pub fn cameraFrame(allocator: std.mem.Allocator, input: dng.Input) ![]Camera {
-    const camera = try activeFrame(allocator, input);
+pub fn cameraFrame(allocator: std.mem.Allocator, input: dng.Input, perturbed: bool) ![]Camera {
+    const camera = try activeFrame(allocator, input, perturbed);
     if (input.orientation == 8) {
         defer allocator.free(camera);
         const upright = try allocator.alloc(Camera, dng.width * dng.height);
@@ -76,13 +80,13 @@ test "GR III preserves measured channels and uses clipped neighbours" {
     var raw = [_]u16{ 63, 64, 65, 255, 1000, 16314, 16383, 67 };
     const neutral = [3]f64{ 0.37, 1, 0.58 };
     var rgb: [8]Camera = undefined;
-    try reconstruct(&raw, 4, 2, &rgb, neutral, 64, 16314);
+    try reconstruct(&raw, 4, 2, &rgb, neutral, 64, 16314, false);
     var expected: [8]Camera = undefined;
     try bayer.gr3(&.{ 63, 64, 65, 255, 1000, 16314, 16314, 67 }, 4, 2, &expected, neutral, 64, 16314);
     for (&expected, [_]u16{ 0, 0, 4, 770, 3774, 65535, 65535, 12 }, [_]usize{ 0, 1, 0, 1, 1, 2, 1, 2 }) |*pixel, code, c| pixel[c] = code;
     try std.testing.expectEqual(expected, rgb);
     raw[5] = 16384;
-    try std.testing.expectError(error.InvalidSample, reconstruct(&raw, 4, 2, &rgb, neutral, 64, 16314));
+    try std.testing.expectError(error.InvalidSample, reconstruct(&raw, 4, 2, &rgb, neutral, 64, 16314, false));
 }
 
 test "GR III measured sites use the declared levels and truncate after scaling" {
@@ -91,7 +95,7 @@ test "GR III measured sites use the declared levels and truncate after scaling" 
     for (dng.levels) |pair| {
         const black, const white = pair;
         var raw = [_]u16{ black - 1, black + 1000, white - 1, 16383 };
-        try reconstruct(&raw, 2, 2, &rgb, neutral, black, white);
+        try reconstruct(&raw, 2, 2, &rgb, neutral, black, white, false);
         try std.testing.expectEqual(white, raw[3]);
         try std.testing.expectEqual(0, rgb[0][0]);
         try std.testing.expectEqual(65535000 / @as(u32, white - black), rgb[1][1]);
@@ -100,9 +104,9 @@ test "GR III measured sites use the declared levels and truncate after scaling" 
     }
     // Float32 scaling rounds up to 3866 before truncation. Integer division gives 3865.
     var raw = [_]u16{ 128, 1079, 128, 128 };
-    try reconstruct(&raw, 2, 2, &rgb, neutral, 128, 16249);
+    try reconstruct(&raw, 2, 2, &rgb, neutral, 128, 16249, false);
     try std.testing.expectEqual(3866, rgb[1][1]);
-    try std.testing.expectError(error.UnsupportedDng, reconstruct(&raw, 2, 2, &rgb, neutral, 64, 15355));
+    try std.testing.expectError(error.UnsupportedDng, reconstruct(&raw, 2, 2, &rgb, neutral, 64, 15355, false));
 }
 
 test "GR III crops in active coordinates before turning orientation 8 counterclockwise" {
@@ -120,7 +124,33 @@ test "GR III crops in active coordinates before turning orientation 8 counterclo
 test "GR III below-black zeros in a blue row remain zero at the measured sites" {
     var raw = [_]u16{ 272, 252, 232, 213, 1702, 0, 2291, 0 };
     var rgb: [8]Camera = undefined;
-    try reconstruct(&raw, 4, 2, &rgb, .{ 0.37, 1, 0.58 }, 128, 16249);
+    try reconstruct(&raw, 4, 2, &rgb, .{ 0.37, 1, 0.58 }, 128, 16249, false);
     for ([_]usize{ 5, 7 }) |i| try std.testing.expectEqual(0, rgb[i][2]);
     try std.testing.expect(rgb[6][1] > 0);
+}
+
+test "GR III plus one interpolates green on edges and retains measured sites" {
+    var raw: [64]u16 = @splat(4064);
+    raw[36] = 6064;
+    const neutral = [3]f64{ 0.5, 1, 0.625 };
+    var base: [64]Camera = undefined;
+    var plus: [64]Camera = undefined;
+    try reconstruct(&raw, 8, 8, &base, neutral, 64, 16314, false);
+    try reconstruct(&raw, 8, 8, &plus, neutral, 64, 16314, true);
+    try std.testing.expectEqual(base[36], plus[36]);
+
+    // Both axes have identical curvature. Only the green gradient changes.
+    raw[28] = 3064;
+    raw[35] = 3064;
+    raw[37] = 5064;
+    raw[44] = 5064;
+    try reconstruct(&raw, 8, 8, &base, neutral, 64, 16314, false);
+    try reconstruct(&raw, 8, 8, &plus, neutral, 64, 16314, true);
+    try std.testing.expectEqual(20165, base[36][1]);
+    try std.testing.expectEqual(17478, plus[36][1]);
+    try std.testing.expectEqual(24197, plus[36][0]);
+    for (base, plus, 0..) |a, b, i| {
+        const c = (i & 1) + ((i / 8) & 1);
+        try std.testing.expectEqual(a[c], b[c]);
+    }
 }

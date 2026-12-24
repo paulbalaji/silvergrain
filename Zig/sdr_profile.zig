@@ -756,7 +756,7 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const limit = 4 * @min(transform.neutral[0], transform.neutral[1], transform.neutral[2]);
     const patch = if (perturbed) headroom.PatchShoulder.init(transform.neutral, @min(ramp, limit)) catch return 4 else null;
     const allocator = std.heap.page_allocator;
-    const frame = ricoh.cameraFrame(allocator, input) catch return 5;
+    const frame = ricoh.cameraFrame(allocator, input, perturbed) catch return 5;
     defer allocator.free(frame);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
