@@ -23,7 +23,9 @@ fn crop(active: []const Camera, stride: usize, out: []Camera, width: usize, heig
     }
 }
 
-fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mono_detail: bool) ![]Camera {
+const Reconstruction = enum { directional, mono_detail, color_detail };
+
+fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mode: Reconstruction) ![]Camera {
     const active = try allocator.alloc(Camera, cr2.active_width * cr2.active_height);
     defer allocator.free(active);
     {
@@ -32,10 +34,12 @@ fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mono_detail: boo
         // Keep the masked columns for optical black and the active margins
         // for reconstruction. The final crop is active-relative.
         const rows = sensor[cr2.top * cr2.sensor_width ..];
-        _ = if (mono_detail)
+        const black = if (mode == .mono_detail)
             try frame.developMono(true, allocator, rows, cr2.sensor_width, cr2.left, active, input.neutral)
         else
             try frame.develop(rows, cr2.sensor_width, cr2.left, active, input.neutral, false);
+        // The directional decoder already checked the four optical black levels.
+        if (mode == .color_detail and std.mem.min(u16, &black) < 2047) return error.ExpectedHighPedestal;
     }
     const upright = try allocator.alloc(Camera, cr2.width * cr2.height);
     crop(active, cr2.active_width, upright, cr2.width, cr2.height, input.orientation);
@@ -44,11 +48,11 @@ fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mono_detail: boo
 
 /// Match the high-pedestal --mono-detail probe before the profile and Look.
 pub fn monoFrame(allocator: std.mem.Allocator, input: cr2.Input) ![]Camera {
-    return uprightFrame(allocator, input, true);
+    return uprightFrame(allocator, input, .mono_detail);
 }
 
-pub fn cameraFrame(allocator: std.mem.Allocator, input: cr2.Input, imported: bool) ![][3]u16 {
-    const upright = try uprightFrame(allocator, input, false);
+pub fn cameraFrame(allocator: std.mem.Allocator, input: cr2.Input, imported: bool, color_detail: bool) ![][3]u16 {
+    const upright = try uprightFrame(allocator, input, if (color_detail) .color_detail else .directional);
     if (!imported) return upright;
     defer allocator.free(upright);
 

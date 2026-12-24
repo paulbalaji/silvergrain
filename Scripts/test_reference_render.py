@@ -199,7 +199,9 @@ class SDRTests(unittest.TestCase):
                            check=True, capture_output=True, timeout=300)
             expected = np.rot90(original, 1 if orientation == 1 else -1)
             self.assertTrue(identical(expected, prophoto.read_tiff(rotated, mmap=True)), mode)
-        before, after = images
+        self.check_detail(*images)
+
+    def check_detail(self, before, after):
         self.assertEqual(before.shape, after.shape)
         self.assertFalse(identical(before, after))
         for start in range(0, len(before), 128):
@@ -337,6 +339,48 @@ class SDRTests(unittest.TestCase):
     def test_gr3_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--gr3-sdr"
         self.check_sdr_inputs(b"Expected a supported full-size GR III DNG")
+
+    def test_5d4_color_detail_requires_color_and_a_new_tiff(self):
+        self.command[-1] = "--5d4-color-detail"
+        raw, dcp, look = (self.root / n for n in ("bad.CR2", "bad.dcp", "look.xmp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, self.output]
+        usage = b"NEW.tif COLOR.xmp [--perturbed]"
+        for extra in ([], ["--perturbed"], ["--perturbed", look], [look, "--perturbed", "--perturbed"]):
+            self.assertIn(usage, self.reject(*args, *extra))
+        look.write_text(MONO)
+        self.assertIn(b"requires Adobe Color", self.reject(*args, look))
+        look.write_text(COLOR)
+        for suffix in ([], ["--perturbed"]):
+            self.assertIn(b"5D Mark IV CR2", self.reject(*args, look, *suffix))
+        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look))
+        self.output.write_bytes(b"keep")
+        self.assertIn(b"already exists", self.reject(*args, look))
+        self.assertEqual(self.output.read_bytes(), b"keep")
+
+    @unittest.skipUnless(all(os.getenv(key) for key in (
+        "CANON_CR2_HIGH_ISO", "CANON_CR2_DCP", "CANON_CR2_COLOR_XMP")),
+        "requires a high-ISO 5D IV CR2, profile and Adobe Color")
+    def test_5d4_high_iso_color_detail(self):
+        raw = os.environ["CANON_CR2_HIGH_ISO"]
+        dcp, look = os.environ["CANON_CR2_DCP"], os.environ["CANON_CR2_COLOR_XMP"]
+        lightness = []
+        for suffix in ([], ["--perturbed"]):
+            images = []
+            for mode in ("--5d4-sdr", "--5d4-color-detail"):
+                output = self.root / f"{mode}-{len(lightness)}.tif"
+                run = subprocess.run([self.command[0], mode, raw, dcp, output, look, *suffix],
+                                     check=True, capture_output=True, timeout=180)
+                self.assertEqual(b"high-ISO color detail" in run.stdout, mode == "--5d4-color-detail")
+                self.assertEqual(b"+1 EV" in run.stdout, bool(suffix))
+                images.append(prophoto.read_tiff(output, mmap=True))
+            self.check_detail(*images)
+            rgb = images[1]
+            self.assertIn(rgb.shape, ((4480, 6720, 3), (6720, 4480, 3)))
+            self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
+            lightness.append(np.mean(prophoto.y(rgb[::32, ::32])))
+        self.assertGreater(lightness[1], lightness[0])
 
     def test_5d4_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--5d4-sdr"

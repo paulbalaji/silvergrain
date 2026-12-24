@@ -617,9 +617,11 @@ pub export fn sg_5d4_dimensions(bytes: [*]const u8, len: usize, width: *usize, h
     return true;
 }
 
-pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, perturbed: bool) c_int {
-    if (imported and (perturbed or mono or table_len == 0 or points_len == 0)) return 8;
+pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, perturbed: bool, color_detail: bool) c_int {
+    if (imported and (perturbed or color_detail)) return 8;
+    if ((imported or color_detail) and (mono or table_len == 0 or points_len == 0)) return 8;
     const input = cr2.parse(bytes[0..len]) catch return 1;
+    if (color_detail and (input.iso < 2500 or input.iso > 8000)) return 9;
     const width, const height = canon.dimensions(input.orientation);
     if (w != width or h != height) return 2;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
@@ -632,7 +634,10 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const transform = Transform.init(p, "Canon EOS 5D Mark IV", 0, input.neutral) catch return 4;
     const allocator = std.heap.page_allocator;
-    const camera = canon.cameraFrame(allocator, input, imported) catch return 5;
+    const camera = canon.cameraFrame(allocator, input, imported, color_detail) catch |err| switch (err) {
+        error.ExpectedHighPedestal => return 9,
+        else => return 5,
+    };
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
     const patch = if (!imported and (mono or look != null) and input.iso == 100 and input.orientation == 1 and
@@ -658,6 +663,10 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const result = runProfile(job);
     allocator.free(camera);
     if (result != 0) return result;
+    if (color_detail) {
+        @import("canon_color_detail.zig").finish(allocator, job.rgba, w, input.orientation, perturbed) catch return 7;
+        return 0;
+    }
     if (mono and patch != null) canon_mono.finish(job.rgba, w);
     if (!mono or input.iso < 2500 or input.iso > 8000) return 0;
 
@@ -702,11 +711,14 @@ test "5D IV invalid source or import treatment leaves dimensions and pixels alon
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
     try std.testing.expect(!sg_5d4_dimensions("", 0, &w, &h));
     try std.testing.expectEqual([2]usize{ 1, 2 }, [2]usize{ w, h });
-    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, true, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, true, true, false));
-    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, true));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, false, true, true));
+    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, true, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, true, true, false, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, true, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, false, true, true, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, false, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, true, false, false, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, false, true, false, true));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 

@@ -2799,6 +2799,56 @@ and Y SSIM of 0.994895. Nine of its 48 gradient checks
 worsened versus `37363d8` in that run. Keep this experiment optional
 and test new scenes before changing any defaults.
 
+#### Render high-ISO 5D Mark IV Color from the original
+
+Use the same [CR2 and local profiles](#render-a-5d-mark-iv-sdr-comparison)
+with a new TIFF for each run. This offline mode requires Adobe Color,
+ISO 2500 to 8000 and optical black levels of 2047 or 2048. Use
+`--5d4-sdr` with the same arguments for the directional control.
+
+```sh
+Scripts/zig.sh render -- --5d4-color-detail "$raw" "$dcp" .build/5d4-detail.tif "$color_xmp"
+Scripts/zig.sh render -- --5d4-color-detail "$raw" "$dcp" .build/5d4-detail-plus.tif "$color_xmp" --perturbed
+```
+
+At zero user exposure all six RGB16 results matched the earlier
+`--canon-color-detail` probe pixel for pixel, including rotated frame 54.
+At +1 EV the filter allows twice the local L* standard deviation.
+It keeps the same limit on isolated lightness steps and uses a
+fourth-power falloff for weak chroma restoration. The correction runs
+after the Look in sensor coordinates and preserves channel endpoints.
+
+We compared [paired +1 EV Lightroom exports](#compare-5d-mark-iv-profiles-at-1-ev)
+against the directional control and the optional filter. Frames 06 and
+96 informed the +1 EV changes. We then captured 28, 54 and 97 twice in
+opposite orders. All three repeated exactly. Frame 54 was ambiguous
+at (672, 3360) on both renders and is excluded. Across the four stable
+scored frames, all 36 required tiles and 305 of 308 dense tiles aligned.
+The same three dense tiles remained ambiguous.
+
+| Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dkamera 06 | 6400 | 3.79858 | 2.45814 | 8.84015 | 6.35189 | 0.967779 | 0.994338 |
+| Photography Blog 96 | 4000 | 2.60369 | 1.70270 | 5.59616 | 3.96578 | 0.979206 | 0.991474 |
+| Photography Blog 28 | 6400 | 3.31146 | 1.86785 | 7.35675 | 4.48478 | 0.950393 | 0.989010 |
+| Photography Blog 97 | 8000 | 3.56740 | 2.02412 | 8.09610 | 5.17286 | 0.956401 | 0.988580 |
+
+Of 120,422,400 pixels, 55,683,775 had ΔE00 ≥ 3 before and 21,694,973
+after. All 192 gradient checks improved. Only 06 and 96 clear Y SSIM.
+All four still miss both colour thresholds. Frame 99 differed across
+export orders. Its mean ΔE00 fell from 1.79962 to 1.12914 in the first
+run and from 1.79983 to 1.12943 in reverse order. We excluded it from
+the totals.
+
+Keep the filter optional. Of 12,535,961 strong changes between
+neighbouring 4×4 blocks, misses fell from 5,953 to 3,770 and reversals
+from 6,151 to 3,800. Two of 72 block error counts worsened, both below
+0.01 reference Y. Misses on 06 rose from 832 to 876 and reversals on 96
+rose from one to three. On 06 the gain on supported pixel colour changes
+fell from 1.085 to 0.892, further from unity. The corresponding block
+gain on 97 fell from 1.022 to 0.966. Test additional scenes before
+changing the default.
+
 #### Fit the colour correction
 
 Use the directional ProPhoto RGB16 output after the Look. Work in D50

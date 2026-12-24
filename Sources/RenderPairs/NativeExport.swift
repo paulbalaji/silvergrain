@@ -15,6 +15,7 @@ enum NativeExport {
         case gr3Import = "--gr3-import"
         case gr3ImportDetail = "--gr3-import-detail"
         case eos5d4SDR = "--5d4-sdr"
+        case eos5d4ColorDetail = "--5d4-color-detail"
         case eos5d4Import = "--5d4-import"
         case zrSDR = "--zr-sdr"
         case zrImport = "--zr-import"
@@ -26,7 +27,7 @@ enum NativeExport {
         var isZR: Bool { self == .zrSDR || self == .zrImport }
         var isGR3Import: Bool { self == .gr3Import || self == .gr3ImportDetail }
         var isGR3: Bool { self == .gr3SDR || isGR3Import }
-        var is5D4: Bool { self == .eos5d4SDR || self == .eos5d4Import }
+        var is5D4: Bool { self == .eos5d4SDR || self == .eos5d4ColorDetail || self == .eos5d4Import }
         var isA7IVImport: Bool { self == .a7ivImport || self == .a7ivImportNoise }
         var signedSony: Bool { self == .a7ivMonoNoise || self == .a7ivImportNoise }
         var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise || isA7IVImport }
@@ -46,13 +47,17 @@ enum NativeExport {
     }
 
     static func run(_ arguments: [String], mode: Mode) async throws {
-        let supportsPerturbed = mode == .iphoneSDR || mode == .eos5d4SDR || mode == .gr3SDR
+        let supportsPerturbed = mode == .iphoneSDR || mode == .eos5d4SDR || mode == .eos5d4ColorDetail || mode == .gr3SDR
         let perturbed = supportsPerturbed && arguments.last == "--perturbed"
         let arguments = arguments.dropLast(perturbed ? 1 : 0)
         let sdr = mode != .q3Profile
         if mode.isA7IVImport {
             guard arguments.count == 5 else {
                 throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp")
+            }
+        } else if mode == .eos5d4ColorDetail {
+            guard arguments.count == 4 && !arguments.contains("--perturbed") else {
+                throw Failure("Expected \(mode.rawValue) ORIGINAL.CR2 PROFILE.dcp NEW.tif COLOR.xmp [--perturbed]")
             }
         } else if mode == .a7ivMonoNoise {
             guard arguments.count == 4 else {
@@ -92,6 +97,9 @@ enum NativeExport {
         if mode.isImport && look?.name != "Adobe Color" {
             throw Failure("\(mode.camera) import requires Adobe Color.")
         }
+        if mode == .eos5d4ColorDetail && look?.name != "Adobe Color" {
+            throw Failure("\(mode.rawValue) requires Adobe Color.")
+        }
         if mode == .a7ivMonoNoise && look?.monochrome != true {
             throw Failure("\(mode.rawValue) requires Adobe Monochrome.")
         }
@@ -113,6 +121,7 @@ enum NativeExport {
         let interpolation = switch mode {
         case .iphoneSDR: "linear DNG"
         case .gr3ImportDetail: "directional + ISO 500 detail"
+        case .eos5d4ColorDetail: "directional + high-ISO color detail"
         case .q3SDR, .q3Import, .q3ImportPair: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
@@ -216,7 +225,7 @@ enum NativeExport {
                             if mode.is5D4 {
                                 return sg_5d4_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                   table.baseAddress, table.count, points, curve.count, mono,
-                                                  mode.isImport, perturbed)
+                                                  mode.isImport, perturbed, mode == .eos5d4ColorDetail)
                             }
                             let renderSDR = mode.isZR ? sg_zr_sdr : sg_q3_sdr
                             return renderSDR(source, bytes.count, profile, input.count, rgba, width, height,
@@ -227,6 +236,9 @@ enum NativeExport {
             }
             guard status == 0 else {
                 if status == 10 { throw Failure("Invalid or mismatched Sony RAW lens profile.") }
+                if status == 9 && mode == .eos5d4ColorDetail {
+                    throw Failure("5D Mark IV color detail requires ISO 2500–8000 and high optical black levels.")
+                }
                 if status == 9 && mode == .gr3ImportDetail {
                     throw Failure("GR III detail requires a supported ISO 500 DNG.")
                 }

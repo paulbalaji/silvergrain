@@ -52,7 +52,7 @@ fn strength(src: []const [3]f64, stride: usize, i: usize, variance: Vec, variati
 /// The input includes a reflected four-pixel halo on all sides.
 /// Keep the summation order of _mean and _variation at 474ee39.
 /// Each pair distance is computed once, along its own axis first.
-pub fn measure(allocator: std.mem.Allocator, src: []const [3]f64, stride: usize, out: []Stats) !void {
+pub fn measure(allocator: std.mem.Allocator, src: []const [3]f64, stride: usize, out: []Stats, perturbed: bool) !void {
     if (stride < 9 or src.len % stride != 0 or src.len / stride < 9) return error.InvalidDimensions;
     const width = stride - 8;
     const height = src.len / stride;
@@ -97,7 +97,10 @@ pub fn measure(allocator: std.mem.Allocator, src: []const [3]f64, stride: usize,
                 down += work[x + j];
             }
             const mean = sum / @as(Vec, @splat(81));
-            const variance = square / @as(Vec, @splat(81)) - mean * mean;
+            var variance = square / @as(Vec, @splat(81)) - mean * mean;
+            // At +1 EV allow twice the local lightness deviation before
+            // backing off. The isolated-step and chroma guards stay fixed.
+            if (perturbed) variance[0] *= 0.25;
             const variation = (down / 9 + across / 9) / 2;
             const i = (y + 4) * stride + x + 4;
             dst.* = .{ .mean = mean, .amount = strength(src, stride, i, variance, variation) };
@@ -109,22 +112,22 @@ test "Canon colour windows protect lightness impulses and equal-lightness colour
     const flat = [3]f64{ 50, -12, 11 };
     var src: [81][3]f64 = @splat(flat);
     var out: [1]Stats = undefined;
-    try measure(std.testing.allocator, &src, 9, &out);
+    try measure(std.testing.allocator, &src, 9, &out, false);
     try std.testing.expectEqual(flat, out[0].mean);
     try std.testing.expectEqual(1.0, out[0].amount);
     for ([_]usize{ 39, 41, 31, 49 }) |i| {
         src[i][0] += 16;
-        try measure(std.testing.allocator, &src, 9, &out);
+        try measure(std.testing.allocator, &src, 9, &out, false);
         try std.testing.expectEqual(0.5, out[0].amount);
         src[i] = flat;
     }
     for (&src, 0..) |*p, i| {
         if (i % 9 >= 4) p[2] += 32;
     }
-    try measure(std.testing.allocator, &src, 9, &out);
+    try measure(std.testing.allocator, &src, 9, &out, false);
     try std.testing.expectEqual(0.0, out[0].amount);
-    try std.testing.expectError(error.InvalidDimensions, measure(std.testing.allocator, src[1..], 9, &out));
-    try std.testing.expectError(error.InvalidDimensions, measure(std.testing.allocator, &src, 9, out[0..0]));
+    try std.testing.expectError(error.InvalidDimensions, measure(std.testing.allocator, src[1..], 9, &out, false));
+    try std.testing.expectError(error.InvalidDimensions, measure(std.testing.allocator, &src, 9, out[0..0], false));
 }
 
 test "Canon colour statistics match NumPy across both rolling buffers and strip boundaries" {
@@ -141,7 +144,7 @@ test "Canon colour statistics match NumPy across both rolling buffers and strip 
         };
     }
     var out: [12 * 5]Stats = undefined;
-    try measure(std.testing.allocator, &src, 13, &out);
+    try measure(std.testing.allocator, &src, 13, &out, false);
     // _color_strip with a partially attenuated colour boundary.
     const expected = [_]Stats{
         .{ .mean = .{ 50.46666666666667, 0.2, -3.6 }, .amount = 0.08457921226279178 },
@@ -154,6 +157,19 @@ test "Canon colour statistics match NumPy across both rolling buffers and strip 
         try std.testing.expectApproxEqAbs(ref.amount, out[i].amount, 1e-12);
     }
     var last: [5]Stats = undefined;
-    try measure(std.testing.allocator, src[11 * 13 ..], 13, &last);
+    try measure(std.testing.allocator, src[11 * 13 ..], 13, &last, false);
     try std.testing.expectEqualSlices(Stats, out[11 * 5 ..], &last);
+}
+
+test "5D IV Color allows more lightness variation at one stop without admitting a hard step" {
+    var src: [81][3]f64 = undefined;
+    for (&src, 0..) |*pixel, i| pixel.* = .{ if (i < 27) 28 else if (i < 54) 40 else 52, 0, 0 };
+    var out: [1]Stats = undefined;
+    try measure(std.testing.allocator, &src, 9, &out, false);
+    try std.testing.expectEqual(0.0, out[0].amount);
+    try measure(std.testing.allocator, &src, 9, &out, true);
+    try std.testing.expectApproxEqAbs(5.0 / 6.0, out[0].amount, 1e-12);
+    src[39][0] = 60;
+    try measure(std.testing.allocator, &src, 9, &out, true);
+    try std.testing.expectEqual(0.0, out[0].amount);
 }
