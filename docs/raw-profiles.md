@@ -706,6 +706,40 @@ the denominators. Colour `mae` averages the length of the difference
 between the two vectors over the band's `pairs`. These distances use
 Lab units. The ΔE00 pass criteria are unchanged.
 
+### Check coherent colour edges
+
+Use this diagnostic alongside `--gradients` when denoising changes
+the number of isolated colour jumps. Supply three separate ProPhoto
+RGB16 files for the same treatment.
+
+```sh
+.build/metrics-env/bin/python Scripts/colour_edges.py "$candidate" "$reference" "$repeat"
+```
+
+The Lightroom exports must agree pixel for pixel and all nine required
+tiles must align at zero displacement. The command returns JSON and
+exits with status 2 for ineligible inputs. It has no pass threshold.
+
+Both scales pool horizontal and vertical differences in D50 Lab (a*, b*).
+
+- At pixel scale, count pairs with room for two parallel pairs on each
+  side. A coherent reference change has length above 1 and at least
+  three of those four neighbours project more than 0.7 Lab units onto
+  its unit direction.
+- At block scale, average a* and b* over complete non-overlapping 4×4
+  blocks from the top left. A change between adjacent means above 3
+  counts without a neighbour vote.
+
+For each scale, divide `missed` and `reversed` by `coherent`. A miss
+has candidate length below one quarter of the threshold. A reversal
+exceeds the threshold in the opposite half-plane. Divide `spurious`
+by `flat` for changes above threshold where the reference length is
+below one quarter of the threshold. Flat pairs need no vote.
+On coherent pairs, `gain` divides the sum of candidate and reference
+dot products by the sum of squared reference lengths. A value near
+one can hide large errors. Check `mae`, the mean length of the vector
+difference in Lab units, as well. Both are null without coherent pairs.
+
 ### Check clipped edges and automatic black
 
 Repeat the combined neutral and Adobe Color commands above with `--auto-black` and new outputs. Compare each treatment with its own Lightroom pair. This option requires `--measured-tone` and reports the applied linear offset in `shadowBlack`. It samples every 17th pixel in each direction from (8, 8) after warp and before chroma filtering. Use the lowest white-balanced channel at each site. Limit the offset to the smaller of the 0.05th percentile and the gap to the first percentile. Apply exposure, cap at 1/256 and fade the correction to zero by a linear peak of 0.25 before the enhanced Look and measured curve. This is a scene estimate separate from sensor black subtraction.
