@@ -48,6 +48,15 @@ import Grain
     }
 
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--q3-profile" {
+            do {
+                try await Q3Export.run(Array(CommandLine.arguments.dropFirst(2)))
+            } catch {
+                FileHandle.standardError.write(Data("Q3 export failed: \(error.localizedDescription)\n".utf8))
+                exit(1)
+            }
+            return
+        }
         if let mode = CommandLine.arguments.dropFirst().first, mode == "--find-original" || mode == "--relink" {
             do {
                 try await locate(Array(CommandLine.arguments.dropFirst(2)), commit: mode == "--relink")

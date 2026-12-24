@@ -14,7 +14,7 @@ let package = Package(
                 linkerSettings: [.linkedFramework("Metal")]),
         .target(name: "Silvergrain", dependencies: ["Grain", "GrainZig", "StudioMetal"]),
         .executableTarget(name: "Screenshots", dependencies: ["Silvergrain", "Grain"]),
-        .executableTarget(name: "RenderPairs", dependencies: ["Grain"]),
+        .executableTarget(name: "RenderPairs", dependencies: ["Grain", "GrainZig"]),
         .executableTarget(name: "KernelBench", dependencies: ["Grain"]),
         .executableTarget(name: "WorkflowBench", dependencies: ["Grain"]),
         .executableTarget(name: "Checks", dependencies: ["Grain", "GrainZig"])

@@ -20,7 +20,7 @@ comptime {
 }
 
 test {
-    _ = @import("q3_render.zig");
+    _ = @import("q3_profile.zig");
     _ = @import("profile_probe.zig");
     _ = @import("profile_render.zig");
     _ = @import("enhanced_profile.zig");

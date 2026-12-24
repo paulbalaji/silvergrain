@@ -92,6 +92,23 @@ The current probe checks both gradients in integer camera codes before convertin
 The diagonal change reduced alternating false colour on all 192 synthetic 45° green and magenta edges, but increased brightness variation there. The green change preserved that result and increased colour variation on all 96 full-contrast oblique edges with slopes 2 and 1/2. Recheck these cases, detailed foliage and new illuminants before app integration.
 
 
+### Export a Q3 original with RenderPairs
+
+Supply an original from the [supported 60 MP Q3 layout](#compare-the-q3-sensor-path-with-a-local-profile), a matching standalone DCP and a new destination. Use the same Apple Silicon build tools as the app. This command does not need Python image libraries, a Lightroom capture, a catalogue or LibRaw. No profile is bundled.
+
+```sh
+Scripts/zig.sh render -- --q3-profile "$raw" "$dcp" .build/neutral.tif
+Scripts/zig.sh render -- --q3-profile "$raw" "$dcp" .build/neutral.jpg
+```
+
+This opt-in as-shot test reads the original once. It accepts only zero user exposure, built-in lens correction and the [fitted SDR response](#render-without-a-lightroom-capture). Use a profile with matching model and forward matrices, default black rendering and no explicit tone curve. Unsupported data, a mismatched profile or an occupied destination fails the command. It never substitutes an Apple render. There are no edits, presets, extra Adobe Color Look, export resizing or import detail filters.
+
+Zig interpolates the mosaic before rotation and applies the bicubic lens correction over the active margins. Eight workers read the same corrected crop, including adjacent rows across strip boundaries. The resulting opaque sRGB16 pixels go directly to the shared ImageIO encoders and exclusive publication step. The TIFF retains 16-bit channels. JPEG uses the standard quality of 0.92. The desktop app and normal RenderPairs batches continue to use their existing decoder.
+
+All seven tested TIFFs matched the decoded RGB16 values from the [offline fitted renderer](#render-without-a-lightroom-capture) exactly, including the portrait frame. That is 1,266,693,120 channel values. The files differ in container and ICC version. Each JPEG declared sRGB through EXIF and preserved the upright crop. The 95th percentile of absolute channel differences from the quantised reference ranged from 3 to 8 RGB8 codes per frame. The portrait and one landscape scene repeated exactly within each format. These checks establish export fidelity to Silvergrain’s renderer. Use registered wide-gamut comparisons for Lightroom colour scores.
+
+Set `RENDER_PAIRS` to the built executable and run `python -m unittest Scripts.test_reference_render`. Set `Q3_DNG` and `Q3_DCP` for the full-size test.
+
 ### Render without a Lightroom capture
 
 The offline renderer can use a fitted SDR curve for a profile without an explicit tone curve. For a supported 60 MP Q3, point `raw` at the original DNG and `dcp` at a matching local camera profile. Use fresh destinations. This produces a tagged 16-bit sRGB TIFF without a reference TIFF, catalogue, chart capture or LibRaw. The app still uses Apple RAW. Silvergrain does not bundle third-party camera profiles.

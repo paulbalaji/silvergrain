@@ -456,18 +456,26 @@ package actor Imaging {
             let space = try proPhotoReference.map(Self.referenceSpace) ?? Self.rgb
             let result = try exportFrame(photo, edge: 0, format: .RGBA16, decoderExposure: decoderExposure,
                                          outputSpace: space)
-            try Task.checkCancellation()
-            let data = try encode(result, type: .tiff, properties: nil)
-            try Self.publish(to: destination) { try data.write(to: $0, options: .withoutOverwriting) }
+            try writeRenderedTIFF(result, to: destination)
         }
     }
 
     func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws {
         try autoreleasepool {
             let result = try exportFrame(photo, edge: options.longEdge, format: .RGBA8, decoderExposure: photo.isRaw)
-            try Task.checkCancellation()
-            let data = try exportJPEG(result, options: options)
-            try Self.publish(to: destination) { try data.write(to: $0, options: .withoutOverwriting) }
+            try writeRenderedJPEG(result, to: destination, options: options)
         }
+    }
+
+    package func writeRenderedTIFF(_ image: CGImage, to destination: URL) throws {
+        try Task.checkCancellation()
+        let data = try encode(image, type: .tiff, properties: nil)
+        try Self.publish(to: destination) { try data.write(to: $0, options: .withoutOverwriting) }
+    }
+
+    package func writeRenderedJPEG(_ image: CGImage, to destination: URL, options: ExportOptions) throws {
+        try Task.checkCancellation()
+        let data = try exportJPEG(image, options: options)
+        try Self.publish(to: destination) { try data.write(to: $0, options: .withoutOverwriting) }
     }
 }

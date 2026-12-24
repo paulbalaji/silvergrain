@@ -11,12 +11,12 @@ const wb = @import("dcp_neutral.zig");
 const Stage = enum(u8) { matrix, map, look, tone };
 const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover };
 
-const Response = [4097]f64;
+pub const Response = [4097]f64;
 
 // Cubic Hermite fit to paired synthetic identity and default neutral ramps.
 // Each knot is (sample index, linear Y, dY/dx). Keep the endpoints fixed
 // and share slopes at joins. No camera profile or scene data enters the fit.
-export fn sg_fitted_response(samples: *Response) void {
+pub export fn sg_fitted_response(samples: *Response) void {
     const Knot = struct { usize, f64, f64 };
     const knots = [_]Knot{
         .{ 0, 0, 0.620634 },
@@ -56,7 +56,7 @@ test "fitted SDR curve preserves endpoints and increases through every join" {
     try std.testing.expectApproxEqAbs(0.80298, samples[2048], 0.0001);
 }
 
-fn lookup(samples: *const Response, x: f64) f64 {
+pub fn lookup(samples: *const Response, x: f64) f64 {
     const position = x * 4096;
     const i: usize = @intFromFloat(position);
     if (i >= 4096) return samples[4096];
@@ -138,7 +138,7 @@ const Tone = struct {
 
 // Fade the estimated black point to zero at quarter scale. Blend a common
 // offset with one quarter proportional correction to limit shadow saturation.
-fn adjustBlack(rgb: RGB, black: f64) RGB {
+pub fn adjustBlack(rgb: RGB, black: f64) RGB {
     const peak = @max(rgb[0], rgb[1], rgb[2]);
     if (peak <= 0 or peak >= 0.25) return rgb;
     const fade = 1 - 4 * peak;

@@ -38,7 +38,7 @@ fn develop(src: RGB, matrix: *const Matrix) RGB {
     return out;
 }
 
-fn cameraFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64) ![]Camera {
+pub fn cameraFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, neutral: [3]f64) ![]Camera {
     const frame = try allocator.alloc(Camera, width * height);
     errdefer allocator.free(frame);
     {
@@ -57,6 +57,14 @@ fn cameraFrame(allocator: std.mem.Allocator, data: []const u8, rotated: bool, ne
     return upright;
 }
 
+pub fn warpRows(frame: []const Camera, output: [*]RGB, w: usize, h: usize, geometry: [17]f64, y: usize, rows: usize, bicubic: bool) !void {
+    const rotated = h > w;
+    // The 4 px left crop becomes a 12 px top margin after rotation.
+    const top: usize = if (rotated) width - 4 - h else 4;
+    const k = [3][4]f64{ geometry[5..9].*, geometry[9..13].*, geometry[13..17].* };
+    if (warp.sg_warp_camera(frame.ptr, if (rotated) height else width, if (rotated) width else height, output, 4, top + y, w, rows, geometry[2] + 4, geometry[3] + @as(f64, @floatFromInt(top)), geometry[4], &k, bicubic, rotated) != 0) return error.InvalidWarp;
+}
+
 // The caller supplies a disjoint, tightly packed RGB float output. Width
 // and height must match the upright crop. Discard output on failure.
 pub export fn sg_q3_render(bytes: [*]const u8, len: usize, output: [*]RGB, w: usize, h: usize) c_int {
@@ -71,10 +79,7 @@ pub export fn sg_q3_render(bytes: [*]const u8, len: usize, output: [*]RGB, w: us
     const frame = cameraFrame(allocator, data, rotated, calibration.neutral) catch return 5;
     defer allocator.free(frame);
 
-    // The 4 px left crop becomes a 12 px top margin after rotation.
-    const top: usize = if (rotated) width - 4 - h else 4;
-    const k = [3][4]f64{ geometry[5..9].*, geometry[9..13].*, geometry[13..17].* };
-    if (warp.sg_warp_camera(frame.ptr, if (rotated) height else width, if (rotated) width else height, output, 4, top, w, h, geometry[2] + 4, geometry[3] + @as(f64, @floatFromInt(top)), geometry[4], &k, false, rotated) != 0) return 6;
+    warpRows(frame, output, w, h, geometry, 0, h, false) catch return 6;
     for (output[0 .. w * h]) |*pixel| pixel.* = develop(pixel.*, &matrix);
     return 0;
 }

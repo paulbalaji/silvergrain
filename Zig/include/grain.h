@@ -30,6 +30,11 @@ bool sg_dng_requires_warp(const uint8_t *bytes, size_t len);
 bool sg_q3_geometry(const uint8_t *bytes, size_t len, double values[17]);
 bool sg_zr_rectilinear(const uint8_t *bytes, size_t len, double values[17]);
 
+// RenderPairs only. Opaque native-endian RGBA16 sRGB, one upright crop.
+// The caller supplies width * height * 4 disjoint output words. Discard on error.
+int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
+                      size_t profile_len, uint16_t *rgba, size_t width, size_t height);
+
 // True only for a recognized Nikon ZR NEF declaring required distortion correction.
 bool sg_nef_requires_warp(const uint8_t *bytes, size_t len);
 

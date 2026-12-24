@@ -24,6 +24,14 @@ pub fn build(b: *std.Build) void {
     sqlite.addIncludePath(.{ .cwd_relative = include });
     core.addImport("sqlite", sqlite.createModule());
     const engine = b.addObject(.{ .name = "grain", .root_module = core });
+    const reference = b.createModule(.{
+        .root_source_file = b.path("Zig/reference.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    reference.addImport("sqlite", sqlite.createModule());
+    const renderer = b.addObject(.{ .name = "reference", .root_module = reference });
     const main = b.addObject(.{ .name = "main", .root_module = b.createModule(.{
         .root_source_file = b.path("Zig/main.zig"),
         .target = target,
@@ -55,7 +63,8 @@ pub fn build(b: *std.Build) void {
         .{ "render", "Run the private comparison renderer" },
     }) |step| {
         const cmd = b.addSystemCommand(&.{ "Scripts/host.sh", step[0] });
-        cmd.addFileArg(engine.getEmittedBin());
+        const object = if (comptime std.mem.eql(u8, step[0], "render")) renderer else engine;
+        cmd.addFileArg(object.getEmittedBin());
         cmd.addPassthruArgs();
         cmd.has_side_effects = true;
         if (comptime std.mem.eql(u8, step[0], "test")) cmd.step.dependOn(&run.step);
