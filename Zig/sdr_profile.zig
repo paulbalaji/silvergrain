@@ -696,7 +696,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     job.black = @min(1.0 / 256.0, job.ramp * black);
     const status = runProfile(job);
     if (status != 0) return status;
-    @import("canon_mono_detail.zig").finish(allocator, job.rgba, w, input.orientation, plain) catch return 7;
+    @import("canon_mono_detail.zig").finish(allocator, job.rgba, w, input.orientation, plain, perturbed and input.iso >= 6400) catch return 7;
     return 0;
 }
 

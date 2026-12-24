@@ -74,7 +74,7 @@ fn mean(src: []const u16, i: usize, dy: usize, dx: usize) f64 {
     return @as(f64, @floatFromInt(sum)) / 4;
 }
 
-fn phase(src: []const u16, stride: usize, i: usize, comptime row: usize, comptime col: usize) u16 {
+fn phase(src: []const u16, stride: usize, i: usize, comptime row: usize, comptime col: usize, lifted: bool) u16 {
     const weights = if (row != col) green else if (row == 0) red else blue;
     const z: f64 = @floatFromInt(src[i]);
     var delta: f64 = 0;
@@ -92,7 +92,16 @@ fn phase(src: []const u16, stride: usize, i: usize, comptime row: usize, comptim
             k += 1;
         }
     }
-    const t = delta / 1024;
+    // At +1 EV the high-ISO phase residuals have a wider range. Compare
+    // opposing samples of the same CFA colour across the full filter.
+    // Keep the original limit across large steps to avoid stronger halos.
+    const limit: f64 = if (lifted) blk: {
+        const dx = @abs(@as(i32, src[i - 4]) - src[i + 4]);
+        const dy = @abs(@as(i32, src[i - 4 * stride]) - src[i + 4 * stride]);
+        const room: f64 = @floatFromInt(@min(8192, 16384 -| @max(dx, dy)));
+        break :blk 1024 + room / 16;
+    } else 1024;
+    const t = delta / limit;
     return retain(src[i], z + delta / (1 + t * t));
 }
 
@@ -106,7 +115,14 @@ fn blend(old: u16, corrected: u16) u16 {
     return quantize(x + (@as(f64, @floatFromInt(corrected)) - x) * amount);
 }
 
-pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orientation: u16, plain: []const u16) !void {
+// Lift by up to 384 codes in the encoded midtones. The ramps stop before
+// the directional endpoint transitions and keep the response monotone.
+fn midtones(code: u16) u16 {
+    const rise: f64 = @floatFromInt(@min(8192, code -| 24576, 57344 -| code));
+    return quantize(@as(f64, @floatFromInt(code)) + rise * (3.0 / 64.0));
+}
+
+pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orientation: u16, plain: []const u16, lifted: bool) !void {
     if (plain.len != pixels.len) return error.InvalidDimensions;
     if (orientation != 1 and orientation != 8) return error.InvalidOrientation;
     if (width < 32 or pixels.len % width != 0 or pixels.len / width < 32) return error.InvalidDimensions;
@@ -138,9 +154,10 @@ pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orie
             while (y < h) : (y += 2) {
                 var x: usize = col;
                 while (x < w) : (x += 2) {
-                    const detail_code = phase(padded, stride, (y + 4) * stride + x + 4, row, col);
+                    const detail_code = phase(padded, stride, (y + 4) * stride + x + 4, row, col, lifted);
                     const i = if (orientation == 8) (w - 1 - x) * width + y else y * width + x;
-                    const code = blend(plain[i], detail_code);
+                    const merged = blend(plain[i], detail_code);
+                    const code = if (lifted) midtones(merged) else merged;
                     pixels[i] = .{ code, code, code, pixels[i][3] };
                 }
             }
@@ -151,10 +168,10 @@ pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orie
 test "Canon monochrome phase distinguishes horizontal neighbours on the two greens" {
     var grid: [81]u16 = @splat(20000);
     grid[41] += 400;
-    try std.testing.expectEqual(19961, phase(&grid, 9, 40, 0, 0));
-    try std.testing.expectEqual(19994, phase(&grid, 9, 40, 0, 1));
-    try std.testing.expectEqual(20002, phase(&grid, 9, 40, 1, 0));
-    try std.testing.expectEqual(19979, phase(&grid, 9, 40, 1, 1));
+    try std.testing.expectEqual(19961, phase(&grid, 9, 40, 0, 0, false));
+    try std.testing.expectEqual(19994, phase(&grid, 9, 40, 0, 1, false));
+    try std.testing.expectEqual(20002, phase(&grid, 9, 40, 1, 0, false));
+    try std.testing.expectEqual(19979, phase(&grid, 9, 40, 1, 1, false));
 }
 
 test "Canon monochrome keeps flat gray, endpoints and alpha in either orientation" {
@@ -162,18 +179,18 @@ test "Canon monochrome keeps flat gray, endpoints and alpha in either orientatio
     var pixels: [33 * 32][4]u16 = @splat(flat);
     var plain: [pixels.len]u16 = @splat(23000);
     for ([_]u16{ 1, 8 }) |orientation| {
-        try finish(std.testing.allocator, &pixels, 33, orientation, &plain);
+        try finish(std.testing.allocator, &pixels, 33, orientation, &plain, false);
         for (pixels) |pixel| try std.testing.expectEqual(flat, pixel);
     }
     plain[0] = 0;
     plain[1] = 65535;
     pixels[0] = .{ 0, 0, 0, 65535 };
     pixels[1] = @splat(65535);
-    try finish(std.testing.allocator, &pixels, 33, 8, &plain);
+    try finish(std.testing.allocator, &pixels, 33, 8, &plain, true);
     try std.testing.expectEqual(@as(u16, 0), pixels[0][0]);
     try std.testing.expectEqual(@as(u16, 65535), pixels[1][0]);
-    try std.testing.expectError(error.InvalidOrientation, finish(std.testing.allocator, &pixels, 33, 6, &plain));
-    try std.testing.expectError(error.InvalidDimensions, finish(std.testing.allocator, &pixels, 32 + 2, 1, &plain));
+    try std.testing.expectError(error.InvalidOrientation, finish(std.testing.allocator, &pixels, 33, 6, &plain, false));
+    try std.testing.expectError(error.InvalidDimensions, finish(std.testing.allocator, &pixels, 32 + 2, 1, &plain, false));
 }
 
 test "directional endpoints survive both versions of each extreme" {
@@ -184,4 +201,52 @@ test "directional endpoints survive both versions of each extreme" {
     try std.testing.expectEqual(@as(u16, 2048), blend(32768, 2048));
     try std.testing.expectEqual(@as(u16, 2048), blend(2560, 1536));
     try std.testing.expectEqual(@as(u16, 61440), blend(60416, 62464));
+}
+
+test "Canon high ISO +1 EV limits phase changes across large steps on both axes" {
+    var grid: [81]u16 = @splat(32000);
+    grid[41] += 4096;
+    const base = phase(&grid, 9, 40, 0, 0, false);
+    try std.testing.expect(phase(&grid, 9, 40, 0, 0, true) < base);
+    for ([_]usize{ 1, 9 }) |step| {
+        grid[40 + 4 * step] += 16384;
+        try std.testing.expectEqual(phase(&grid, 9, 40, 0, 0, false), phase(&grid, 9, 40, 0, 0, true));
+        grid[40 + 4 * step] -= 16384;
+    }
+}
+
+test "Canon high ISO +1 EV lifts midtones without clipping or reversing gray codes" {
+    var previous: u16 = 0;
+    for (0..65536) |i| {
+        const code: u16 = @intCast(i);
+        const value = midtones(code);
+        try std.testing.expect(value >= previous and value >= code and value - code <= 384);
+        if (code <= 24576 or code >= 57344) try std.testing.expectEqual(code, value);
+        if (code >= 32768 and code <= 49152) try std.testing.expectEqual(code + 384, value);
+        previous = value;
+    }
+}
+
+test "Canon high ISO midtone adjustment follows the endpoint blend in either orientation" {
+    const pixel = [4]u16{ 40960, 40960, 40960, 12345 };
+    var pixels: [33 * 32][4]u16 = undefined;
+    var plain: [pixels.len]u16 = @splat(pixel[0]);
+    plain[0] = 0;
+    plain[1] = 65535;
+    // Half-strength blends at both ends distinguish the order of the two operations.
+    plain[2] = 1536;
+    plain[3] = 62464;
+    for ([_]u16{ 1, 8 }) |orientation| {
+        @memset(&pixels, pixel);
+        try finish(std.testing.allocator, &pixels, 33, orientation, &plain, true);
+        for (pixels, 0..) |p, i| {
+            const code: u16 = switch (i) {
+                0, 1 => plain[i],
+                2 => 21248,
+                3 => 51712 + 264,
+                else => 40960 + 384,
+            };
+            try std.testing.expectEqual([4]u16{ code, code, code, pixel[3] }, p);
+        }
+    }
 }

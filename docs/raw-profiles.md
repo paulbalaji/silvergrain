@@ -2047,6 +2047,7 @@ exports. The settings readbacks matched across batches. Within each
 batch all ten Adobe Color pairs and all ten Adobe Monochrome pairs
 repeated exactly in RGB16.
 
+This initial comparison predates the [high-ISO Monochrome adjustment](#adjust-5d-mark-iv-monochrome-detail-at-1-ev).
 The table uses only frames that also repeated exactly between batches
 and aligned at all nine required tiles. The control renders each frame
 at zero user exposure against the same +1 EV reference. The two error
@@ -2072,6 +2073,51 @@ It worsened seven Adobe Color gradient checks and added no passes.
 We kept the baseline curve. These results cover one exposure edit
 in the offline comparison. Untouched import, the desktop renderer and
 other slider settings need separate checks.
+
+#### Adjust 5D Mark IV Monochrome detail at +1 EV
+
+The offline `--5d4-sdr` Adobe Monochrome command with `--perturbed`
+now passes **six of the seven** repeatable, aligned frames in the
+original comparison. Mean ΔE00 across those seven fell from 0.841 to
+0.832. Only dkamera 06 changed. Its Y SSIM just clears the 0.99 limit.
+
+We repeated the Lightroom procedure on Photography Blog 28, 54 and
+97. Both export orders agreed on all 27 RGB16 outputs. Frame 54 was
+ambiguous at (672, 3360) on Monochrome. Including 28 and 97 brings the
+total to six passes in nine repeatable, aligned comparisons. Both
+additional frames still miss Y SSIM. The table covers the three
+changed frames, all at +1 EV. These scenes informed the adjustment.
+
+| Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dkamera 06 | 6400 | 0.74239 | 0.68193 | 1.93514 | 1.80459 | 0.989190 | 0.990035 |
+| Photography Blog 28 | 6400 | 0.78869 | 0.70384 | 2.07539 | 1.98029 | 0.983650 | 0.984810 |
+| Photography Blog 97 | 8000 | 0.76454 | 0.66462 | 2.00075 | 1.89295 | 0.986882 | 0.987929 |
+
+All 27 required tiles and 229 of 231 dense tiles aligned at zero.
+The same two dense tiles remained ambiguous. Of 90,316,800 pixels,
+988,127 had ΔE00 ≥ 3 before and 862,042 after. Black and white masks
+stayed identical. All 72 luminance gradient measures improved across
+six brightness bands. On 170,560,191 strong changes, misses fell from
+1,577,280 to 1,570,508 and reversals from 6,147,558 to 5,891,956.
+On 3,920,707 flat pairs, spurious changes fell from 1,243,916 to
+1,237,908.
+
+At ISO 6400 through 8000 on the [high-pedestal path](#preserve-5d-mark-iv-monochrome-endpoints-at-high-iso),
+widen the [Bayer correction](#correct-the-remaining-bayer-pattern-in-monochrome)
+scale from 1024 to 1536 gray codes in low contrast areas. This raises the
+maximum correction from 512 to 768 codes. Compare
+opposing samples four pixels from the centre on each axis. As the
+larger absolute difference rises from 8192 to 16384 codes, reduce
+the scale linearly to 1024. After blending with the directional
+result, lift midtones by 384 codes from 32768 through 49152.
+Fade the lift linearly to zero at 24576 and 57344. A 512-code lift
+increased the absolute mean luminance bias on 28. Extending the
+phase change to ISO 2500 worsened shadow gradients on 99.
+
+The zero-exposure comparison, untouched import, Adobe Color and
+desktop rendering keep their previous behaviour. The Monochrome
+comparison still omits +8 Clarity.
 
 #### Protect 5D Mark IV Monochrome highlights at ISO 100
 
