@@ -108,15 +108,25 @@ fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, 
     return camera;
 }
 
-// Fade in over the top 1/16 of encoded Monochrome. Mix at most a
-// quarter of the alternate before rounding. Fade out again over its
-// final 64 codes to keep sensor white. Limit the gap to the same 64 codes
-// so the correction is at most 16 codes even at a clipped edge.
-const r6_mono_start = 65535 - 4096;
+// Require all channels in the top 1/16 of the encoded range. Limit
+// the mix to a quarter, fading back out over the last 64 alternate
+// codes to keep sensor white. The maximum drop is 16 codes.
+const r6_start = 65535 - 4096;
+fn r6Drop(low: u16, peak: u16, alternate: u16) u8 {
+    const amount: u32 = @min(low -| r6_start, 64 * (65535 - @as(u32, alternate)));
+    const delta = amount * @min(64, peak -| alternate);
+    return @intCast((delta + 8192) / 16384);
+}
+
 fn r6MonoHighlight(plain: u16, alternate: u16) u16 {
-    const amount: u32 = @min(plain -| r6_mono_start, 64 * (65535 - @as(u32, alternate)));
-    const delta = amount * @min(64, plain -| alternate);
-    return plain - @as(u16, @intCast((delta + 8192) / 16384));
+    return plain - r6Drop(plain, plain, alternate);
+}
+
+test "R6 Color requires all channels bright and a lower alternate peak" {
+    try std.testing.expectEqual(0, r6Drop(61439, 65535, 65471));
+    try std.testing.expectEqual(8, r6Drop(63487, 65535, 65471));
+    try std.testing.expectEqual(0, r6Drop(65000, 65471, 65535));
+    try std.testing.expectEqual(16, r6Drop(65535, 65535, 64000));
 }
 
 test "R6 Monochrome preserves midtones and tapers the correction at white" {
@@ -126,8 +136,8 @@ test "R6 Monochrome preserves midtones and tapers the correction at white" {
     try std.testing.expectEqual(64000, r6MonoHighlight(64000, 65000));
     try std.testing.expectEqual(63479, r6MonoHighlight(63487, 63231));
     for ([_]u16{ 0, 61000, 65000, 65510, 65535 }) |alternate| {
-        var last: u16 = r6_mono_start;
-        for (r6_mono_start + 1..65536) |i| {
+        var last: u16 = r6_start;
+        for (r6_start + 1..65536) |i| {
             const plain: u16 = @intCast(i);
             const result = r6MonoHighlight(plain, alternate);
             try std.testing.expect(result >= last and result <= plain);
@@ -181,6 +191,17 @@ pub const Render = struct {
     import_iso: u16 = 0,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
+
+    // The R6 strip still holds the original filtered samples here.
+    // Measure the change in peak code with the longer shoulder.
+    pub fn r6ColorDrop(self: *const Render, i: usize) !u8 {
+        const codes = self.rgba[i];
+        const low = @min(codes[0], codes[1], codes[2]);
+        if (low <= r6_start) return 0;
+        std.debug.assert(self.sensor.r6.extended);
+        const alt = proPhotoCodes(try self.develop(i));
+        return r6Drop(low, @max(codes[0], codes[1], codes[2]), @max(alt[0], alt[1], alt[2]));
+    }
 
     fn linearPixel(self: *const Render, i: usize) !RGB {
         const src = headroom.unpack(self.camera[i]);
@@ -389,7 +410,7 @@ pub const Render = struct {
                         .monochrome => blk: {
                             if (self.sensor == .gr3_plus) break :blk @splat(proPhoto(gr3MonoLuminance(linear)));
                             const code = proPhoto(monoLuminance(scene.luminance(linear), self.mono_noise));
-                            if (!r6_mono or code <= r6_mono_start) break :blk @splat(code);
+                            if (!r6_mono or code <= r6_start) break :blk @splat(code);
                             const alternate = proPhoto(scene.luminance(self.develop(i) catch return));
                             break :blk @splat(r6MonoHighlight(code, alternate));
                         },

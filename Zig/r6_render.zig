@@ -13,10 +13,10 @@ const count = camera.width * camera.height;
 // The patch fit ends at a peak gain of four. At +1 EV hold only
 // the curve lookup at the last measured knot. Leave the full exposure
 // in the camera gain, black estimate and subsequent tone processing.
-fn shoulder(neutral: RGB, ramp: f64, perturbed: bool, mono: bool) !headroom.PatchShoulder {
+fn shoulder(neutral: RGB, ramp: f64, perturbed: bool, has_look: bool) !headroom.PatchShoulder {
     const limit = 4 * @min(neutral[0], neutral[1], neutral[2]);
     var patch = try headroom.PatchShoulder.init(neutral, if (perturbed) @min(ramp, limit) else ramp);
-    patch.extended = mono and perturbed and ramp > limit;
+    patch.extended = has_look and perturbed and ramp > limit;
     return patch;
 }
 
@@ -75,7 +75,6 @@ export fn sg_r6_render(
     const temperature = @import("dcp_neutral.zig").infer(p, reference) catch return 2;
     const transform = @import("profile_probe.zig").Transform.init(p, "Canon EOS R6 Mark III", temperature, neutral.*) catch return 2;
     const ramp = @exp2(ev + @as(f64, if (perturbed) 1 else 0));
-    var patch = shoulder(transform.neutral, ramp, perturbed, mono) catch return 2;
     const look = sdr.readLook(table, table_len, points, points_len, mono) catch return 3;
     defer if (look) |l| l.deinit();
     if (look != null) {
@@ -88,11 +87,17 @@ export fn sg_r6_render(
     const pixels = output[0..count];
     // Use the same one-percent scene check as the 5D IV. Isolated
     // white sites can be real highlights and must not trigger a second pass.
+    var patch = shoulder(transform.neutral, ramp, perturbed, look != null) catch return 2;
     if (patch.extended) patch.extended = @import("canon_mono.zig").needsShoulder(pixels, camera.width, transform.neutral);
+    // Preserve the original clipped sites and their neighbours for
+    // the detail pass. Only qualifying Color frames need a drop plane.
+    const drops = if (!mono and patch.extended) allocator.alloc(u8, count) catch return 5 else null;
+    defer if (drops) |values| allocator.free(values);
+    if (!mono) patch.extended = false;
     const black = @min(1.0 / 256.0, floor * ramp);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    develop(allocator, pixels, .{
+    develop(allocator, pixels, drops, .{
         .sensor = .{ .r6 = patch },
         .treatment = if (mono) .monochrome else .prophoto,
         .look = look,
@@ -105,6 +110,7 @@ export fn sg_r6_render(
         .black = black,
     }) catch return 5;
     if (!mono) detail.apply(allocator, pixels, camera.width, planes.*, radius, wide) catch return 6;
+    if (drops) |values| applyDrops(pixels, values);
     info.* = .{
         transform.kelvin,             transform.share,              p.exposure_offset,
         if (p.map1 != null) 1 else 0, if (p.look != null) 1 else 0, 0,
@@ -113,10 +119,26 @@ export fn sg_r6_render(
     return 0;
 }
 
+// A shared drop alone loses colour gradients. Fade over the last
+// 256 codes, using one part peak and two parts individual channel.
+// The peak moves the most and equal channels stay equal.
+fn applyDrops(pixels: []Pixel, drops: []const u8) void {
+    const width = 256;
+    const start = 65535 - width;
+    for (pixels, drops) |*rgb, drop| {
+        if (drop == 0) continue;
+        const peak: u32 = @max(rgb[0], rgb[1], rgb[2]) -| start;
+        for (rgb) |*code| {
+            const weight = peak + 2 * (code.* -| start);
+            code.* -|= @intCast((weight * drop + 3 * width / 2) / (3 * width));
+        }
+    }
+}
+
 // The cross needs one original row on each side. Green recovery needs
 // one filtered row. Delay replacing two original rows at each seam
 // until the following strip has finished reading them.
-fn develop(allocator: std.mem.Allocator, pixels: []Pixel, settings: sdr.Render) !void {
+fn develop(allocator: std.mem.Allocator, pixels: []Pixel, drops: ?[]u8, settings: sdr.Render) !void {
     const w = settings.width;
     const strip = 256 * w;
     const filtered = try allocator.alloc(Pixel, strip + 2 * w);
@@ -135,6 +157,10 @@ fn develop(allocator: std.mem.Allocator, pixels: []Pixel, settings: sdr.Render) 
         try @import("camera_chroma.zig").cross(pixels, job.camera, w, first / w, job.transform.neutral, true);
         for (pixels[start - pending.len .. start], pending) |*dst, src| dst.* = src[0..3].*;
         try job.render();
+        if (drops) |values| {
+            job.sensor.r6.extended = true;
+            for (values[start..end], start - first..) |*drop, i| drop.* = try job.r6ColorDrop(i);
+        }
         const stop = if (end == pixels.len) end else end - 2 * w;
         for (pixels[start..stop], rgba[start - first .. stop - first]) |*dst, src| dst.* = src[0..3].*;
         pending = rgba[stop - first .. end - first];
@@ -200,9 +226,25 @@ test "R6 cross and recovery retain two rows of context through a one-row final s
         }
         try job.render();
         var actual = original;
-        try develop(std.testing.allocator, &actual, job);
+        try develop(std.testing.allocator, &actual, null, job);
         for (reference, actual) |expected, value| try std.testing.expectEqual(expected[0..3].*, value);
     }
+    // Include both ends of each strip and the single-row tail.
+    for (&original, 0..) |*v, i| v.* = if (i % 3 == 0) .{ 49151, 65535, 49151 } else .{ 30000, 60000, 30000 };
+    try @import("camera_chroma.zig").cross(&original, &filtered, w, 0, transform.neutral, true);
+    job.treatment = .prophoto;
+    job.sensor.r6.extended = false;
+    try job.render();
+    var actual = original;
+    var drops: [original.len]u8 = undefined;
+    try develop(std.testing.allocator, &actual, &drops, job);
+    job.sensor.r6.extended = true;
+    for (reference, actual, drops, 0..) |expected, value, drop, i| {
+        try std.testing.expectEqual(expected[0..3].*, value);
+        try std.testing.expectEqual(try job.r6ColorDrop(i), drop);
+    }
+    try std.testing.expect(std.mem.max(u8, &drops) > 0);
+    job.treatment = .monochrome;
     @memset(&filtered, .{ 49151, 65535, 49151 });
     job.sensor.r6.extended = false;
     try job.render();
@@ -224,4 +266,14 @@ test "R6 +1 EV holds only the shoulder at the highest measured gain" {
     try std.testing.expectEqual(last, try shoulder(wb, 2, true, true));
     try std.testing.expectEqual(try headroom.PatchShoulder.init(wb, 1.75), try shoulder(wb, 1.75, true, true));
     try std.testing.expectError(error.UnsupportedGain, shoulder(wb, 2.4, false, true));
+}
+
+test "R6 Color bounds the post-detail change and preserves channel order" {
+    var pixels = [_]Pixel{ .{ 65535, 65407, 65279 }, @splat(65535), @splat(65535), .{ 65534, 65535, 65535 }, .{ 0, 61440, 65279 } };
+    applyDrops(&pixels, &.{ 16, 0, 16, 16, 16 });
+    try std.testing.expectEqual(Pixel{ 65519, 65396, 65274 }, pixels[0]);
+    try std.testing.expectEqual(@as(Pixel, @splat(65535)), pixels[1]);
+    try std.testing.expectEqual(@as(Pixel, @splat(65519)), pixels[2]);
+    try std.testing.expectEqual(Pixel{ 65518, 65519, 65519 }, pixels[3]);
+    try std.testing.expectEqual(Pixel{ 0, 61440, 65279 }, pixels[4]);
 }

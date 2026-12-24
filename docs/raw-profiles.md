@@ -984,6 +984,55 @@ in the correct direction. The clipping reduction does not establish
 visible texture recovery. Adobe Color, neutral and all zero-EV hashes
 were unchanged.
 
+#### Limit R6 Adobe Color clipping at +1 EV
+
+Use the same paired Lightroom Classic exports and the same gain and
+scene checks as Monochrome. On the original filtered camera strip,
+repeat the profile lookup with the longer shoulder only if all three
+ProPhoto codes exceed 61439. Use the lowest original code for the
+fade in and the difference between the two RGB peaks for the drop.
+Keep the Monochrome limit of 16 codes and the fade out at white.
+
+Save one byte per pixel on qualifying Color frames. Apply the drop
+after Bayer detail so the original endpoint protections and five-row
+neighbourhoods still see the same pixels. Ramp each channel from zero
+to one over its last 256 codes. Weight the drop by one third of the
+largest ramp and two thirds of the channel's own ramp. A shared drop
+alone added luminance reversals. B and 40 informed the choice of
+weights and width.
+
+Compare against `81b66cd` on the 11 registered ISO 100 frames, with
+355,238,400 pixels in total. Only B and 40 changed. All 191,070
+Lightroom white pixels on those two frames retained their RGB16
+values. Frame 37 still fails required registration at +1 EV.
+
+| Adobe Color measure | Before | After |
+| --- | ---: | ---: |
+| B false whites (pixels) | 9,197 | 810 |
+| 40 false whites (pixels) | 408,420 | 157,966 |
+| All false whites (pixels) | 423,934 | 165,093 |
+| All missed whites (pixels) | 11 | 11 |
+| Average frame mean ΔE00 | 0.695861 | 0.695830 |
+| Average frame p95 ΔE00 | 1.750526 | 1.750525 |
+| Average frame linear Y SSIM | 0.99846976 | 0.99846980 |
+
+Of the 250,454 false whites cleared on 40, 220,456 moved by just
+one to four peak codes. Counting the top 16 codes as white on 40
+reduced false positives from 496,561 to 290,414 and increased misses
+from 21 to 160. Keep this sensitivity check separate from the exact
+65535 endpoint score.
+
+Across 129,154,400 adjacent pairs on B and 40, luminance misses fell
+by 5,725, reversals by 194 and spurious edges by 1,655. No measured
+band worsened on these counts or mean absolute error for luminance
+or colour. On the original false-white boundaries, spurious edges
+rose by one on B and fell by 20 on 40. Inside those regions, 2,191
+strong reference transitions gained weak changes in the correct
+direction. None reached strong contrast. Across both frames, 1,597
+fewer transitions reached strong contrast in the correct direction.
+These results measure offline clipping agreement. They do not
+establish visible texture recovery or performance on another shoot.
+
 ### Verify R6 sensor samples before demosaicing
 
 Use the same twelve upright ISO 100 conversions as the controlled
