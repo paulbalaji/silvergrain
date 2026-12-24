@@ -337,6 +337,26 @@ class ProfileRenderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Gain"):
             render(self.root, self.profile, self.root / "matrix.npy", stage="matrix", linear_gain=True)
 
+    def test_fitted_tone_without_a_reference_capture(self):
+        output = self.root / "fitted.npy"
+        with self.assertRaisesRegex(ValueError, "missing curve"):
+            render(self.root, self.profile, output, fitted_tone=True)
+        self.write_profile([tag for tag in self.tags if tag[0] != 50940])
+        with self.assertRaisesRegex(ValueError, "one tone response"):
+            render(self.root, self.profile, output, fitted_tone=True, measured_tone=self.root)
+        with self.assertRaisesRegex(ValueError, "tone stage"):
+            render(self.root, self.profile, output, stage="map", fitted_tone=True)
+        self.assertFalse(output.exists())
+        # -1 EV including the profile offset. Half of camera white is the
+        # midpoint of the fitted response, with no measured chart or ICC.
+        info = render(self.root, self.profile, output, baseline=-0.5, fitted_tone=True, linear_gain=True)
+        self.assertTrue(info["fittedTone"])
+        self.assertFalse(info["measuredTone"])
+        result = np.load(output)[:, 0]
+        np.testing.assert_allclose(result[0], 0, atol=2e-6)
+        np.testing.assert_allclose(result[2], 0.80298, atol=5e-5)
+        self.assertTrue(np.all((result[1] > 0.18) & (result[1] < 0.20)))
+
     def test_measured_tone_requires_missing_curve_and_default_black(self):
         output = self.root / "measured.npy"
         plain = [t for t in self.tags if t[0] != 50940]

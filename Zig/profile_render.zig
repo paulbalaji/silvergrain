@@ -13,6 +13,49 @@ const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_re
 
 const Response = [4097]f64;
 
+// Cubic Hermite fit to paired synthetic identity and default neutral ramps.
+// Each knot is (sample index, linear Y, dY/dx). Keep the endpoints fixed
+// and share slopes at joins. No camera profile or scene data enters the fit.
+export fn sg_fitted_response(samples: *Response) void {
+    const Knot = struct { usize, f64, f64 };
+    const knots = [_]Knot{
+        .{ 0, 0, 0.620634 },
+        .{ 64, 0.012994, 1.188098 },
+        .{ 128, 0.036463, 1.748330 },
+        .{ 256, 0.098657, 2.187152 },
+        .{ 384, 0.171808, 2.467968 },
+        .{ 512, 0.251839, 2.540973 },
+        .{ 768, 0.397099, 2.099407 },
+        .{ 1024, 0.515214, 1.687614 },
+        .{ 1536, 0.687016, 1.112202 },
+        .{ 2048, 0.802959, 0.765203 },
+        .{ 3072, 0.939368, 0.367751 },
+        .{ 4096, 1, 0.137078 },
+    };
+    for (knots[0 .. knots.len - 1], knots[1..]) |left, right| {
+        const first, const a, const da = left;
+        const last, const b, const db = right;
+        const count: f64 = @floatFromInt(last - first);
+        const width = count / (samples.len - 1);
+        for (samples[first..last], 0..) |*v, j| {
+            const t = @as(f64, @floatFromInt(j)) / count;
+            const u = 1 - t;
+            v.* = a + t * t * (3 - 2 * t) * (b - a) + t * u * width * (u * da - t * db);
+        }
+    }
+    samples[samples.len - 1] = 1;
+}
+
+test "fitted SDR curve preserves endpoints and increases through every join" {
+    var samples: Response = undefined;
+    sg_fitted_response(&samples);
+    try std.testing.expectEqual(0, samples[0]);
+    try std.testing.expectEqual(1, samples[4096]);
+    for (samples[0..4096], samples[1..]) |a, b| try std.testing.expect(a < b);
+    try std.testing.expectApproxEqAbs(0.25183, samples[512], 0.0001);
+    try std.testing.expectApproxEqAbs(0.80298, samples[2048], 0.0001);
+}
+
 fn lookup(samples: *const Response, x: f64) f64 {
     const position = x * 4096;
     const i: usize = @intFromFloat(position);

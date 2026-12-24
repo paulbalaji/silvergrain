@@ -92,6 +92,46 @@ The current probe checks both gradients in integer camera codes before convertin
 The diagonal change reduced alternating false colour on all 192 synthetic 45° green and magenta edges, but increased brightness variation there. The green change preserved that result and increased colour variation on all 96 full-contrast oblique edges with slopes 2 and 1/2. Recheck these cases, detailed foliage and new illuminants before app integration.
 
 
+### Render without a Lightroom capture
+
+The offline renderer can use a fitted SDR curve for a profile without an explicit tone curve. For a supported 60 MP Q3, point `raw` at the original DNG and `dcp` at a matching local camera profile. Use fresh destinations. This produces a tagged 16-bit sRGB TIFF without a reference TIFF, catalogue, chart capture or LibRaw. The app still uses Apple RAW. Silvergrain does not bundle third-party camera profiles.
+
+```sh
+py=.build/metrics-env/bin/python
+frame=.build/q3-local
+.build/toolchain/bin/python-zig run Zig/q3_render.zig -OReleaseSafe -- "$raw" "$frame"
+"$py" Scripts/profile_render.py "$frame" "$dcp" .build/q3-local.tif --reference-dng "$raw" \
+  --fitted-tone --camera-warp --bicubic --auto-black --patch-shoulder --early-shoulder --recover-green
+```
+
+Choose either `--fitted-tone` or `--measured-tone` at the tone stage. Both require default black rendering and a missing profile curve. Omit both to retain the existing rendering of a profile with its own curve. The optional `--prophoto-reference` still supplies dimensions and a validated ICC for scoring in ProPhoto. The fitted curve replaces only the synthetic ramp. Other inputs such as a ZR calibration conversion or an Adobe Color Look remain separate.
+
+The fit uses paired synthetic identity and default neutral ramps at process 15.4. Fit cubic Hermite values and shared slopes by least squares at even sample indices, with the endpoints pinned to black and white. The 12 knots concentrate on the toe. No camera scenes enter the fit. Across all 4,097 linear samples the maximum absolute luminance difference from the measured response was 0.000088. The curve is strictly increasing.
+
+Replacing the measured response preserved all 48 individual pass or fail decisions. Each row counts full-resolution comparisons. The last three columns give the largest absolute change on any one frame. Mean error rose slightly in aggregate. Keep using the measured curve for controlled experiments.
+
+| Treatment | Passed with measured curve | Passed with fit | Largest change in mean ΔE00 | Largest change in p95 ΔE00 | Largest change in Y SSIM |
+|---|---:|---:|---:|---:|---:|
+| Neutral | 13/18 | 13/18 | 0.00131 | 0.00152 | 0.000010 |
+| Adobe Color | 9/14 | 9/14 | 0.00103 | 0.00075 | 0.000005 |
+| Untouched import | 7/16 | 7/16 | 0.00043 | 0.00045 | 0.000005 |
+
+Neutral includes seven Q3, six lossless ZR, two R6 Mark III and one each from the 5D Mark IV, GR III and α7 IV. The controlled Look covers Q3, five ZR and both R6 Mark III scenes. Untouched import excludes both R6 Mark III references because Lightroom repeats differed. The iPhone 18 Pro has no reference. These are offline results with local profiles and the directional decoder for Q3 and ZR. They do not measure Develop edits.
+
+### Separate Q3 camera calibration from the profile look
+
+We froze the Q3 sensor method after four development scenes and added three [public DNGs](https://www.photographyblog.com/reviews/leica_q3_review). Two of the three passed neutral, Adobe Color and untouched import. The other missed neutral p95 at 3.200. Of its pixels at or above ΔE00 3, 93.36% touched a luminance step of at least 5 L* in one of four axial directions. One extra registration tile was ambiguous. All nine required tiles aligned on each frame.
+
+The following neutral comparison keeps the measured curve, black estimate, warp, shoulder and green recovery fixed across all seven scenes. The dual-illuminant correction and the camera profile’s LookTable interact. The separately selected Adobe Color Look is absent throughout. The embedded row uses the DNG matrices adapted to D50 in the same pipeline. The remaining rows use the local Adobe Standard v2 matrices.
+
+| Colour stages | Mean ΔE00 | Mean p95 ΔE00 | Mean Y SSIM | Passed |
+|---|---:|---:|---:|---:|
+| Embedded matrices | 2.663 | 5.784 | 0.99485 | 0/7 |
+| Profile matrices | 1.375 | 3.212 | 0.99802 | 2/7 |
+| Profile matrices and HueSatMap | 1.344 | 3.243 | 0.99853 | 1/7 |
+| Profile matrices and LookTable | 1.712 | 3.542 | 0.99825 | 0/7 |
+| Profile matrices and both tables | 0.821 | 2.427 | 0.99912 | 5/7 |
+
 ## Run the camera-space probe
 
 Use a local RAW and a matching, lawfully available standalone DCP. Nothing is installed in the app. The optional C++ adapter reads the [LibRaw](https://www.libraw.org/docs/API-datastruct-eng.html) buffer before colour conversion. Build the [tested revision](https://github.com/LibRaw/LibRaw/blob/2dba47617082c23ac149d4840457c468f0f5e632/Changelog.txt) on Apple Silicon with the repository’s Zig toolchain and Xcode command-line tools.

@@ -31,7 +31,7 @@ class AutoBlackTests(unittest.TestCase):
         offset = profile_render._camera_black(raw, lambda y, end: camera[y:end], neutral, 2)
         self.assertAlmostEqual(offset, 80 * (.01 - .0005) * 99 / 65535)
 
-    def test_apply_one_offset_across_strips_before_measured_tone(self):
+    def test_apply_one_offset_across_strips_before_tone(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             baseline_controls.generate(root)
@@ -43,7 +43,7 @@ class AutoBlackTests(unittest.TestCase):
             camera[8, 8] = 256
             camera.tofile(root / "camera.bin")
             out = root / "auto.npy"
-            with self.assertRaisesRegex(ValueError, "requires measured tone"):
+            with self.assertRaisesRegex(ValueError, "requires a tone response"):
                 profile_render.render(root, profile, out, auto_black=True)
             with patch.object(baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097)**2):
                 info = profile_render.render(root, profile, out, measured_tone=root, auto_black=True)
@@ -58,3 +58,10 @@ class AutoBlackTests(unittest.TestCase):
                 self.assertFalse(info["autoBlack"])
                 self.assertEqual(info["shadowBlack"], 0)
                 self.assertTrue(np.all(np.load(plain)[0, 0] > result[0, 0]))
+
+            fitted = root / "fitted.npy"
+            info = profile_render.render(root, profile, fitted, fitted_tone=True, auto_black=True)
+            self.assertEqual(info["shadowBlack"], 1/256)
+            result = np.load(fitted)
+            np.testing.assert_array_equal(result[127], result[128])
+            np.testing.assert_allclose(result[0, 0], 0.24936, atol=0.0001)

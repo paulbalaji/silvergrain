@@ -171,7 +171,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
            early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
-           auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False):
+           auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
+           fitted_tone=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if not 0 < profile.stat().st_size <= 64 << 20:
         raise ValueError("Invalid DCP size")
@@ -227,17 +228,26 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     index = STAGES.index(stage)
     if linear_gain and stage not in ("look", "tone"):
         raise ValueError("Gain only applies at the look and tone stages")
-    if auto_black and measured_tone is None:
-        raise ValueError("Automatic black requires measured tone")
+    if fitted_tone and measured_tone is not None:
+        raise ValueError("Choose one tone response")
+    if auto_black and measured_tone is None and not fitted_tone:
+        raise ValueError("Automatic black requires a tone response")
     response = None
-    if measured_tone is not None:
-        if __package__:
-            from .baseline_metrics import measured_response
-        else:
-            from baseline_metrics import measured_response
+    if fitted_tone or measured_tone is not None:
         if stage != "tone":
-            raise ValueError("Measured response requires the tone stage")
-        samples = np.ascontiguousarray(measured_response(measured_tone), dtype=np.float64)
+            raise ValueError("A tone response requires the tone stage")
+        if fitted_tone:
+            samples = np.empty(4097, dtype=np.float64)
+            fit = _library("profile_render.zig").sg_fitted_response
+            fit.argtypes = [np.ctypeslib.ndpointer(np.float64, shape=(4097,), flags="C_CONTIGUOUS,WRITEABLE")]
+            fit.restype = None
+            fit(samples)
+        else:
+            if __package__:
+                from .baseline_metrics import measured_response
+            else:
+                from baseline_metrics import measured_response
+            samples = np.ascontiguousarray(measured_response(measured_tone), dtype=np.float64)
         if samples.shape != (4097,):
             raise ValueError("Expected a 4097-entry transfer curve")
         response = samples.ctypes.data_as(ct.POINTER(ct.c_double))
@@ -307,9 +317,9 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             if code:
                 raise ValueError({1: "Invalid DCP", 2: "Camera model mismatch",
                                   3: "Unsupported calibration or curve", 4: "Invalid input",
-                                  5: "Measured tone requires a missing curve and default black rendering",
-                                  6: "Look requires matching DCP, measured tone and --linear-gain for negative EV",
-                                  7: "Highlight experiment requires zero EV or above and measured tone without linear gain",
+                                  5: "Tone response requires a missing curve and default black rendering",
+                                  6: "Look requires matching DCP, a tone response and --linear-gain for negative EV",
+                                  7: "Highlight experiment requires zero EV or above and a tone response without linear gain",
                                   8: "Patch shoulder requires maximum channel gain in [1.5, 4]"}[code])
             dst = dst[y - first:end - first]
             if linear:
@@ -337,7 +347,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     return dict(stage=stage, width=rgb.shape[1], height=rgb.shape[0], kelvin=float(info[0]),
                 firstWeight=float(info[1]), baselineEV=baseline, profileOffsetEV=float(info[2]),
                 referenceScale=scale, calibrationApplied=bool(info[6]),
-                measuredTone=measured_tone is not None, linearGain=linear_gain, smoothChroma=smooth_chroma,
+                measuredTone=measured_tone is not None, fittedTone=fitted_tone,
+                linearGain=linear_gain, smoothChroma=smooth_chroma,
                 autoBlack=auto_black, shadowBlack=float(info[7]),
                 cameraWarp=camera_warp, preserveHighlights=preserve_highlights, patchShoulder=patch_shoulder,
                 earlyShoulder=early_shoulder, recoverGreen=recover_green, bicubic=bicubic, crossChroma=cross_chroma,
@@ -354,13 +365,15 @@ if __name__ == "__main__":
     parser.add_argument("--kelvin", type=float, default=0, help="Calibration temperature, 0 derives it from camera neutral")
     parser.add_argument("--reference-dng", type=Path, help="Lossless DNG conversion of this same capture")
     parser.add_argument("--baseline", type=float, default=0, help="RAW baseline EV before profile offset")
-    parser.add_argument("--measured-tone", type=Path, help="Paired baseline chart TIFF directory for missing curves")
+    tone = parser.add_mutually_exclusive_group()
+    tone.add_argument("--fitted-tone", action="store_true", help="Use the built-in synthetic neutral ramp fit for a missing curve")
+    tone.add_argument("--measured-tone", type=Path, help="Paired baseline chart TIFF directory for missing curves")
     parser.add_argument("--prophoto-reference", type=Path, help="Use the matched Lightroom RGB16 TIFF's ProPhoto profile")
     parser.add_argument("--enhanced-profile", type=Path, help="Local SDR Look XMP with HSV table and point curve")
     highlights = parser.add_mutually_exclusive_group()
     highlights.add_argument("--preserve-highlights", action="store_true", help="Test extended peaks and a fixed shoulder")
     highlights.add_argument("--patch-shoulder", action="store_true", help="Test the gain-dependent synthetic patch fit")
-    parser.add_argument("--auto-black", action="store_true", help="Estimate a shadow offset before measured tone")
+    parser.add_argument("--auto-black", action="store_true", help="Estimate a shadow offset before tone mapping")
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
     parser.add_argument("--sony-distortion", action="store_true",
                         help="Add α7 IV radial distortion to the lateral CA correction")
