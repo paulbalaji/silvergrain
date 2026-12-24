@@ -50,23 +50,38 @@ class RawRescueTests(unittest.TestCase):
                 self.assertEqual(page.tags.valueof(50728), (1, 2, 1, 1, 3, 4))
                 self.assertNotIn(50727, page.tags)
 
-    def test_replaced_source_cannot_mix_mosaic_and_white_balance(self):
+    def test_replaced_source_prevents_publication(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             src, dest = root / "input.CR2", root / "out.dng"
-            src.write_bytes(b"first")
 
-            def replace(source, meta):
+            def decode(command):
+                command[-1].write_bytes(b"\x01\x00\x02\x00")
+                return b'{"width":2,"height":1,"crop":[0,0,2,1],"white":10,"black":[0]}'
+
+            def replace():
                 new = root / "other.CR2"
                 new.write_bytes(b"later")
-                new.replace(source)
+                new.replace(src)
 
-            with mock.patch.object(subprocess, "check_output", return_value=b"{}"), \
-                    mock.patch.object(raw_rescue, "_metadata", replace), \
-                    self.assertRaisesRegex(ValueError, "Original changed"):
-                raw_rescue.convert(src, dest)
-            self.assertFalse(dest.exists())
-            self.assertEqual(src.read_bytes(), b"later")
+            def metadata(source, meta):
+                if stage == "metadata":
+                    replace()
+
+            def write(path, plane, meta):
+                path.write_bytes(b"candidate")
+                if stage == "write":
+                    replace()
+
+            for stage in ("metadata", "write"):
+                src.write_bytes(b"first")
+                with self.subTest(stage=stage), mock.patch.object(subprocess, "check_output", decode), \
+                        mock.patch.object(raw_rescue, "_metadata", metadata), \
+                        mock.patch.object(raw_rescue, "_write", write):
+                    with self.assertRaisesRegex(ValueError, "Original changed"):
+                        raw_rescue.convert(src, dest)
+                    self.assertEqual(list(root.iterdir()), [src])
+                    self.assertEqual(src.read_bytes(), b"later")
 
     def test_failure_leaves_no_partial_file_or_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:

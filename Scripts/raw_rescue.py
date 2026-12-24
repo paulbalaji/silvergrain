@@ -111,22 +111,23 @@ def convert(source, output):
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         path = Path(folder) / "mosaic.bin"
         probe = Path(__file__).with_name("zr-probe.sh")
-        # The decoder and tag parser open the source separately. Reject a
-        # replacement or edit between their reads before joining the results.
+        # The decoder and tag parser open the source separately. Check for
+        # replacements or edits as late as possible before publication.
         before = source.stat()
         meta = json.loads(subprocess.check_output([probe, "--mosaic", source, path]))
         _metadata(source, meta)
+        plane = np.fromfile(path, dtype="<u2").reshape(meta["height"], meta["width"])
+        x, y, w, h = meta["crop"]
+        crop = plane[y:y+h, x:x+w]
+        peak = crop.max()
+        if plane.max() > meta["white"] or crop.min() == peak or peak <= max(meta["black"]):
+            raise ValueError("Invalid sensor data")
+        candidate = Path(folder) / "verified.dng"
+        _write(candidate, plane, meta)
         after = source.stat()
         if (not os.path.samestat(before, after) or before.st_size != after.st_size
                 or before.st_mtime_ns != after.st_mtime_ns or before.st_ctime_ns != after.st_ctime_ns):
             raise ValueError("Original changed during conversion")
-        plane = np.fromfile(path, dtype="<u2").reshape(meta["height"], meta["width"])
-        x, y, w, h = meta["crop"]
-        crop = plane[y:y+h, x:x+w]
-        if plane.max() > meta["white"] or crop.min() == crop.max() or crop.max() <= max(meta["black"]):
-            raise ValueError("Invalid sensor data")
-        candidate = Path(folder) / "verified.dng"
-        _write(candidate, plane, meta)
         # Link only the verified file. Unlike rename, this also rejects an
         # output created by another process during the decode.
         os.link(candidate, output)
