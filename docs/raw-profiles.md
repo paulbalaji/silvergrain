@@ -1234,6 +1234,32 @@ We also tried `--auto-black` with the new Adobe Color settings. It
 increased p95 from 1.386 to 1.501 and from 1.548 to 1.596, so it
 remains off.
 
+### Test Q3 detail correction on the 5D Mark IV
+
+We froze the [Q3 replay and GR III blend](#check-q3-detail-transfer-on-the-gr-iii)
+before applying them to the two Canon files. No Canon pixels went into
+training or choosing the blend. Use the same replay command with
+`.build/5d-import.tif` and `.build/5d-color.tif` as inputs, orientation 1
+and a new TIFF destination. The blend keeps a quarter of the L* change
+and uses the 0.025 floor and slope 64. Both variants repeated exactly
+and kept the native channel clipping masks.
+
+| RAW | Import | Mean ΔE00 | p95 ΔE00 | Y SSIM | Spurious Y changes | Worse checks out of 48 |
+|---|---|---:|---:|---:|---:|---:|
+| Standard | Native | 0.62323 | 1.47909 | 0.993557 | 617,718 | 0 |
+| Standard | Q3 replay | 0.63369 | 1.41813 | 0.995870 | 796,433 | 16 |
+| Standard | GR III blend | 0.60560 | 1.41622 | 0.994626 | 643,038 | 10 |
+| Dual Pixel | Native | 0.62959 | 1.64909 | 0.994160 | 546,659 | 0 |
+| Dual Pixel | Q3 replay | 0.62976 | 1.55504 | 0.996046 | 721,549 | 13 |
+| Dual Pixel | GR III blend | 0.60409 | 1.56841 | 0.995096 | 569,898 | 8 |
+
+The Ricoh blend improved both full-frame means on the Canon holdout.
+It also increased false luminance changes by 25,320 on standard RAW
+and 23,239 on Dual Pixel. Both replays regressed on multiple brightness
+ranges against the native import. We rejected both corrections for this
+camera. The comparison uses the same six brightness ranges and eight
+gradient checks per range as the GR III trial.
+
 ### Check lens shading
 
 Two offline tests use the recorded lens data to correct dark corners in linear camera RGB. Apply the same gain to all three channels at the green source position after resampling, before the colour filters. Use a new output and keep the uncorrected version for comparison. Both use [the heavier green blend](#weight-the-missing-green-samples-separately), green detail, the lens settings above and the same tone and detail settings within each treatment.
