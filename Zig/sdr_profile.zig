@@ -129,7 +129,7 @@ const Render = struct {
         const linear = try allocator.alloc(RGB, high - low);
         defer allocator.free(linear);
         for (linear, low..) |*pixel, i| pixel.* = try self.linearPixel(i);
-        try profile.applyImportLook(allocator, linear, w, self.import_iso, self.look.?, self.response);
+        try profile.applyImportLook(allocator, linear, w, first - low, last - low, self.import_iso, self.look.?, self.response);
 
         const table = self.decode.?;
         const rgb = try allocator.alloc(Camera, last - first);
@@ -691,7 +691,7 @@ test "green recovery sees adjacent rows across strips and writes the last partia
     try std.testing.expectEqual([4]u16{ 53202, 40612, 41500, 65535 }, rgba[32 * w + 1]);
 }
 
-test "Q3 and GR III imports match one continuous pass across every worker boundary" {
+test "imports at both sharpening radii match one continuous pass across every worker boundary" {
     const alloc = std.testing.allocator;
     const forward = [9]f64{ 0.7977, 0.1352, 0.0313, 0.2880, 0.7119, 0.0001, 0, 0, 0.8249 };
     const p = profiles.Profile{ .model = "Test", .matrix1 = forward, .forward1 = forward };
@@ -740,11 +740,10 @@ test "Q3 and GR III imports match one continuous pass across every worker bounda
         .decode = table,
         .import_iso = 100,
     };
-    for (0..2) |i| {
-        if (i == 1) {
-            job.sensor = .gr3;
-            job.ramp = @exp2(-0.5);
-        }
+    const patch = job.sensor.q3;
+    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .gr3, .canon5d4 }) |sensor| {
+        job.sensor = sensor;
+        job.ramp = if (sensor == .gr3) @exp2(-0.5) else 1;
         job.import_iso = 100;
         job.rgba = &expected;
         try job.importStrip(alloc, 0, count);

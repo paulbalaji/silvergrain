@@ -47,14 +47,14 @@ pub fn atEndpoint(rgb: RGB) bool {
     return false;
 }
 
-pub fn filter(allocator: std.mem.Allocator, input: []const RGB, width: usize, iso: u16) ![]RGB {
+pub fn filter(allocator: std.mem.Allocator, input: []const RGB, width: usize, first: usize, last: usize, iso: u16) ![]RGB {
     const lab = try allocator.alloc(RGB, input.len);
     defer allocator.free(lab);
-    const output = try allocator.alloc(RGB, input.len);
+    const output = try allocator.alloc(RGB, last - first);
     errdefer allocator.free(output);
     for (input, lab) |rgb, *dst| dst.* = toLab(rgb);
-    try chroma.filterStrip(allocator, lab, output, width, 0, iso);
-    for (input, output) |src, *dst| {
+    try chroma.filterStrip(allocator, lab, output, width, first / width, iso);
+    for (input[first..last], output) |src, *dst| {
         const rgb = fromLab(dst.*);
         dst.* = rgb;
         for (src, rgb) |a, b| {

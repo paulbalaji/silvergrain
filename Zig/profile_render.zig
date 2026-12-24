@@ -94,10 +94,11 @@ pub fn applyLook(look: enhanced.Look, samples: *const Response, linear: RGB) RGB
     return look.finish(curves.applyTone(mapped, samples, lookup));
 }
 
-pub fn applyImportLook(allocator: std.mem.Allocator, strip: []RGB, width: usize, iso: u16, look: enhanced.Look, response: *const Response) !void {
-    const filtered = try scene.filter(allocator, strip, width, iso);
+// The scene filter reads the full strip. Only render the requested whole rows.
+pub fn applyImportLook(allocator: std.mem.Allocator, strip: []RGB, width: usize, first: usize, last: usize, iso: u16, look: enhanced.Look, response: *const Response) !void {
+    const filtered = try scene.filter(allocator, strip, width, first, last, iso);
     defer allocator.free(filtered);
-    for (strip, filtered) |*dst, candidate| {
+    for (strip[first..last], filtered) |*dst, candidate| {
         const original = applyLook(look, response, dst.*);
         dst.* = original;
         if (scene.atEndpoint(original)) continue;
@@ -309,7 +310,7 @@ export fn sg_profile_render(
         dst.* = rgb;
     }
     if (import_iso != 0) {
-        applyImportLook(allocator, output[0..count], width, import_iso, look.?, response.?) catch return 9;
+        applyImportLook(allocator, output[0..count], width, 0, count, import_iso, look.?, response.?) catch return 9;
     }
     return 0;
 }
