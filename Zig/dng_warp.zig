@@ -1,6 +1,7 @@
 // Detect mandatory DNG or NEF geometry without decoding pixels. Only visit IFD0
 // and its direct SubIFDs, never follow arbitrary directory chains.
 const std = @import("std");
+const zr_lens = @import("zr_lens.zig");
 const dcp = @import("dcp.zig");
 const Endian = std.lang.Endian;
 
@@ -400,7 +401,7 @@ fn zrRatio(bytes: []const u8, offset: usize) !f64 {
     return @as(f64, @floatFromInt(num)) / @as(f64, @floatFromInt(den));
 }
 
-fn zrGeometry(data: []const u8) ![12]f64 {
+fn zrGeometry(data: []const u8) ![17]f64 {
     if (try byteOrder(data) != .little) return error.UnsupportedNef;
     const main = try Ifd.init(data, .little, word(data[4..], .little));
     if (main.find(50706) != null or !try main.matches(274, &.{1}) or
@@ -439,36 +440,48 @@ fn zrGeometry(data: []const u8) ![12]f64 {
 
     const scale = try zrRatio(d, 64);
     if (scale <= -1) return error.InvalidWarp;
-    const k = [12]f64{
-        try zrRatio(shift, 4),
-        try zrRatio(shift, 12),
-        1 / (1 + scale),
-        try zrRatio(d, 36),
-        try zrRatio(d, 28),
-        try zrRatio(d, 20),
-        try zrRatio(ca, 44),
-        try zrRatio(ca, 28),
-        try zrRatio(ca, 20),
-        try zrRatio(ca, 80),
-        try zrRatio(ca, 64),
-        try zrRatio(ca, 56),
+    const lens = zr_lens.Lens{
+        .shift = .{ try zrRatio(shift, 4), try zrRatio(shift, 12) },
+        .radial = .{ 1 / (1 + scale), try zrRatio(d, 36), try zrRatio(d, 28), try zrRatio(d, 20) },
+        .red = .{ try zrRatio(ca, 44), try zrRatio(ca, 28), try zrRatio(ca, 20) },
+        .blue = .{ try zrRatio(ca, 80), try zrRatio(ca, 64), try zrRatio(ca, 56) },
     };
-
-    // A one-pixel shift keeps r below 1.001. Require decreasing scale,
-    // positive radial derivative and a crop boundary inside the source.
-    const edge = 0.554; // lower bound at the short edge
-    if (@abs(k[0]) > 1 or @abs(k[1]) > 1 or k[2] < 1 or k[2] > 1.1 or
-        k[3] >= 0 or k[4] < 0 or k[5] > 0 or 2 * k[3] + 3.01 * k[4] > 0 or
-        k[2] * (1 + 1.003 * k[3] + k[4] + 1.005 * k[5]) < 0.89 or
-        1 + 3.01 * k[3] + 5.03 * k[5] < 0.1 or
-        k[2] * (1 + edge * edge * (k[3] + edge * (k[4] + edge * k[5]))) > 0.998) return error.InvalidWarp;
-    for ([_]usize{ 6, 9 }) |i| {
-        if (@abs(k[i]) + 1.01 * (@abs(k[i + 1]) + @abs(k[i + 2])) > 0.0012) return error.InvalidWarp;
-    }
-    return k;
+    return zrRectilinear(lens);
 }
 
-pub export fn sg_zr_geometry(bytes: [*]const u8, len: usize, values: *[12]f64) bool {
+fn zrRectilinear(lens: zr_lens.Lens) ![17]f64 {
+    if (@abs(lens.shift[0]) > 64 or @abs(lens.shift[1]) > 64 or
+        lens.radial[0] < 1 or lens.radial[0] > 1.1 or lens.radial[1] >= 0 or lens.radial[2] < 0)
+        return error.InvalidWarp;
+    for ([_][3]f64{ lens.red, lens.blue }) |terms| {
+        // For 0 <= r <= 1, r^3 <= r^2. The correction is a convex
+        // combination of these three sums even when terms cancel.
+        const partial = terms[0] + terms[1];
+        if (@max(@abs(terms[0]), @abs(partial), @abs(partial + terms[2])) > 0.0012)
+            return error.InvalidWarp;
+    }
+
+    const map = zr_lens.project(lens, 6064, 4040, 6048, 4032);
+    const cx = map.cx - 8;
+    const cy = map.cy - 4;
+    // The short edge is always nearer than either long-axis boundary.
+    // Allow for pixel centres and the last complete preview row.
+    const edge = (@min(cy, 4032 - cy) - 2) / map.radius;
+    var values: [17]f64 = undefined;
+    values[0..5].* = .{ 6048, 4032, cx, cy, map.radius };
+    for (map.planes, 0..) |p, i| {
+        // Bound the actual projected scale and radial derivative over
+        // squared radius [0,1]. Limit edge extension to about one pixel.
+        if (p[1] + 2 * @max(0, p[2]) + 3 * @max(0, p[3]) > 0 or
+            p[0] > 1.1 or zr_lens.scale(p, 1) < 0.89 or
+            p[0] + 3 * p[1] + 5 * @min(0, p[2]) + 7 * @min(0, p[3]) <= 0 or
+            zr_lens.scale(p, edge * edge) > 1.0005) return error.InvalidWarp;
+        values[5 + 4 * i ..][0..4].* = p;
+    }
+    return values;
+}
+
+pub export fn sg_zr_rectilinear(bytes: [*]const u8, len: usize, values: *[17]f64) bool {
     values.* = zrGeometry(bytes[0..len]) catch return false;
     return true;
 }
@@ -528,15 +541,28 @@ test "ZR geometry requires upright lossless capture and bounded per-channel map"
     for ([_]i32{ -1, 6, -12, 0, 0 }, 0..) |n, i| zrPair(info, 100 + 8 * i, n, 64);
     zrPair(info, 144, -1, 32);
     for ([_]i32{ 1, 2, 0, 3, 4, 5, 0, 6 }, 0..) |n, i| zrPair(info, 184 + 8 * i + (i / 4) * 4, n, 65536);
-    var result: [12]f64 = undefined;
-    try std.testing.expect(sg_zr_geometry(&data, data.len, &result));
-    try std.testing.expectEqual([12]f64{
-        -0.5,          0.25,          32.0 / 31.0,   -12.0 / 64.0,  6.0 / 64.0,    -1.0 / 64.0,
-        3.0 / 65536.0, 2.0 / 65536.0, 1.0 / 65536.0, 6.0 / 65536.0, 5.0 / 65536.0, 4.0 / 65536.0,
-    }, result);
-    const sentinel: [12]f64 = @splat(-99);
+    var result: [17]f64 = undefined;
+    try std.testing.expect(sg_zr_rectilinear(&data, data.len, &result));
+    try std.testing.expectEqual([2]f64{ 6048, 4032 }, result[0..2].*);
+    try std.testing.expectApproxEqAbs(3023.499917532575, result[2], 1e-10);
+    try std.testing.expectApproxEqAbs(2016.250061896509, result[3], 1e-10);
+    try std.testing.expectApproxEqAbs(1.03125857275280, result[5], 1e-12);
+    try std.testing.expectApproxEqAbs(1.03121153983034, result[9], 1e-12);
+    try std.testing.expectApproxEqAbs(1.03130516443355, result[13], 1e-12);
+    // Larger shifts occur in lossless frames. Reject both infeasible
+    // shifts and a single channel that would sample beyond the crop.
+    zrPair(info, 272, 45, 1);
+    try std.testing.expect(sg_zr_rectilinear(&data, data.len, &result));
+    try std.testing.expectApproxEqAbs(3024 + 45.0 * 6064.0 / 6063.0, result[2], 1e-10);
+    zrPair(info, 272, 65, 1);
+    try std.testing.expect(!sg_zr_rectilinear(&data, data.len, &result));
+    zrPair(info, 272, -1, 2);
+    zrPair(info, 208, 1, 32);
+    try std.testing.expect(!sg_zr_rectilinear(&data, data.len, &result));
+    zrPair(info, 208, 3, 65536);
+    const sentinel: [17]f64 = @splat(-99);
     result = sentinel;
-    for (0..data.len) |len| try std.testing.expect(!sg_zr_geometry(&data, len, &result));
+    for (0..data.len) |len| try std.testing.expect(!sg_zr_rectilinear(&data, len, &result));
     // Orientation, model, subfile, mosaic, directory length, correction
     // flags, unbounded scale, zero denominator, CA order, shift and crop.
     for ([_]usize{
@@ -544,10 +570,27 @@ test "ZR geometry requires upright lossless capture and bounded per-channel map"
         258 + 168, 258 + 200, 258 + 216, 258 + 273, 258 + 296, 258 + 310,
     }) |offset| {
         data[offset] ^= 2;
-        try std.testing.expect(!sg_zr_geometry(&data, data.len, &result));
+        try std.testing.expect(!sg_zr_rectilinear(&data, data.len, &result));
         try std.testing.expectEqual(sentinel, result);
         data[offset] ^= 2;
     }
+}
+
+test "ZR bounds the composed mapping, allowing opposing colour coefficients" {
+    var lens = zr_lens.Lens{
+        .shift = .{ 11, 26 },
+        .radial = .{ 1.053, -0.236, 0.123, -0.011 },
+        .red = .{ 0.00045, -0.00055, 0.00023 },
+        .blue = @splat(0),
+    };
+    _ = try zrRectilinear(lens);
+    lens.shift[1] = 60;
+    try std.testing.expectError(error.InvalidWarp, zrRectilinear(lens));
+    lens.shift[1] = 0;
+    lens.radial[1] = -0.13;
+    try std.testing.expectError(error.InvalidWarp, zrRectilinear(lens));
+    lens.radial[1] = -0.5;
+    try std.testing.expectError(error.InvalidWarp, zrRectilinear(lens));
 }
 
 fn put(data: []u8, offset: usize, value: u32, order: Endian) void {

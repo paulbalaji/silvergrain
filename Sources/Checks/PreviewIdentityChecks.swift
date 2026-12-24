@@ -55,7 +55,7 @@ extension Checks {
         let cached = try await engine.preview(photo, edge: 300, original: true)
         try expect(cached.width == 300, "previously cached lens mode stays available offline")
 
-        let jpeg = try cameraRecord(photo)
+        let jpeg = try cameraRecord(photo, camera: "LEICA Q3", url: photo.url)
         let legacy = Imaging(previews: cache)
         let existing = try await legacy.preview(jpeg, edge: 640)
         try expect(legacy.cachedPreview(jpeg, edge: 640) === existing && !jpeg.retryPreviewOnReconnect(edge: 640),
@@ -87,11 +87,12 @@ extension Checks {
         }
     }
 
-    private static func cameraRecord(_ photo: Photo) throws -> Photo {
+    private static func cameraRecord(_ photo: Photo, camera: String, url: URL) throws -> Photo {
         guard var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(photo)) as? [String: Any] else {
             throw Failure("Expected a photo record.")
         }
-        record["camera"] = "LEICA Q3"
+        record["camera"] = camera
+        record["url"] = url.absoluteString
         var migrated = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
         migrated.edits.lens = true
         return migrated
@@ -232,7 +233,7 @@ extension Checks {
         try expect(try proxies() == initial, "exposed RAW previews leave the neutral JPEG cache untouched")
 
         try manager.removeItem(at: source)
-        let migrated = try cameraRecord(neutral)
+        let migrated = try cameraRecord(neutral, camera: "LEICA Q3", url: source)
         let optics = Imaging(previews: cache)
         let offline = try await optics.preview(migrated, edge: 640)
         try expect(offline.width > 0 && optics.cachedPreview(migrated, edge: 640) == nil &&
@@ -273,6 +274,18 @@ extension Checks {
         try expect(optics.cachedPreview(migrated, edge: 640) === updated &&
                    manager.fileExists(atPath: cache.appending(path: "\(migrated.digest)-optics.jpg").path),
                    "reconnected Q3 regenerates its corrected preview under a separate key")
+
+        // Only the previous lens-corrected proxy is available offline.
+        let nikon = try cameraRecord(neutral, camera: "NIKON ZR", url: folder.appending(path: "Offline.NEF"))
+        let previous = folder.appending(path: "Previous")
+        try manager.createDirectory(at: previous, withIntermediateDirectories: false)
+        let key = "\(nikon.digest)-optics.jpg"
+        try manager.copyItem(at: cache.appending(path: key), to: previous.appending(path: key))
+        let disconnected = Imaging(previews: previous)
+        let tile = try await disconnected.preview(nikon, edge: 640)
+        try expect(tile.width > 0 && disconnected.cachedPreview(nikon, edge: 640) == nil &&
+                   nikon.retryPreviewOnReconnect(edge: 640),
+                   "offline ZR retains its optics proxy without caching it as the new correction")
     }
 
     private static func rawReference(engine: isolated Imaging, photo: Photo, edge: Int,

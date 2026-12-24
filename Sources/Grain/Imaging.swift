@@ -36,9 +36,8 @@ package struct ExportOptions: Sendable {
 extension Photo {
     static func proxyRevision(_ camera: String, _ url: URL, size: CGSize, lens: Bool) -> String? {
         let format = url.pathExtension.lowercased()
-        if lens && ((camera == "LEICA Q3" && format == "dng") || (camera == "NIKON ZR" && format == "nef")) {
-            return "optics"
-        }
+        if lens && camera == "NIKON ZR" && format == "nef" { return "zr-2" }
+        if lens && camera == "LEICA Q3" && format == "dng" { return "optics" }
         if Imaging.raw.contains(format),
            sg_raw_preview_padding(max(size.width, size.height), min(size.width, size.height)) {
             return lens ? "edge-1" : "edge-0"
@@ -369,11 +368,16 @@ package actor Imaging {
             // Keep disconnected catalogues usable until the new proxy can
             // be built. Never retain a legacy frame after reconnection.
             if revision != nil, !FileManager.default.fileExists(atPath: file.path),
-               (try? FileStamp(photo.url))?.placeholder != false,
-               let old = CGImageSourceCreateWithURL(cache(photo.digest, lens: edits.lens) as CFURL, nil),
-               let proxy = Self.thumbnail(old, edge: edge) {
-                cacheable = false
-                return try render(CIImage(cgImage: proxy), edits: edits, edge: edge, geometryOnly: geometryOnly)
+               (try? FileStamp(photo.url))?.placeholder != false {
+                let previous: [String?] = revision == "zr-2" ? ["optics", nil] : [nil]
+                for key in previous {
+                    let url = cache(photo.digest, lens: edits.lens, revision: key)
+                    if let old = CGImageSourceCreateWithURL(url as CFURL, nil),
+                       let proxy = Self.thumbnail(old, edge: edge) {
+                        cacheable = false
+                        return try render(CIImage(cgImage: proxy), edits: edits, edge: edge, geometryOnly: geometryOnly)
+                    }
+                }
             }
             return try makePreview(photo, file: file, edits: edits, edge: edge, geometryOnly: geometryOnly)
         }

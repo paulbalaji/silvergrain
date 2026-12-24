@@ -32,7 +32,7 @@ Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row us
 | EOS 5D Mark IV | 6720 × 4480 | 2.873 | 2.868 | Miss |
 | GR III | 6000 × 4000 | 3.610 | 3.631 | Miss |
 | α7 IV | 7008 × 4672 | 3.934 | 3.428 | Miss |
-| ZR | 6048 × 4032 | 3.092 | 2.959 | Miss |
+| ZR (first frame) | 6048 × 4032 | 3.021 | 2.915 | Miss |
 
 ### Explicit zero sharpening in the app
 
@@ -77,11 +77,11 @@ All 77 dense tiles registered on the Sony frame. Endpoint disagreement counts st
 
 ### Embedded lens correction in the app
 
-With lens correction enabled, the [Zig reader](../Zig/dng_warp.zig) checks the file layout, crop, orientation and per-channel mappings. A [Core Image kernel](../Sources/Grain/EmbeddedWarp.swift) samples the Apple RAW frame once with Apple lens correction off. The DNG coordinates use active-area pixel indices. The Nikon optical centre uses continuous coordinates in the default crop. This operates on decoded RGB. It does not load an Adobe profile or reproduce camera-space sampling.
+With lens correction enabled, the [Zig reader](../Zig/dng_warp.zig) checks the file layout, crop, orientation and per-channel mappings. A [Core Image kernel](../Sources/Grain/EmbeddedWarp.swift) samples the Apple RAW frame once with Apple lens correction off. Both maps use active-area pixel indices and account for the default crop. This operates on decoded RGB. It does not load an Adobe profile or reproduce camera-space sampling.
 
-The controls cover four 60 MP Q3 DNGs with a 9520 × 6336 default crop, orientations 1 and 8, and one upright 14-bit lossless ZR NEF with a 6048 × 4032 crop. Unsupported layouts, parameters or kernel creation fall back to Apple. Lens off bypasses both corrections. Existing lens-on previews for those camera and format pairs regenerate on request. A disconnected catalogue can show its previous preview until the source returns.
+The controls cover four 60 MP Q3 DNGs with a 9520 × 6336 default crop, orientations 1 and 8, and six upright 14-bit lossless ZR NEFs with a 6048 × 4032 crop. Unsupported layouts, parameters or kernel creation fall back to Apple. Lens off bypasses both corrections. Existing lens-on previews for those camera and format pairs regenerate on request. A disconnected catalogue can show its previous preview until the source returns.
 
-Compare the app at `42c3ae5` with the embedded mapping on the same full-size exports. Both Lightroom repeats matched for each treatment. Each registration count is the number of reliable zero-offset tiles out of nine. The old geometry excluded all ten pairs from colour scoring.
+Compare the app at `42c3ae5` with the initial embedded mapping at `c34a11a` on the same full-size exports. Both Lightroom repeats matched for each treatment. Each registration count is the number of reliable zero-offset tiles out of nine. The old geometry excluded all ten pairs from colour scoring.
 
 | Frame | Import before | Import after | Neutral before | Neutral after | Import mean ΔE00 | Neutral mean ΔE00 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -91,7 +91,27 @@ Compare the app at `42c3ae5` with the embedded mapping on the same full-size exp
 | Q3 D | 7 | 9 | 6 | 9 | 5.256 | 5.476 |
 | ZR | 3 | 9 | 3 | 9 | 3.092 | 2.959 |
 
-The denser grid matched 768 of 770 tiles. Two tiles on Q3 B neutral had weak correlations. No reliable tile moved. Across all tested models, 10 neutral and 8 untouched app exports now qualify for scoring. None pass the colour and detail thresholds. The R6 Mark III untouched repeats still disagree. There is no iPhone 18 Pro Lightroom reference or matched Develop series.
+The denser grid matched 768 of 770 tiles. Two tiles on Q3 B neutral had weak correlations. No reliable tile moved. At that checkpoint 10 neutral and 8 untouched app exports qualified for scoring. None pass the colour and detail thresholds. The R6 Mark III untouched repeats still disagree. There is no iPhone 18 Pro Lightroom reference or matched Develop series.
+
+### Nikon ZR lens alignment
+
+The [Zig conversion](../Zig/zr_lens.zig) derives separate red, green and blue maps from the original NEF. It fits radial displacement on 20 equally spaced radii, including zero. It then evaluates the lateral colour correction at the green source radius and projects the combined displacement on 33 radii. The shift is measured between pixel centres. The coefficients use the active and cropped diagonals, while sampling uses the distance to the farthest active corner. These conventions reproduce the measured conversions. They have not been verified for other lenses.
+
+The first frame informed the calculation. We froze it before converting five more [public NEFs](https://www.dkamera.de/testbericht/nikon-zr/beispielaufnahmen.html) in Lightroom Classic 16.1, process 15.4. All six used the same 24–105 mm zoom. All 72 projected coefficients matched the DNG WarpRectilinear values at float32 precision. No DNG or external lens profile is needed at runtime. The reader checks the scale, radial derivative and edge displacement on all three planes before disabling Apple correction. The sampler extends the last complete pixel at the crop boundary, excluding the partial row on a 2048 px preview.
+
+Each treatment used 24,385,536 pixels per frame. On the initial frame both versions registered. The five additional frames previously fell back to Apple correction and failed registration, so they have no eligible before scores.
+
+| First frame | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|
+| Neutral | 2.959 | 2.915 | 7.101 | 6.921 | 0.98390 | 0.98779 |
+| Untouched | 3.092 | 3.021 | 7.623 | 7.325 | 0.97734 | 0.98327 |
+
+| Other five frames | Eligible before | Eligible after | Mean ΔE00 after | Mean p95 ΔE00 after | Mean Y SSIM after |
+|---|---:|---:|---:|---:|---:|
+| Neutral | 0/5 | 5/5 | 2.930 | 7.141 | 0.98854 |
+| Untouched | 0/5 | 5/5 | 3.228 | 7.562 | 0.97912 |
+
+All 12 Lightroom pairs and repeated app outputs matched exactly within each renderer. All 108 coarse and 924 dense tiles aligned in the new app. None of the 12 comparisons met both colour targets. The High Efficiency★ sample has a different correction mode and still requires conversion.
 
 ### Exposure through zero in Develop
 
