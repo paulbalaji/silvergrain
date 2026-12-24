@@ -11,6 +11,7 @@ import Grain
         let neutral: Bool?
         let tiff: Bool?
         let decoderExposure: Bool?
+        let proPhotoReference: String?
     }
 
     struct Result: Encodable {
@@ -73,6 +74,9 @@ import Grain
         for (index, pair) in pairs.enumerated() {
             let result: Result
             do {
+                guard pair.proPhotoReference == nil || pair.tiff == true else {
+                    throw Failure("A reference profile requires TIFF output.")
+                }
                 let source = URL(fileURLWithPath: pair.raw)
                 var photo: Photo
                 var supported = [String](), unsupported = [String]()
@@ -105,7 +109,8 @@ import Grain
                 let written: Bool
                 if pair.tiff == true {
                     try await engine.writeComparisonTIFF(photo, to: folder.appending(path: "frame-0001.tif"),
-                                                         decoderExposure: pair.decoderExposure ?? photo.isRaw)
+                                                         decoderExposure: pair.decoderExposure ?? photo.isRaw,
+                                                         proPhotoReference: pair.proPhotoReference.map { URL(fileURLWithPath: $0) })
                     written = true
                 } else {
                     var options = ExportOptions()

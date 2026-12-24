@@ -162,7 +162,7 @@ package actor Imaging {
     }
 
     package func render(_ source: CIImage, edits: Edits, edge: Int, geometryOnly: Bool = false,
-                        format: CIFormat = .RGBA8) throws -> CGImage {
+                        format: CIFormat = .RGBA8, outputSpace: CGColorSpace = Imaging.rgb) throws -> CGImage {
         // Zig decides each step. Swift supplies the extents only Core Image knows, then executes.
         var settings = sg_render_settings(
             turns: Int64(edits.turns), exposure: edits.exposure, contrast: edits.contrast,
@@ -230,7 +230,7 @@ package actor Imaging {
         // CIColorCurves can round opaque alpha down one half-float step.
         // The comparison format measures RGB on an opaque canvas.
         if format == .RGBA16 { image = image.settingAlphaOne(in: rect) }
-        guard let result = context.createCGImage(image, from: rect, format: format, colorSpace: Self.rgb) else {
+        guard let result = context.createCGImage(image, from: rect, format: format, colorSpace: outputSpace) else {
             throw Failure("Could not render image.")
         }
         return result
@@ -342,7 +342,7 @@ package actor Imaging {
     }
 
     private func exportFrame(_ photo: Photo, edge: Int, format: CIFormat,
-                             decoderExposure: Bool) throws -> CGImage {
+                             decoderExposure: Bool, outputSpace: CGColorSpace = Imaging.rgb) throws -> CGImage {
         try Task.checkCancellation()
         guard try Self.digest(photo.url) == photo.digest else {
             throw Failure("Original changed since import. Export skipped.")
@@ -354,12 +354,30 @@ package actor Imaging {
             edits.exposure = 0
         }
         let full = try decode(photo.url, edge: 0, lens: edits.lens, exposure: delta)
-        return try render(full, edits: edits, edge: edge, format: format)
+        return try render(full, edits: edits, edge: edge, format: format, outputSpace: outputSpace)
     }
 
-    package func writeComparisonTIFF(_ photo: Photo, to destination: URL, decoderExposure: Bool) throws {
+    // Use the reference only for its embedded output profile. Keep the original
+    // filter graph until the final RGB16 conversion, including out-of-sRGB colours.
+    private static func referenceSpace(_ url: URL) throws -> CGColorSpace {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetType(source) as String? == UTType.tiff.identifier,
+              CGImageSourceGetCount(source) == 1,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              properties[kCGImagePropertyProfileName] != nil,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let space = image.colorSpace, space.model == .rgb, space.supportsOutput else {
+            throw Failure("Expected a TIFF with an embedded RGB profile.")
+        }
+        return space
+    }
+
+    package func writeComparisonTIFF(_ photo: Photo, to destination: URL, decoderExposure: Bool,
+                                     proPhotoReference: URL? = nil) throws {
         try autoreleasepool {
-            let result = try exportFrame(photo, edge: 0, format: .RGBA16, decoderExposure: decoderExposure)
+            let space = try proPhotoReference.map(Self.referenceSpace) ?? Self.rgb
+            let result = try exportFrame(photo, edge: 0, format: .RGBA16, decoderExposure: decoderExposure,
+                                         outputSpace: space)
             try Task.checkCancellation()
             let data = try encode(result, type: .tiff, properties: nil)
             try Task.checkCancellation()

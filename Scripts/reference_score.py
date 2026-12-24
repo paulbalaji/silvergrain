@@ -1,0 +1,109 @@
+"""Score aligned ProPhoto RGB16 TIFFs against two identical reference exports.
+
+Exit 0 requires D50 Delta E 00 mean < 1, p95 < 3 and linear Y SSIM > .99.
+Exit 1 indicates a threshold miss, exit 2 an invalid or unregistered input.
+Endpoint rates count pixels with any channel at the given limit. Disagreement
+is the fraction at the limit in only one of the images, as a percentage.
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+import tempfile
+
+import numpy as np
+
+if __package__:
+    from . import metrics, prophoto, registration
+    from .exposure_sweep import identical
+else:
+    import metrics
+    import prophoto
+    import registration
+    from exposure_sweep import identical
+
+
+def _measure(candidate, reference):
+    """Score every pixel, including partial windows at the bottom and right."""
+    height, width = candidate.shape[:2]
+    n = height * width
+    total = square = ssim = 0.0
+    ends = {"low": [0, 0, 0], "high": [0, 0, 0]}
+    # Block boundaries coincide with SSIM windows. Use disk for the exact
+    # percentile so intermediate colour arrays never span a large frame.
+    with tempfile.TemporaryFile() as scratch:
+        for y in range(0, height, 512):
+            for x in range(0, width, 512):
+                box = np.s_[y:y+512, x:x+512]
+                a, b = candidate[box], reference[box]
+                lab_a, lab_b = (np.moveaxis(prophoto.lab(rgb), -1, 0) for rgb in (a, b))
+                de = metrics._delta_e_00(lab_a, lab_b)
+                total += float(de.sum())
+                scratch.write(de.tobytes())
+                u, v = prophoto.y(a), prophoto.y(b)
+                square += float(np.sum((u - v)**2))
+                ssim += float(metrics._ssim_plane_sum(u, v, 1))
+                for name, code in (("low", 0), ("high", 65535)):
+                    left, right = (np.any(rgb == code, axis=-1) for rgb in (a, b))
+                    ends[name][0] += int(left.sum())
+                    ends[name][1] += int(right.sum())
+                    ends[name][2] += int((left != right).sum())
+        scratch.flush()
+        errors = np.memmap(scratch, mode="r+", shape=(n,), dtype=np.float64)
+        p95 = float(np.percentile(errors, 95, overwrite_input=True))
+
+    result = dict(delta_e_00_mean=total / n, delta_e_00_p95=p95,
+                  rmse_y=math.sqrt(square / n), ssim_y=ssim / n)
+    if not all(map(math.isfinite, result.values())):
+        raise ValueError("Nonfinite score")
+    for name, (left, right, mismatch) in ends.items():
+        result[name] = dict(candidate_pct=100 * left / n, reference_pct=100 * right / n,
+                            disagreement_pct=100 * mismatch / n)
+    return result
+
+
+def _passes(row):
+    return row["delta_e_00_mean"] < 1 and row["delta_e_00_p95"] < 3 and row["ssim_y"] > .99
+
+
+def score(candidate, reference, repeat):
+    """Paths must identify separate files. No resampling or alignment correction."""
+    if candidate.samefile(reference) or candidate.samefile(repeat) or reference.samefile(repeat):
+        raise ValueError("Expected three separate files")
+    a, b, c = (prophoto.read_tiff(path, mmap=True) for path in (candidate, reference, repeat))
+    if a.shape != b.shape or b.shape != c.shape:
+        raise ValueError("Image dimensions differ")
+    if not identical(b, c):
+        raise ValueError("Reference repeat pixels differ")
+    tiles = registration.tiles(a, b)
+    eligible = len(tiles) == 9 and all(
+        t["status"] == "ok" and t["dx"] == t["dy"] == 0 for t in tiles)
+    h, w = a.shape[:2]
+    report = dict(height=h, width=w, pixels=h * w, eligible=eligible, passed=False, tiles=tiles)
+    if not eligible:
+        report["error"] = "Expected nine reliable tiles at zero displacement"
+        return report
+    row = _measure(a, b)
+    report.update(metrics=row, passed=_passes(row))
+    return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("candidate", "reference", "repeat"):
+        parser.add_argument(name, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        report = score(args.candidate, args.reference, args.repeat)
+        print(json.dumps(report, allow_nan=False))
+    except (OSError, TypeError, ValueError) as exc:
+        error = "Cannot read inputs or write temporary scores" if isinstance(exc, OSError) else str(exc)
+        print(json.dumps(dict(eligible=False, passed=False, error=error)))
+        return 2
+    if not report["eligible"]:
+        return 2
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

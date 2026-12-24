@@ -60,6 +60,11 @@ def _delta_e_00(lab1, lab2):
 def _ssim_sum(candidate, reference):
     weights = np.array([0.2126, 0.7152, 0.0722])
     a, b = np.einsum("...c,c->...", candidate, weights), np.einsum("...c,c->...", reference, weights)
+    return _ssim_plane_sum(a, b, 255)
+
+
+def _ssim_plane_sum(a, b, peak):
+    """Sum population SSIM over disjoint 8×8 windows, weighted by pixel count."""
     rows, cols = (np.arange(0, n, 8) for n in a.shape)
     counts = np.minimum(8, a.shape[0] - rows[:, None]) * np.minimum(8, a.shape[1] - cols)
 
@@ -68,7 +73,7 @@ def _ssim_sum(candidate, reference):
 
     x, y = mean(a), mean(b)
     va, vb, cov = mean(a*a) - x*x, mean(b*b) - y*y, mean(a*b) - x*y
-    c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
+    c1, c2 = (0.01 * peak) ** 2, (0.03 * peak) ** 2
     score = (2*x*y + c1) * (2*cov + c2) / ((x*x + y*y + c1) * (va + vb + c2))
     return np.sum(counts * np.clip(score, -1, 1))
 

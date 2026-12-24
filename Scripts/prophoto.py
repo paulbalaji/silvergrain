@@ -1,0 +1,93 @@
+"""Native RGB16 diagnostics for single-gamma ProPhoto RGB TIFF exports."""
+from io import BytesIO
+import struct
+
+import numpy as np
+from PIL import ImageCms
+import tifffile
+
+if __package__:
+    from .compare import CRS
+else:
+    from compare import CRS
+
+
+# ROMM primaries, scaled to the ICC D50 white. The ISO ROMM transfer
+# function has a toe and is deliberately excluded from this diagnostic.
+# https://registry.color.org/rgb-registry/files/ROMMRGB.pdf
+_WHITE = np.array([0.9642, 1.0, 0.8249])
+_PRIMARIES = np.array([[.7347, .1596, .0366], [.2653, .8404, .0001], [0, 0, .9633]])
+_XYZ = _PRIMARIES * np.linalg.solve(_PRIMARIES, _WHITE)
+_GAMMA = 461
+_LINEAR = (np.arange(65536) / 65535) ** (_GAMMA / 256)
+
+
+def _validate(icc):
+    if not icc or len(icc) < 132 or int.from_bytes(icc[:4], "big") != len(icc):
+        raise ValueError("Missing or invalid ICC profile")
+    try:
+        p = ImageCms.ImageCmsProfile(BytesIO(icc)).profile
+    except OSError as exc:
+        raise ValueError("Invalid ICC profile") from exc
+    if p.xcolor_space != "RGB " or p.connection_space != "XYZ " or not p.is_matrix_shaper:
+        raise ValueError("Expected an RGB matrix profile")
+    cols = (p.red_colorant, p.green_colorant, p.blue_colorant)
+    if any(c is None for c in cols) or not np.allclose(
+            np.array([c[0] for c in cols]).T, _XYZ, atol=0.0004, rtol=0):
+        raise ValueError("Expected ProPhoto RGB primaries")
+
+    # ICC.1:2022, curveType with one u8Fixed8Number exponent.
+    # https://www.color.org/specifications/ICC.1-2022-05.pdf#page=62
+    count = int.from_bytes(icc[128:132], "big")
+    if 132 + 12 * count > len(icc):
+        raise ValueError("Invalid ICC tag directory")
+    tags = {}
+    for name, offset, size in struct.iter_unpack(">4sII", icc[132:132 + 12 * count]):
+        if name in tags or offset < 132 + 12 * count or offset + size > len(icc):
+            raise ValueError("Invalid ICC tag")
+        if name.startswith((b"A2B", b"D2B")):
+            raise ValueError("Unsupported ICC lookup table")
+        tags[name] = memoryview(icc)[offset:offset + size]
+    gamma = struct.pack(">4sIIH", b"curv", 0, 1, _GAMMA)
+    if any(tags.get(tag) != gamma for tag in (b"rTRC", b"gTRC", b"bTRC")):
+        raise ValueError("Expected single-gamma ProPhoto RGB curves")
+
+
+def read_tiff(path, *, mmap=False):
+    """Read one upright, uncompressed ProPhoto RGB16 image without colour conversion."""
+    with tifffile.TiffFile(path) as tiff:
+        page, = tiff.pages
+        if (page.subifds or page.compression != 1 or page.photometric != 2
+                or page.dtype != np.uint16 or page.bitspersample != 16
+                or page.tags.valueof(274, default=1) != 1 or len(page.shape) != 3):
+            raise ValueError("Expected a single upright uncompressed RGB16 TIFF")
+        if page.samplesperpixel != 3 and not (page.samplesperpixel == 4 and page.extrasamples in ((1,), (2,))):
+            raise ValueError("Expected RGB or RGBA")
+        if CRS[1:-1].encode() in page.tags.valueof(700, default=b"").replace(b"\0", b""):
+            raise ValueError("Embedded Camera Raw settings")
+        _validate(page.tags.valueof(34675))
+        rgb = page.asarray(out="memmap" if mmap else None)
+        if page.planarconfig == 2:
+            rgb = np.moveaxis(rgb, 0, -1)
+        if rgb.shape[-1] == 4 and rgb[..., 3].min() != 65535:
+            raise ValueError("Nonopaque TIFF")
+        return rgb[..., :3]
+
+
+def _linear(rgb):
+    if rgb.shape[-1:] != (3,) or rgb.dtype.kind != "u" or rgb.dtype.itemsize != 2:
+        raise ValueError("Expected uint16 RGB samples")
+    return _LINEAR[rgb]
+
+
+def y(rgb):
+    """Linear relative luminance, normalized to 1 at white."""
+    return np.einsum("...c,c->...", _linear(rgb), _XYZ[1])
+
+
+def lab(rgb):
+    """D50 CIELAB for an array of ProPhoto RGB16 values, retaining the input shape."""
+    xyz = np.einsum("...c,dc->...d", _linear(rgb), _XYZ) / _WHITE
+    d = 6 / 29
+    x, light, z = np.moveaxis(np.where(xyz > d**3, np.cbrt(xyz), xyz / (3*d*d) + 4/29), -1, 0)
+    return np.stack((116 * light - 16, 500 * (x - light), 200 * (light - z)), axis=-1)

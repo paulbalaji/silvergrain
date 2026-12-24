@@ -1,0 +1,71 @@
+# Lightroom baseline audit and rendering specification
+
+[Rendering parity milestone](https://github.com/paulbalaji/silvergrain/milestone/1) · Audited against Silvergrain `616a201`, Lightroom Classic 16.1 build 202612111216, process 15.4. This document separates measured behaviour from proposed engine changes.
+
+**First match the RAW import.** Use two independent comparisons. Import shows what the photographer sees with the actual defaults. Neutral isolates the requested camera profile and a recorded subset of controls. A neutral match can still miss the creative Look, sharpening, noise reduction and optional lens corrections present on import. Keep Develop feature expansion and slider fitting behind the baseline work.
+
+## Capture two baselines
+
+Use the [comparison environment](../README.md#compare-with-lightroom-locally) and local Lightroom Classic on macOS. Choose a new directory. Set aside independent shoots before tuning. Include daylight, artificial and mixed light, skin tones, deep shadows, saturated highlights, straight edges and fine texture. Record the camera firmware, lens, profile file hash, OS build, GPU setting and shoot split locally. Keep the same source and rendering settings throughout each comparison. Exclude previously edited originals and inspect embedded settings, including DNG crops, masks, curves and HSL. The script verifies the listed controls only.
+
+```sh
+lab="$PWD/.build/reference-01"
+.build/metrics-env/bin/python Scripts/reference_capture.py "$lab" \
+  --lightroom 16.1 --process 15.4 \
+  --frame /path/to/q3.dng 'Adobe Standard v2' \
+  --frame /path/to/canon.CR3 'Adobe Standard'
+```
+
+1. The command makes verified copies, a local manifest and a Lua script bound to one empty catalogue. Profiles above worked on the samples tested. Specify the actual profile available for each frame. For a synthetic check use the [Identity0 chart](raw-profiles.md#compare-baseline-exposure) and profile `SG Identity0`.
+2. Put the generated `SilvergrainReference.lua` in `~/Library/Application Support/Adobe/Lightroom/Scripts/` without replacing other scripts. Use File → New Catalog and create **SilvergrainReference** inside the new run directory. After relaunch the expected path is `$lab/SilvergrainReference/SilvergrainReference.lrcat`. Keep XMP auto-write off, sync off, and record the Lightroom RAW defaults. Use Scripts → SilvergrainReference once. This is a developer script using [Lightroom Classic’s Lua SDK](https://developer.adobe.com/lightroom-classic/).
+3. Wait for `complete`. Inspect `readback.tsv`, especially the profile, Look, process, WB and lens state. The script refuses other catalogues, existing captures and unexpected settings. On failure keep the partial evidence and use a fresh run. Remove only the generated script and reopen the original catalogue. Keep references, logs and recipes private.
+4. Run the scorer from the repository root. It generates separate XMP recipes in temporary storage, invokes RenderPairs on the copies and discards the candidates after scoring.
+
+```sh
+.build/metrics-env/bin/python Scripts/reference_run.py "$lab" > "$lab/report.json"
+```
+
+| Lightroom folder | Treatment | Validation |
+| --- | --- | --- |
+| imported, imported_repeat | Fresh import without applying settings | Same readback and identical pixels. Compare with Silvergrain's unedited import. |
+| neutral | Specified camera profile, no named Look, As Shot WB, zeroed controls below | Compare with Silvergrain after importing the equivalent XMP. Report unsupported fields. |
+| perturbed | Same controls with +1 EV | Require increased linear luminance over the common midrange. This tests the capture sequence. |
+| repeat | Back to neutral | Require unchanged readback and exact neutral pixels. |
+
+Controlled settings include exposure, contrast, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, saturation, sharpening amount, luminance and colour noise reduction, optional lens profile and auto lateral CA. Mandatory lens corrections can remain active. An unchanged unsupported setting is a gap even if the image score passes.
+
+For a saved full-size candidate from another renderer, check one pair independently.
+
+```sh
+.build/metrics-env/bin/python Scripts/reference_score.py candidate.tif \
+  "$lab/neutral/Frame001.tif" "$lab/repeat/Frame001.tif"
+```
+
+### Eligibility and targets
+
+Use one uncompressed upright RGB16 ProPhoto TIFF per render with its original dimensions, embedded matrix profile and single gamma 461/256. Opaque alpha is allowed. Reject the ISO ROMM toe variant, embedded Camera Raw settings and any resizing, output sharpening or watermark. Capture settings enforce export options. File checks alone cannot prove whether a render was sharpened. The comparison renderer uses the reference ICC for the final conversion without an 8-bit or encoded sRGB intermediate.
+
+- Compare nine unshifted tiles at full resolution. Every tile must be reliable with integer offset (0, 0). Report failures and check dense tiles separately for radial warps. A good tile score cannot certify subpixel alignment. Never shift a candidate to improve its colour score.
+- For eligible pairs, score every pixel. Proposed per-frame gates are **mean ΔE00 < 1**, **p95 ΔE00 < 3** in D50 Lab and **linear Y SSIM > 0.99**. SSIM uses non-overlapping 8 × 8 windows, population moments and pixel-weighted partial edges. This differs from the historical sRGB JPEG metric. Exact p95 uses eight bytes of temporary storage per pixel.
+- Also inspect linear Y RMSE, any-channel black and white endpoints, their disagreement rates and detail at 100%. A metric pass alone cannot establish profile support or recover clipped texture.
+- Exit 0 means all measured rows meet the numerical targets, 1 indicates a miss, 2 indicates an invalid capture, failed render or ineligible comparison. Keep every exclusion in the denominator. A changed repeat invalidates that row. Reject whole runs with incorrect input hashes, settings or incomplete capture. Repeat across restarts and report instability before using results for optimisation.
+
+## Differences to resolve in order
+
+| Stage | Observed path and reference evidence | Next test and decision |
+| --- | --- | --- |
+| Sensor and geometry | [Imaging.swift](../Sources/Grain/Imaging.swift) obtains rendered colour from CIRAWFilter. The [camera-space probe](raw-profiles.md) starts with LibRaw. The SDK applies required plane warps before the colour stages. | Compare native active area, black and white levels, orientation, crop and warp centres. Use patterned edges with independent red, green and blue displacement. Check Q3 first, then the R6 Mark III with optional lens and CA switches varied independently. [#113](https://github.com/paulbalaji/silvergrain/issues/113) |
+| WB and camera colour | The offline [Zig profile renderer](../Zig/profile_render.zig) supports a subset of illuminant interpolation, forward matrices, HueSatMap, LookTable and profile tone. The app reports unsupported CameraProfile and Look requests. | Use identical camera samples, compare daylight and tungsten, then isolate WB, profile matrix, each map and each enhanced Look. Never apply a second camera transform to already rendered RGB. Use local profiles only. [#85](https://github.com/paulbalaji/silvergrain/issues/85) |
+| Tone and clipping | [Zig tone interpolation](../Zig/dcp_curve.zig) already preserves the relative middle channel. Missing curves default to identity in the offline path. The measured chart response includes black treatment. SDK-style SDR clipping can destroy blue detail before exposure compensation. | Isolate black handling and tone separately. Carry floating-point headroom through candidate stages. Track endpoints before and after each operation. Compare colour gradients and near-white texture with the matched ramp and a second negative-baseline shoot. [#112](https://github.com/paulbalaji/silvergrain/issues/112) |
+| Preview and export | Online nonzero EV can select a fresh RAW decode while zero EV uses a JPEG proxy. The histogram is sampled. Export reopens the original. [Curves](../Sources/Grain/Curves.swift) and [colour](../Sources/Grain/Colour.swift) use bounded lookup tables. | Compare −0.01, 0 and +0.01 EV across preview, reconnect and export. Separate display ICC, diagnostic ProPhoto and final JPEG. Inspect highlights before restricting working values to an output gamut. [#115](https://github.com/paulbalaji/silvergrain/issues/115) |
+| Persistence | [Catalogue.swift](../Sources/Grain/Catalogue.swift) stores edits. The catalogue schema version does not pin rendering semantics. | Before changing defaults, persist the renderer version, decoder and profile identities, version derivative cache keys and verify old projects, virtual versions and offline fallbacks. [#116](https://github.com/paulbalaji/silvergrain/issues/116) |
+
+### Independent references
+
+[Adobe's DNG SDK](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/digital-negative.html) is a comparator. Check camera white and matrices in `dng_color_spec.cpp` and `dng_temperature.cpp`, exposure terms in `dng_negative.cpp`, table construction in `dng_camera_profile.cpp` and `dng_hue_sat_map.cpp`, and the actual ramp, clipping and tone order in `dng_render.cpp`, `dng_1d_function.cpp` and `dng_reference.cpp`. The [measured ±1 EV result](raw-profiles.md#compare-baseline-exposure) rules out using the sample renderer as the Lightroom target.
+
+RawTherapee at `19241791` [clears baseline exposure for non-floating RAWs](https://github.com/RawTherapee/RawTherapee/blob/1924179107995b01b73cdc7f4fe91e44fc8227a7/rtengine/rawimage.cc#L1024-L1026). Its [fallback curve](https://github.com/RawTherapee/RawTherapee/blob/1924179107995b01b73cdc7f4fe91e44fc8227a7/rtengine/dcp.cc#L1290-L1335) checks profile copyright text. Its [later profile stage](https://github.com/RawTherapee/RawTherapee/blob/1924179107995b01b73cdc7f4fe91e44fc8227a7/rtengine/dcp.cc#L1519-L1649) can apply a separate profile offset. Pin every PP3 switch before comparing. Test the same ±1 EV on the DNG, profile and slider independently. Use [DCamProf](https://rawtherapee.com/mirror/dcamprof/dcamprof.html) to design hue and saturation controls. Keep these implementations external.
+
+## After the baselines pass
+
+Freeze the chosen rendering version and test single controls against each renderer's own reset, keeping the absolute error too. Sweep exposure from −3 to +3 EV by one stop. Test ±50 and ±100 for contrast, whites, blacks, highlights, shadows, vibrance, saturation, clarity, texture and dehaze. Add finer steps only where the response is nonlinear. Compare a linear ramp, hue patches and identical edges on different surrounds before fitting spatial processing. Test exposure +1, highlights −50 and shadows +50 together, then real presets and delivered JPEGs. Use the existing [stage and holdout protocol](lightroom-rendering.md#matched-stage-exports). Validate a deterministic Zig reference against the captures before matching Metal to Zig.

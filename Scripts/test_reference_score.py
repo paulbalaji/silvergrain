@@ -1,0 +1,112 @@
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+import tifffile
+
+if __package__:
+    from . import reference_score as scorer
+    from .test_prophoto import profile
+else:
+    import reference_score as scorer
+    from test_prophoto import profile
+
+
+class ReferenceScoreTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.paths = [Path(temp.name) / f"{i}.tif" for i in range(3)]
+        self.frame = np.random.default_rng(21).integers(4096, 45000, (219, 235, 3), dtype=np.uint16)
+
+    def write(self, i, frame, icc=True):
+        tifffile.imwrite(self.paths[i], frame, photometric="rgb", byteorder=">" if i == 2 else "<",
+                         iccprofile=profile() if icc else None, metadata=None)
+
+    def run_cli(self, expected):
+        capture = io.StringIO()
+        with redirect_stdout(capture):
+            result = scorer.main([str(p) for p in self.paths])
+        report = json.loads(capture.getvalue())
+        json.dumps(report, allow_nan=False)
+        self.assertEqual(result, expected, report)
+        self.assertEqual(report["eligible"], expected != 2)
+        self.assertEqual(report["passed"], expected == 0)
+        return report
+
+    def test_exact_and_metric_failure(self):
+        for i in range(3):
+            self.write(i, self.frame)
+        q = self.run_cli(0)
+        self.assertEqual(q["pixels"], 219 * 235)
+        self.assertEqual(len(q["tiles"]), 9)
+        for key in ("delta_e_00_mean", "delta_e_00_p95", "rmse_y"):
+            self.assertEqual(q["metrics"][key], 0)
+        self.assertEqual(q["metrics"]["ssim_y"], 1)
+        self.write(0, self.frame // 2)
+        self.assertLess(self.run_cli(1)["metrics"]["ssim_y"], .99)
+
+    def test_invalid_or_unregistered(self):
+        self.write(1, self.frame)
+        self.write(2, self.frame)
+        for frame in (np.roll(self.frame, 2, axis=0), np.zeros_like(self.frame), self.frame[:-1]):
+            self.write(0, frame)
+            self.assertNotIn("metrics", self.run_cli(2))
+        self.write(0, self.frame, icc=False)
+        self.run_cli(2)
+        self.write(0, self.frame)
+        changed = self.frame.copy()
+        changed[-1, -1, 1] += 1
+        self.write(2, changed)
+        self.assertIn("repeat", self.run_cli(2)["error"])
+        self.paths[2].unlink()
+        self.paths[2].symlink_to(self.paths[1])
+        self.assertIn("separate", self.run_cli(2)["error"])
+
+    def test_strict_thresholds(self):
+        row = dict(delta_e_00_mean=.99, delta_e_00_p95=2.99, ssim_y=.991)
+        self.assertTrue(scorer._passes(row))
+        for key, limit in (("delta_e_00_mean", 1), ("delta_e_00_p95", 3), ("ssim_y", .99)):
+            self.assertFalse(scorer._passes(row | {key: limit}))
+
+    def test_exact_percentile_and_partial_windows(self):
+        # Two block boundaries, partial 8x8 edges and a fractional percentile rank.
+        a = np.random.default_rng(13).integers(0, 65536, (515, 517, 3), dtype=np.uint16)
+        b = a[:, ::-1]
+        row = scorer._measure(a, b)
+        de = scorer.metrics._delta_e_00(scorer.prophoto.lab(a).T, scorer.prophoto.lab(b).T)
+        self.assertAlmostEqual(row["delta_e_00_mean"], de.mean(), places=11)
+        self.assertAlmostEqual(row["delta_e_00_p95"], np.percentile(de, 95), places=11)
+        u, v = scorer.prophoto.y(a), scorer.prophoto.y(b)
+        self.assertAlmostEqual(row["rmse_y"], np.sqrt(np.mean((u-v)**2)))
+        expected = scorer.metrics._ssim_plane_sum(u, v, 1) / u.size
+        self.assertAlmostEqual(row["ssim_y"], expected, places=12)
+
+    def test_endpoint_masks_and_ssim_weighting(self):
+        a = np.zeros((9, 9, 3), np.uint16)
+        b = a.copy()
+        b[-1, -1] = 65535
+        row = scorer._measure(a, b)
+        self.assertAlmostEqual(row["ssim_y"], (80 + .0001 / 1.0001) / 81)
+        self.assertAlmostEqual(row["rmse_y"], 1 / 9)
+        self.assertEqual(row["high"]["candidate_pct"], 0)
+        self.assertEqual(row["low"]["reference_pct"], 100 * 80 / 81)
+        for name in ("high", "low"):
+            self.assertEqual(row[name]["disagreement_pct"], 100 / 81)
+        a[0, 0, 0] = b[0, 0, 2] = 65535
+        self.assertEqual(scorer._measure(a, b)["high"]["disagreement_pct"], 100 / 81)
+
+    def test_legacy_ssim_remains_encoded_rec709(self):
+        a = np.zeros((9, 9, 3), np.uint8)
+        b = a.copy()
+        b[-1, -1, 0] = 255
+        score = scorer.metrics.measure(a, b)
+        self.assertAlmostEqual(score["ssim_luma"], (80 + .0001 / (.2126**2 + .0001)) / 81)
+
+
+if __name__ == "__main__":
+    unittest.main()
