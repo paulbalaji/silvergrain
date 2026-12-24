@@ -1166,6 +1166,55 @@ The split uses output coordinates after lens correction. It cannot
 identify the original sensor sites or establish a limit for a
 different interpolation algorithm.
 
+##### Isolate the Q3 reconstruction change when measuring a Look
+
+The controlled neutral and Adobe Color paths use different Bayer
+interpolation above ISO 800. On the six frames above, switching to
+Adobe Color therefore changes the reconstructed image as well as
+the profile. Measure both effects before attributing the residual
+to the Look table.
+
+To reproduce the diagnostic at `f520c1d`, render the neutral and
+both Looks with `RenderPairs --q3-sdr` at zero EV. In a separate
+build, change only `controlled_colour` in `Zig/sdr_profile.zig`
+to `treatment == .prophoto`. Render a second neutral with that
+build. This gives neutral the Adobe Color interpolation, including
+the effect of the new samples on automatic black. Leave the camera
+noise filter off. Keep the Look outputs fixed. Each matched
+Adobe Color and Monochrome render retained its original RGB16 hash.
+
+Run `Scripts/look_effect.py` twice per Look, changing the first
+path in `--neutral` between the two runs. Use the corresponding
+neutral and Look reference pairs from the same capture. Pass
+`--monochrome` for Adobe Monochrome. All 54 required tiles aligned
+between the neutral and Adobe Color references. One of 462 extra
+tiles was ambiguous on H5. Each column below covers 361,912,320
+pixels. RMS values average six frame scores.
+
+| Measure | Original neutral | Matched neutral |
+| --- | ---: | ---: |
+| Neutral mean ΔE00 | 3.23657 | 2.18535 |
+| Neutral mean frame p95 ΔE00 | 7.37366 | 5.05197 |
+| Neutral mean linear Y SSIM | 0.987056 | 0.994165 |
+| Adobe Color change error (Lab RMS) | 3.33472 | 0.91833 |
+| Adobe Color reversals out of 296,146,222 strong changes | 28,698,004 | 744,845 |
+| Adobe Monochrome change error (L* RMS) | 1.19944 | 0.89168 |
+| Adobe Monochrome reversals out of 233,376,699 strong changes | 8,532,015 | 4,840,990 |
+
+Matching the neutral reduced the change error for both Looks on
+every frame. It left the absolute Look errors unchanged. The new
+neutral still missed both ΔE00 thresholds on every frame.
+
+Keep the original neutral for now. On the [coherent colour edge
+check](raw-profiles.md#check-coherent-colour-edges), missed pixel
+transitions fell in all 36 brightness bands, from 184,283 to
+151,243 of 311,888,287 across the set. But H4 gained 1,701 misses
+when counting individual transitions without neighbour support.
+On 4×4 block means, H2 gained 185 reversals and H5 gained 393.
+All six exposures came from the same public collection. Check these
+two scales separately on independent shoots before adopting a new
+neutral reconstruction.
+
 ## Diagnose lens repeatability
 
 Add `--lens-sweep` to the capture command for a dedicated diagnostic. Budget 29 full-size TIFFs per frame. After the untouched pair and again after the neutral reset, the script cycles the two switches in order 10, 00, 01, 11. The first digit is lens profile correction and the second is automatic lateral chromatic aberration removal. Each combination gets three exports without intervening edits. Check `lens.tsv` against `readback.tsv`.
