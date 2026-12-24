@@ -57,7 +57,7 @@ static bool useCanonLevels(LibRaw &raw, const std::string &model) {
 }
 
 // The optional export supports rectangular Bayer mosaics with a single
-// black-to-white scale. Read the unpacked metadata, which dcraw_process
+// post-black scale. Read the unpacked metadata, which dcraw_process
 // copies and then changes (notably the flip, black and maximum fields).
 static int exportFrame(const char *folder, LibRaw &raw, const std::string &model,
                        const double *neutral, bool canonLevels) {
@@ -77,25 +77,34 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
     for (unsigned char c : model) if (c < 32 || c > 126) return 3;
 
     unsigned white = color.maximum;
-    uint64_t black = uint64_t(color.black) + color.cblack[0];
+    const auto *levels = color.cblack;
+    const bool perChannel = model == "Canon EOS 5D Mark IV" && !sensor.iparams.dng_version &&
+        sensor.iparams.maker_index == LIBRAW_CAMERAMAKER_Canon &&
+        !std::strcmp(raw.unpack_function_name(), "lossless_jpeg_load_raw()") &&
+        !data.makernotes.canon.multishot[1] && !levels[4] && !levels[5];
+    uint64_t black[4];
     for (int i = 0; i < 4; ++i) {
-        if (color.cblack[i] != color.cblack[0] || data.color.pre_mul[i] != 1) return 3;
+        if ((!perChannel && levels[i] != levels[0]) || data.color.pre_mul[i] != 1) return 3;
+        black[i] = uint64_t(color.black) + levels[i];
         const auto level = color.dng_levels.dng_whitelevel[i];
         if (sensor.iparams.dng_version && level && level != white) return 3;
     }
-    const auto *levels = color.cblack;
     if (levels[4] || levels[5]) {
         if (!levels[4] || !levels[5] || levels[4] > 2 || levels[5] > 2) return 3;
         for (unsigned i = 1; i < levels[4] * levels[5]; ++i)
             if (levels[6 + i] != levels[6]) return 3;
-        black += levels[6];
+        for (auto &level : black) level += levels[6];
     }
-    const auto nativeBlack = black;
+    const auto nativeBlack = black[0];
     if (canonLevels) {
-        black = data.params.user_black;
-        white = black + data.params.user_sat;
+        for (auto &level : black) level = data.params.user_black;
+        white = black[0] + data.params.user_sat;
     }
-    if (black >= white || white > 65535 || data.color.maximum != white - black) return 3;
+    // LibRaw adjusts maximum by the common minimum, but subtracts each
+    // photosite's own RGBG level before merging the two green planes.
+    const auto common = *std::min_element(black, black + 4);
+    if (*std::max_element(black, black + 4) >= white || white > 65535 ||
+        data.color.maximum != white - common) return 3;
     auto crop = s.raw_inset_crops[0];
     if (!crop.cwidth && !crop.cheight) crop = {s.left_margin, s.top_margin, s.width, s.height};
     if (!crop.cwidth || !crop.cheight || crop.cleft < s.left_margin || crop.ctop < s.top_margin ||
@@ -105,12 +114,12 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
     // A measured photosite must survive demosaicing in its own channel.
     // Check every site, including under-black and saturated input, against
     // LibRaw's single-precision scale and integer truncation.
-    const float scale = 65535.f / (white - black);
+    const float scale = 65535.f / (white - common);
     for (unsigned y = 0; y < s.height; ++y) {
         const auto *row = sensor.raw_image + size_t(y + s.top_margin) * (s.raw_pitch / 2) + s.left_margin;
         for (unsigned x = 0; x < s.width; ++x) {
             const unsigned c = (filters >> (4 * (y % 2) + 2 * (x % 2))) & 3;
-            const unsigned value = row[x] > black ? row[x] - black : 0;
+            const unsigned value = row[x] > black[c] ? row[x] - black[c] : 0;
             const auto expected = std::min(65535u, unsigned(value * scale));
             if (data.image[size_t(y) * s.width + x][c == 3 ? 1 : c] != expected) return 3;
         }
@@ -151,7 +160,7 @@ static int exportFrame(const char *folder, LibRaw &raw, const std::string &model
             << ",\"rawWidth\":" << s.raw_width << ",\"rawHeight\":" << s.raw_height
             << ",\"crop\":[" << crop.cleft - s.left_margin << ',' << crop.ctop - s.top_margin
             << ',' << crop.cwidth << ',' << crop.cheight << ']'
-            << ",\"black\":[" << black << ',' << black << ',' << black << ',' << black << ']'
+            << ",\"black\":[" << black[0] << ',' << black[1] << ',' << black[2] << ',' << black[3] << ']'
             << ",\"white\":" << white;
         if (canonLevels)
             out << ",\"canonLevels\":true,\"nativeBlack\":" << nativeBlack

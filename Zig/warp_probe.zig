@@ -25,10 +25,12 @@ fn cubic(t: f64) [4]f64 {
     return .{ outer(1 - t), inner(t), inner(1 - t), outer(t) };
 }
 
-fn sampleCubic(input: [*]const Camera, width: usize, height: usize, c: usize, i: usize, j: usize, u: f64, v: f64) ?f64 {
+pub fn sampleCubic(input: [*]const Camera, width: usize, height: usize, c: usize, i: usize, j: usize, u: f64, v: f64) ?f64 {
+    return sample4x4(input, width, height, c, i, j, cubic(u), cubic(v));
+}
+
+pub fn sample4x4(input: [*]const Camera, width: usize, height: usize, c: usize, i: usize, j: usize, wx: [4]f64, wy: [4]f64) ?f64 {
     if (i == 0 or i + 2 >= width or j == 0 or j + 2 >= height) return null;
-    const wx = cubic(u);
-    const wy = cubic(v);
     var value: f64 = 0;
     for (wy, 0..) |weight, y| {
         if (weight == 0) continue;

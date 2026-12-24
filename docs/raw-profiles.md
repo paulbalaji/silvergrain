@@ -43,7 +43,7 @@ LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh Frame.ARW Camera.dcp a
 .build/metrics-env/bin/python Scripts/registration.py .build/profile.tif Reference.tif
 ```
 
-The adapter writes demosaiced, unbalanced RGB16 little-endian triples to `camera.bin` and frame metadata to `meta.json`. It requires a rectangular Bayer mosaic with a common black level. It checks the measured channel of each sample against the unpacked mosaic. Allow six bytes per active pixel plus space for outputs.
+The adapter writes demosaiced, unbalanced RGB16 little-endian triples to `camera.bin` and frame metadata to `meta.json`. It requires a rectangular Bayer mosaic and a common post-black scale. For a standard EOS 5D Mark IV lossless CR2 it subtracts each RGBG site’s own black level. Other paths require a common level. It checks the measured channel of each sample against the unpacked mosaic. Allow six bytes per active pixel plus space for outputs.
 
 The stages are cumulative. The [DNG SDK rendering sequence](https://android.googlesource.com/platform/external/dng_sdk/+/de700ad461e35af50b28b861943a0b0753b10929/source/dng_render.cpp) provides a reference for ordering. Use the same crop and calibration options for all stages in a comparison.
 
@@ -130,7 +130,7 @@ The following options are for the offline camera renderer. The baseline is the D
 2. Add `--bicubic` to compare the [measured cubic kernel](#measure-warp-phase) with bilinear interpolation. Planes with exact identity coefficients pass through unchanged. Other planes require the full 4 × 4 footprint in the active area. Cubic overshoot is bounded when writing camera RGB16, after both axes.
 3. Add `--cross-chroma` after the warp. Four axial neighbours supply up to half the chroma. Differences in white-balanced brightness are removed before weighting colour differences. The filter fades out in the final 5% of camera range. Test the older 5 × 5 filter separately.
 4. Add `--early-shoulder` to compress the exposed peak and minimum immediately after the matrix. Undo the exposure multiplier for HueSatMap, then reapply it before LookTable. The measured tone and optional enhanced profile keep their existing order.
-5. Add `--recover-green` to estimate green before the matrix when its white balance gain is one. Add the positive excess of mean white-balanced red and blue above unity. Fade the estimate in from green 0.5 to 0.9. Fade it out as the weaker red or blue falls from two thirds to half of the stronger. This is a colour estimate. Fully clipped detail remains lost.
+5. Add `--recover-green` to estimate green before the matrix when its white balance gain is one. Add the positive excess of mean white-balanced red and blue above unity. Fade the estimate in from green 0.5 to 0.9. Fade it out as the weaker red or blue falls from two thirds to half of the stronger. The four adjacent pixels can contribute up to three eighths of the estimated lift. This damps abrupt changes without filtering the measured green channel. Dark pixels and strong red or blue retain their own estimate. Fully clipped detail remains lost.
 
 For the combined neutral experiment, set `frame` to the probe output directory and `source` to the original Q3 DNG or the same-frame lossless Canon conversion. Add `--enhanced-profile "$look"` only for the separate Adobe Color comparison, with the corresponding Look pair and a new output.
 
@@ -187,6 +187,34 @@ Compared with `7e39e07`, the combined camera experiment reduced mean and p95 ΔE
 All 12 controlled references repeated exactly. All 77 dense tiles per pair registered at zero. The two isolated Look replay reports matched the earlier reports byte for byte. The second Canon frame now clears the neutral p95 threshold at 2.837. It still misses neutral mean at 1.311 and both Adobe Color thresholds. Check for local colour jumps at clipped edges.
 
 **Untouched import.** The same offline Adobe Color candidate scored 2.409 mean ΔE00 against the four Q3 imports. None passed. Lightroom kept its default sharpening and colour noise reduction on import. Reject both Canon import comparisons because 308 and 196 pixels changed between repeats. Develop and JPEG delivery remain separate.
+
+### Check clipped edges and automatic black
+
+Repeat the combined neutral and Adobe Color commands above with `--auto-black` and new outputs. Compare each treatment with its own Lightroom pair. This option requires `--measured-tone` and reports the applied linear offset in `shadowBlack`. It samples every 17th pixel in each direction from (8, 8) after warp and before chroma filtering. Use the lowest white-balanced channel at each site. Limit the offset to the smaller of the 0.05th percentile and the gap to the first percentile. Apply exposure, cap at 1/256 and fade the correction to zero by a linear peak of 0.25 before the enhanced Look and measured curve. This is a scene estimate separate from sensor black subtraction.
+
+Lightroom Classic 16.1, process 15.4. The control at `989a71e` uses the same DHT decode, DCP, warp, cross filter, early shoulder and per-pixel green recovery. The next column changes only the green estimate. The last adds automatic black. Each full frame has equal weight. All 12 references repeated exactly and all 77 registration tiles per pair stayed at zero.
+
+| Treatment | Frames | Control mean ΔE00 | Neighbour recovery mean ΔE00 | With auto black mean ΔE00 | Passes with auto black |
+|---|---:|---:|---:|---:|---:|
+| Q3 neutral | 4 | 1.7082 | 1.7080 | 1.5602 | 0 |
+| Q3 Adobe Color | 4 | 1.7852 | 1.7850 | 1.6369 | 0 |
+| R6 Mark III neutral | 2 | 1.0669 | 1.0669 | 0.8267 | 2 |
+| R6 Mark III Adobe Color | 2 | 1.1484 | 1.1484 | 0.9212 | 1 |
+
+Canon B neutral reached mean 0.9943, p95 2.6174 and Y SSIM 0.99741. Its Adobe Color render still missed at mean 1.0896 and p95 3.0429. Auto black improved mean error but lost some faint gradients. On Canon B, 2,191 of 2,498,806 dark neighbour pairs lost a reference difference before the change and 2,562 afterwards. Here Y is below 0.01, the reference difference exceeds 0.001 and the candidate difference is below 0.00025. Check independent low-light scenes before considering a default.
+
+To isolate green recovery, leave automatic black off. On the upright warped RGB16 buffer before the cross filter, find horizontal and vertical neighbours where exactly one green value is 65535. Count each pair once. Measure the two-pixel ΔE00 jump separately in candidate and neutral reference. Compare their absolute difference and count errors greater than 3 in each direction.
+
+| Frame | Pairs | Mean absolute jump error before | After | Extra jumps before | After | Lost jumps before | After |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Q3 A | 110,980 | 0.07275 | 0.05943 | 19 | 2 | 2 | 2 |
+| Q3 B | 1,111,461 | 0.08259 | 0.07121 | 316 | 64 | 49 | 63 |
+| Q3 C | 18,802 | 0.11235 | 0.10187 | 3 | 3 | 0 | 0 |
+| Q3 D | 1,089,008 | 0.26701 | 0.24517 | 3,984 | 2,513 | 2,137 | 2,277 |
+| R6 Mark III A | 13,233 | 0.05233 | 0.03144 | 0 | 0 | 0 | 0 |
+| R6 Mark III B | 243,152 | 0.07336 | 0.04515 | 104 | 32 | 7 | 4 |
+
+The two 384-patch green sweeps changed by less than 0.00001 mean ΔE00 each. The two grey surrounds were unchanged. Q3 B and D lost more local contrast at some crossings. No change to the installed decoder follows from these experiments.
 
 ### Measure warp phase
 
@@ -324,3 +352,51 @@ LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/zr-probe.sh Sample.NEF .build/Probe.tif
 ```
 
 Two public NEFs produced 6048 × 4032 frames from 6064 × 4040 mosaics. The HE★ crop aligned with the lens-disabled Lightroom reference in all 25 checked tiles. The lossless file still showed position-dependent shifts. Colour differed on both files. The app continues to use Core Image. See [#108](https://github.com/paulbalaji/silvergrain/issues/108) for sample links and outstanding checks.
+
+## Recover an unsupported mosaic
+
+Two original files failed in the macOS 27.3 decoder. For those specific modes, the offline converter writes an uncompressed mosaic DNG that Silvergrain can open. Use the [pinned LibRaw build](#run-the-camera-space-probe) and the [comparison environment](../README.md#compare-with-lightroom-locally). Use a new destination on a local volume that supports hard links.
+
+```sh
+export LIBRAW_ROOT="$PWD/.build/LibRaw"
+.build/metrics-env/bin/python Scripts/raw_rescue.py Input.NEF New.dng
+```
+
+Substitute the original CR2 and a different destination for Canon. Import the DNG as a new photograph. Keep the original for archive and delivery. The DNG contains the entire decoded sensor array including margins, RGGB black levels, crop, white level, camera matrix and white balance. It omits the preview, capture history, general EXIF and lens corrections. No exposure compensation is inferred. The script verifies the tags and all samples before publishing the file and refuses to replace an existing destination.
+
+| Upright source tested | Decoded samples preserved | Output width (px) | Output height (px) | JPEG mean luma at 0 EV (8-bit) | JPEG mean luma at +1 EV (8-bit) |
+|---|---:|---:|---:|---:|---:|
+| Nikon ZR High Efficiency★ | 24,498,560 | 6048 | 4032 | 63.52 | 79.75 |
+| Canon EOS 5D Mark IV multiple exposure | 31,262,720 | 6720 | 4480 | 126.37 | 171.59 |
+
+Each row represents one source. Repeated conversions matched byte for byte. The Nikon path requires the tested optional distortion flag. High Efficiency★ compression may have already discarded detail in camera. The Canon path requires a two-exposure composite with version 13 ColorData. The camera already applied white balance. Record the original gains as AnalogBalance and leave the neutral at unity. The original component exposures cannot be recovered. Both DNGs passed full-size delivery at two exposure settings. Neither has a verified Lightroom colour match.
+
+## Compare the additional cameras
+
+Use standard RAW for the 5D IV, lossless NEF for the ZR, compressed ARW2 for the α7 IV and the original GR III DNG. Run the probe against the matching local Adobe Standard profile. Supply a fresh directory and TIFF for each run. Set `neutral` and `repeat` to the two controlled exports from the same exposure and `ramp` to the repeated neutral response capture.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output "$frame" --dht
+"$py" Scripts/profile_render.py "$frame" "$dcp" "$out" --measured-tone "$ramp" \
+  --prophoto-reference "$neutral" --cross-chroma --lens-source "$raw" --baseline 0.25 \
+  --patch-shoulder --early-shoulder --recover-green
+"$py" Scripts/reference_score.py "$out" "$neutral" "$repeat"
+```
+
+The example uses the ZR. `--lens-source` reads the upright original for the same exposure as the probe. It checks the geometry, levels and white balance. Metadata agreement alone cannot prove capture identity. Use it separately from `--camera-warp` and `--bicubic`. Both lens paths work before colour mixing.
+
+- ZR uses the mandatory radial correction, sensor shift and red and blue lateral aberration terms from [NEFInfo](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/Nikon.pm). Use the +0.25 EV baseline recorded for the matching conversion. The probe keeps its own white level of 16383. With only the lens warp and measured tone the neutral mean was 2.272. Adding cross chroma gave 2.163. Adding the early shoulder and green estimate gave 2.056.
+- Sony uses the two 16-knot lateral aberration tables from ARW tag 0x7035. See [RawTherapee’s knot convention](https://github.com/RawTherapee/RawTherapee/blob/19241791/rtengine/lensmetadata.cc#L235-L264). Green is unchanged. Change the example baseline to 0.35 and add `--auto-black`. At this fitted exposure, adding the lens correction reduced mean ΔE00 from 1.336 to 1.305.
+- 5D IV uses `--baseline 0.35 --cross-chroma` and measured tone only. The probe preserved all 30,361,488 active sites with black levels 512, 511, 511, 512 in RGBG order. This test uses native white 16383. The probe rejects nonstandard modes. The common-black DNG reference path does not accept this frame.
+- GR III uses `--reference-dng "$raw" --linear-gain --cross-chroma --auto-black` and measured tone. The DNG records −0.50624 EV. With cross chroma, changing to linear gain reduced mean ΔE00 from 1.909 to 1.706. Adding auto black gave 1.534.
+
+At fixed exposure, adding auto black to the ZR raised mean error from 2.056 to 2.104. On the 5D IV it rose from 0.870 to 0.876. Keep this option off for those two comparisons.
+
+The Sony and Canon exposures were selected on each test image. Treat them as diagnostics and obtain matched conversions and independent shoots before using any camera default. Each row below uses one full-size neutral pair with identical Lightroom repeats, 9/9 registration tiles and 77/77 dense tiles at zero. The app and offline columns use different decoding and rendering paths. The app ZR result remains excluded.
+
+| Source | Pixels | App mean ΔE00 | Offline mean ΔE00 | Offline p95 ΔE00 | Offline Y SSIM |
+|---|---:|---:|---:|---:|---:|
+| ZR | 24,385,536 | Excluded | 2.056 | 5.602 | 0.98833 |
+| α7 IV | 32,741,376 | 3.920 | 1.305 | 3.378 | 0.99453 |
+| 5D IV | 30,105,600 | 3.013 | 0.870 | 2.071 | 0.99633 |
+| GR III | 24,000,000 | 3.993 | 1.534 | 4.654 | 0.99409 |

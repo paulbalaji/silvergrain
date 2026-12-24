@@ -3,6 +3,8 @@ comptime {
     _ = @import("render.zig");
     _ = @import("dng_warp.zig");
     _ = @import("warp_probe.zig");
+    _ = @import("nikon_warp.zig");
+    _ = @import("sony_ca.zig");
     _ = @import("curve.zig");
     _ = @import("shortcut.zig");
     _ = @import("layout.zig");

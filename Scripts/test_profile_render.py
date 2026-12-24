@@ -178,6 +178,25 @@ class ProfileRenderTests(unittest.TestCase):
         expected = .213 - .811 * np.expm1((.213 - 1.2) / .811)
         np.testing.assert_allclose(np.load(after), expected, atol=2e-6)
 
+    def test_recovery_uses_filtered_neighbours_across_strip_boundaries(self):
+        self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)])
+        meta = dict(self.meta, orientation=1, height=264, crop=[0, 0, 5, 264])
+        (self.root / "meta.json").write_text(json.dumps(meta))
+        camera = np.full((264, 5, 3), [21845, 65535, 43690], dtype="<u2")
+        for y in (32, 127, 256):
+            camera[y] = [26214, 65535, 52428]
+            camera[y+1] = [23500, 61000, 44000]
+        camera.tofile(self.root / "camera.bin")
+        with patch.object(baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097)):
+            for i, opts in enumerate(({}, dict(cross_chroma=True), dict(smooth_chroma=True))):
+                path = self.root / f"strips-{i}.npy"
+                render(self.root, self.profile, path, measured_tone=self.root, patch_shoulder=True,
+                       early_shoulder=True, recover_green=True, **opts)
+                frame = np.load(path)
+                self.assertFalse(np.array_equal(frame[30], frame[31]))
+                for y in (127, 256):
+                    np.testing.assert_array_equal(frame[y-1:y+3], frame[31:35])
+
     def test_camera_warp_precedes_profile_and_chroma_filter(self):
         # Each plane is a linear ramp. A constant radial factor maps it to
         # another ramp centred on x=65, before the DCP swaps red and blue.

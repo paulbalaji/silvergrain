@@ -75,6 +75,38 @@ class ProfileProbeTests(unittest.TestCase):
             self.assertEqual((dest / "camera.bin").read_bytes(), marker)
             self.assertEqual(raw.read_bytes(), original)
 
+    @unittest.skipUnless(os.getenv("CANON_CR2_SAMPLES") and os.getenv("CANON_CR2_DCP"),
+                         "requires the Canon EOS 5D Mark IV CR2 fixtures and matching DCP")
+    def test_canon_cr2_channel_black(self):
+        # raw.pixls.us 983 (regular), 980 (dual), 981 (small), 982 (medium), 986 (multi).
+        samples = Path(os.environ["CANON_CR2_SAMPLES"])
+        script = Path(__file__).with_name("profile-probe.sh").resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            def command(name, dest):
+                return [script, samples / f"{name}.CR2", os.environ["CANON_CR2_DCP"], "auto",
+                        "--output", dest, "--dht"]
+
+            frame = Path(folder) / "frame"
+            subprocess.run(command("regular", frame), check=True, capture_output=True)
+            meta = json.loads((frame / "meta.json").read_text())
+            self.assertEqual(meta["model"], "Canon EOS 5D Mark IV")
+            self.assertEqual(meta["black"], [512, 511, 511, 512])
+            self.assertEqual(meta["white"], 16383)
+            self.assertEqual(meta["crop"], [12, 12, 6720, 4480])
+            # First active RGGB tile before interpolation, in raster order.
+            raw = np.array([650, 948, 961, 984], dtype=np.float32)
+            expected = ((raw - [512, 511, 512, 511]) * (65535 / 15872)).astype(np.uint16)
+            rgb = np.memmap(frame / "camera.bin", mode="r", dtype="<u2", shape=(4502, 6744, 3))
+            np.testing.assert_array_equal(rgb[[0, 0, 1, 1], [0, 1, 0, 1], [0, 1, 1, 2]], expected)
+
+            rejected = Path(folder) / "rejected"
+            for name in ("dual", "small", "medium", "multi", "regular"):
+                with self.subTest(name=name):
+                    flags = ["--canon-levels"] if name == "regular" else []
+                    result = subprocess.run([*command(name, rejected), *flags], capture_output=True)
+                    self.assertEqual(result.returncode, 3)
+                    self.assertFalse(rejected.exists())
+
     @unittest.skipUnless(os.getenv("CANON_CR3") and os.getenv("CANON_DCP"),
                          "requires a Canon EOS R6 Mark III CR3 and matching DCP")
     def test_canon_levels(self):

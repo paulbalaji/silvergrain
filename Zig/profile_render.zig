@@ -88,6 +88,18 @@ const Tone = struct {
     }
 };
 
+// Fade the estimated black point to zero at quarter scale. Blend a common
+// offset with one quarter proportional correction to limit shadow saturation.
+fn adjustBlack(rgb: RGB, black: f64) RGB {
+    const peak = @max(rgb[0], rgb[1], rgb[2]);
+    if (peak <= 0 or peak >= 0.25) return rgb;
+    const fade = 1 - 4 * peak;
+    const offset = black * fade * fade;
+    var result: RGB = undefined;
+    for (&result, rgb) |*out, v| out.* = @max(0, v - offset * (0.75 + 0.25 * v / peak));
+    return result;
+}
+
 // Apply a cumulative stage to a packed RGB strip. The caller owns the
 // buffers. Preserve linear ProPhoto coordinates until display conversion.
 export fn sg_profile_render(
@@ -102,18 +114,20 @@ export fn sg_profile_render(
     baseline: f64,
     input: [*]const [3]u16,
     count: usize,
+    width: usize,
     output: [*]RGB,
-    info: *[7]f64,
+    info: *[8]f64,
     linear_gain: bool,
     response: ?*const Response,
     highlight_mode: u8,
+    camera_black: f64,
     base_name: ?[*:0]const u8,
     blob: ?[*]const u8,
     blob_len: usize,
     points: ?[*]const u8,
     size: usize,
 ) c_int {
-    if (count == 0 or count > std.math.maxInt(usize) / @sizeOf(RGB) or stage_id > @backingInt(Stage.tone)) return 4;
+    if (width == 0 or count == 0 or count % width != 0 or count > std.math.maxInt(usize) / @sizeOf(RGB) or stage_id > @backingInt(Stage.tone)) return 4;
     const stage: Stage = @fromBackingInt(@intCast(stage_id));
     const profile = dcp.parse(bytes[0..len]) catch return 1;
     // With unity AnalogBalance and a constant diagonal CameraCalibration,
@@ -142,6 +156,7 @@ export fn sg_profile_render(
         if (stage != .tone or profile.curve != null or profile.disable_black) return 5;
         if (!validResponse(samples)) return 4;
     }
+    if (!std.math.isFinite(camera_black) or camera_black < 0 or (camera_black > 0 and response == null)) return 4;
     if (highlight_mode > @backingInt(Highlights.early_recover)) return 7;
     const mode: Highlights = @fromBackingInt(highlight_mode);
     const preserve = mode != .none;
@@ -157,6 +172,7 @@ export fn sg_profile_render(
     } else null;
     defer if (look) |l| l.deinit();
     const ramp = @exp2(if (linear_gain) ev else @max(0, ev));
+    const black = @min(1.0 / 256.0, ramp * camera_black);
     const patch = if (preserve and mode != .fixed) headroom.PatchShoulder.init(transform.neutral, ramp) catch return 8 else null;
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)
@@ -173,14 +189,14 @@ export fn sg_profile_render(
         if (profile.look != null) 1 else 0,
         if (profile.curve != null) 1 else 0,
         if (use_calibration) 1 else 0,
+        black,
     };
     // Reuse the existing clip/matrix/map path with the look deferred.
     transform.look = null;
     if (stage == .matrix) transform.map1 = null;
-    for (input[0..count], output[0..count]) |src, *dst| {
-        var camera: RGB = undefined;
-        for (&camera, src) |*v, sample| v.* = @as(f64, @floatFromInt(sample)) / 65535;
-        if (recover) camera = headroom.recoverGreen(camera, transform.neutral);
+    for (input[0..count], output[0..count], 0..) |src, *dst, i| {
+        var camera = headroom.unpack(src);
+        if (recover) camera = headroom.recoverAt(input[0..count], width, i, camera, transform.neutral);
         var rgb = if (preserve)
             headroom.develop(transform, camera, ramp, profile.look, patch, early) catch return 4
         else blk: {
@@ -191,6 +207,7 @@ export fn sg_profile_render(
             }
             break :blk mapped;
         };
+        if (black > 0) rgb = adjustBlack(rgb, black);
         if (look) |l| rgb = maps.apply(l.table, rgb);
         if (stage == .tone) {
             if (curve != null or (ev < 0 and !linear_gain)) rgb = curves.applyTone(rgb, tone, Tone.evaluate);
@@ -210,4 +227,15 @@ test "negative baseline preserves the white endpoint and the hue of the shoulder
     try std.testing.expectEqual(0.4375, minus.evaluate(0.625));
     const rgb = curves.applyTone(.{ 0.625, 1, 0.25 }, minus, Tone.evaluate);
     try std.testing.expectEqual(RGB{ 0.5625, 1, 0.125 }, rgb);
+}
+
+test "automatic black fades with peak and leaves highlights intact" {
+    const black: f64 = 1.0 / 256.0;
+    const colour: RGB = .{ 0.125, 0.0625, 0 };
+    try std.testing.expectEqual(colour, adjustBlack(colour, 0));
+    try std.testing.expectEqual(RGB{ 0.125 - black / 4, 0.0625 - black * 0.875 / 4, 0 }, adjustBlack(colour, black));
+    try std.testing.expectEqual(RGB{ 0, 0, 0 }, adjustBlack(.{ 0, 0, 0 }, black));
+    try std.testing.expectEqual(RGB{ 0, 0, 0 }, adjustBlack(.{ 0.001, 0.002, 0.001 }, black));
+    const highlight: RGB = .{ 0.25, 0.001, 0.01 };
+    try std.testing.expectEqual(highlight, adjustBlack(highlight, black));
 }

@@ -80,6 +80,37 @@ pub fn recoverGreen(camera: RGB, neutral: RGB) RGB {
     return .{ camera[0], camera[1] + excess * strength * agreement, camera[2] };
 }
 
+pub fn unpack(src: [3]u16) RGB {
+    var camera: RGB = undefined;
+    for (&camera, src) |*v, sample| v.* = @as(f64, @floatFromInt(sample)) / 65535;
+    return camera;
+}
+
+/// Smooth only the estimated lift. Sensor green itself keeps its full detail.
+/// A one-row halo is needed at each interior strip boundary.
+pub fn recoverAt(pixels: []const [3]u16, width: usize, i: usize, camera: RGB, neutral: RGB) RGB {
+    if (camera[1] <= 0.25 or neutral[1] != 1) return camera;
+    const red = camera[0] / neutral[0];
+    const blue = camera[2] / neutral[2];
+    if (@min(red, blue) <= 0.25 * @max(red, blue)) return camera;
+    const gate = std.math.clamp(@min(camera[1], @min(red, blue) / @max(red, blue)) * 4 - 1, 0, 1);
+    const lift = recoverGreen(camera, neutral)[1] - camera[1];
+    const x = i % width;
+    const neighbours = [_]usize{
+        if (x > 0) i - 1 else i,
+        if (x + 1 < width) i + 1 else i,
+        if (i >= width) i - width else i,
+        if (i + width < pixels.len) i + width else i,
+    };
+    var change: f64 = 0;
+    for (neighbours) |j| {
+        const other = unpack(pixels[j]);
+        const delta = (recoverGreen(other, neutral)[1] - other[1]) - lift;
+        change += delta / (1 + delta * delta);
+    }
+    return .{ camera[0], camera[1] + lift + gate * (3.0 / 32.0) * change, camera[2] };
+}
+
 /// Use the caller's deferred LookTable and linear exposure multiplier.
 pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table, patch: ?PatchShoulder, early_shoulder: bool) !RGB {
     if (!(ramp > 0) or !std.math.isFinite(ramp)) return error.InvalidGain;
@@ -224,4 +255,24 @@ test "recover green smoothly near sensor white with consistent red and blue" {
         .{ 1, 1, 0.01 },
         .{ 0, 1, 1 },
     }) |camera| try std.testing.expectEqual(camera, recoverGreen(camera, n));
+}
+
+test "green lift has bounded support and leaves dark and saturated neighbours alone" {
+    const n: RGB = .{ 0.5, 1, 0.5 };
+    const flat = [3]u16{ 32768, 65535, 32768 };
+    const hot = [3]u16{ 49151, 65535, 49151 };
+    var pixels = [_][3]u16{ flat, flat, hot, flat, flat, flat };
+    const centre = unpack(flat);
+    const base = recoverGreen(centre, n);
+    const adjacent = recoverAt(&pixels, 3, 1, centre, n);
+    const delta = recoverGreen(unpack(hot), n)[1] - base[1];
+    try std.testing.expectApproxEqAbs(base[1] + (3.0 / 32.0) * delta / (1 + delta * delta), adjacent[1], 1e-14);
+    try std.testing.expectEqual(centre[0], adjacent[0]);
+    try std.testing.expectEqual(centre[2], adjacent[2]);
+    // The first pixel of the next row must not pick up the preceding hot pixel.
+    try std.testing.expectEqual(base, recoverAt(&pixels, 3, 3, centre, n));
+    for ([_][3]u16{ .{ 20000, 9000, 20000 }, .{ 0, 65535, 0 }, .{ 1000, 65535, 49151 } }) |guard| {
+        pixels[1] = guard;
+        try std.testing.expectEqual(unpack(guard), recoverAt(&pixels, 3, 1, unpack(guard), n));
+    }
 }

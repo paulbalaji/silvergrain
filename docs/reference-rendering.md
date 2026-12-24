@@ -34,7 +34,7 @@ Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row us
 
 For the 5D IV, the JPEG check also passed on [public archive](https://raw.pixls.us/) samples 980 (Dual Pixel RAW), 981 (sRAW) and 982 (mRAW). Sample 986 (multiple exposure) and the ZR High Efficiency★ sample failed. On both files `CIRAWFilter` reported zero native dimensions and returned no output. The standard 5D IV and lossless ZR controls returned full-size images. Recheck those two variants on each decoder change.
 
-These are separate from the [offline Q3 and R6 Mark III experiment](raw-profiles.md#check-green-recovery-and-dark-surrounds). Resolve ZR geometry before comparing colour. Keep the lossless and High Efficiency★ paths separate.
+The [offline lens experiment](raw-profiles.md#compare-the-additional-cameras) registered the lossless ZR frame in all 77 regions. Keep that result separate from the app and from [DNG rescue](raw-profiles.md#recover-an-unsupported-mosaic) for the two rejected variants. The [Q3 and R6 Mark III controls](raw-profiles.md#check-clipped-edges-and-automatic-black) track neutral and Adobe Color separately.
 
 ## Capture two baselines
 

@@ -21,20 +21,25 @@ ROOT = Path(__file__).resolve().parents[1]
 STAGES = ("matrix", "map", "look", "tone")
 
 
-@lru_cache(maxsize=1)
-def _kernel():
+@lru_cache(maxsize=2)
+def _library(source):
     pinned = ROOT / ".build/toolchain/bin/python-zig"
     zig = os.environ.get("ZIG") or (pinned if pinned.is_file() else "zig")
     if subprocess.check_output([zig, "version"], text=True).strip() != "0.17.1":
         raise ValueError("Expected Zig 0.17.1")
     with tempfile.TemporaryDirectory() as tmp:
         lib = Path(tmp) / "profile.dylib"
-        subprocess.run([zig, "build-lib", ROOT / "Zig/profile_render.zig", "-dynamic",
+        subprocess.run([zig, "build-lib", ROOT / "Zig" / source, "-dynamic",
                         "-O", "ReleaseSafe", f"-femit-bin={lib}"], check=True)
-        library = ct.CDLL(str(lib))
-        kernel = library.sg_profile_render
-        smooth = library.sg_camera_chroma
-        replay = library.sg_look_replay
+        return ct.CDLL(str(lib))
+
+
+@lru_cache(maxsize=1)
+def _kernel():
+    library = _library("profile_render.zig")
+    kernel = library.sg_profile_render
+    smooth = library.sg_camera_chroma
+    replay = library.sg_look_replay
     look_args = [ct.c_char_p, ct.c_size_t, ct.c_char_p, ct.c_size_t]
     replay.argtypes = [*look_args, ct.POINTER(ct.c_double),
                        np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"), ct.c_size_t]
@@ -43,9 +48,9 @@ def _kernel():
                        np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"),
                        ct.c_char_p, np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"),
                        ct.c_uint8, ct.c_double, np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"),
-                       ct.c_size_t, np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
-                       np.ctypeslib.ndpointer(np.float64, shape=(7,), flags="C_CONTIGUOUS,WRITEABLE"),
-                       ct.c_bool, ct.POINTER(ct.c_double), ct.c_uint8, ct.c_char_p, *look_args]
+                       ct.c_size_t, ct.c_size_t, np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
+                       np.ctypeslib.ndpointer(np.float64, shape=(8,), flags="C_CONTIGUOUS,WRITEABLE"),
+                       ct.c_bool, ct.POINTER(ct.c_double), ct.c_uint8, ct.c_double, ct.c_char_p, *look_args]
     smooth.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"), ct.c_size_t,
                        np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
                        ct.c_size_t, ct.c_size_t, ct.c_size_t,
@@ -145,16 +150,36 @@ def _warp_reader(folder, dng, meta, bicubic):
     return read
 
 
+def _camera_black(rgb, warped, neutral, scale):
+    """Sample the upright, corrected crop once, before chroma filtering."""
+    # Odd stride visits every Bayer phase. Read only sampled rows of a warp.
+    if min(rgb.shape[:2]) <= 8:
+        return 0.0
+    samples = (np.stack([warped(y, y + 1)[0, 8::17].copy() for y in range(8, len(rgb), 17)])
+               if warped else rgb[8::17, 8::17])
+    if scale != 1:
+        samples = np.rint(np.minimum(samples * float(scale), 65535))
+    white = np.maximum(.001, neutral / neutral.max())
+    floor = np.min(samples / (65535 * white), axis=2)
+    # Limit the subtraction to the spread of the darkest 1%. A uniform
+    # field or a scene already reaching black needs no further adjustment.
+    low, upper = np.percentile(floor, [.05, 1])
+    return min(low, upper - low)
+
+
 def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, reference_dng=None,
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
-           early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False):
+           early_shoulder=False, recover_green=False, bicubic=False, cross_chroma=False, lens_source=None,
+           auto_black=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if not 0 < profile.stat().st_size <= 64 << 20:
         raise ValueError("Invalid DCP size")
     data = profile.read_bytes()
     meta = json.loads((folder / "meta.json").read_text())
     signature, diagonal, scale = None, np.ones(3), 1
+    if lens_source is not None and (camera_warp or bicubic):
+        raise ValueError("Choose the original lens metadata or the DNG warp")
     if bicubic and not camera_warp:
         raise ValueError("Bicubic interpolation requires camera warp")
     if smooth_chroma and cross_chroma:
@@ -169,7 +194,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         if baseline:
             raise ValueError("Do not combine a reference DNG with an explicit baseline")
         ref = read_reference(reference_dng, meta)
-        if camera_warp and ref["crop"] != meta["crop"]:
+        if (camera_warp or lens_source is not None) and ref["crop"] != meta["crop"]:
             raise ValueError("Camera warp requires matching crop origin and size")
         meta["crop"], baseline, scale = ref["crop"], ref["baseline"], ref["scale"]
         signature = ref["signature"].encode()
@@ -186,10 +211,12 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     if highlight_mode and scale != 1:
         raise ValueError("Highlight experiment requires unit reference scale")
     rgb, model, neutral = _frame(folder, meta)
-    info = np.empty(7)
+    info = np.empty(8)
     index = STAGES.index(stage)
     if linear_gain and stage not in ("look", "tone"):
         raise ValueError("Gain only applies at the look and tone stages")
+    if auto_black and measured_tone is None:
+        raise ValueError("Automatic black requires measured tone")
     response = None
     if measured_tone is not None:
         if __package__:
@@ -215,26 +242,50 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         if linear:
             raise ValueError("ProPhoto reference requires TIFF output")
         icc = prophoto.reference_icc(prophoto_reference, rgb.shape)
-    # Only the random-access warp needs a contiguous full active frame.
-    def strips():
+    lens = {}
+    if lens_source is not None:
+        if meta["model"] == "Nikon ZR":
+            if __package__:
+                from .nikon_warp import reader
+            else:
+                from nikon_warp import reader
+            warped = reader(folder, lens_source, meta, _library("nikon_warp.zig"))
+            lens["lensCorrection"] = "nikon-distortion-ca"
+        elif meta["model"] == "Sony ILCE-7M4":
+            if __package__:
+                from .sony_ca import reader
+            else:
+                from sony_ca import reader
+            warped = reader(folder, lens_source, meta, _library("sony_ca.zig"))
+            lens["lensCorrection"] = "sony-lateral-ca"
+        else:
+            raise ValueError("Unsupported original lens metadata")
+    else:
         warped = _warp_reader(folder, reference_dng, meta, bicubic) if camera_warp else None
+
+    def strips():
+        camera_black = _camera_black(rgb, warped, neutral, scale) if auto_black else 0.0
         for y in range(0, len(rgb), 128):
             end = min(y + 128, len(rgb))
             halo = 2 if smooth_chroma else int(cross_chroma)
-            start = max(0, y - halo)
-            stop = min(end + halo, len(rgb))
+            # Green estimation needs one row of filtered neighbours on each side.
+            first = max(0, y - int(recover_green))
+            last = min(end + int(recover_green), len(rgb))
+            start = max(0, first - halo)
+            stop = min(last + halo, len(rgb))
             src = warped(start, stop) if warped else np.ascontiguousarray(rgb[start:stop], dtype=np.uint16)
             if scale != 1:
                 src = np.rint(np.minimum(src * float(scale), 65535)).astype(np.uint16)
             if halo:
-                filtered = np.empty((end - y, rgb.shape[1], 3), np.uint16)
+                filtered = np.empty((last - first, rgb.shape[1], 3), np.uint16)
                 if smooth(src, src.size // 3, filtered, filtered.size // 3,
-                          rgb.shape[1], y - start, neutral / neutral.max(), cross_chroma):
+                          rgb.shape[1], first - start, neutral / neutral.max(), cross_chroma):
                     raise ValueError("Invalid chroma input")
                 src = filtered
             dst = np.empty(src.shape, np.float64)
             code = kernel(data, len(data), model, kelvin, neutral, signature, diagonal, index, baseline,
-                          src, src.size // 3, dst, info, linear_gain, response, highlight_mode, base, *args)
+                          src, src.size // 3, src.shape[1], dst, info, linear_gain, response,
+                          highlight_mode, camera_black, base, *args)
             if code:
                 raise ValueError({1: "Invalid DCP", 2: "Camera model mismatch",
                                   3: "Unsupported calibration or curve", 4: "Invalid input",
@@ -242,6 +293,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                                   6: "Look requires matching DCP, nonnegative EV and measured tone",
                                   7: "Highlight experiment requires zero EV or above and measured tone without linear gain",
                                   8: "Patch shoulder requires maximum channel gain in [1.5, 4]"}[code])
+            dst = dst[y - first:end - first]
             if linear:
                 yield dst.astype("<f4")
             elif prophoto_reference is not None:
@@ -268,10 +320,11 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
                 firstWeight=float(info[1]), baselineEV=baseline, profileOffsetEV=float(info[2]),
                 referenceScale=scale, calibrationApplied=bool(info[6]),
                 measuredTone=measured_tone is not None, linearGain=linear_gain, smoothChroma=smooth_chroma,
+                autoBlack=auto_black, shadowBlack=float(info[7]),
                 cameraWarp=camera_warp, preserveHighlights=preserve_highlights, patchShoulder=patch_shoulder,
                 earlyShoulder=early_shoulder, recoverGreen=recover_green, bicubic=bicubic, crossChroma=cross_chroma,
                 enhancedProfile=look and look["name"], enhancedSHA256=look and look["sha256"],
-                hasMap=bool(info[3]), hasLookTable=bool(info[4]), hasCurve=bool(info[5]))
+                hasMap=bool(info[3]), hasLookTable=bool(info[4]), hasCurve=bool(info[5]), **lens)
 
 
 if __name__ == "__main__":
@@ -289,7 +342,10 @@ if __name__ == "__main__":
     highlights = parser.add_mutually_exclusive_group()
     highlights.add_argument("--preserve-highlights", action="store_true", help="Test extended peaks and a fixed shoulder")
     highlights.add_argument("--patch-shoulder", action="store_true", help="Test the gain-dependent synthetic patch fit")
+    parser.add_argument("--auto-black", action="store_true", help="Estimate a shadow offset before measured tone")
     parser.add_argument("--linear-gain", action="store_true", help="Test both signs of gain before the LookTable")
+    parser.add_argument("--lens-source", type=Path, metavar="ORIGINAL",
+                        help="Test upright ZR lossless NEF geometry or ILCE-7M4 ARW2 lateral CA")
     parser.add_argument("--camera-warp", action="store_true",
                         help="Apply the matching reference DNG warp in camera RGB before the profile")
     parser.add_argument("--bicubic", action="store_true", help="Use cubic convolution for the camera warp")
