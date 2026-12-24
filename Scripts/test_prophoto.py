@@ -14,7 +14,7 @@ else:
     from prophoto import lab, read_tiff, y
 
 
-def profile(gamma=461, wrong_red=False):
+def profile(gamma=461, wrong_red=False, parametric=False):
     # Assemble a matrix/TRC profile from a LittleCMS-generated D50 header.
     header = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()[:128])
     def xyz(*values):
@@ -26,7 +26,9 @@ def profile(gamma=461, wrong_red=False):
             b"rXYZ": xyz(.61 if wrong_red else .79767, .28804, 0),
             b"gXYZ": xyz(.13519, .71187, 0), b"bXYZ": xyz(.03135, .00009, .82520)}
     for tag in (b"rTRC", b"gTRC", b"bTRC"):
-        tags[tag] = struct.pack(">4sIIH", b"curv", 0, 1, gamma if tag == b"gTRC" else 461)
+        exponent = gamma if tag == b"gTRC" else 461
+        tags[tag] = (struct.pack(">4sIII", b"para", 0, 0, exponent << 8) if parametric
+                     else struct.pack(">4sIIH", b"curv", 0, 1, exponent))
     body = bytearray()
     header += struct.pack(">I", len(tags))
     for key, value in tags.items():
@@ -73,6 +75,16 @@ class ProPhotoTests(unittest.TestCase):
                     np.testing.assert_array_equal(mapped, rgb)
                     np.testing.assert_array_equal(lab(mapped), lab(rgb))
                     del mapped
+            write(rgb, icc=profile(parametric=True))
+            np.testing.assert_array_equal(read_tiff(path), rgb)
+            # A different s15Fixed16 exponent that still rounds to 461/256
+            # in u8Fixed8 is not equivalent to the original transfer.
+            exact = profile(parametric=True)
+            gamma = struct.pack(">4sIII", b"para", 0, 0, 461 << 8)
+            near = struct.pack(">4sIII", b"para", 0, 0, (461 << 8) + 1)
+            write(rgb, icc=exact.replace(gamma, near, 1))
+            with self.assertRaisesRegex(ValueError, "gamma"):
+                read_tiff(path)
             write(rgb.transpose(2, 0, 1), planarconfig="separate")
             np.testing.assert_array_equal(read_tiff(path), rgb)
             rgba[0, 0, 3] = 0
@@ -82,7 +94,7 @@ class ProPhotoTests(unittest.TestCase):
                 (rgba, {}), (rgb.astype(np.uint8), {}), (np.stack([rgb, rgb]), {}),
                 (rgb, dict(compression="deflate")), (rgb, dict(icc=None)), (rgb, dict(icc=srgb)),
                 (rgb, dict(icc=b"invalid")), (rgb, dict(icc=profile(256))),
-                (rgb, dict(icc=profile(wrong_red=True))),
+                (rgb, dict(icc=profile(wrong_red=True))), (rgb, dict(icc=profile(460, parametric=True))),
                 (rgb, dict(extratags=[(274, "H", 1, 6, False)])),
                 (rgb, dict(extratags=[(700, "B", len(xmp), xmp, False)])),
             ):

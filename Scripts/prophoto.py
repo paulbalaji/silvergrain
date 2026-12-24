@@ -49,7 +49,10 @@ def _validate(icc):
             raise ValueError("Unsupported ICC lookup table")
         tags[name] = memoryview(icc)[offset:offset + size]
     gamma = struct.pack(">4sIIH", b"curv", 0, 1, _GAMMA)
-    if any(tags.get(tag) != gamma for tag in (b"rTRC", b"gTRC", b"bTRC")):
+    # Core Graphics writes the same exponent as a type 0 parametric
+    # curve (s15Fixed16). Reject curves with a toe or any extra terms.
+    parametric = struct.pack(">4sIII", b"para", 0, 0, _GAMMA << 8)
+    if any(tags.get(tag) not in (gamma, parametric) for tag in (b"rTRC", b"gTRC", b"bTRC")):
         raise ValueError("Expected single-gamma ProPhoto RGB curves")
 
 
