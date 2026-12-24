@@ -134,6 +134,35 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-import"
         self.check_import_inputs(b"Expected a supported full-size GR III DNG")
 
+    def test_gr3_detail_requires_color_and_a_new_tiff(self):
+        self.command[-1] = "--gr3-import-detail"
+        self.check_import_inputs(b"Expected a supported full-size GR III DNG")
+
+    @unittest.skipUnless(all(os.getenv(key) for key in (
+        "GR3_DETAIL_DNG", "GR3_DNG", "GR3_DCP", "GR3_COLOR_XMP")),
+        "requires an ISO 500 GR III, a lower ISO control and local profiles")
+    def test_gr3_detail_import_is_opt_in(self):
+        raw = os.environ["GR3_DETAIL_DNG"]
+        dcp, color = os.environ["GR3_DCP"], os.environ["GR3_COLOR_XMP"]
+        self.command[-1] = "--gr3-import-detail"
+        self.assertIn(b"ISO 500", self.reject(os.environ["GR3_DNG"], dcp, self.output, color))
+        self.assertFalse(self.output.exists())
+        images = []
+        for mode in ("--gr3-import", "--gr3-import-detail"):
+            output = self.root / f"{mode}.tif"
+            result = subprocess.run([self.command[0], mode, raw, dcp, output, color],
+                                    check=True, capture_output=True, timeout=300)
+            self.assertIn(b"untouched import", result.stdout)
+            self.assertEqual(b"ISO 500 detail" in result.stdout, mode == "--gr3-import-detail")
+            images.append(prophoto.read_tiff(output, mmap=True))
+        before, after = images
+        self.assertEqual(before.shape, after.shape)
+        self.assertFalse(identical(before, after))
+        for start in range(0, len(before), 128):
+            a, b = before[start:start+128], after[start:start+128]
+            for code in (0, 65535):
+                self.assertTrue(np.array_equal(a == code, b == code))
+
     def test_zr_import_requires_color_and_a_new_tiff(self):
         self.command[-1] = "--zr-import"
         self.check_import_inputs(b"Expected a supported upright lossless Nikon ZR NEF", "bad.NEF")

@@ -6,6 +6,7 @@ const canon = @import("canon_frame.zig");
 const canon_mono = @import("canon_mono.zig");
 const gr3 = @import("gr3_dng.zig");
 const ricoh = @import("gr3_frame.zig");
+const gr3_detail = @import("gr3_detail.zig");
 const bayer = @import("bayer.zig");
 const q3 = @import("q3_render.zig");
 const matrix = @import("dcp_matrix.zig");
@@ -81,7 +82,7 @@ const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3, canon5d4: ?headroom.PatchShoulder },
+    sensor: union(enum) { q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, detail }, canon5d4: ?headroom.PatchShoulder },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -164,10 +165,14 @@ const Render = struct {
         @import("zr_shadows.zig").protect(plain, light, rgb, w, (first - low) / w);
     }
 
-    fn importStrip(self: *const Render, allocator: std.mem.Allocator, start: usize, end: usize) !void {
+    fn importStrip(self: *const Render, allocator: std.mem.Allocator, begin: usize, finish: usize) !void {
+        const w = self.width;
+        // Retain two sharpened rows on either side of the GR III detail strip.
+        const use_gr3_detail = self.sensor == .gr3 and self.sensor.gr3 == .detail;
+        const start = if (use_gr3_detail) begin -| 2 * w else begin;
+        const end = if (use_gr3_detail) @min(self.camera.len, finish + 2 * w) else finish;
         // Both Sony layouts measured 1.33 BaselineSharpness. Its wider
         // kernel needs four rows before the seven-row scene colour halo.
-        const w = self.width;
         const sharpness: f64 = if (self.sensor == .a7iv) 1.33 else 1;
         const halo = w * @as(usize, if (sharpness > 1) 4 else 2);
         const first = start -| halo;
@@ -190,6 +195,7 @@ const Render = struct {
         else
             sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, top, sharpness);
         if (status != 0) return error.InvalidSample;
+        if (use_gr3_detail) return self.gr3Detail(allocator, output, start, begin, finish);
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
             // The Q3, Sony and ZR controls restore the original chroma after sharpening.
             // Ricoh and Canon keep the full RGB result at unit sharpness.
@@ -198,6 +204,35 @@ const Render = struct {
                 .gr3, .canon5d4 => sharp,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
+        }
+    }
+
+    fn gr3Detail(self: *const Render, allocator: std.mem.Allocator, sharp: []const Camera, first: usize, begin: usize, end: usize) !void {
+        const table = self.decode.?;
+        const samples = try allocator.alloc(gr3_detail.Sample, sharp.len);
+        defer allocator.free(samples);
+        for (sharp, samples, first..) |pixel, *sample, i| {
+            // The same fitted Look with colour filtering and sharpening off.
+            const color = try self.develop(i);
+            var plain: Camera = undefined;
+            for (&plain, color) |*code, v| code.* = proPhoto(@as(f32, @floatCast(v)));
+            const linear = decodePixel(table, pixel);
+            const lab = scene.toLab(linear);
+            const reference = scene.toLab(decodePixel(table, plain));
+            sample.* = .{ .lab = lab, .delta = @as(@Vector(3, f64), lab) - @as(@Vector(3, f64), reference), .y = scene.luminance(linear) };
+        }
+        for (self.rgba[begin..end], begin - first..) |*dst, i| {
+            const original = sharp[i];
+            dst.* = .{ original[0], original[1], original[2], 65535 };
+            const channels: @Vector(3, u16) = original;
+            if (@reduce(.Min, channels) == 0 or @reduce(.Max, channels) == 65535) continue;
+            const lab = gr3_detail.adjust(samples, self.width, i, self.width == gr3.height);
+            if (std.mem.eql(f64, &lab, &samples[i].lab)) continue;
+            const adjusted = scene.fromLab(lab);
+            const r = proPhoto(adjusted[0]);
+            const g = proPhoto(adjusted[1]);
+            const b = proPhoto(adjusted[2]);
+            if (@min(r, g, b) > 0 and @max(r, g, b) < 65535) dst.* = .{ r, g, b, 65535 };
         }
     }
 
@@ -493,7 +528,8 @@ pub export fn sg_gr3_dimensions(bytes: [*]const u8, len: usize, width: *usize, h
     return true;
 }
 
-pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
+pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, detail_import: bool) c_int {
+    if (detail_import and !imported) return 8;
     if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
@@ -501,6 +537,7 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const width, const height = gr3.dimensions(input.orientation);
     if (w != width or h != height) return 2;
     const iso = if (imported) gr3.importIso(bytes[0..len]) catch return 9 else 0;
+    if (detail_import and !gr3_detail.supported(iso, input.black, input.white)) return 9;
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
     const ev = input.baseline + p.exposure_offset;
@@ -513,7 +550,7 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     profile.sg_fitted_response(&response);
     return runProfile(.{
         .response = &response,
-        .sensor = .gr3,
+        .sensor = .{ .gr3 = if (detail_import) .detail else .standard },
         .import_iso = iso,
         .look = look,
         .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
@@ -529,16 +566,17 @@ test "GR III SDR rejects wrong dimensions, invalid inputs and missing Looks befo
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
     var w: usize = 1;
     var h: usize = 2;
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false, true));
     var data = gr3.fixture();
     data[54] = 8; // Orientation 8.
     try std.testing.expect(!sg_gr3_dimensions("", 0, &w, &h));
     try std.testing.expectEqual([2]usize{ 1, 2 }, [2]usize{ w, h });
     try std.testing.expect(sg_gr3_dimensions(&data, data.len, &w, &h));
     try std.testing.expectEqual([2]usize{ 4000, 6000 }, [2]usize{ w, h });
-    try std.testing.expectEqual(@as(c_int, 2), sg_gr3_sdr(&data, data.len, "", 0, &pixel, h, w, null, 0, null, 0, false, false));
-    try std.testing.expectEqual(@as(c_int, 1), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, true));
+    try std.testing.expectEqual(@as(c_int, 2), sg_gr3_sdr(&data, data.len, "", 0, &pixel, h, w, null, 0, null, 0, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, true, false));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
@@ -864,7 +902,7 @@ test "imports at both sharpening radii match one continuous pass across every wo
         .import_iso = 100,
     };
     const patch = job.sensor.q3;
-    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .gr3, .{ .canon5d4 = null } }) |sensor| {
+    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3 = .standard }, .{ .gr3 = .detail }, .{ .canon5d4 = null } }) |sensor| {
         job.sensor = sensor;
         job.ramp = if (sensor == .gr3) @exp2(-0.5) else 1;
         job.import_iso = 100;

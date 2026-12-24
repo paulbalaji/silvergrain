@@ -2659,6 +2659,54 @@ to local absolute paths. Run the separate LibRaw comparator in
 `Scripts.test_profile_probe` with `GR3_DNG` set to #3115. That probe
 still expects the upright 64/16314 layout.
 
+#### Compare native GR III detail at ISO 500
+
+The two ISO 500 imports above missed on mean colour error. Reducing
+sharpening uniformly made both worse. The optional detail comparison
+instead uses the difference between controlled Adobe Color and the
+default import to recover fine lightness changes at red, green and
+blue sites. It computes both treatments in strips from the same DNG.
+A 5 × 5 neighbourhood controls the colour correction. The filter
+protects dark neighbours, bright highlights and channel endpoints.
+
+Use the same Adobe Standard DCP and Adobe Color Look as for
+`--gr3-import`. The command checks EXIF ISO 500 and accepts only
+black/white levels of 256/15867 or 512/15355. It requires no fitted
+detail weights or Lightroom exports.
+
+```sh
+Scripts/zig.sh render -- --gr3-import-detail "$raw" "$dcp" .build/gr3-detail.tif "$color_xmp"
+"$py" Scripts/reference_score.py .build/gr3-detail.tif "$imported" "$imported_repeat" --gradients
+```
+
+Both 24 MP frames passed against their own repeated Lightroom imports.
+Sample 02 was upright. Sample 44 required orientation 8. The default
+is `--gr3-import` in both comparisons.
+
+| Sample | Default mean ΔE00 | Detail mean ΔE00 | Default p95 ΔE00 | Detail p95 ΔE00 | Default Y SSIM | Detail Y SSIM | Default pixels at ΔE00 ≥ 3 | Detail pixels at ΔE00 ≥ 3 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 02 | 1.070942 | 0.998314 | 2.411392 | 2.349620 | 0.990705 | 0.996203 | 530,754 | 496,297 |
+| 44 | 1.070058 | 0.996707 | 2.371036 | 2.262424 | 0.992217 | 0.995865 | 532,840 | 460,828 |
+
+On each frame, 32 of 48 gradient checks improved and 16 tied across
+47,990,000 adjacent pairs. All 9 required and 77 additional tiles
+aligned. The channel clipping masks stayed identical. Both renders
+repeated exactly in RGB16. We used both scenes to tune the filter.
+The smaller margin on mean ΔE00 was 0.0017. Test independent ISO 500
+files before considering it for the default import.
+
+Keep the original orientation tags when scoring. Turning copies by
+changing the EXIF tag rotated the camera RGB samples exactly but moved
+the automatic black sampling grid on the upright crop. After rotating
+back, both the default and detail outputs differed by up to 449 RGB16
+codes on sample 02 and 540 on sample 44.
+
+Keep the [offline Q3 replay](#replay-gr-iii-imports-at-iso-400-and-500)
+separate. Feed it the default import. Applying it to the detail output
+raised the count of pixels at ΔE00 ≥ 3 on sample 02 by 5,352 compared
+with replay on the default import. It also worsened one colour gradient
+check per frame. The desktop app still uses Apple RAW.
+
 ### Check Q3 detail transfer on the GR III
 
 We applied the [Q3 import replay](#calibrate-an-offline-q3-import-replay)

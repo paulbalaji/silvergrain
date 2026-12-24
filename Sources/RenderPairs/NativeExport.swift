@@ -11,6 +11,7 @@ enum NativeExport {
         case q3Import = "--q3-import"
         case gr3SDR = "--gr3-sdr"
         case gr3Import = "--gr3-import"
+        case gr3ImportDetail = "--gr3-import-detail"
         case eos5d4SDR = "--5d4-sdr"
         case eos5d4Import = "--5d4-import"
         case zrSDR = "--zr-sdr"
@@ -21,12 +22,13 @@ enum NativeExport {
         case a7ivMonoNoise = "--a7iv-mono-noise"
 
         var isZR: Bool { self == .zrSDR || self == .zrImport }
-        var isGR3: Bool { self == .gr3SDR || self == .gr3Import }
+        var isGR3Import: Bool { self == .gr3Import || self == .gr3ImportDetail }
+        var isGR3: Bool { self == .gr3SDR || isGR3Import }
         var is5D4: Bool { self == .eos5d4SDR || self == .eos5d4Import }
         var isA7IVImport: Bool { self == .a7ivImport || self == .a7ivImportNoise }
         var signedSony: Bool { self == .a7ivMonoNoise || self == .a7ivImportNoise }
         var isA7IV: Bool { self == .a7ivSDR || self == .a7ivMonoNoise || isA7IVImport }
-        var isImport: Bool { self == .q3Import || self == .gr3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport }
+        var isImport: Bool { self == .q3Import || isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport }
         var camera: String {
             if isZR { return "Nikon ZR" }
             if is5D4 { return "5D Mark IV" }
@@ -91,6 +93,7 @@ enum NativeExport {
             try await engine.writeRenderedTIFF(image, to: destination)
         }
         let interpolation = switch mode {
+        case .gr3ImportDetail: "directional + ISO 500 detail"
         case .q3SDR, .q3Import: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
@@ -170,12 +173,15 @@ enum NativeExport {
                                                    mode.signedSony, shading?.samples,
                                                    (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false)
                             }
+                            if mode.isGR3 {
+                                return sg_gr3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                  table.baseAddress, table.count, points, curve.count, mono,
+                                                  mode.isImport, mode == .gr3ImportDetail)
+                            }
                             let renderSDR = if mode.is5D4 {
                                 sg_5d4_sdr
                             } else if mode.isZR {
                                 sg_zr_sdr
-                            } else if mode.isGR3 {
-                                sg_gr3_sdr
                             } else {
                                 sg_q3_sdr
                             }
@@ -187,6 +193,9 @@ enum NativeExport {
             }
             guard status == 0 else {
                 if status == 10 { throw Failure("Invalid or mismatched Sony RAW lens profile.") }
+                if status == 9 && mode == .gr3ImportDetail {
+                    throw Failure("GR III detail requires a supported ISO 500 DNG.")
+                }
                 if status == 9 && mode.signedSony {
                     throw Failure("\(mode.rawValue) requires a lossless α7 IV ARW at ISO 12800.")
                 }

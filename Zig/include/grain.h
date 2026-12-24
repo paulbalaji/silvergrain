@@ -45,10 +45,11 @@ int32_t sg_q3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
 
 // Same SDR layout and Look inputs. Query the oriented GR III crop first.
 bool sg_gr3_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);
+// Detail import requires the measured ISO 500 layout and Adobe Color.
 int32_t sg_gr3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                    size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                    const uint8_t *table, size_t table_len, const uint8_t *points,
-                   size_t points_len, bool monochrome, bool imported);
+                   size_t points_len, bool monochrome, bool imported, bool detail_import);
 
 // Same SDR layout and Look inputs. Query the oriented 5D Mark IV crop first.
 bool sg_5d4_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);
