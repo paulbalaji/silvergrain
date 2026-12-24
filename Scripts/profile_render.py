@@ -217,7 +217,10 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         # Match Highlights in Zig/profile_render.zig. Each shoulder position
         # has a plain mode followed by the corresponding recovery mode.
         highlight_mode = (4 if early_shoulder else 2) + int(recover_green)
-    if highlight_mode and scale != 1:
+    # Lossless ZR probes keep the full 14-bit sensor range. For this
+    # path the matched DNG white is applied to camera RGB after warp
+    # and shading, before the shoulder.
+    if highlight_mode and scale != 1 and not (lens_source is not None and meta["model"] == "Nikon ZR"):
         raise ValueError("Highlight experiment requires unit reference scale")
     rgb, model, neutral = _frame(folder, meta)
     info = np.empty(8)

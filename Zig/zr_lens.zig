@@ -76,7 +76,13 @@ pub fn scale(p: Polynomial, squared: f64) f64 {
 }
 
 fn compose(green: Polynomial, ca: [3]f64) Polynomial {
-    if (std.mem.allEqual(f64, &ca, 0)) return green;
+    // Keep exact grid coordinates exact for constant colour offsets.
+    // Even rounding below an integer can change the 1/32 sampling phase.
+    if (ca[1] == 0 and ca[2] == 0) {
+        var p = green;
+        for (&p) |*v| v.* *= 1 + ca[0];
+        return p;
+    }
     const colour = even(1 + ca[0], ca[1], ca[2], 0);
     var p = green;
     // Sample the colour correction at the green source radius. Project

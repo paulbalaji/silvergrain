@@ -103,7 +103,7 @@ Each treatment used 24,385,536 pixels per frame. On the initial frame both versi
 
 | First frame | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
 |---|---:|---:|---:|---:|---:|---:|
-| Neutral | 2.959 | 2.915 | 7.101 | 6.921 | 0.98390 | 0.98779 |
+| Neutral | 2.959 | 2.915 | 7.101 | 6.921 | 0.98389 | 0.98779 |
 | Untouched | 3.092 | 3.021 | 7.623 | 7.325 | 0.97734 | 0.98327 |
 
 | Other five frames | Eligible before | Eligible after | Mean ΔE00 after | Mean p95 ΔE00 after | Mean Y SSIM after |

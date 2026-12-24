@@ -555,7 +555,7 @@ LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --o
 
 The example uses the ZR. `--lens-source` reads the upright original for the same exposure as the probe. It checks the geometry, levels and white balance. Metadata agreement alone cannot prove capture identity. Use it separately from `--camera-warp` and `--bicubic`. Both lens paths work before colour mixing.
 
-- ZR uses the mandatory radial correction, sensor shift and red and blue lateral aberration terms from [NEFInfo](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/Nikon.pm). Use the +0.25 EV baseline recorded for the matching conversion. The probe keeps its own white level of 16383. With only the lens warp and measured tone the neutral mean was 2.272. Adding cross chroma gave 2.163. Adding the early shoulder and green estimate gave 2.056.
+- ZR uses the mandatory radial correction, sensor shift and red and blue lateral aberration terms from [NEFInfo](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/Nikon.pm). Use the +0.25 EV baseline recorded for the matching conversion. The probe keeps its own white level of 16383. In the earlier direct polynomial test, the lens warp and measured tone gave a neutral mean of 2.272. Adding cross chroma gave 2.163. Adding the early shoulder and green estimate gave 2.056.
 - Sony uses the two 16-knot lateral aberration tables from ARW tag 0x7035. See [RawTherapee’s knot convention](https://github.com/RawTherapee/RawTherapee/blob/19241791/rtengine/lensmetadata.cc#L235-L264). Green is unchanged. Change the example baseline to 0.35 and add `--auto-black`. At this fitted exposure, adding the lens correction reduced mean ΔE00 from 1.336 to 1.305.
 - `--sony-distortion` requires `--lens-source` and a matching upright α7 IV probe. Test only the observed monotone inward correction with ARW flag 0x7036 equal to 17. Read the 16 signed distortion knots from tag 0x7037. For radius `r` in half-diagonal units, interpolate at `max(0, 15r − 0.5)`. Divide 16384 plus this value by 16384 plus the last knot. Evaluate the lateral corrections at the resulting source radius and resample once in camera space. The test used the FE 50mm F2.5 G. It leaves shading unchanged.
 - 5D IV uses `--baseline 0.35 --cross-chroma` and measured tone only. The probe preserved all 30,361,488 active sites with black levels 512, 511, 511, 512 in RGBG order. This test uses native white 16383. The probe rejects nonstandard modes. The common-black DNG reference path does not accept this frame.
@@ -563,7 +563,7 @@ The example uses the ZR. `--lens-source` reads the upright original for the same
 
 At fixed exposure, adding auto black to the ZR raised mean error from 2.056 to 2.104. On the 5D IV it rose from 0.870 to 0.876. Keep this option off for those two comparisons.
 
-The Sony and Canon exposures were selected on each test image. Treat them as diagnostics and obtain matched conversions and independent shoots before using any camera default. Each row below uses one full-size neutral pair with identical Lightroom repeats, 9/9 registration tiles and 77/77 dense tiles at zero. The app and offline columns use different decoding and rendering paths. The app ZR result remains excluded.
+The Sony and Canon exposures were selected on each test image. Treat them as diagnostics and obtain matched conversions and independent shoots before using any camera default. Each row below uses one full-size neutral pair with identical Lightroom repeats, 9/9 registration tiles and 77/77 dense tiles at zero. The app and offline columns use different decoding and rendering paths. The historical app column predates [ZR lens alignment](reference-rendering.md#nikon-zr-lens-alignment). The offline ZR column uses the earlier direct polynomial.
 
 | Source | Pixels | App mean ΔE00 | Offline mean ΔE00 | Offline p95 ΔE00 | Offline Y SSIM |
 |---|---:|---:|---:|---:|---:|
@@ -588,3 +588,27 @@ Lightroom Classic 16.1, process 15.4. One original per body. All repeats matched
 | ZR import | 1.879 | 1.430 | 4.760 | 4.285 | 0.98052 | 0.98553 |
 
 Black endpoint disagreements on Sony rose by 47 of 32,741,376 pixels. White disagreements on the ZR neutral rose by two of 24,385,536. Other endpoint counts stayed fixed. Test additional scenes, apertures and focus distances before considering a default.
+
+### Replay the projected ZR lens map
+
+The earlier ZR shading comparison used the direct NEF polynomial. The current offline renderer shares [the app’s lens projection](reference-rendering.md#nikon-zr-lens-alignment) and samples the full camera RGB buffer with cubic interpolation. The optional vignette gain still uses the native green source radius. For a matching lossless ZR conversion, `--reference-dng` supplies calibration, the baseline and white level. The original NEF supplies the lens geometry. The app needs no conversion.
+
+For the six upright frames below, black was 1008, native white 16383, DNG white 15892 and baseline +0.25 EV. The renderer rounds shaded camera values to RGB16 before scaling them by (16383 − 1008) / (15892 − 1008) and rounding again. This precedes colour filtering and highlight recovery. The original sensor values stay intact. Use a conversion of the exact same exposure, with no other input substitutions.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output "$frame" --dht-dcb
+"$py" Scripts/profile_render.py "$frame" "$dcp" "$out" --reference-dng "$converted" \
+  --lens-source "$raw" --nikon-vignette --measured-tone "$ramp" --prophoto-reference "$neutral" \
+  --cross-chroma --green-detail --patch-shoulder --early-shoulder --recover-green
+"$py" Scripts/reference_score.py "$out" "$neutral" "$repeat"
+```
+
+Use fresh output files and the corresponding reference pair for each treatment. Controlled Adobe Color adds `--enhanced-profile "$look"`. Untouched import also adds [both detail simulations](#compare-untouched-import-detail). These are offline profile comparisons on one zoom lens at 24,385,536 pixels per frame. Each metric averages per-frame scores. All 17 Lightroom pairs repeated exactly and all 153 coarse and 1,309 dense tiles aligned at zero.
+
+| Treatment | Frames passing | Mean ΔE00 | Mean p95 ΔE00 | Mean Y SSIM |
+|---|---:|---:|---:|---:|
+| Neutral | 1/6 | 1.158 | 3.407 | 0.99689 |
+| Adobe Color | 0/5 | 1.282 | 3.752 | 0.99636 |
+| Untouched import | 1/6 | 1.137 | 3.281 | 0.99193 |
+
+The same frame passed neutral (0.99859 mean ΔE00) and untouched import (0.94619). Its Adobe Color mean was 1.06963. The original development exposure had no separate Adobe Color pair. All six still miss the app colour targets.

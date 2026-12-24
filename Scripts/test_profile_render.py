@@ -11,12 +11,14 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import baseline_metrics, prophoto
+    from . import baseline_metrics, dng_reference, nikon_warp, prophoto
     from .test_prophoto import profile
     from .profile_render import render
     from .tone_metrics import read_tiff
 else:
     import baseline_metrics
+    import dng_reference
+    import nikon_warp
     import prophoto
     from test_prophoto import profile
     from profile_render import render
@@ -183,6 +185,28 @@ class ProfileRenderTests(unittest.TestCase):
         frame = np.load(after)
         self.assertLess(frame[128, 2, 1], np.load(before)[128, 2, 1])
         np.testing.assert_array_equal(frame[31:34], frame[127:130])
+
+    def test_zr_reference_white_scales_warped_rgb_once_before_recovery(self):
+        self.meta.update(model="Nikon ZR", orientation=1)
+        (self.root / "meta.json").write_text(json.dumps(self.meta))
+        self.write_profile([(50708, "s", 0, "Nikon ZR", False)] +
+                           [t for t in self.tags if t[0] not in (50708, 50940, 51109)])
+        reference = dict(crop=self.meta["crop"], scale=1.25, baseline=0.25, signature="", diagonal=[1]*3)
+        samples = np.full((2, 3, 3), [16387, 56000, 32770], dtype=np.uint16)
+        scaled = np.rint(np.minimum(samples * 1.25, 65535)).astype(np.uint16)
+        controls = dict(measured_tone=self.root, patch_shoulder=True, early_shoulder=True, recover_green=True)
+        actual = self.root / "actual.npy"
+        expected = self.root / "expected.npy"
+        with patch.object(baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097)), \
+                patch.object(dng_reference, "read_reference", return_value=reference), \
+                patch.object(nikon_warp, "reader") as reader:
+            with self.assertRaisesRegex(ValueError, "unit reference scale"):
+                render(self.root, self.profile, actual, reference_dng=self.root, **controls)
+            reader.return_value = lambda a, b: samples[a:b]
+            render(self.root, self.profile, actual, reference_dng=self.root, lens_source=self.root, **controls)
+            reader.return_value = lambda a, b: scaled[a:b]
+            render(self.root, self.profile, expected, baseline=0.25, lens_source=self.root, **controls)
+        np.testing.assert_array_equal(np.load(actual), np.load(expected))
 
     def test_recovery_restores_balanced_highlights_before_profile_tables(self):
         self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)])
