@@ -1143,6 +1143,97 @@ are offline results on one additional exposure. Keep them separate
 from the [native app measurements](reference-rendering.md#compare-5d-mark-iv-capture-modes)
 and the original 18-scene benchmark.
 
+### Decode a 5D Mark IV CR2 in Zig
+
+This offline probe reads the primary 14-bit mosaic from upright full-size
+EOS 5D Mark IV CR2s with the tested two-slice layout. It checks the preview
+and RAW strip boundaries, crop, aspect, exposure mode and As Shot gains.
+It accepts standard RAW and the Dual Pixel primary. The auxiliary Dual
+Pixel image supplies no pixels. Reduced RAW, multiple exposures and other
+layouts are outside this test. Desktop decoding is unchanged.
+
+Set `raw` to the original and `frame` to a new directory. Use the matching
+local Adobe Standard DCP and Adobe Color and Adobe Monochrome XMPs.
+The ProPhoto references supply output dimensions and ICC profiles.
+Use a new TIFF path for each render. These two public controls were
+both at ISO 100. Read `iso` from the new `meta.json` for the import step.
+
+```sh
+.build/toolchain/bin/python-zig run Zig/cr2_render.zig -OReleaseSafe -- "$raw" "$frame"
+canon_sdr() {
+  "$py" Scripts/profile_render.py "$frame" "$dcp" "$@" --baseline 0.35 --fitted-tone
+}
+canon_sdr .build/5d-neutral.tif --prophoto-reference "$neutral"
+canon_sdr .build/5d-color.tif --prophoto-reference "$controlled" --enhanced-profile "$color_xmp"
+canon_sdr .build/5d-mono.tif --prophoto-reference "$monochrome" --monochrome-profile "$mono_xmp"
+iso=$("$py" -c 'import json, sys; print(json.load(open(sys.argv[1]))["iso"])' "$frame/meta.json")
+canon_sdr .build/5d-filtered.tif --prophoto-reference "$imported" --enhanced-profile "$color_xmp" \
+  --cross-chroma --green-detail --import-iso "$iso"
+"$py" Scripts/import_detail.py .build/5d-filtered.tif .build/5d-import.tif --stage sharpen
+"$py" Scripts/reference_score.py .build/5d-import.tif "$imported" "$imported_repeat" --gradients
+```
+
+The decoder predicts four interleaved components in JPEG scan order,
+then joins the two 3440-column slices. It averages masked columns 2
+through 133 over rows 42 through 4543 separately for each Bayer plane.
+Both exposures gave RGBG black levels of 512, 511, 511 and 512. The
+probe accepts a minimum of 511 with at most one code of spread. It keeps
+native white at 16383 for interpolation, then restores the measured sites
+using each plane’s own black level and the common scale. Against LibRaw,
+all 31,262,720 sensor values and 30,361,488 scaled active sites matched
+on each file. The final 6720 × 4480 crop starts at sensor (148, 54).
+
+Compare [the earlier DHT/DCB probe](#check-the-5d-mark-iv-dual-pixel-primary-image)
+with directional interpolation on public standard RAW 983 and Dual
+Pixel 980 from the same shoot. Both use the fitted SDR response and
+the existing +0.35 EV estimate. The control retains cross chroma and
+green detail. The directional probe keeps both filters for untouched import only. Monochrome keeps B&W Mix
+at zero and omits +8 Clarity. Each row covers 30,105,600 pixels against
+Lightroom Classic 16.1, process 15.4.
+
+| RAW | Treatment | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Standard | Adobe Color | 0.78349 | 0.54109 | 1.98226 | 1.38587 | 0.997702 | 0.998331 |
+| Standard | Adobe Monochrome | 0.64828 | 0.64010 | 1.78938 | 1.77297 | 0.994965 | 0.995948 |
+| Standard | Neutral | 0.71566 | 0.45681 | 1.59647 | 0.84624 | 0.997707 | 0.998268 |
+| Standard | Untouched import | 0.66383 | 0.62323 | 1.60583 | 1.47909 | 0.992411 | 0.993557 |
+| Dual Pixel | Adobe Color | 0.79919 | 0.53311 | 2.09348 | 1.54827 | 0.997804 | 0.998378 |
+| Dual Pixel | Adobe Monochrome | 0.47130 | 0.46277 | 1.13254 | 1.10417 | 0.996054 | 0.996973 |
+| Dual Pixel | Neutral | 0.70929 | 0.40733 | 1.57449 | 0.80575 | 0.997733 | 0.998242 |
+| Dual Pixel | Untouched import | 0.67248 | 0.62959 | 1.77339 | 1.64909 | 0.993358 | 0.994160 |
+
+Both probes passed all eight comparisons. Native outputs repeated
+exactly and all nine required and 77 additional tiles aligned for each
+pair. Across 240,844,800 pixel comparisons, the count at ΔE00 ≥ 3 fell
+from 2,004,610 to 753,326. Both files improved in mean and p95 ΔE00,
+linear Y RMSE and Y SSIM for every treatment.
+
+Each frame has 60,200,000 adjacent pixel pairs. With both filters off,
+untouched import produced 63,445 spurious colour changes on standard
+RAW and 79,802 on Dual Pixel. The control had 53,439 and 78,896.
+Restoring the filters for import reduced the counts to 35,589 and
+47,852. In the selected comparisons no brightness range regressed on
+missed, reversed or spurious changes in luminance or colour. The only
+increases in mean absolute gradient error were in eight Monochrome
+colour checks. Both outputs had identical RGB channels within each
+pixel and the colour errors were below 3 × 10⁻¹⁴.
+
+Black endpoint disagreements stayed unchanged. On standard RAW, high
+endpoint disagreements rose from 96 to 97 for Adobe Color, 116 to 120
+for Monochrome and 111 to 112 for import. Neutral improved from 158
+to 152. High endpoint disagreements fell on all four Dual Pixel
+comparisons. Keep the probe experimental until other shoots confirm
+the exposure estimate and highlight behaviour.
+
+For the alternative relative interpolation, append `--relative` after
+`"$frame"` in the decode command. With both camera filters enabled,
+the preliminary relative trial improved Adobe Color mean ΔE00 on both
+files over directional interpolation, but raised p95 and the count
+at ΔE00 ≥ 3. We kept directional interpolation for the comparison above.
+We also tried `--auto-black` with the new Adobe Color settings. It
+increased p95 from 1.386 to 1.501 and from 1.548 to 1.596, so it
+remains off.
+
 ### Check lens shading
 
 Two offline tests use the recorded lens data to correct dark corners in linear camera RGB. Apply the same gain to all three channels at the green source position after resampling, before the colour filters. Use a new output and keep the uncorrected version for comparison. Both use [the heavier green blend](#weight-the-missing-green-samples-separately), green detail, the lens settings above and the same tone and detail settings within each treatment.
