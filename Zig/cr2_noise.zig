@@ -86,8 +86,18 @@ fn interpolate(rows: [5][]const f64, x: usize, y: usize, detail: *f64) Pair {
 pub fn commonBlack(black: [4]u16) !u16 {
     const low = std.mem.min(u16, &black);
     const high = std.mem.max(u16, &black);
+    // Two ISO 100 originals measured 510 on some planes and 511 on the rest.
+    if (low == 510 and high == 511) return low;
     if ((low == 511 and high <= 512) or (low >= 2047 and high <= 2048)) return low;
     return error.UnsupportedBlack;
+}
+
+test "5D Mark IV accepts the measured one-code spread above 510" {
+    try std.testing.expectEqual(510, try commonBlack(.{ 510, 511, 511, 510 }));
+    try std.testing.expectEqual(510, try commonBlack(.{ 510, 510, 511, 510 }));
+    try std.testing.expectError(error.UnsupportedBlack, commonBlack(@splat(510)));
+    try std.testing.expectError(error.UnsupportedBlack, commonBlack(.{ 509, 510, 510, 509 }));
+    try std.testing.expectError(error.UnsupportedBlack, commonBlack(.{ 510, 510, 512, 510 }));
 }
 
 /// Active RGGB mosaic, unpacked without clipping. Black levels use RGBG order.

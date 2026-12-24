@@ -1583,11 +1583,22 @@ then joins the two 3440-column slices. It averages masked columns 2
 through 133 over rows 42 through 4543 separately for each Bayer plane.
 Both ISO 100 controls gave RGBG black levels of 512, 511, 511 and 512.
 The probe accepts a measured minimum of 511 with at most one code of
-spread, or four levels each in the range 2047 to 2048. It keeps native
+spread, both 510 and 511 together, or four levels each in the range
+2047 to 2048. It keeps native
 white at 16383 for interpolation, then restores the measured sites using
 each plane’s own black level and the common scale. Against LibRaw,
 all 31,262,720 sensor values and 30,361,488 scaled active sites matched
 on each file. The final 6720 × 4480 crop starts at sensor (148, 54).
+
+Two further [public Dual Pixel files](https://www.photographyblog.com/reviews/canon_eos_5d_mark_iv_review/sample_images)
+at ISO 100 previously failed the optical black check. Samples 19 and 20
+measured 510, 511, 511, 510 and 510, 510, 511, 510 respectively.
+LibRaw independently reported a common black of 510 on both. Use
+a span of 15,873 and subtract each plane's own black. All 30,361,488
+measured sites per file matched the scaled LibRaw mosaic in both
+directional and relative interpolation. Uniform 510 and a range of
+510 to 512 remain outside the measured cases. The separate manual
+Adobe Color experiment still requires its original black levels.
 
 Compare [the earlier DHT/DCB probe](#check-the-5d-mark-iv-dual-pixel-primary-image)
 with directional interpolation on public standard RAW 983 and Dual

@@ -88,7 +88,7 @@ pub fn develop(raw: []u16, stride: usize, left: usize, rgb: []Camera, neutral: [
     }
     const active = raw[0 .. width * height];
     switch (common) {
-        inline 511, 2047, 2048 => |level| if (relative)
+        inline 510, 511, 2047, 2048 => |level| if (relative)
             try bayer.canon5d4(level, true, active, width, height, rgb, neutral)
         else
             try bayer.canon5d4(level, false, active, width, height, rgb, neutral),
@@ -130,6 +130,7 @@ test "masked RGBG averages ignore the guard columns and preserve both green plan
 }
 
 test "clipped red and blue centres preserve the measured scale and use the Bayer white fallback" {
+    try checkClipped(510, 3, 2);
     try checkClipped(511, 2, 0);
     try checkClipped(2047, 3, 2);
 }
@@ -170,6 +171,20 @@ fn checkClipped(comptime common: comptime_int, comptime pos: usize, comptime cha
             }
         }
     }
+}
+
+test "low pedestal maps native white through both measured black levels" {
+    var rows = [_]u16{
+        0, 0, 510, 510, 510, 510, 0, 0, 16383, 16383, 510, 510,
+        0, 0, 510, 511, 510, 511, 0, 0, 16383, 16383, 510, 511,
+    };
+    const neutral = [3]f64{ 0.5, 1, 0.75 };
+    var rgb: [8]Camera = undefined;
+    try std.testing.expectError(error.ExpectedHighPedestal, developMono(true, std.testing.allocator, &rows, 12, 8, &rgb, neutral));
+    const black = try develop(&rows, 12, 8, &rgb, neutral, false);
+    try std.testing.expectEqual([4]u16{ 510, 510, 511, 510 }, black);
+    for (rgb, [_]u16{ 65535, 65535, 0, 0, 65535, 65530, 0, 0 }, 0..) |pixel, code, i|
+        try std.testing.expectEqual(code, pixel[i % 2 + i / 4]);
 }
 
 test "the high pedestal rescales all channels and preserves clipped blue" {
