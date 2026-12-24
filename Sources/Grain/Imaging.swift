@@ -75,6 +75,8 @@ package actor Imaging {
         let base: Float
         var decoded: (exposure: Double, lens: Bool, frame: CIImage)?
     }
+    // Each imaging actor lazily compiles its own Core Image kernels.
+    private let embeddedWarp = EmbeddedWarp()
     private var activeRAW: RawPreview?
     private var activePreview: (file: URL, frame: CGImage)?
     // Share finished pixels across SwiftUI views, including when zoom or a
@@ -115,7 +117,7 @@ package actor Imaging {
         if Self.raw.contains(url.pathExtension.lowercased()) {
             guard let filter = CIRAWFilter(imageURL: url) else { throw failed }
             if exposure != 0 { filter.exposure += Float(exposure) }
-            guard let output = Self.rawFrame(filter, url: url, edge: edge, lens: lens, detail: detail) else { throw failed }
+            guard let output = rawFrame(filter, url: url, edge: edge, lens: lens, detail: detail) else { throw failed }
             return output
         }
         if edge > 0 {
@@ -127,14 +129,14 @@ package actor Imaging {
         return image
     }
 
-    private static func rawFrame(_ filter: CIRAWFilter, url: URL, edge: Int, lens: Bool, detail: RawDetail) -> CIImage? {
+    private func rawFrame(_ filter: CIRAWFilter, url: URL, edge: Int, lens: Bool, detail: RawDetail) -> CIImage? {
         let longest = max(filter.nativeSize.width, filter.nativeSize.height)
         guard longest > 0 else { return nil }
         if detail.disableSharpening, filter.isSharpnessSupported { filter.sharpnessAmount = 0 }
         if detail.disableColorNoiseReduction, filter.isColorNoiseReductionSupported { filter.colorNoiseReductionAmount = 0 }
         if edge > 0 { filter.scaleFactor = Float(min(1, CGFloat(edge) / longest)) }
         if filter.isLensCorrectionSupported {
-            if lens, let warped = EmbeddedWarp.apply(filter, url: url) { return warped }
+            if lens, let warped = embeddedWarp.apply(filter, url: url) { return warped }
             filter.isLensCorrectionEnabled = lens
         }
         guard let frame = filter.outputImage, !frame.extent.isEmpty else { return nil }
@@ -164,7 +166,7 @@ package actor Imaging {
             return decoded.frame
         }
         raw.filter.exposure = raw.base + Float(edits.exposure)
-        guard let source = Self.rawFrame(raw.filter, url: raw.url, edge: 2048, lens: edits.lens, detail: detail) else { return nil }
+        guard let source = rawFrame(raw.filter, url: raw.url, edge: 2048, lens: edits.lens, detail: detail) else { return nil }
         // Reuse the demosaiced pixels across the histogram, Navigator and
         // downstream slider edits. Only the last exposure is retained.
         let frame = source.insertingIntermediate(cache: true)

@@ -3,8 +3,8 @@ import GrainZig
 
 // Apply embedded optics to the upright, uncorrected
 // Apple RAW frame. CI samples at pixel centres with the y axis pointing up.
-enum EmbeddedWarp {
-    private static let q3 = try? CIKernel.kernels(withMetalString: """
+final class EmbeddedWarp {
+    private lazy var q3 = try? CIKernel.kernels(withMetalString: """
     #include <CoreImage/CoreImage.h>
     using namespace metal;
     using namespace coreimage;
@@ -20,7 +20,7 @@ enum EmbeddedWarp {
     }
     """).first
 
-    private static let zr = try? CIKernel.kernels(withMetalString: """
+    private lazy var zr = try? CIKernel.kernels(withMetalString: """
     #include <CoreImage/CoreImage.h>
     using namespace metal;
     using namespace coreimage;
@@ -37,7 +37,7 @@ enum EmbeddedWarp {
     }
     """).first
 
-    static func apply(_ filter: CIRAWFilter, url: URL) -> CIImage? {
+    func apply(_ filter: CIRAWFilter, url: URL) -> CIImage? {
         let nikon: Bool
         switch (url.pathExtension.lowercased(), filter.nativeSize.width, filter.nativeSize.height) {
         case ("dng", 9520, 6336): nikon = false
