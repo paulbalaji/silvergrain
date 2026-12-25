@@ -131,6 +131,10 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--q3-import"
         self.check_import_inputs(b"Expected a supported full-size Q3 DNG")
 
+    def test_q3_import_detail_requires_color_and_a_new_tiff(self):
+        self.command[-1] = "--q3-import-detail"
+        self.check_import_inputs(b"Expected a supported full-size Q3 DNG")
+
     def test_q3_import_pair_requires_color_and_a_new_folder(self):
         self.command[-1] = "--q3-import-pair"
         raw, dcp, folder, look = (self.root / n for n in ("bad.dng", "bad.dcp", "pair", "look.xmp"))

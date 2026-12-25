@@ -7,6 +7,7 @@ const canon_mono = @import("canon_mono.zig");
 const gr3 = @import("gr3_dng.zig");
 const phone = @import("iphone_frame.zig");
 const ricoh = @import("gr3_frame.zig");
+const q3_detail = @import("q3_detail.zig");
 const gr3_detail = @import("gr3_detail.zig");
 const bayer = @import("bayer.zig");
 const q3 = @import("q3_render.zig");
@@ -188,6 +189,7 @@ pub const Render = struct {
     decode: ?*const [65536]f64 = null,
 
     plain: ?[][4]u16 = null,
+    q3_detail_pass: bool = false,
     import_iso: u16 = 0,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
@@ -288,14 +290,15 @@ pub const Render = struct {
 
     fn importStrip(self: *const Render, allocator: std.mem.Allocator, begin: usize, finish: usize) !void {
         const w = self.width;
-        // Retain two sharpened rows on either side of the GR III detail strip.
-        const use_gr3_detail = switch (self.sensor) {
+        // Retain two sharpened rows on either side of the detail strip.
+        const use_detail = switch (self.sensor) {
+            .q3 => self.q3_detail_pass,
             .gr3_shoulder => true,
             .gr3 => |mode| mode != .standard,
             else => false,
         };
-        const start = if (use_gr3_detail) begin -| 2 * w else begin;
-        const end = if (use_gr3_detail) @min(self.camera.len, finish + 2 * w) else finish;
+        const start = if (use_detail) begin -| 2 * w else begin;
+        const end = if (use_detail) @min(self.camera.len, finish + 2 * w) else finish;
         // Both Sony layouts measured 1.33 BaselineSharpness. Its wider
         // kernel needs four rows before the seven-row scene colour halo.
         const sharpness: f64 = if (self.sensor == .a7iv) 1.33 else 1;
@@ -307,7 +310,7 @@ pub const Render = struct {
         defer allocator.free(rgb);
         // Keep the unfiltered Look for the entire detail neighbourhood.
         // The Q3 paired output only owns this worker's non-overlapping rows.
-        const detail_plain = if (use_gr3_detail) try allocator.alloc([4]u16, end - start) else null;
+        const detail_plain = if (use_detail) try allocator.alloc([4]u16, end - start) else null;
         defer if (detail_plain) |ref| allocator.free(ref);
         const plain = detail_plain orelse if (self.plain) |out| out[start..end] else null;
         if (self.sensor == .zr)
@@ -328,7 +331,15 @@ pub const Render = struct {
         else
             sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, top, sharpness);
         if (status != 0) return error.InvalidSample;
-        if (detail_plain) |ref| return self.gr3Detail(allocator, output, ref, start, begin, finish);
+        if (detail_plain) |ref| {
+            if (self.sensor == .q3) {
+                // Match the native half of --q3-import-pair, including the halo.
+                for (output, rgb[start - first .. end - first]) |*sharp, original| {
+                    sharp.* = sharpenLightness(table, original, sharp.*);
+                }
+            }
+            return self.importDetail(allocator, output, ref, start, begin, finish);
+        }
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
             // The Q3, Sony and ZR controls restore the original chroma after sharpening.
             // Ricoh and Canon keep the full RGB result at unit sharpness.
@@ -341,10 +352,10 @@ pub const Render = struct {
         }
     }
 
-    fn gr3Detail(self: *const Render, allocator: std.mem.Allocator, sharp: []const Camera, unfiltered: []const [4]u16, first: usize, begin: usize, end: usize) !void {
+    fn importDetail(self: *const Render, allocator: std.mem.Allocator, sharp: []const Camera, unfiltered: []const [4]u16, first: usize, begin: usize, end: usize) !void {
         const mode: gr3_detail.Chroma = if (self.sensor == .gr3 and self.sensor.gr3 == .detail) .adaptive else .local;
         const table = self.decode.?;
-        const samples = try allocator.alloc(gr3_detail.Sample, sharp.len);
+        const samples = try allocator.alloc(scene.DetailSample, sharp.len);
         defer allocator.free(samples);
         for (sharp, samples, unfiltered) |pixel, *sample, code| {
             const plain = code[0..3].*;
@@ -353,12 +364,17 @@ pub const Render = struct {
             const reference = scene.toLab(decodePixel(table, plain));
             sample.* = .{ .lab = lab, .delta = @as(@Vector(3, f64), lab) - @as(@Vector(3, f64), reference), .y = scene.luminance(linear) };
         }
+        const blurred = if (self.sensor == .q3) try q3_detail.smooth(allocator, samples, self.width) else null;
+        defer if (blurred) |buf| allocator.free(buf);
         for (self.rgba[begin..end], begin - first..) |*dst, i| {
             const original = sharp[i];
             dst.* = .{ original[0], original[1], original[2], 65535 };
             const channels: @Vector(3, u16) = original;
             if (@reduce(.Min, channels) == 0 or @reduce(.Max, channels) == 65535) continue;
-            const lab = gr3_detail.adjust(samples, self.width, i, self.width == gr3.height, mode);
+            const lab = if (blurred) |buf|
+                q3_detail.adjust(samples, buf, self.width, i, self.width < self.camera.len / self.width)
+            else
+                gr3_detail.adjust(samples, self.width, i, self.width == gr3.height, mode);
             if (std.mem.eql(f64, &lab, &samples[i].lab)) continue;
             const adjusted = scene.fromLab(lab);
             const r = proPhoto(adjusted[0]);
@@ -456,7 +472,7 @@ pub const Render = struct {
 
 // Caller owns disjoint, tightly packed upright RGBA16 sRGB. Discard on failure.
 pub export fn sg_q3_profile(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize) c_int {
-    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, null, w, h, .srgb, null, false);
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .standard, w, h, .srgb, null, false);
 }
 
 fn supportsLook(name: []const u8) bool {
@@ -474,13 +490,19 @@ pub export fn sg_q3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const treatment: Treatment = if (imported) .imported else if (mono) .monochrome else .prophoto;
-    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, null, w, h, treatment, look, perturbed);
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .standard, w, h, treatment, look, perturbed);
 }
 
 pub export fn sg_q3_import_pair(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, plain: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
     const look = (readLook(table, table_len, points, points_len, false) catch return 8) orelse return 8;
     defer look.deinit();
-    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, plain, w, h, .imported, look, false);
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .{ .pair = plain }, w, h, .imported, look, false);
+}
+
+pub export fn sg_q3_import_detail(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
+    const look = (readLook(table, table_len, points, points_len, false) catch return 8) orelse return 8;
+    defer look.deinit();
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .detail, w, h, .imported, look, false);
 }
 
 const sony_shading = @import("sony_shading.zig");
@@ -988,13 +1010,15 @@ test "Q3 Monochrome sensor response fades in and leaves white fixed" {
     try std.testing.expectEqual(1, monoLuminance(1, 1));
 }
 
-fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, plain: ?[*][4]u16, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look, perturbed: bool) c_int {
+const Q3Output = union(enum) { standard, pair: [*][4]u16, detail };
+
+fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3Output, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look, perturbed: bool) c_int {
     var geometry: [17]f64 = undefined;
     if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return 1;
     if (w != @as(usize, @intFromFloat(geometry[0])) or h != @as(usize, @intFromFloat(geometry[1]))) return 2;
     const calibration = dng.q3Calibration(data) catch return 3;
     const iso = if (treatment == .imported) dng.q3ImportIso(data) catch return 9 else 0;
-    if (plain != null and (iso < 100 or iso > 500)) return 9;
+    if (output != .standard and (iso < 100 or iso > 500)) return 9;
     // The fitted SDR response requires default black treatment, no
     // profile tone curve and a non-negative exposure offset for the early shoulder.
     const p = profiles.parse(dcp) catch return 4;
@@ -1014,7 +1038,8 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, plain: ?[*]
     profile.sg_fitted_response(&response);
     return runProfile(.{
         .sensor = .{ .q3 = patch },
-        .plain = if (plain) |out| out[0 .. w * h] else null,
+        .plain = if (output == .pair) output.pair[0 .. w * h] else null,
+        .q3_detail_pass = output == .detail,
         .mono_noise = bayer.isoStrength(noise.iso),
         .camera_chroma = bayer.isoStrength(iso),
         .import_iso = iso,
@@ -1355,6 +1380,18 @@ test "imports at both sharpening radii match one continuous pass across every wo
         try std.testing.expectEqual(65535, pixel[3]);
     }
     try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&plain), std.mem.asBytes(&expected)));
+    job.q3_detail_pass = true;
+    job.rgba = &actual;
+    try job.render();
+    try std.testing.expect(!std.mem.eql([4]u16, &expected, &actual));
+    // Filter the original pair in one pass, independently of the
+    // sharpening and plain-image halos used by the worker strips.
+    var native: [count]Camera = undefined;
+    for (&native, expected) |*pixel, rgba| pixel.* = rgba[0..3].*;
+    job.rgba = &expected;
+    try job.importDetail(alloc, &native, &plain, 0, 0, count);
+    try std.testing.expectEqualSlices([4]u16, &expected, &actual);
+    job.q3_detail_pass = false;
     const patch = job.sensor.q3;
     for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .iso500 }, .{ .gr3 = .detail }, .{ .canon5d4 = null } }) |sensor| {
         job.sensor = sensor;
@@ -1386,6 +1423,7 @@ test "ProPhoto codes round trip across the entire transfer and clamp at both end
 
 test "SDR rejects missing Look data for monochrome and partial Look data for colour" {
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
+    try std.testing.expectEqual(@as(c_int, 8), sg_q3_import_detail("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0));
     for ([_]bool{ false, true }) |mono| {
         try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, mono, true, false));
     }

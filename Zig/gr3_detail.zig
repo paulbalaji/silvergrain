@@ -8,12 +8,7 @@ pub fn supported(iso: u16, black: u16, white: u16) bool {
         (black == 512 and white == 15355));
 }
 
-pub const Sample = struct {
-    lab: [3]f64,
-    // Difference between native import and controlled Color at the same site.
-    delta: [3]f64,
-    y: f64,
-};
+const Sample = @import("import_scene.zig").DetailSample;
 
 fn wide(i: usize, size: usize) [5]f64 {
     // Two passes of [1 2 1]/4, replicating the edge at each pass.

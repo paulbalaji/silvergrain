@@ -6436,6 +6436,65 @@ neutral exports the spread stayed below 0.4%. All pairs repeated
 exactly. The highest group varied with the frame. For quick trials,
 sample every alignment equally. Use full frames for acceptance.
 
+### Compare native Q3 import detail
+
+For a full-size Q3 DNG at ISO 100 to 500, use the same local Adobe
+Standard v2 DCP and Adobe Color XMP as the
+[native import](#compare-a-q3-untouched-import). Choose a new TIFF.
+
+```sh
+Scripts/zig.sh render -- --q3-import-detail "$raw" "$dcp" "$out" "$color_xmp"
+```
+
+This diagnostic needs no trained weights. It computes the two
+[import images](#calibrate-an-offline-q3-import-replay) in strips.
+In D50 Lab it estimates the lightness detail still missing after
+sharpening. It compares colour differences along each axis, accounting
+for the alternating pixel grid and the quarter turn on portrait frames.
+Two passes of a three-tap binomial blur provide local contrast and
+colour detail estimates. A bright edge widens the protected shadow
+range. The filter preserves clipped channels and rejects changes that
+would introduce new clipping.
+
+We compared 14 public untouched imports with Lightroom Classic 16.1
+build 202612111216, process 15.4. All used Adobe Color, As Shot white
+balance, sharpening 40 and colour noise reduction 25. A through G,
+Q1 through Q5, Q7 and Q8 all informed development. Q6 at ISO 8000
+is outside the tested range. Each reference repeated exactly within
+its batch. The first four rows average 14 full-frame measurements.
+
+| Measure | Regular import | Detail |
+|---|---:|---:|
+| Mean ΔE00 | 0.786043 | 0.758932 |
+| p95 ΔE00 | 2.176970 | 2.107786 |
+| Y SSIM | 0.996900 | 0.997995 |
+| Linear Y RMSE | 0.006265 | 0.005067 |
+| Pixels at ΔE00 ≥ 3 out of 844,462,080 | 19,301,063 | 17,364,926 |
+| Frames passing all three gates | 12/14 | 12/14 |
+
+Each frame improved on all five error and similarity measures. On D,
+mean ΔE00 fell from 1.050740 to 1.018192 and p95 from 3.420945 to
+3.281165. Q4 cleared the p95 limit, down from 3.084163 to 2.925361.
+Its mean fell from 1.196052 to 1.137066 and still missed the limit
+of 1. All 126 required tiles and all 1,075 reliable dense tiles aligned
+at zero shift. Three further tiles were ambiguous. Endpoint masks were
+identical. No pixel below 0.01 linear Y in the reference changed.
+
+All 14 frames had fewer missed, reversed and spurious transitions
+and lower mean absolute gradient error for both luminance and colour.
+These counts cover 1,688,702,176 adjacent pairs. Splitting those
+eight measures into six brightness ranges revealed 16 regressions
+in 672 comparisons. The largest increase in missed colour transitions
+was on Q5, from 29,862 to 30,515 for pairs whose brighter reference
+pixel had linear Y from 1/32 up to but excluding 1/16. The detail
+pass stays optional. The standard import, controlled profile commands
+and desktop renderer stay unchanged.
+
+Separate Lightroom batches gave distinct repeatable targets on Q2 and
+Q4. Against those targets, mean ΔE00 fell from 0.500355 to 0.478371
+on Q2 and from 1.196347 to 1.137361 on Q4. The pass decisions stayed
+the same. These are two checks on existing exposures.
+
 ### Calibrate an offline Q3 import replay
 
 This local experiment estimates how much detail the two Silvergrain

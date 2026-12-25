@@ -9,6 +9,7 @@ enum NativeExport {
         case q3Profile = "--q3-profile"
         case q3SDR = "--q3-sdr"
         case q3Import = "--q3-import"
+        case q3ImportDetail = "--q3-import-detail"
         case q3ImportPair = "--q3-import-pair"
         case iphoneSDR = "--iphone-sdr"
         case gr3SDR = "--gr3-sdr"
@@ -32,7 +33,7 @@ enum NativeExport {
         var isA7IVImport: Bool { self == .a7ivImport || self == .a7ivImportNoise }
         var signedSony: Bool { self == .a7ivSDRNoise || self == .a7ivMonoNoise || self == .a7ivImportNoise }
         var isA7IV: Bool { self == .a7ivSDR || self == .a7ivImport || signedSony }
-        var isImport: Bool { self == .q3Import || self == .q3ImportPair || isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport }
+        var isImport: Bool { self == .q3Import || self == .q3ImportDetail || self == .q3ImportPair || isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport }
         var camera: String {
             if self == .iphoneSDR { return "iPhone 18 Pro" }
             if isZR { return "Nikon ZR" }
@@ -126,6 +127,7 @@ enum NativeExport {
         }
         let interpolation = switch mode {
         case .iphoneSDR: "linear DNG"
+        case .q3ImportDetail: "relative + low-ISO detail"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
         case .q3SDR, .q3Import, .q3ImportPair: "relative"
@@ -208,6 +210,10 @@ enum NativeExport {
                         (look?.points ?? []).withUnsafeBytes { curve in
                             let points = curve.bindMemory(to: UInt8.self).baseAddress
                             let mono = look?.monochrome ?? false
+                            if mode == .q3ImportDetail {
+                                return sg_q3_import_detail(source, bytes.count, profile, input.count, rgba, width, height,
+                                                           table.baseAddress, table.count, points, curve.count)
+                            }
                             if mode == .q3ImportPair {
                                 return plain.withUnsafeMutableBytes { buffer in
                                     sg_q3_import_pair(source, bytes.count, profile, input.count, rgba,
@@ -258,6 +264,9 @@ enum NativeExport {
                 }
                 if status == 9 && mode == .gr3ImportDetail {
                     throw Failure("GR III detail requires a supported ISO 500 DNG.")
+                }
+                if status == 9 && mode == .q3ImportDetail {
+                    throw Failure("Q3 import detail requires ISO 100 to 500.")
                 }
                 if status == 9 && mode == .q3ImportPair {
                     throw Failure("Q3 import pair requires ISO 100–500.")

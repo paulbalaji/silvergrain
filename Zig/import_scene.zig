@@ -4,6 +4,14 @@ const chroma = @import("import_chroma.zig");
 const RGB = [3]f64;
 const d = 6.0 / 29.0;
 
+/// D50 Lab values at one rendered site, before the final detail pass.
+pub const DetailSample = struct {
+    lab: [3]f64,
+    // Native import minus the unfiltered Look at the same site.
+    delta: [3]f64,
+    y: f64,
+};
+
 fn transfer(x: f64) f64 {
     return if (x > d * d * d) std.math.cbrt(x) else x / (3 * d * d) + 4.0 / 29.0;
 }
