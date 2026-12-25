@@ -8682,6 +8682,85 @@ repeated exactly while the response moved by −0.0401 L*. Compare
 the paired responses before attributing small changes to a renderer.
 These diagnostics add no new originals to the camera counts.
 
+#### Separate the size and position of dark areas
+
+Start with the same two Q3 originals and the 224 × 224 black square
+above. Redistribute its 50,176 sites inside [1312, 2208) × [1138, 2034).
+Space square origins four side lengths apart on both axes. Start at
+the top left of the region or offset both axes by eight sensor sites.
+Swap whole 2 × 2 Bayer cells in row order between
+the parts of the original and new masks that do not overlap. Re-decode
+each file. Require identical histograms for each of the four Bayer
+positions across the modified copies and unchanged samples outside
+the region. The ordinary control retains its own histogram.
+
+The table gives mean changes in L* for the same protected rectangle.
+Select shadow sites in [5, 10) on the unmodified export in this batch
+for each frame and treatment. Import covered 1,195,538 sites on D and
+1,565,336 on E. Neutral covered 987,083 and 2,068,344 respectively.
+Each pair of columns gives offsets of zero and eight sites. The
+24 inputs include the ordinary and compact controls.
+All 48 import and neutral pairs repeated exactly and 396 tiles aligned
+across 44 comparisons. Exclude the 24 unpaired +1 EV exports.
+
+| Side (sites) | D import 0 | D import 8 | E import 0 | E import 8 | D neutral 0 | D neutral 8 | E neutral 0 | E neutral 8 |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 0.000 | 0.000 | 0.000 | 0.019 | 0.000 | 0.000 | 0.000 | 0.051 |
+| 28 | -0.017 | -0.017 | 0.019 | 0.000 | -0.049 | -0.049 | 0.051 | 0.000 |
+| 32 | -0.003 | 0.071 | 0.135 | 0.019 | -0.033 | 0.078 | 0.147 | 0.051 |
+| 56 | 0.269 | 0.871 | 0.379 | 0.365 | 0.295 | 0.941 | 0.447 | 0.397 |
+| 112 | 1.203 | 1.193 | 0.501 | 0.488 | 1.290 | 1.250 | 0.579 | 0.529 |
+
+On E the shifted 16-site pattern matched the previous batch’s
+unshifted pattern exactly throughout the rectangle in both treatments.
+Small differences against the current control can reflect export
+variation. The much larger change on D at 56 sites makes position
+worth testing independently of area and block size. A histogram of
+individual sensor values cannot explain these results.
+
+#### Test a scene black estimate on the Q3
+
+For a separate trial, compute a mean for each Bayer position within
+32 × 32 sensor blocks. Cover the unrotated 9520 × 6336 crop with
+complete blocks, starting at (0, 0). Map each centre back through
+the green lens correction at full precision.
+Keep the block size fixed. Round the origin to the nearest multiple
+of four and clamp it inside the sensor.
+Average the two greens. Subtract 512, divide by 15871 and divide each
+channel by the corresponding camera white. Take the 0.05th percentile
+of the minimum channel across blocks. Repeat with the grid shifted by
+16 pixels along both axes. Use half the mean of the two estimates,
+clamped to [0, 1/256], in place of the import black adjustment.
+
+These settings were selected on the same two shoots. Compare untouched
+SDR Adobe Color on 17 original Q3 files at ISO 100 to 500. Average the
+first three metrics by frame. Counts cover 1,025,418,240 pixels per
+method. All 153 registration tiles aligned. One file already at the cap
+retained its pixel hash.
+
+| Measure | Current import | Block estimate |
+|---|---:|---:|
+| Mean ΔE00 | 0.713426 | 0.701643 |
+| Mean frame p95 ΔE00 | 1.988108 | 1.980204 |
+| Y SSIM | 0.998039 | 0.998147 |
+| Pixels at ΔE00 ≥ 3 | 18,648,208 | 18,558,592 |
+| Black mask disagreements | 298,298 | 268,085 |
+| White mask disagreements | 2,321,251 | 2,321,251 |
+
+On a separate 17-pixel grid starting at (8, 8), 444,327 samples had
+reference L* between 5 and 15, excluding both bounds. Mean absolute
+lightness error in this range fell from 0.4291 to 0.3209 L* averaged
+by frame. Both methods passed the same 15 of 17 full frames. On D,
+p95 rose from 3.2805 to 3.2823 and 4,845 more pixels reached ΔE00 ≥ 3.
+On Q4 the cap left mean ΔE00 at 1.13595. Across the 17 files mean
+ΔE00 fell on 14, rose on two and stayed unchanged on Q4.
+
+The trial also missed the large position effect on D. On the same
+4,140 import shadow sites sampled every 17 pixels in the protected
+rectangle, the isolated black adjustment before local filtering
+predicted +0.134 and +0.130 L* for the two 56-site patterns. Lightroom
+gave +0.270 and +0.873 L*. The desktop renderer remains unchanged.
+
 ### Replay Q3 detail residuals
 
 This offline experiment keeps the normal low-ISO correction as a starting
