@@ -178,8 +178,12 @@ def _samples(source, unfiltered, reference, repeat, *, extended=False):
     if native.shape[0] > native.shape[1]:
         raise ValueError("Use upright landscape Q3 examples for training")
     side = 57 if extended else 52
-    rng = np.random.default_rng(839 if extended else 193)
-    y, x = [2 * rng.integers(0, (n - side)//2, 1152) for n in native.shape[:2]]
+    return _windows(native, plain, target, side, 1152, 839 if extended else 193)
+
+
+def _windows(native, plain, target, side, count, seed):
+    rng = np.random.default_rng(seed)
+    y, x = [2 * rng.integers(0, (n - side)//2, count) for n in native.shape[:2]]
     rows = y[:, None, None] + np.arange(side)[None, :, None]
     cols = x[:, None, None] + np.arange(side)[None, None, :]
     samples = np.empty((len(rows), side, side, 9), np.float32)

@@ -7069,7 +7069,8 @@ At ISO 3200 to 12500 this diagnostic starts with the camera-space
 filter above and the usual import sharpening. The [low-ISO
 pass](#compare-native-q3-import-detail) still covers ISO 100 to 500.
 The command rejects the gap between those ranges. The paired export
-and the calibrated replay remain limited to the lower range.
+remains limited to the lower range. The [high-ISO replay](#calibrate-high-iso-q3-imports-offline)
+uses two separate renders.
 
 We measured the difference from Lightroom in D50 Lab. A local
 correction combines axial and diagonal differences with differences
@@ -7117,3 +7118,104 @@ Y of 0.01 and above. H4 missed 8,417 more luminance changes below
 0.01. The black endpoint mismatch above remains. Keep this
 comparison separate from the default import, controlled profile tests
 and desktop renderer.
+
+### Calibrate high ISO Q3 imports offline
+
+This experiment uses two full-size Silvergrain renders of an upright
+60 MP Leica Q3 DNG at ISO 3200 to 12500. It estimates the **untouched
+Adobe Color import**. It leaves the desktop renderer and the native
+detail command unchanged. Keep the originals, profiles, captures and
+weights local.
+
+Use the [MLX environment](#calibrate-an-offline-q3-import-replay),
+Adobe Standard v2 DCP and Adobe Color XMP above. The preceding
+[`Scripts/zig.sh render` command](#compare-high-iso-q3-import-detail)
+builds RenderPairs in release mode. Set `base` and `high` to the
+complete capture directories for Q6 and H1 through H5 respectively.
+Supply the matching DNG with each directory, in the order shown.
+Validation checks the file digest, Lightroom build, process version,
+import settings, repeat pixels and registration. Keep the neutral
+and Develop controls for validation. Training uses only the untouched
+import as its target.
+
+```sh
+renderer="$(swift build -c release --show-bin-path)/RenderPairs"
+weights=.build/q3-high.safetensors
+"$py" -m Scripts.q3_high_replay train "$weights" \
+  --renderer "$renderer" --dcp "$dcp" --color "$color_xmp" \
+  --example "$q6" "$base" --example "$h1" "$high" \
+  --example "$h4" "$high" --example "$h5" "$high" \
+  --example "$h2" "$high" --example "$h3" "$high"
+```
+
+Apply those weights to one DNG without a Lightroom export. Choose a
+new output TIFF and allow about 690 MiB for temporary files in addition
+to the output. The low-ISO weights use different inputs and cannot be
+substituted. Only the optional scoring command needs the two
+matching untouched Lightroom exports.
+
+```sh
+"$py" -m Scripts.q3_high_replay apply "$weights" "$raw" "$replayed" \
+  --renderer "$renderer" --dcp "$dcp" --color "$color_xmp"
+"$py" Scripts/reference_score.py "$replayed" "$imported" "$imported_repeat" --gradients
+```
+
+The inputs are the regular `--q3-import` and controlled `--q3-sdr`
+Adobe Color renders. Training starts with 512 windows per DNG and
+a perceptual loss. A second pass penalises short or reversed colour
+transitions at pixel and 4×4 scales. A final pass puts more weight on
+the strength of these transitions. Replay averages eight reflected and
+transposed predictions, then increases weak colour differences
+between adjacent pixels. It protects exact black and white channel
+endpoints. The shadow curve can lift near-black values even with zero
+predicted change. The mismatch in clipped blacks remains.
+
+All six public Fotopolis exposures contributed to this fit. The table
+compares the native `--q3-import-detail` command with replay against
+the same Lightroom imports as above.
+
+| Frame | ISO | Detail mean ΔE00 | Replay mean ΔE00 | Detail p95 ΔE00 | Replay p95 ΔE00 | Detail Y SSIM | Replay Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Q6 | 8000 | 1.99061 | 1.11545 | 4.93560 | 2.86555 | 0.993180 | 0.995311 |
+| H1 | 8000 | 2.27511 | 1.31864 | 5.06534 | 2.74046 | 0.990410 | 0.993620 |
+| H2 | 3200 | 1.14760 | 0.79504 | 2.78647 | 2.06283 | 0.995261 | 0.996847 |
+| H3 | 6400 | 1.58828 | 0.99933 | 3.75592 | 2.51378 | 0.994774 | 0.996250 |
+| H4 | 12500 | 2.72056 | 1.40222 | 6.62682 | 3.58927 | 0.990850 | 0.993880 |
+| H5 | 5000 | 1.77359 | 1.22556 | 3.93489 | 2.69767 | 0.990259 | 0.993011 |
+
+Across the six full frames, mean ΔE00 fell from 1.91596 to 1.14271.
+The count at ΔE00 ≥ 3 fell from 58,267,168 to 14,549,046 out of
+361,912,320 pixels. Each frame improved on mean and p95 ΔE00,
+Y SSIM, linear Y RMSE, the count at ΔE00 ≥ 3 and all eight
+whole-frame luminance and colour gradient measures.
+
+H2 and H3 passed all three targets. Only H4 missed the p95 target.
+All 54 required tiles and all 461 reliable dense tiles aligned at
+zero displacement. A direct replay from H3’s DNG reproduced the
+scored RGB16 pixels and ProPhoto profile.
+
+The fit loses some colour detail. At pixel scale, missed colour
+transitions supported by neighbouring pixels fell from 613,614 to
+413,407 out of 27,236,366. H5 alone missed 5,377 more. At 4×4 scale,
+misses rose on every frame, from 21,428 to 39,327 in total out of
+1,922,333. False changes on flat areas fell from 1,053,144 to 23,874
+out of 35,866,412 block pairs. Mean projected colour gain fell from
+0.734 to 0.697 at pixel scale and from 0.883 to 0.766 at 4×4 scale.
+H5’s mean 4×4 colour gradient error also rose. Six of 288 gradient
+comparisons by brightness got worse. Each frame gained false
+luminance changes at reference Y of 1/8 and above.
+
+When we repeated training without the last two examples, the two
+excluded frames scored as follows. Both informed development and
+come from the same ISO sequence. Testing on another shoot remains open.
+
+| Excluded frame | Mean ΔE00 | p95 ΔE00 | Y SSIM |
+|---|---:|---:|---:|
+| H2 | 1.00814 | 2.43608 | 0.996391 |
+| H3 | 1.14748 | 2.81343 | 0.995841 |
+
+Both excluded frames improved on the same 13 whole-frame measures
+but missed the mean ΔE00 target. Across 949,297 reference colour
+transitions between 4×4 blocks, misses rose from 8,949 with native
+detail to 34,359 with the four-frame fit. Keep this comparison
+separate from the default import and from controlled Develop tests.
