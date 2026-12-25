@@ -71,6 +71,8 @@ const Plane = struct {
     }
 };
 
+pub const reflectedTaps = Plane.taps;
+
 fn coarse(allocator: Allocator, src: Plane, depth: f32) !Plane {
     const n: usize = @intFromFloat(@ceil(depth));
     const low = try allocator.alloc(Plane, n + 1);
@@ -113,11 +115,11 @@ fn coarse(allocator: Allocator, src: Plane, depth: f32) !Plane {
 
 // A smooth shoulder reduces the gain in bright regions. Limit the
 // positive side of broad bands to avoid lifting bright plateaus.
-fn adjust(light: f32, fine: f32, broad: f32) f32 {
+fn adjust(light: f32, signal: f32) f32 {
     const t = light / 50;
     const fourth = t * t * t * t;
     const weight = 0.054 * light * (100 - light) / 2500 * (1 - (light - 50) / 180);
-    return light + weight / (1 + fourth * fourth) * (fine + broad - 0.2 * @abs(broad));
+    return light + weight / (1 + fourth * fourth) * signal;
 }
 
 // Suppress isolated pixel differences in a replay while retaining contrast
@@ -188,14 +190,24 @@ const Replay = struct {
 /// Apply the fixed SDR study in-place on a contiguous L* plane. Use a
 /// full frame, since the broad bands depend on the entire image.
 pub export fn sg_mono_detail(input: ?[*]f32, len: usize, width: usize, height: usize) c_int {
-    return apply(input, len, width, height, false);
+    return apply(input, len, width, height, .standard);
 }
 
 pub export fn sg_mono_replay_detail(input: ?[*]f32, len: usize, width: usize, height: usize) c_int {
-    return apply(input, len, width, height, true);
+    return apply(input, len, width, height, .replay);
 }
 
-fn apply(input: ?[*]f32, len: usize, width: usize, height: usize, comptime replay: bool) c_int {
+// Return the signed local contrast signal before the lightness weighting.
+// The ZR renderer combines it with detail estimated from the original codes.
+pub fn contrast(light: []f32, width: usize) !void {
+    if (width == 0 or apply(light.ptr, light.len, width, light.len / width, .contrast) != 0)
+        return error.MonoDetailFailed;
+}
+
+const Mode = enum { standard, replay, contrast };
+
+fn apply(input: ?[*]f32, len: usize, width: usize, height: usize, comptime mode: Mode) c_int {
+    const replay = mode == .replay;
     const data = input orelse return 1;
     const count = std.math.mul(usize, width, height) catch return 1;
     if (count != len or count > std.math.maxInt(usize) / @sizeOf(f32) or @min(width, height) < 32) return 1;
@@ -224,7 +236,9 @@ fn apply(input: ?[*]f32, len: usize, width: usize, height: usize, comptime repla
             const high = half.expand(x, y);
             const fine = remap(v.* - high) + mid.expand(x, y);
             const correction = if (replay) guide.correction(x, y, height) else 0;
-            v.* = adjust(v.*, fine + correction, broad.expand(x, y));
+            const wide = broad.expand(x, y);
+            const signal = fine + correction + wide - 0.2 * @abs(wide);
+            v.* = if (mode == .contrast) signal else adjust(v.*, signal);
         }
     }
     return 0;

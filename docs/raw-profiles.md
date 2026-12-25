@@ -3601,7 +3601,8 @@ active embedded shading and the supported lens map. It excludes HE and
 HE★ and other orientations. [Untouched imports](#compare-an-untouched-zr-import-from-the-original)
 use a separate command.
 
-All six public frames passed the three gates in each treatment against
+Before the [ISO 100 Monochrome correction](#check-local-contrast-on-zr-monochrome),
+all six public frames passed the three gates in each treatment against
 repeat-matched Lightroom Classic 16.1 exports (process 15.4). Each row
 averages six frames of 24,385,536 pixels. The p95 column averages
 the per-frame percentiles.
@@ -3647,6 +3648,7 @@ pixel for pixel on five frames across runs. On the first frame,
 differed. Both runs passed separately for each profile on that frame.
 Count it once.
 
+The following results predate the [ISO 100 Monochrome correction](#check-local-contrast-on-zr-monochrome).
 Each row averages per-frame scores, including the per-frame p95.
 Each comparison covers 24,385,536 pixels. All 9 required and 77
 additional alignment tiles matched.
@@ -3693,6 +3695,67 @@ The final Monochrome score hides some local differences. Among
 72,864,411 pixels where Lightroom changed lightness by more than one
 L* unit, Silvergrain moved 1,946,093 in the opposite direction and
 changed 1,254,185 by less than 0.25 L*. These counts can overlap.
+
+#### Check local contrast on ZR Monochrome
+
+The controlled `--zr-sdr` command applies this correction to lossless
+ISO 100 NEFs with the Monochrome Look at 0 and +1 EV. It leaves the
+desktop renderer, neutral, Adobe Color and untouched import unchanged.
+Other ISO values and missing ISO metadata keep the previous rendering.
+
+From equal-channel ProPhoto RGB16, compute a full-frame L\* pyramid.
+Use its signed contrast before the replay experiment's lightness
+weighting. Taper the gain in deep shadows and from L\* 64 to 88.
+Estimate fine detail separately from axial and diagonal neighbours
+in the original image. Restore weak differences in textured areas
+using the separation in linear Y, with more gain in shadows.
+Round once after both adjustments and preserve the original black
+and white masks. This approximates the measured profile effect.
+The command still omits Lightroom's +8 Clarity control.
+
+We repeated the six public frames above at each exposure with the
+same Lightroom Classic 16.1, process 15.4 references. We chose the
+initial settings on two scenes. The other four exposed a rise in
+linear Y RMSE on one frame and more missed edges on another. We
+rejected that version, tapered the highlights earlier and extended
+weak detail recovery beyond shadows. All six scenes therefore informed
+the final choice. Validation on independent shoots remains open.
+
+Each row averages six frame scores over 146,313,216 pixels. The p95
+is the mean of the six percentiles. All twelve comparisons passed
+before and after, including all 9 required and 77 supplementary
+alignment tiles per pair. Each improved on all four measures below.
+
+| EV | Detail | Mean ΔE00 | Average p95 ΔE00 | Linear Y SSIM | Linear Y RMSE |
+|---:|---|---:|---:|---:|---:|
+| 0 | Before | 0.630854 | 1.875828 | 0.995172 | 0.008382 |
+| 0 | After | 0.398113 | 1.206975 | 0.997577 | 0.006711 |
+| +1 | Before | 0.638938 | 2.306049 | 0.995578 | 0.010733 |
+| +1 | After | 0.384182 | 1.243039 | 0.997660 | 0.008505 |
+
+The +1 EV rows use the first batch. The frame that differed in the
+second batch also improved there, reaching mean ΔE00 0.364972,
+p95 1.125189 and Y SSIM 0.997618. Count that exposure once.
+Across the five repeatable +1 EV neutral pairs above, the profile
+change residual fell from 0.909703 to 0.586589 L\* RMS. Of 72,864,411
+strong Lightroom changes, opposite directions fell from 1,946,093 to
+345,831 and missed changes from 1,254,185 to 369,145.
+
+Each frame had fewer missed, reversed and spurious edges and lower
+mean absolute gradient error across 48,760,992 neighbouring pairs.
+Across 1,135,106 right and down pairs in flat areas (3 × 3 reference
+Y range below 0.00025), mean absolute gradient error fell from
+0.00003931 to 0.00003481. It fell on every frame.
+We also averaged linear Y in non-overlapping square blocks with
+sides of 2, 4, 8, 16 and 32 pixels. On all twelve comparisons at
+each scale, mean absolute error and RMSE fell and Y SSIM rose.
+
+Some local errors increased. In six brightness bands per frame,
+257 of 288 gradient checks improved, one tied and 30 worsened. On
+an 8 × 8 grid per frame, mean ΔE00 rose in 64 of 768 regions, p95
+rose in 55 and Y SSIM fell in 47. The largest regional increases
+were 0.142 in mean ΔE00 and 0.704 in p95. The largest Y SSIM loss
+was 0.000888.
 
 ### Compare an untouched ZR import from the original
 

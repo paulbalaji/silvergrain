@@ -660,10 +660,9 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     const ramp, const patch = controlledExposure(transform.neutral, ev, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
     const camera = zr.cameraFrame(allocator, input) catch |err| return if (err == error.OutOfMemory) 5 else 1;
-    defer allocator.free(camera);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    return runProfile(.{
+    const status = runProfile(.{
         .sensor = .{ .zr = patch },
         .look = look,
         .import_iso = iso,
@@ -675,6 +674,11 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
         .ramp = ramp,
         .response = &response,
     });
+    allocator.free(camera);
+    if (status != 0 or !mono) return status;
+    if ((dng.importIso(input.root) catch 0) == 100)
+        @import("zr_mono_detail.zig").finish(allocator, rgba[0 .. w * h], w) catch return 7;
+    return 0;
 }
 
 test "controlled Nikon ZR rejects wrong crop, missing Monochrome Look and invalid input before writing" {

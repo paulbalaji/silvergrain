@@ -1,0 +1,146 @@
+//! Lossless Nikon ZR, ISO 100, controlled SDR Monochrome only.
+//! The same L* response is used at zero and +1 EV.
+const std = @import("std");
+const detail = @import("mono_detail.zig");
+const scene = @import("import_scene.zig");
+const sdr = @import("sdr_profile.zig");
+const Pixel = [4]u16;
+
+const Source = struct {
+    pixels: []const Pixel,
+    width: usize,
+    table: []const f32,
+
+    fn light(self: Source, x: usize, y: usize) f32 {
+        return self.table[self.pixels[y * self.width + x][0]];
+    }
+
+    // Reduce isolated peaks without softening the broader contrast signal.
+    // Use the original RGB16 plane for every neighbour, including at the edges.
+    fn estimate(self: Source, x: usize, y: usize, signal: f32) f32 {
+        const cols = detail.reflectedTaps(x, self.width);
+        const rows = detail.reflectedTaps(y, self.pixels.len / self.width);
+        const c = self.light(x, y);
+        if (c == 0 or c == 100) return c;
+        var near: f32 = 0;
+        var diagonal: f32 = 0;
+        var far: f32 = 0;
+        var energy: f32 = 0;
+        inline for (.{ 1, 3 }, .{ 0, 4 }) |i, j| {
+            const a = c - self.light(cols[i], y);
+            const b = c - self.light(x, rows[i]);
+            near += a + b;
+            energy += a * a + b * b;
+            diagonal += (c - self.light(cols[i], rows[1])) + (c - self.light(cols[i], rows[3]));
+            far += (c - self.light(cols[j], y)) + (c - self.light(x, rows[j]));
+        }
+        const mean_square = energy / 4;
+        const fine = (0.14 * near - 0.06 * far + 0.10 * (near + diagonal) / (1 + mean_square)) / 4;
+        const gain = @min(1, c / 18, @max(0, (88 - c) / 24)) * (0.105 - 0.00047 * c);
+        const value = c + gain * signal - fine / (1 + mean_square / 64);
+        return if (value > 0 and value < 100) value else c;
+    }
+};
+
+fn luminance(l: f32) f32 {
+    const f = (l + 16) / 116;
+    return if (l > 8) f * f * f else l * (27.0 / 24389.0);
+}
+
+// Restore small differences in textured areas, especially shadows. Both isolated weak
+// edges in smooth areas and neighbours across a strong edge get little gain.
+fn restore(light: []const f32, i: usize, width: usize) f32 {
+    const c = light[i];
+    if (c == 0 or c == 100) return c;
+    const y = luminance(c);
+    const x = i % width;
+    var activity: f32 = 0;
+    var change: f32 = 0;
+    const adjacent = [_]usize{
+        if (x == 0) i else i - 1,
+        if (x + 1 == width) i else i + 1,
+        if (i < width) i else i - width,
+        if (i + width >= light.len) i else i + width,
+    };
+    for (adjacent) |j| {
+        const dy = (y - luminance(light[j])) / 0.0004;
+        const weight = 1 / (1 + dy * dy);
+        activity += dy * dy;
+        change += (c - light[j]) * weight * weight;
+    }
+    const strength = 0.08 + 0.17 * std.math.clamp((25 - c) / 11, 0, 1);
+    return c + strength * activity / (activity + 12) * change;
+}
+
+pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize) !void {
+    const table = try allocator.alloc(f32, 65536);
+    defer allocator.free(table);
+    for (table, 0..) |*out, i| {
+        const v = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 65535, 461.0 / 256.0);
+        out.* = @floatCast(scene.toLab(@splat(v))[0]);
+    }
+    const light = try allocator.alloc(f32, pixels.len);
+    defer allocator.free(light);
+    for (pixels, light) |p, *v| v.* = table[p[0]];
+    try detail.contrast(light, width);
+    const src = Source{ .pixels = pixels, .table = table, .width = width };
+    for (0..light.len / width) |y| {
+        for (light[y * width ..][0..width], 0..) |*v, x| v.* = src.estimate(x, y, v.*);
+    }
+    for (pixels, 0..) |*p, i| {
+        if (p[0] == 0 or p[0] == 65535) continue;
+        const code = sdr.proPhoto(scene.fromLab(.{ restore(light, i, width), 0, 0 })[0]);
+        if (code != 0 and code != 65535) p.* = .{ code, code, code, p[3] };
+    }
+}
+
+test "ZR Monochrome keeps a constant field at the original code" {
+    var frame: [65 * 69]Pixel = @splat(.{ 32123, 32123, 32123, 222 });
+    const before = frame;
+    try finish(std.testing.allocator, &frame, 65);
+    try std.testing.expectEqualSlices(Pixel, &before, &frame);
+}
+
+test "ZR Monochrome preserves endpoints, equal channels and alpha across textured borders" {
+    var frame: [64 * 65]Pixel = undefined;
+    for (&frame, 0..) |*p, i| {
+        const code: u16 = switch (i % 31) {
+            0 => 0,
+            1 => 65535,
+            else => @intCast(3500 + (i * 119) % 53000),
+        };
+        p.* = .{ code, code, code, @intCast(i) };
+    }
+    const before = frame;
+    try finish(std.testing.allocator, &frame, 64);
+    var changed: usize = 0;
+    for (frame, before) |p, q| {
+        try std.testing.expectEqual(q[3], p[3]);
+        try std.testing.expect(p[0] == p[1] and p[1] == p[2]);
+        try std.testing.expectEqual(q[0] == 0, p[0] == 0);
+        try std.testing.expectEqual(q[0] == 65535, p[0] == 65535);
+        if (p[0] != q[0]) changed += 1;
+    }
+    try std.testing.expect(changed > frame.len / 2);
+}
+
+test "ZR shadow detail ignores the opposite side of a row break" {
+    var light: [9]f32 = @splat(12);
+    light[2] = 12.1;
+    try std.testing.expectEqual(@as(f32, 12), restore(&light, 3, 3));
+    light[4] = 11.9;
+    try std.testing.expect(restore(&light, 3, 3) < 12.001);
+    light[6] = 16;
+    try std.testing.expect(restore(&light, 3, 3) > 12.01);
+}
+
+test "ZR contrast tapers before the highlight plateau and preserves shadow detail" {
+    const frame: [25]Pixel = @splat(.{ 0, 0, 0, 0 });
+    var table = [_]f32{76};
+    const src = Source{ .pixels = &frame, .width = 5, .table = &table };
+    try std.testing.expectApproxEqAbs(@as(f32, 76.3464), src.estimate(0, 4, 10), 0.00001);
+    table[0] = 88;
+    try std.testing.expectEqual(@as(f32, 88), src.estimate(4, 0, 10));
+    table[0] = 9;
+    try std.testing.expectApproxEqAbs(@as(f32, 8.49615), src.estimate(2, 2, -10), 0.00001);
+}
