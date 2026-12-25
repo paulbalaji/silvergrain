@@ -785,8 +785,9 @@ direction, count opposite signs as reversed and changes smaller than
 
 When the native neutral renders are unchanged between versions, append
 `--neutral "$neutral_zero" "$neutral_plus"`. Supply two additional
-standalone ProPhoto RGB16 files from the same RAW, with Adobe Standard
-and the same white balance. Check the exposure order. The test requires
+standalone ProPhoto RGB16 files from the same RAW. Match the Look’s
+white balance and camera profile, including Adobe Standard v2 on the Q3.
+Check the exposure order. The test requires
 a brighter +1 EV neutral and checks registration against Lightroom and
 both versions of the Look. Omit this option if the underlying neutral
 render changed. In that case compare each version with its own neutral
@@ -863,6 +864,42 @@ in one batch and 357 in the other. An older Sony +1 EV capture differed
 on 4,936,567 Color and 1,855,583 Monochrome pixels. We excluded the
 untouched imports and the older Sony capture. The comparison covers
 controlled SDR profile exports only.
+
+#### Separate the exposure change from the profile effect
+
+We reran the same seven originals with `94e0d02`, including the GR III
+retry. We rendered neutral, Adobe Color and Adobe Monochrome at both
+exposures. All 28 Look renders matched the previous checkpoint pixel
+for pixel. The [exposure test](#compare-the-change-from-0-to-1-ev) at
+`b10ff22` used identical copies of each Look pair to check that a tie
+stays a tie. All 17 registration comparisons per profile aligned on
+nine tiles. This checks the scoring code on one original per camera.
+
+The first two error columns compare the change in the finished image
+with Lightroom’s change. The last two subtract each renderer’s own
+neutral at both exposures first. Each column counts pixels across the
+whole frame. Adobe Color uses Euclidean Lab distance for the profile
+effect, so changes in hue and saturation count even at constant L*.
+
+| Camera | Pixels per profile | Color ≥3 L* | Mono ≥3 L* | Color effect ≥3 ΔE76 | Mono effect ≥3 L* |
+|---|---:|---:|---:|---:|---:|
+| Canon EOS 5D Mark IV | 30,105,600 | 42 | 60,483 | 194,958 | 59,905 |
+| Canon EOS R6 Mark III | 32,294,400 | 0 | 6,775 | 15,612 | 1,725 |
+| iPhone 18 Pro | 48,771,072 | 0 | 1,682 | 489 | 1,077 |
+| Leica Q3 | 60,318,720 | 276 | 12,409 | 1,822 | 4,000 |
+| Nikon ZR | 24,385,536 | 170 | 1,693 | 2,461 | 249 |
+| Ricoh GR III | 24,000,000 | 144 | 74,818 | 891 | 2,276 |
+| Sony α7 IV | 32,741,376 | 3,998 | 10,794 | 1,577 | 3,565 |
+
+To separate lightness errors, we also compared the L* component alone
+for both profiles. At each pixel, the finished exposure error equals
+the signed neutral error plus the signed error in the profile effect.
+Of 4,630 Adobe Color pixels with at least 3 L* of exposure error, the
+neutral term was larger in magnitude at 4,626. For Monochrome it was
+larger at only 5,663 of 168,654. On this sample, check neutral first
+for Color lightness and the profile conversion first for Monochrome.
+The two terms can offset each other. These counts do not establish
+the cause of either error or predict results on other scenes.
 
 ### Controlled Monochrome measurements
 
