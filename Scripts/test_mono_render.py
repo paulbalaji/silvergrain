@@ -29,6 +29,9 @@ class MonoRenderTests(unittest.TestCase):
 
     def source(self, model, compression=None, iso=None, *, dng=False):
         tags = {272: model}
+        if model == "NIKON ZR":
+            self.raw = self.raw.with_suffix(".NEF")
+            tags.update({271: "NIKON CORPORATION", 274: 1})
         if model == "ILCE-7M4":
             self.raw = self.raw.with_suffix(".ARW")
             tags.update({271: "SONY", 274: 1})
@@ -77,6 +80,26 @@ class MonoRenderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ARW"):
             self.render()
 
+    def test_zr_requires_iso_100_and_original_nef(self):
+        for iso, converted in (
+            (None, False), (200, False), (100.0, False), ((100, 200), False), (100, True),
+        ):
+            with self.subTest(iso=iso, converted=converted):
+                self.source("NIKON ZR", iso=iso, dng=converted)
+                with self.assertRaisesRegex(ValueError, "NEF"):
+                    self.render()
+
+    def test_zr_rejects_long_iso_even_at_100(self):
+        # Pillow writes an unsigned LONG for this value. Keep its type and
+        # change only the little-endian scalar in the synthetic EXIF IFD.
+        self.source("NIKON ZR", iso=65536)
+        data = self.raw.read_bytes()
+        entry = bytes.fromhex("2788 0400 01000000 00000100")
+        self.assertEqual(data.count(entry), 1)
+        self.raw.write_bytes(data.replace(entry, entry[:-4] + (100).to_bytes(4, "little")))
+        with self.assertRaisesRegex(ValueError, "NEF"):
+            self.render()
+
     def test_rejects_color_profile(self):
         self.source("iPhone 18 Pro")
         self.profile.write_text(COLOR)
@@ -98,6 +121,7 @@ class MonoRenderTests(unittest.TestCase):
                 ("iPhone 18 Pro", "--iphone-sdr"),
                 ("ILCE-7M4", "--a7iv-sdr", 32767, 250),
                 ("ILCE-7M4", "--a7iv-sdr", 7, 100),
+                ("NIKON ZR", "--zr-sdr", None, 100),
             ):
                 self.source(model, *sensor)
                 for ev in (False, True):
@@ -116,7 +140,8 @@ class MonoRenderTests(unittest.TestCase):
                         call([*base, native, self.profile, *flags], check=True),
                     ])
                     replay.assert_called_with(neutral, hue, args, "samples", monochrome=True, weights="weights")
-                    detail.assert_called_with(hue, self.out, replay=True, linear=native, shadows=mode == "--iphone-sdr")
+                    detail.assert_called_with(hue, self.out, replay=True, linear=native,
+                                              shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr")
 
             replay.reset_mock()
             detail.reset_mock()

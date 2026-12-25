@@ -1005,18 +1005,19 @@ We rejected the shadow change. Keep the replay experimental.
 Use this offline SDR experiment with the [hue chart](#measure-monochrome-by-hue-before-tone)
 and measured tone ramp from the same Lightroom release, process and build.
 The subject needs no Lightroom export. Supply a matching local Adobe
-Standard DCP for the GR III, Sony ILCE-7M4 or iPhone rear module. Use
+Standard DCP for the GR III, Nikon ZR, Sony ILCE-7M4 or iPhone rear module. Use
 Adobe Standard v2 for the Q3. Use the calibration’s Adobe Monochrome XMP
 and choose a new TIFF path.
 
-Use a supported Q3, GR III or iPhone 18 Pro DNG or an upright, full-size
-Sony α7 IV ARW. For Sony the script accepts lossless ISO 100 and compressed
-ARW2 at ISO 250. The [ISO 12800 calibration](raw-profiles.md#calibrate-an-offline-sony-monochrome-replay)
+Use a supported Q3, GR III or iPhone 18 Pro DNG, an upright lossless
+Nikon ZR NEF at ISO 100 or an upright full-size Sony α7 IV ARW. For Sony
+the script accepts lossless ISO 100 and compressed ARW2 at ISO 250. The [ISO 12800 calibration](raw-profiles.md#calibrate-an-offline-sony-monochrome-replay)
 is a separate experiment.
 
 To build RenderPairs, run the neutral command for the
 [Q3](raw-profiles.md#render-a-q3-sdr-comparison),
 [GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison),
+[Nikon ZR](raw-profiles.md#render-a-nikon-zr-sdr-comparison),
 [α7 IV](raw-profiles.md#render-a-sony-sdr-comparison) or
 [iPhone](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison).
 Choose a fresh destination for that neutral TIFF. The script below
@@ -1031,8 +1032,9 @@ Add `--perturbed` for +1 EV. Both native renders use that exposure.
 The script keeps intermediate TIFFs in a temporary directory and writes
 a grayscale ProPhoto RGB16 TIFF. The Q3, GR III and α7 IV use the
 paired replay above. The iPhone 18 Pro linear DNG path also adjusts smooth
-shadows. All four approximate the profile’s +8 Clarity. The app and
-import paths are unchanged.
+shadows. The [Nikon ZR](#compare-fine-detail-on-the-nikon-zr) keeps
+its native contrast and adjusts fine detail. All five approximate
+the profile’s +8 Clarity. The app and import paths are unchanged.
 
 On iPhone, the extra correction applies where the smoothed hue projection
 exceeds native Monochrome by more than 0.5 L\*. Move halfway toward the
@@ -1149,6 +1151,43 @@ The compressed frame's neutral exports varied slightly across batches.
 We measured each profile change against neutral from its own batch.
 The Monochrome repeats matched exactly. These results cover six originals
 and do not establish performance at other sensitivities.
+
+#### Compare fine detail on the Nikon ZR
+
+The [native ZR Monochrome render](raw-profiles.md#check-local-contrast-on-zr-monochrome)
+already applies local contrast at ISO 100. Applying the Q3 replay to
+the ZR increased mean ΔE00 on 10 of 12 comparisons. Instead, subtract native
+lightness from the hue projection of the neutral. Blur the difference
+twice with a separable 1:2:1 kernel and transfer half of the remaining
+fine detail. The replay also restores up to 5% of the native edge contrast,
+with less gain in flat areas. Both corrections taper at strong edges
+and where the two projections disagree. Only the native render sets the black and white
+masks.
+
+We used six public 24 MP NEFs from one lens at 0 and +1 EV, compared
+with normal Adobe Monochrome in Lightroom Classic 16.1, process 15.4.
+All six informed the settings. Each row averages six frame scores.
+
+| EV | Render | Mean ΔE00 | Mean frame p95 ΔE00 | Y SSIM | Linear Y RMSE |
+|---:|---|---:|---:|---:|---:|
+| 0 | Native | 0.398113 | 1.206975 | 0.997577 | 0.006711 |
+| 0 | Replay | 0.397166 | 1.204856 | 0.997633 | 0.006689 |
+| +1 | Native | 0.384182 | 1.243039 | 0.997660 | 0.008505 |
+| +1 | Replay | 0.383160 | 1.240553 | 0.997745 | 0.008472 |
+
+All twelve passed before and after. The clearest gains were in fine
+detail. Each frame had fewer missed, spurious and reversed Y gradients.
+Across 427,279,386 strong pairs, misses fell from 2,371,276 to 2,198,589
+and reversals from 4,554,930 to 4,403,135. Among 56,711,241 flat pairs,
+spurious gradients fell from 2,314,576 to 2,191,235. On an 8 × 8 grid,
+mean ΔE00 rose in 51 of 768 regions, by at most 0.00102.
+
+All nine required and 77 supplementary tiles aligned per comparison.
+The table counts the first batch once for the +1 EV frame that varied
+across Lightroom runs. The other repeated version also improved on
+all four measures. Across the five stable +1 EV frames, pooled RMS
+error in the change from neutral fell from 0.586589 to 0.584394 L\*.
+Test an independent shoot before considering a default change.
 
 ### Measure the isolated Monochrome detail response
 

@@ -182,6 +182,45 @@ class MonoDetailTests(unittest.TestCase):
                     np.testing.assert_array_equal(actual == endpoint, linear == endpoint)
                 self.output.unlink()
 
+    def test_zr_hue_detail_matches_full_frame_and_native_endpoints(self):
+        def smooth(pixels):
+            band = np.pad(pixels, 1, mode="reflect")
+            band = (band[:, :-2] + 2 * band[:, 1:-1] + band[:, 2:]) / 4
+            return (band[:-2] + 2 * band[1:-1] + band[2:]) / 4
+
+        rng = np.random.default_rng(108)
+        codes = rng.integers(8000, 50000, size=(257, 51))
+        codes[127:130] = np.array([18000, 18001, 18002])[:, None]
+        codes[0, :4] = [0, 1, 65534, 65535]
+        codes[-1, -4:] = codes[0, :4]
+        native = np.repeat(codes[..., None], 3, axis=-1).astype(np.uint16)
+        shifted = np.clip(codes + rng.integers(-120, 121, codes.shape), 0, 65535)
+        hue = np.repeat(shifted[..., None], 3, axis=-1).astype(np.uint16)
+        self.write(hue)
+        path = self.source.with_name("native.tif")
+        tifffile.imwrite(path, native, photometric="rgb", iccprofile=self.icc, metadata=None)
+        mono_detail.render(self.source, self.output, linear=path, replay=True, zr=True)
+
+        base = prophoto.lab(native)[..., 0]
+        delta = prophoto.lab(hue)[..., 0] - base
+        fine = delta - smooth(smooth(delta))
+        edge = base - smooth(base)
+        change = (0.5 * fine + 0.05 * edge**3 / (0.04 + edge**2)) / (
+            1 + 4 * (edge**2 + fine**2 + delta**2))
+        light = base + change
+        expected = prophoto.encode(np.where(light > 8, ((light + 16) / 116)**3, light * 27 / 24389))
+        expected = np.where((codes == 0) | (codes == 65535), codes, np.clip(expected, 1, 65534))
+        image = prophoto.read_tiff(self.output)
+        self.assertEqual(self.icc, prophoto.reference_icc(self.output, native.shape))
+        self.assertTrue(np.any(expected != codes))
+        np.testing.assert_array_equal(image, np.repeat(expected[..., None], 3, axis=-1))
+
+    def test_zr_rejects_missing_baseline_or_iphone_shadow_weight(self):
+        for native, shadows in ((None, False), (self.source, True)):
+            with self.assertRaisesRegex(ValueError, "ZR"):
+                mono_detail.render(self.source, self.output, linear=native, replay=True, zr=True, shadows=shadows)
+        self.assertFalse(self.output.exists())
+
     def test_smooth_shadows_preserve_native_edges_and_strip_boundaries(self):
         # Use quarter L* codes so the expected lightness is exact.
         table = np.arange(401) / 4

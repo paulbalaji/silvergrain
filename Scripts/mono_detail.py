@@ -88,7 +88,30 @@ def _smooth(plane, padding):
     return band
 
 
-def render(source, output, *, replay=False, canon_orientation=None, linear=None, shadows=False):
+def _zr_strips(hue, native, table):
+    """Use two pixels of context for both sides of each strip boundary."""
+    kernel = profile_render._library("zr_hue.zig").sg_zr_hue
+    plane = np.ctypeslib.ndpointer(np.float64, ndim=2, flags="C_CONTIGUOUS,WRITEABLE")
+    kernel.argtypes = [plane, plane, ct.c_size_t, ct.c_size_t]
+    kernel.restype = ct.c_int
+    for y in range(0, len(hue), 128):
+        end = min(len(hue), y + 128)
+        start = max(0, y - 2)
+        stop = min(len(hue), end + 2)
+        pad = ((2 - (y - start), 2 - (stop - end)), (2, 2))
+        base, trial = (np.pad(table[img[start:stop, :, 0]], pad, mode="reflect")
+                       for img in (native, hue))
+        if kernel(base, trial, trial.size, trial.shape[1]):
+            raise ValueError("Cannot combine ZR Monochrome detail")
+        proposed = prophoto.encode(trial[2:-2, 2:-2])
+        codes = native[y:end, :, 0]
+        grey = np.where((codes == 0) | (codes == 65535), codes, np.clip(proposed, 1, 65534))
+        yield np.repeat(grey[..., None], 3, axis=-1).tobytes()
+
+
+def render(source, output, *, replay=False, canon_orientation=None, linear=None, shadows=False, zr=False):
+    if zr and (linear is None or shadows):
+        raise ValueError("ZR detail requires a native baseline without shadow weighting")
     if shadows and linear is None:
         raise ValueError("Shadow weighting requires a linear baseline")
     canon = canon_orientation is not None
@@ -107,16 +130,19 @@ def render(source, output, *, replay=False, canon_orientation=None, linear=None,
             raise ValueError("Expected a matching grayscale baseline")
     codes = np.arange(65536, dtype=np.uint16)
     table = prophoto.lab(np.repeat(codes[:, None], 3, axis=1))[:, 0]
-    light = np.ascontiguousarray(table.astype(np.float32)[rgb[..., 0]])
-    library = profile_render._library("mono_detail.zig")
-    kernel = library.sg_mono_replay_detail if replay else library.sg_mono_detail
-    kernel.argtypes = [np.ctypeslib.ndpointer(np.float32, ndim=2, flags="C_CONTIGUOUS,WRITEABLE"),
-                       ct.c_size_t, ct.c_size_t, ct.c_size_t]
-    kernel.restype = ct.c_int
-    if kernel(light, light.size, width, height):
-        raise ValueError("Cannot filter monochrome detail")
 
     def strips():
+        if zr:
+            yield from _zr_strips(rgb, linear, table)
+            return
+        light = np.ascontiguousarray(table.astype(np.float32)[rgb[..., 0]])
+        library = profile_render._library("mono_detail.zig")
+        kernel = library.sg_mono_replay_detail if replay else library.sg_mono_detail
+        kernel.argtypes = [np.ctypeslib.ndpointer(np.float32, ndim=2, flags="C_CONTIGUOUS,WRITEABLE"),
+                           ct.c_size_t, ct.c_size_t, ct.c_size_t]
+        kernel.restype = ct.c_int
+        if kernel(light, light.size, width, height):
+            raise ValueError("Cannot filter monochrome detail")
         if canon:
             gray = np.empty((height, width), dtype=np.uint16)
         for y in range(0, height, 128):
