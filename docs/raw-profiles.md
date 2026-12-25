@@ -5659,6 +5659,37 @@ All three one-stop comparisons used
 matching neutral captures at both exposures. This is a development
 set from one shoot. We have yet to verify other lighting and scenes.
 
+#### Separate grayscale conversion from local contrast on iPhone
+
+On Main and Ultra Wide, correcting the grayscale response alone would
+reduce the one-stop error in the final image but increase it in the
+profile effect. The two measurements use different baselines.
+
+For each pixel, take L* at +1 EV minus L* at 0 EV. Compare that
+change in normal Adobe Monochrome with the native profile TIFF. For
+the profile effect, first subtract each renderer’s ordinary neutral
+L* at the same exposure. Keep these neutral values fixed during subtraction.
+
+To isolate the error before local contrast, set Lightroom Clarity to
+−8 to cancel the profile’s +8 and compare with `--replay-source`.
+Subtract this signed one-stop error from the normal error at each
+pixel, then compute RMS. This leaves the measured contrast difference,
+including the native finishing pass. The subtraction uses Lightroom
+as a diagnostic and produces no new render.
+
+| Rear camera | Final RMS (L*) | Final RMS after subtraction (L*) | Profile effect RMS (L*) | Profile effect RMS after subtraction (L*) |
+|---|---:|---:|---:|---:|
+| Main | 1.1102 | 0.3631 | 0.6664 | 0.7327 |
+| Ultra Wide | 1.0557 | 0.2414 | 0.5864 | 0.6042 |
+| Telephoto | 0.6092 | 0.2434 | 0.4086 | 0.2989 |
+
+Each row covers all 48,771,072 pixels from one public frame at both
+exposures. The Lightroom Classic 16.1 repeats matched for all six
+neutral, six normal and six Clarity controls. Across the three pairs,
+the subtraction removed all 5,488 final errors and 3,388 profile effect
+errors of at least 3 L* in magnitude. Test grayscale conversion and
+the ordinary neutral response together before changing either default.
+
 #### Check iPhone neutral at +1 EV
 
 The reference capture already exports a neutral frame with
