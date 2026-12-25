@@ -350,49 +350,32 @@ class SDRTests(unittest.TestCase):
     def test_q3_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.check_sdr_inputs(b"Expected a supported full-size Q3 DNG")
 
-    def test_r6_sdr_requires_a_converted_dng_and_rejects_import(self):
-        self.command[-1] = "--r6-import"
-        self.assertIn(b"--r6-sdr at 0 or +1 EV only", self.reject())
+    def test_r6_sdr_requires_cr3_or_converted_dng_and_rejects_import(self):
+        for mode in ("--r6-import", "--r6-probe"):
+            self.command[-1] = mode
+            self.assertIn(b"--r6-sdr at 0 or +1 EV only", self.reject())
         self.command[-1] = "--r6-sdr"
-        raw, cr3, dcp, look = (self.root / name for name in ("bad.dng", "bad.CR3", "bad.dcp", "look.xmp"))
-        for path in (raw, cr3, dcp):
-            path.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        usage = b"--r6-sdr CONVERTED.DNG PROFILE.dcp NEW.tif [LOOK.xmp] [--perturbed]"
-        self.assertIn(usage, self.reject(cr3, dcp, self.output))
-        self.assertIn(usage, self.reject(*args, "--mono-neutral"))
-        self.assertIn(usage, self.reject(*args, "--perturbed", "--perturbed"))
-        self.assertIn(usage, self.reject(*args, look, look))
-        self.assertIn(b"R6 Mark III DNG", self.reject(*args))
-        for xml in (COLOR, MONO):
-            look.write_text(xml)
-            self.assertIn(b"R6 Mark III DNG", self.reject(*args, look, "--perturbed"))
-            self.assertIn(b"R6 Mark III DNG", self.reject(*args, look))
-        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg")))
-        self.output.write_bytes(b"keep")
-        self.assertIn(b"already exists", self.reject(*args))
-        self.assertEqual(self.output.read_bytes(), b"keep")
-
-    def test_r6_probe_requires_private_input_and_new_tiff(self):
-        probe, dcp, look = (self.root / name for name in ("bad.r6probe", "bad.dcp", "look.xmp"))
-        probe.write_bytes(b"invalid")
+        dcp, look = self.root / "bad.dcp", self.root / "look.xmp"
         dcp.write_bytes(b"invalid")
-        look.write_text(MONO)
-        args = [probe, dcp, self.output]
-        self.command[-1] = "--r6-sdr"
-        self.assertIn(b"--r6-sdr CONVERTED.DNG", self.reject(*args))
-        self.command[-1] = "--r6-probe"
-        usage = b"--r6-probe INPUT.r6probe PROFILE.dcp NEW.tif [LOOK.xmp] [--perturbed]"
-        for suffix in (".CR3", ".DNG"):
-            self.assertIn(usage, self.reject(probe.with_suffix(suffix), dcp, self.output))
-        for extra in (("--import",), ("--perturbed", "--perturbed"), (look, look)):
-            self.assertIn(usage, self.reject(*args, *extra))
-        self.assertIn(b"R6 Mark III probe", self.reject(*args))
-        self.assertIn(b"R6 Mark III probe", self.reject(*args, look, "--perturbed"))
-        self.assertIn(b"TIFF", self.reject(probe, dcp, self.output.with_suffix(".jpg")))
-        self.output.write_bytes(b"keep")
-        self.assertIn(b"already exists", self.reject(*args))
-        self.assertEqual(self.output.read_bytes(), b"keep")
+        usage = b"--r6-sdr ORIGINAL.CR3|CONVERTED.DNG PROFILE.dcp NEW.tif [LOOK.xmp] [--perturbed]"
+        self.assertIn(usage, self.reject(self.root / "bad.r6probe", dcp, self.output))
+        invalid = b"R6 Mark III CR3 or converted DNG"
+        for name in ("bad.dng", "bad.CR3"):
+            raw = self.root / name
+            raw.write_bytes(b"invalid")
+            args = [raw, dcp, self.output]
+            for extra in (("--import",), ("--mono-neutral",), ("--perturbed", "--perturbed"), (look, look)):
+                self.assertIn(usage, self.reject(*args, *extra))
+            self.assertIn(invalid, self.reject(*args))
+            for xml in (COLOR, MONO):
+                look.write_text(xml)
+                self.assertIn(invalid, self.reject(*args, look, "--perturbed"))
+                self.assertIn(invalid, self.reject(*args, look))
+            self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg")))
+            self.output.write_bytes(b"keep")
+            self.assertIn(b"already exists", self.reject(*args))
+            self.assertEqual(self.output.read_bytes(), b"keep")
+            self.output.unlink()
 
     def test_iphone_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--iphone-sdr"
@@ -405,6 +388,13 @@ class SDRTests(unittest.TestCase):
         self.assertIn(message, self.reject(*args, "--mono-neutral"))
         self.assertIn(b"--mono-neutral [--perturbed]", self.reject(*args, "look.xmp", "--mono-neutral", "--perturbed"))
         self.assertIn(message, self.reject(*args, "--mono-neutral", "--perturbed"))
+
+    @unittest.skipUnless(os.getenv("R6_CR3") and os.getenv("R6_DCP"),
+                         "requires an upright ISO 100 R6 Mark III original and matching local profile")
+    def test_r6_cr3_sdr_prophoto_and_optional_looks(self):
+        self.command[-1] = "--r6-sdr"
+        self.check_invalid_profiles(os.environ["R6_CR3"], os.environ["R6_DCP"])
+        self.check_sdr_looks("R6", "R6_CR3")
 
     @unittest.skipUnless(os.getenv("R6_DNG") and os.getenv("R6_DCP"),
                          "requires an upright ISO 100 R6 Mark III conversion and matching local profile")

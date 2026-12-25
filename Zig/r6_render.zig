@@ -1,4 +1,4 @@
-//! Controlled ISO 100 R6 Mark III renders from a converted DNG or the offline camera probe.
+//! Controlled ISO 100 R6 Mark III renders from an original CR3 or its lossless DNG conversion.
 const std = @import("std");
 const sdr = @import("sdr_profile.zig");
 const profile = @import("profile_render.zig");
@@ -10,12 +10,28 @@ const RGB = [3]f64;
 const count = camera.width * camera.height;
 
 const mosaic = @import("r6_mosaic.zig");
-const probe = @import("r6_probe.zig");
+const cr3 = @import("r6_cr3.zig");
+const crx = @import("r6_crx.zig");
 const geometry = @import("r6_geometry.zig");
 
+const Source = struct {
+    cal: mosaic.Calibration,
+    geometry: geometry.Geometry,
+    planes: ?crx.Planes,
+};
+
+fn inspect(data: []const u8) !Source {
+    if (std.mem.startsWith(u8, data, "II")) return .{
+        .cal = try mosaic.calibration(data),
+        .geometry = try geometry.read(data),
+        .planes = null,
+    };
+    const file = try cr3.read(data);
+    return .{ .cal = file.cal, .geometry = file.geometry, .planes = file.planes };
+}
+
 export fn sg_r6_supported(bytes: [*]const u8, len: usize) bool {
-    _ = geometry.read(bytes[0..len]) catch return false;
-    _ = mosaic.calibration(bytes[0..len]) catch return false;
+    _ = inspect(bytes[0..len]) catch return false;
     return true;
 }
 
@@ -50,21 +66,14 @@ fn expand(pixels: [][4]u16) void {
 export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool) c_int {
     if (w != camera.width or h != camera.height) return 1;
     const data = bytes[0..len];
-    const g = geometry.read(data) catch return 1;
-    const cal = mosaic.calibration(data) catch return 1;
-    const raw = mosaic.decode(std.heap.page_allocator, data) catch return 1;
-    return renderSensor(raw, g, cal, dcp, dcp_len, rgba, table, table_len, points, points_len, mono, perturbed);
-}
-
-export fn sg_r6_probe_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool) c_int {
-    if (w != camera.width or h != camera.height) return 1;
-    const frame = probe.read(bytes[0..len]) catch return 1;
-    const raw = frame.copySensor(std.heap.page_allocator) catch return 1;
-    return renderSensor(raw, frame.geometry, frame.cal, dcp, dcp_len, rgba, table, table_len, points, points_len, mono, perturbed);
-}
-
-fn renderSensor(raw: []u16, g: geometry.Geometry, cal: mosaic.Calibration, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool) c_int {
+    const file = inspect(data) catch return 1;
+    const cal = file.cal;
+    const g = file.geometry;
     const allocator = std.heap.page_allocator;
+    const raw = if (file.planes) |planes|
+        crx.decode(allocator, planes) catch return 1
+    else
+        mosaic.decode(allocator, data) catch return 1;
     const output: [*]Pixel = @ptrCast(rgba);
     const floor = blk: {
         const rgb = reconstruct(allocator, raw, cal.neutral) catch return 1;

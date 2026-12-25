@@ -56,7 +56,7 @@ package enum ProfileCamera: String, Sendable {
     }
 
     fileprivate static let invalidR6 = Failure(
-        "Expected a supported upright lossless R6 Mark III DNG at ISO 100 with an RF20mm, RF45mm or RF50mm lens."
+        "Expected a supported upright lossless R6 Mark III CR3 or converted DNG at ISO 100 with an RF20mm, RF45mm or RF50mm lens."
     )
 }
 
@@ -90,7 +90,7 @@ extension Photo {
     package var profileCamera: ProfileCamera? {
         switch (format, camera.trimmingCharacters(in: .whitespacesAndNewlines)) {
         case ("CR2", "Canon EOS 5D Mark IV") where cameraSettings.iso == 100: .canon5d4
-        case ("DNG", "Canon EOS R6 Mark III") where cameraSettings.iso == 100: .r6
+        case (let type, "Canon EOS R6 Mark III") where (type == "CR3" || type == "DNG") && cameraSettings.iso == 100: .r6
         case ("DNG", "RICOH GR III"): .gr3
         case ("DNG", "LEICA Q3") where (100...500).contains(cameraSettings.iso ?? 0): .q3
         case _ where proRAWCandidate: .iphone
@@ -124,7 +124,7 @@ extension Imaging {
     package static func renderProfileTIFF(_ raw: Data, camera: ProfileCamera, dcp: Data, look: SDRLook?,
                                           imported: Bool = false, detail: Bool = false,
                                           perturbed: Bool = false, monoNeutral: Bool = false,
-                                          replaySource: Bool = false, r6Probe: Bool = false) throws -> CGImage {
+                                          replaySource: Bool = false) throws -> CGImage {
         try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
             var width = 0, height = 0
@@ -135,7 +135,7 @@ extension Imaging {
                 }
             case .r6:
                 guard !imported, !detail, !monoNeutral else {
-                    throw Failure("R6 Mark III DNG export supports controlled profiles only.")
+                    throw Failure("R6 Mark III export supports controlled profiles only.")
                 }
                 (width, height) = (6960, 4640)
             case .q3:
@@ -170,9 +170,8 @@ extension Imaging {
                                                   table.baseAddress, table.count, points, curve.count, mono,
                                                   imported, perturbed, detail, replaySource)
                             case .r6:
-                                let render = r6Probe ? sg_r6_probe_sdr : sg_r6_sdr
-                                return render(source, bytes.count, profile, input.count, rgba, width, height,
-                                              table.baseAddress, table.count, points, curve.count, mono, perturbed)
+                                return sg_r6_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                 table.baseAddress, table.count, points, curve.count, mono, perturbed)
                             case .q3:
                                 if replaySource {
                                     return sg_q3_sdr_replay(source, bytes.count, profile, input.count, rgba, width, height,
@@ -204,7 +203,6 @@ extension Imaging {
             }
             switch status {
             case 0: break
-            case 1 where camera == .r6 && r6Probe: throw Failure("Invalid R6 Mark III probe.")
             case 1 where camera == .r6: throw ProfileCamera.invalidR6
             case 1 where camera == .iphone: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
             case 1 where camera == .a7iv: throw Failure("Expected a supported upright full-size α7 IV ARW.")

@@ -849,7 +849,7 @@ The sRGB checks verify delivery only. This comparison has no iPhone
 
 These switches affect only the offline probe. Keep the isolated Adobe Color replay unchanged and score controlled neutral first. Use the same Lightroom build, process and ramp. Compare the combined Look separately. Neither test measures untouched import.
 
-**Canon R6 Mark III.** Convert a copy of the same CR3 to a lossless mosaic DNG in the dedicated catalogue. Verify identical sensor samples and physical crop before pairing. Keep the native CR3 as the pixel source. The DNG provides the exposure offset and camera calibration. A matching model, crop and white balance alone cannot prove source identity.
+**Canon R6 Mark III paired probe.** For the earlier LibRaw comparison, convert a copy of the same CR3 to a lossless mosaic DNG in the dedicated catalogue. Verify identical sensor samples and physical crop before pairing. Keep the native CR3 as the pixel source. The DNG provides the exposure offset and camera calibration. A matching model, crop and white balance alone cannot prove source identity.
 
 ```sh
 LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$cr3" "$canon_dcp" auto \
@@ -875,15 +875,17 @@ Each of eight Bayer charts varies As Shot gains and includes 16 bands at 24 inpu
 
 ### Export a controlled R6 Mark III TIFF
 
-Use the [File menu](../README.md#export-an-r6-mark-iii-profile-tiff) for Adobe Color or Adobe Monochrome. RenderPairs also accepts a neutral control. Each command takes one upright, full-size ISO 100 lossless DNG converted in Lightroom Classic and a matching local Adobe Standard DCP. Use a new output path for each render.
+Use the [File menu](../README.md#export-an-r6-mark-iii-profile-tiff) for Adobe Color or Adobe Monochrome at 0 EV. Select an upright, full-size ISO 100 RAW CR3 or its lossless DNG conversion from Lightroom Classic. Supported lenses are the RF20mm F1.4 L VCM, RF45mm F1.2 STM and RF50mm F1.4 L VCM. C-RAW is unsupported.
+
+RenderPairs also accepts a neutral control. Set `raw` to the CR3 or DNG path and supply the matching local Adobe Standard DCP. Use a new output path for each render.
 
 ```sh
-Scripts/zig.sh render -- --r6-sdr "$dng" "$canon_dcp" neutral.tif
-Scripts/zig.sh render -- --r6-sdr "$dng" "$canon_dcp" color.tif "$color_xmp"
-Scripts/zig.sh render -- --r6-sdr "$dng" "$canon_dcp" mono.tif "$mono_xmp"
+Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" neutral.tif
+Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" color.tif "$color_xmp"
+Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" mono.tif "$mono_xmp"
 ```
 
-The Zig decoder reads the 7144 × 4760 RGGB mosaic. It keeps four columns and two rows outside the active area for relative interpolation. Red and blue gains come from AsShotNeutral. It applies the mandatory per-channel warp, uses the DNG calibration and exposure offset and writes the 6960 × 4640 crop in 16-bit ProPhoto RGB. The app and RenderPairs share this path. Neither needs LibRaw for these DNGs. Direct CR3 profile TIFFs, optional distortion and shading and other Develop edits are outside this command. Monochrome omits +8 Clarity.
+The app and RenderPairs decode both formats in Zig without LibRaw. They retain four columns and two rows outside the active area for relative Bayer interpolation, apply the per-channel warp and write the 6960 × 4640 crop in 16-bit ProPhoto RGB. The DNG supplies AsShotNeutral, calibration and the exposure offset. The [original CR3 path](#compare-an-original-r6-mark-iii-cr3) uses Canon metadata. Both skip optional distortion and shading corrections and Develop edits. Monochrome omits +8 Clarity.
 
 On twelve public ISO 100 conversions from the three tested lenses, all 36 controlled renders passed against matching, repeatable Lightroom Classic 16.1 exports at process 15.4. The prior column uses the offline DHT/DCB reconstruction below on the same frames. Each value averages twelve full-frame measurements. Lower ΔE00 is better.
 
@@ -901,19 +903,20 @@ At +1 EV, eleven eligible frames passed in each Adobe profile. With relative int
 
 ### Compare an original R6 Mark III CR3
 
-Build [the tested LibRaw revision](#run-the-camera-space-probe) locally. Use an upright, full-size ISO 100 RAW from the RF20mm F1.4 L VCM, RF45mm F1.2 STM or RF50mm F1.4 L VCM. Supply the local Adobe Standard DCP and a new TIFF path. Omit the XMP for neutral or append `--perturbed` for +1 EV.
+Use the [same RenderPairs command](#export-a-controlled-r6-mark-iii-tiff) directly on the original CR3. For example, compare Adobe Color at 0 EV and Adobe Monochrome at +1 EV.
 
 ```sh
-export LIBRAW_ROOT="$PWD/.build/LibRaw"
-Scripts/r6-cr3.sh "$cr3" "$canon_dcp" color.tif "$color_xmp"
-Scripts/r6-cr3.sh "$cr3" "$canon_dcp" mono.tif "$mono_xmp" --perturbed
+Scripts/zig.sh render -- --r6-sdr "$cr3" "$canon_dcp" cr3-color.tif "$color_xmp"
+Scripts/zig.sh render -- --r6-sdr "$cr3" "$canon_dcp" cr3-mono-plus.tif "$mono_xmp" --perturbed
 ```
 
-The command checks the camera, lens, crop, levels and lossless CRX layout. LibRaw unpacks the 14-bit raster and locates the Canon colour and lens tables. The script passes these to RenderPairs in a private temporary directory and removes it on exit. The desktop TIFF command still requires a converted DNG. LibRaw stays outside the app.
+Silvergrain checks the camera, lens, crop, levels and lossless CRX layout before rendering. The native decoder recovered the same 7144 × 4760 RGGB mosaic as the paired lossless DNG on all 15 public files. Every one of the 34,005,440 sensor samples per frame matched, including the margins.
 
 Zig derives the As Shot gains and daylight calibration from Canon ColorData v66. It fits red and blue radial displacement separately against the recorded radii and leaves green fixed. The ISO 100 recipe assumes a +0.26 EV baseline and the matching Adobe calibration signature. The daylight reference, radial normalization and correction limit are empirical. The sensor crop, relative Bayer interpolation and subsequent processing are shared with the DNG path.
 
-On the twelve public development frames above, the original CR3 and converted DNG produced identical RGB16 pixels in all 36 comparisons at 0 EV and all 27 eligible comparisons at +1 EV. This checks the input path against the existing Lightroom controls. It does not establish parity on other scenes, C-RAW, untouched imports, optional distortion and shading, or Develop edits.
+In the earlier comparison using LibRaw to unpack the twelve public development frames above, the original CR3 and converted DNG produced identical RGB16 pixels in all 36 comparisons at 0 EV and all 27 eligible comparisons at +1 EV. This checks the input path against the existing Lightroom controls. It does not establish parity on other scenes, C-RAW, untouched imports, optional distortion and shading, or Develop edits.
+
+Three further exposures from the [Photography Blog review](https://www.photographyblog.com/reviews/canon_eos_r6_mark_iii_review) tested the frozen calibration. Samples 04 (RF45mm) and 39 (RF20mm) each passed neutral at 0 EV and both Adobe profiles at 0 and +1 EV against Lightroom. On sample 35 (RF20mm), the upper-left registration tile was ambiguous in all five comparisons. We excluded those comparisons from colour scoring. All three exposures remain in the sensor check.
 
 ### Render a converted R6 Mark III DNG
 

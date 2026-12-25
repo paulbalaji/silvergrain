@@ -1,56 +1,36 @@
-//! Read the temporary unpacked sensor and Canon tables from Scripts/r6-probe.cpp.
-//! Constants here describe the measured ISO 100 R6 Mark III controls only.
+//! Per-frame ISO 100 CR3 calibration from Canon ColorData and lens samples.
 const std = @import("std");
 const mosaic = @import("r6_mosaic.zig");
 const Geometry = @import("r6_geometry.zig").Geometry;
-
-const magic = "SGR6RAW1";
-const color_start = magic.len + 6;
-const lens_start = color_start + 3778 * 2;
-const raster_start = lens_start + 1500;
-const samples = mosaic.sensor_width * mosaic.sensor_height;
+const container = @import("r6_container.zig");
+const identity = @import("r6_identity.zig");
+const crx = @import("r6_crx.zig");
 
 pub const Frame = struct {
     cal: mosaic.Calibration,
     geometry: Geometry,
-    raster: []align(1) const u16,
-
-    pub fn copySensor(frame: Frame, allocator: std.mem.Allocator) ![]u16 {
-        const raw = try allocator.alloc(u16, frame.raster.len);
-        errdefer allocator.free(raw);
-        for (raw, frame.raster) |*dest, value| {
-            if (value > 16383) return error.InvalidSample;
-            dest.* = value;
-        }
-        return raw;
-    }
+    planes: crx.Planes,
 };
 
 pub fn read(data: []const u8) !Frame {
-    if (data.len != raster_start + 2 * samples or !std.mem.startsWith(u8, data, magic))
-        return error.InvalidProbe;
-    const gains = std.mem.bytesAsSlice(u16, data[magic.len..color_start]);
-    const color = std.mem.bytesAsSlice(u16, data[color_start..lens_start]);
-    const lens = std.mem.bytesAsSlice(u16, data[lens_start..raster_start]);
+    const boxes = try container.parse(data);
+    const camera = try identity.read(boxes);
     return .{
-        .cal = try calibration(gains[0], gains[1], color),
-        .geometry = try optics(gains[2], lens),
-        .raster = std.mem.bytesAsSlice(u16, data[raster_start..]),
+        .cal = try calibration(camera.neutral, std.mem.bytesAsSlice(u16, boxes.color)),
+        .geometry = try optics(camera.focal, std.mem.bytesAsSlice(u16, boxes.lens)),
+        .planes = try crx.parse(boxes.raw),
     };
 }
 
-fn calibration(red: u16, blue: u16, c: []align(1) const u16) !mosaic.Calibration {
-    // Canon ColorData v66 stores As Shot and Daylight in RGGB order.
-    if (c[0] != 66 or c[105] != red or c[108] != blue or
-        c[106] != 1024 or c[107] != 1024 or c[111] != 1024 or c[112] != 1024)
-        return error.InvalidColor;
-    for ([_]u16{ red, blue, c[110], c[113] }) |gain| {
+fn calibration(neutral: [3]f64, c: []align(1) const u16) !mosaic.Calibration {
+    if (c[111] != 1024 or c[112] != 1024) return error.InvalidColor;
+    for ([_]u16{ c[110], c[113] }) |gain| {
         if (gain < 1024 or gain > 16383) return error.InvalidColor;
     }
     // Model daylight reference inferred from the paired conversions.
     // The profile signature and baseline are assumptions of this recipe.
     return .{
-        .neutral = .{ 1024 / float(red), 1, 1024 / float(blue) },
+        .neutral = neutral,
         .diagonal = .{ @round(1938e4 / float(c[110])) / 1e4, 1, @round(1736e4 / float(c[113])) / 1e4 },
         .signature = "com.adobe",
         .baseline = 0.26,
@@ -113,23 +93,19 @@ fn optics(mm: u16, lens: []align(1) const u16) !Geometry {
     return .{ .planes = planes, .wide = mm == 20, .radius = std.math.hypot(@as(f64, 3492), 2332) };
 }
 
-test "R6 probe requires matching As Shot gains and daylight calibration" {
+test "R6 calibrates from the daylight gains independently of As Shot" {
     var color: [114]u16 = @splat(1024);
-    color[0] = 66;
-    color[105] = 2048;
-    color[108] = 1536;
+    const neutral = [3]f64{ 0.5, 1, 2.0 / 3.0 };
     color[110] = 2000;
     color[113] = 1800;
-    const cal = try calibration(2048, 1536, &color);
+    const cal = try calibration(neutral, &color);
     try std.testing.expectEqual([3]f64{ 0.5, 1, 2.0 / 3.0 }, cal.neutral);
     try std.testing.expectEqual([3]f64{ 0.969, 1, 0.9644 }, cal.diagonal);
-    try std.testing.expectError(error.InvalidColor, calibration(2047, 1536, &color));
     color[113] = 0;
-    try std.testing.expectError(error.InvalidColor, calibration(2048, 1536, &color));
-    try std.testing.expectError(error.InvalidProbe, read(magic));
+    try std.testing.expectError(error.InvalidColor, calibration(neutral, &color));
 }
 
-test "R6 probe fits signed lateral displacement and rejects inconsistent tables" {
+test "R6 CR3 fits signed lateral displacement and rejects inconsistent tables" {
     var lens: [750]u16 = @splat(0);
     lens[0] = 20484;
     lens[1] = 1500;
@@ -161,14 +137,4 @@ test "R6 probe fits signed lateral displacement and rejects inconsistent tables"
     lens[523] = 370;
     lens[243] = 24;
     try std.testing.expectError(error.InvalidTable, optics(20, &lens));
-}
-
-test "R6 probe preserves highlights up to the 14-bit limit" {
-    const alloc = std.testing.allocator;
-    var frame = Frame{ .geometry = undefined, .cal = undefined, .raster = &.{ 13995, 16383 } };
-    const raw = try frame.copySensor(alloc);
-    defer alloc.free(raw);
-    try std.testing.expectEqual(@as(u16, 16383), raw[1]);
-    frame.raster = &.{ 512, 16384 };
-    try std.testing.expectError(error.InvalidSample, frame.copySensor(alloc));
 }

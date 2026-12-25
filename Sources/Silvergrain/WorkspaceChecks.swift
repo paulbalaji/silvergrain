@@ -298,14 +298,17 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     var cr3 = try workspacePhoto(root.appending(path: "r6.CR3"), bytes: Data([18]), camera: r6Model,
                                  width: 6960, height: 4640)
     cr3.exif = r6.exif
+    cr3.exif?.iso = 200
+    guard cr3.profileCamera == nil else { throw Failure("Unsupported R6 Mark III CR3 ISO") }
+    cr3.exif?.iso = 100
     try catalogue.save([first, jpeg, ricoh, other, nikon, leica, canon, sony, r6, cr3])
     let lib = try Library(catalogue: catalogue)
-    lib.select(cr3)
-    guard lib.profileSelection == nil, lib.profileExportTitle == nil else { throw Failure("CR3 selected for R6 DNG export") }
-    lib.select(r6)
-    guard lib.profileSelection?.id == r6.id, lib.profileSelection?.profileCamera == .r6,
-          lib.profileExportTitle == "Export R6 Mark III TIFF",
-          lib.proRAWSelection == nil else { throw Failure("R6 Mark III DNG selection") }
+    for photo in [cr3, r6] {
+        lib.select(photo)
+        guard lib.profileSelection?.id == photo.id, lib.profileSelection?.profileCamera == .r6,
+              lib.profileExportTitle == "Export R6 Mark III TIFF",
+              lib.proRAWSelection == nil else { throw Failure("R6 Mark III \(photo.format) selection") }
+    }
     lib.select(sony)
     guard lib.profileSelection?.id == sony.id, lib.profileSelection?.profileCamera == .a7iv,
           lib.profileExportTitle == "Export Sony α7 IV TIFF",
