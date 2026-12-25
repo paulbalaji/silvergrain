@@ -5892,12 +5892,12 @@ The [desktop TIFF command](../README.md#export-a-sony-α7-iv-profile-tiff)
 uses the same controlled Adobe Color and Adobe Monochrome renderer at
 0 EV. It checks the original for the ILCE-7M4 model, upright orientation,
 the full-size mosaic and active lateral correction tables. The measured
-combinations are compressed ISO 250 and lossless ISO 100. The command
-skips Monochrome Clarity +8, optional import distortion and shading,
-import detail and Develop adjustments. Neutral, +1 EV and high ISO
-experiments remain offline.
+combinations are compressed ISO 250 and lossless ISO 100. Monochrome
+approximates +8 Clarity on compressed ISO 250 and omits it on lossless
+ISO 100. Both skip optional import distortion and shading, import detail
+and Develop adjustments. Neutral, +1 EV and high ISO remain offline.
 
-Desktop exports matched the offline renderer exactly on six public ARWs
+Before the contrast pass, desktop exports matched the offline renderer exactly on six public ARWs
 per Look, one compressed and five lossless. All 12 TIFFs passed against
 repeat Lightroom Classic 16.1 exports. Each frame had 32,741,376 pixels,
 nine aligned registration tiles and 77 aligned dense tiles. The table
@@ -5907,6 +5907,33 @@ shows the worst value of each metric across the six frames.
 |---|---:|---:|---:|
 | Adobe Color | 0.91469 | 2.70188 | 0.998258 |
 | Adobe Monochrome | 0.55331 | 1.71044 | 0.995293 |
+
+On the single compressed ISO 250 original, a local lightness pass now
+reduces fine peaks and adds broader contrast in the midtones. It leaves
+deep shadows and highlights alone. At +1 EV the correction reaches
+further into the shadows. We kept the lossless path unchanged after
+trials introduced false edges or missed more strong profile changes.
+
+Each row covers 32,741,376 pixels from the same ARW against repeated
+Lightroom Classic 16.1 exports (build 202612111216, process 15.4).
+All 9 required and 77 additional tiles aligned at each exposure.
+
+| Exposure | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after | Pixels ≥3 before | Pixels ≥3 after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 EV | 0.55331 | 0.44986 | 1.33550 | 1.11348 | 0.996091 | 0.997138 | 83,307 | 75,286 |
+| +1 EV | 0.61928 | 0.48264 | 1.65279 | 1.18889 | 0.994921 | 0.995749 | 131,853 | 71,064 |
+
+Mean ΔE00 fell in all 128 regions across the two 8×8 grids. At pixel
+and 4×4 scales we measured Y gradient error and counts of missed,
+reversed and spurious gradients in six brightness bands. Of 96 checks,
+72 improved and 24 tied. Black and white masks stayed unchanged.
+At +1 EV, 262,792 pixels still disagree with Lightroom on white clipping.
+The two exposures do not establish transfer to another scene.
+
+The [paired replay](reference-rendering.md#compare-the-paired-replay-on-the-sony-α7-iv)
+supplies its own contrast. To reproduce its original Monochrome input,
+append `--replay-source` after the Monochrome XMP and before any
+`--perturbed` flag. The lens comparisons below predate the contrast pass.
 
 Both measured layouts use +0.35 EV before the profile offset. The renderer
 uses the ARW as-shot neutral and the DCP directly. The diagonal calibration
@@ -6016,6 +6043,7 @@ Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$color_plus" "$color" --pertu
 Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$mono_plus" "$mono" --perturbed
 ```
 
+The following comparison predates local contrast on compressed ISO 250.
 Lightroom Classic 16.1 reproduced all nine exports per frame across two
 runs on seven public ARWs. We compared the +1 EV Looks to their own repeats
 and the neutral render to the two independent +1 EV neutral exports. Each

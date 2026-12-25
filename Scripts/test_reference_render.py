@@ -539,6 +539,27 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--a7iv-sdr"
         self.check_sdr_inputs("Expected a supported upright full-size α7 IV ARW".encode(), "other.ARW")
 
+    def test_a7iv_replay_source_requires_monochrome_at_both_exposures(self):
+        raw, dcp, look = (self.root / name for name in ("bad.ARW", "bad.dcp", "look.xmp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, self.output]
+        replay, plus = "--replay-source", "--perturbed"
+        usage = b"--a7iv-sdr ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]"
+        self.command[-1] = "--a7iv-sdr"
+        look.write_text(MONO)
+        for extra in ([replay], [replay, plus], [replay, look], [look, replay, replay], [look, plus, replay]):
+            with self.subTest(extra=extra):
+                self.assertIn(usage, self.reject(*args, *extra))
+        for flags in ([replay], [replay, plus]):
+            self.command[-1] = "--a7iv-sdr"
+            for xml, message in ((MONO, "full-size α7 IV ARW".encode()), (COLOR, b"requires Adobe Monochrome")):
+                look.write_text(xml)
+                self.assertIn(message, self.reject(*args, look, *flags))
+            for mode in ("--a7iv-import", "--a7iv-import-noise", "--a7iv-sdr-noise", "--a7iv-mono-noise"):
+                self.command[-1] = mode
+                self.assertIn(usage, self.reject(*args, look, *flags))
+
     def test_a7iv_sdr_noise_accepts_only_neutral_or_color_and_a_new_tiff(self):
         self.command[-1] = "--a7iv-sdr-noise"
         raw, dcp, look = (self.root / n for n in ("bad.ARW", "bad.dcp", "look.xmp"))
@@ -830,16 +851,20 @@ class SDRTests(unittest.TestCase):
             for endpoint in (0, 65535):
                 self.assertTrue(np.array_equal(native[rows, :, 0] == endpoint, replay[rows, :, 0] == endpoint))
 
-    def check_q3_replay(self, render, raw, mono, normal, brighter):
+    def check_replay_exposures(self, camera, render, raw, mono, normal, brighter):
         with tifffile.TiffFile(raw) as original:
             exif = original.pages[0].tags.valueof(34665)
+            if camera == "A7IV":
+                compressed = original.pages[0].pages[0].compression == 32767
         iso = exif.get("ISOSpeedRatings") if isinstance(exif, dict) else None
         levels = []
         for native, exposure in ((normal, []), (brighter, ["--perturbed"])):
             path = self.root / "replay.tif"
             replay = render(path, mono, "--replay-source", *exposure)
             self.check_replay_pixels(native, replay)
-            if isinstance(iso, int) and not 100 <= iso <= 500:
+            if camera == "A7IV":
+                self.assertEqual(identical(native, replay), not (compressed and iso == 250))
+            elif isinstance(iso, int) and not 100 <= iso <= 500:
                 self.assertTrue(identical(native, replay))
             levels.append(np.mean(prophoto.y(replay[::32, ::32])))
             path.unlink()
@@ -879,17 +904,18 @@ class SDRTests(unittest.TestCase):
                 self.assertIn(b"Nikon ZR directional + relative", result.stdout)
                 self.assertEqual(rgb.shape, (4032, 6048, 3))
             elif camera == "A7IV":
+                self.assertEqual(b"directional replay source" in result.stdout, "--replay-source" in look)
                 self.assertEqual(rgb.shape, (4672, 7008, 3))
             else:
                 self.assertEqual(sorted(rgb.shape[:2]), [6336, 9520])
             self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
             return rgb
 
-        def check_exposure(base, *look, q3_mono=False):
+        def check_exposure(base, *look, replay=False):
             path = self.root / "plus.tif"
             brighter = render(path, *look, "--perturbed")
-            if q3_mono:
-                self.check_q3_replay(render, raw, look[0], base, brighter)
+            if replay:
+                self.check_replay_exposures(camera, render, raw, look[0], base, brighter)
             sample = brighter[::32, ::32].copy()
             self.assertGreater(np.mean(prophoto.y(sample)), np.mean(prophoto.y(base[::32, ::32])))
             path.unlink()
@@ -912,7 +938,7 @@ class SDRTests(unittest.TestCase):
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
                 gray = variable == f"{camera}_MONO_XMP"
-                brighter = check_exposure(rgb, os.environ[variable], q3_mono=camera == "Q3" and gray)
+                brighter = check_exposure(rgb, os.environ[variable], replay=camera in ("Q3", "A7IV") and gray)
                 self.assertFalse(identical(brighter, plus))
                 self.assertEqual(identical(brighter[..., 0], brighter[..., 1]), gray)
                 if gray:

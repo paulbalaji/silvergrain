@@ -222,7 +222,7 @@ class MonoRenderTests(unittest.TestCase):
                     control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
                     exposure = ["--perturbed"] if ev else []
                     neutral_flags = ["--replay-source"] if mode == "--5d4-sdr" else []
-                    mono_flags = ["--replay-source"] if mode in ("--q3-sdr", "--5d4-sdr") else []
+                    mono_flags = ["--replay-source"] if mode in ("--q3-sdr", "--5d4-sdr", "--a7iv-sdr") else []
                     if mode == "--gr3-sdr" and not ev:
                         mono_flags = ["--replay-source"]
                     self.assertEqual(run.call_args_list, [

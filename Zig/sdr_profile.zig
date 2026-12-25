@@ -541,12 +541,17 @@ const sony_shading = @import("sony_shading.zig");
 // The optional lens calibration selects the untouched import
 // comparison. Both the Look and the calibration come from local files.
 pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, signed_noise: bool, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool, perturbed: bool) c_int {
-    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, mono, if (signed_noise) .signed else .directional, rows, row_count, zoom, perturbed);
+    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, mono, if (signed_noise) .signed else .directional, rows, row_count, zoom, perturbed, false);
+}
+
+// The calibrated replay supplies local contrast after combining its two inputs.
+pub export fn sg_a7iv_sdr_replay(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, perturbed: bool) c_int {
+    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, true, .directional, null, 0, false, perturbed, true);
 }
 
 // Controlled neutral and Adobe Color only. No import corrections or monochrome contrast.
 pub export fn sg_a7iv_sdr_noise(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, perturbed: bool) c_int {
-    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, false, .colour, null, 0, false, perturbed);
+    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, false, .colour, null, 0, false, perturbed, false);
 }
 
 fn sonyExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
@@ -568,7 +573,7 @@ test "Sony +1 EV doubles scene gain and preserves the base shoulder" {
     try std.testing.expectEqual(original, patch);
 }
 
-fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mode: @import("arw2_render.zig").Mode, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool, perturbed: bool) c_int {
+fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mode: @import("arw2_render.zig").Mode, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool, perturbed: bool, replay_source: bool) c_int {
     const sony = @import("sony_frame.zig");
     if (w != sony.width or h != sony.height) return 2;
     const imported = rows != null;
@@ -600,6 +605,8 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     const retain = mode == .signed and mono and input.layout == .lossless and input.iso == 12800;
     const retained = if (retain) allocator.alloc(u16, stride * rows_raw) catch return 5 else null;
     defer if (retained) |raw| allocator.free(raw);
+    const transform = Transform.init(p, "Sony ILCE-7M4", 0, input.neutral) catch return 4;
+    const ramp, const patch = sonyExposure(transform.neutral, ev, perturbed) catch return 4;
     const camera = sony.corrected(allocator, &input, mode, if (shading) |*values| values else null, retained) catch |err| {
         return switch (err) {
             error.ExpectedLosslessIso12800 => 9,
@@ -607,9 +614,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
             else => 1,
         };
     };
-    defer allocator.free(camera);
-    const transform = Transform.init(p, "Sony ILCE-7M4", 0, input.neutral) catch return 4;
-    const ramp, const patch = sonyExposure(transform.neutral, ev, perturbed) catch return 4;
+
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
     const status = runProfile(.{
@@ -625,7 +630,11 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
         .ramp = ramp,
         .response = &response,
     });
+    allocator.free(camera);
     if (status != 0) return status;
+    if (mono and mode == .directional and !replay_source and input.layout == .compressed and input.iso == 250) {
+        @import("mono_texture.zig").finish(allocator, rgba[0 .. w * h], w, if (perturbed) .a7iv_plus else .a7iv) catch return 7;
+    }
     if (mode == .colour) @import("sony_color_detail.zig").finish(allocator, rgba[0 .. w * h], w) catch return 7;
     if (retained) |raw| {
         // cameraFrame compacts the rows before interpolation. The green
@@ -663,6 +672,8 @@ test "Sony rejects mismatched dimensions, treatments and malformed originals bef
     try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true, null, 0, false, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, false, null, 0, false, false));
     try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr_replay("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 2), sg_a7iv_sdr_replay("", 0, "", 0, &pixel, 7008, 4671, null, 0, null, 0, true));
     const lens = [_]sony_shading.Row{.{ 50, 4, -1, 0, 0 }};
     try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, &lens, 1, false, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true, &lens, 1, false, false));
@@ -734,7 +745,7 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     allocator.free(camera);
     if (status != 0 or !mono) return status;
     if ((dng.importIso(input.root) catch 0) == 100)
-        @import("zr_mono_detail.zig").finish(allocator, rgba[0 .. w * h], w) catch return 7;
+        @import("mono_texture.zig").finish(allocator, rgba[0 .. w * h], w, .zr) catch return 7;
     return 0;
 }
 

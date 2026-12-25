@@ -1198,8 +1198,10 @@ excluded them from the table so each file has equal weight.
 
 Use the same hue chart and tone ramp as the Q3 and GR III. The script
 runs `--a7iv-sdr` twice with the same exposure, first for neutral and
-then with the Adobe Monochrome Look. The native columns below use that
-second render alone. We compared both methods with controlled Lightroom
+then with the Adobe Monochrome Look and `--replay-source` before any
+`--perturbed` flag. This keeps the original input at both exposures.
+The native columns below use that second render alone, before the
+[compressed ISO 250 contrast pass](raw-profiles.md#render-a-sony-sdr-comparison). We compared both methods with controlled Lightroom
 Classic 16.1 exports, build 202612111216, process 15.4. Neither method
 uses a Lightroom export of the subject as input.
 

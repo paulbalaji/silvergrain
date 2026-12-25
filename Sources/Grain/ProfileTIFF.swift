@@ -151,6 +151,9 @@ extension Imaging {
                     throw Failure("Expected a supported full-size GR III DNG.")
                 }
             case .a7iv:
+                if replaySource && (imported || detail || monoNeutral || look?.monochrome != true) {
+                    throw Failure("α7 IV replay requires controlled Adobe Monochrome.")
+                }
                 (width, height) = (7008, 4672)
             case .zr:
                 (width, height) = (6048, 4032)
@@ -196,6 +199,10 @@ extension Imaging {
                                                      table.baseAddress, table.count, points, curve.count, mono,
                                                      perturbed, monoNeutral)
                             case .a7iv:
+                                if replaySource {
+                                    return sg_a7iv_sdr_replay(source, bytes.count, profile, input.count, rgba, width, height,
+                                                              table.baseAddress, table.count, points, curve.count, perturbed)
+                                }
                                 return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                    table.baseAddress, table.count, points, curve.count, mono,
                                                    false, nil, 0, false, perturbed)

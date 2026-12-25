@@ -1,12 +1,14 @@
-//! Lossless Nikon ZR, ISO 100, controlled SDR Monochrome only.
-//! The same L* response is used at zero and +1 EV.
+//! Controlled SDR Monochrome for lossless Nikon ZR and compressed Sony α7 IV.
 const std = @import("std");
 const detail = @import("mono_detail.zig");
 const scene = @import("import_scene.zig");
 const sdr = @import("sdr_profile.zig");
 const Pixel = [4]u16;
 
+pub const Mode = enum { zr, a7iv, a7iv_plus };
+
 const Source = struct {
+    mode: Mode,
     pixels: []const Pixel,
     width: usize,
     table: []const f32,
@@ -36,7 +38,16 @@ const Source = struct {
         }
         const mean_square = energy / 4;
         const fine = (0.14 * near - 0.06 * far + 0.10 * (near + diagonal) / (1 + mean_square)) / 4;
-        const gain = @min(1, c / 18, @max(0, (88 - c) / 24)) * (0.105 - 0.00047 * c);
+        // On compressed ARW, boosting the broad signal in shadows can obscure
+        // faint transitions. Delay it until the fine correction has faded in.
+        const gain = switch (self.mode) {
+            .zr => @min(1, c / 18, @max(0, (88 - c) / 24)) * (0.105 - 0.00047 * c),
+            .a7iv, .a7iv_plus => blk: {
+                const start: f32 = if (self.mode == .a7iv) 28 else 24;
+                const strength: f32 = if (signal > 0) 0.06 else 0.04;
+                break :blk @min(1, @max(0, (c - start) / 16), @max(0, (88 - c) / 24)) * strength;
+            },
+        };
         const value = c + gain * signal - fine / (1 + mean_square / 64);
         return if (value > 0 and value < 100) value else c;
     }
@@ -72,7 +83,12 @@ fn restore(light: []const f32, i: usize, width: usize) f32 {
     return c + strength * activity / (activity + 12) * change;
 }
 
-pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize) !void {
+fn smooth(t: f32) f32 {
+    const x = std.math.clamp(t, 0, 1);
+    return x * x * (3 - 2 * x);
+}
+
+pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode: Mode) !void {
     const table = try allocator.alloc(f32, 65536);
     defer allocator.free(table);
     for (table, 0..) |*out, i| {
@@ -83,13 +99,23 @@ pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize) !void
     defer allocator.free(light);
     for (pixels, light) |p, *v| v.* = table[p[0]];
     try detail.contrast(light, width);
-    const src = Source{ .pixels = pixels, .table = table, .width = width };
+    const src = Source{ .mode = mode, .pixels = pixels, .table = table, .width = width };
     for (0..light.len / width) |y| {
         for (light[y * width ..][0..width], 0..) |*v, x| v.* = src.estimate(x, y, v.*);
     }
     for (pixels, 0..) |*p, i| {
         if (p[0] == 0 or p[0] == 65535) continue;
-        const code = sdr.proPhoto(scene.fromLab(.{ restore(light, i, width), 0, 0 })[0]);
+        var value = restore(light, i, width);
+        if (mode != .zr) {
+            // Keep the original codes in deep shadows and bright flat fields.
+            const original = table[p[0]];
+            const floor: f32 = if (mode == .a7iv) 16 else 8;
+            if (original <= floor or original >= 92) continue;
+            const blend = smooth((92 - original) / 12) * smooth((original - floor) / 12);
+            value = original + blend * (value - original);
+            if (value == original or value <= 0 or value >= 100) continue;
+        }
+        const code = sdr.proPhoto(scene.fromLab(.{ value, 0, 0 })[0]);
         if (code != 0 and code != 65535) p.* = .{ code, code, code, p[3] };
     }
 }
@@ -97,7 +123,7 @@ pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize) !void
 test "ZR Monochrome keeps a constant field at the original code" {
     var frame: [65 * 69]Pixel = @splat(.{ 32123, 32123, 32123, 222 });
     const before = frame;
-    try finish(std.testing.allocator, &frame, 65);
+    try finish(std.testing.allocator, &frame, 65, .zr);
     try std.testing.expectEqualSlices(Pixel, &before, &frame);
 }
 
@@ -112,7 +138,7 @@ test "ZR Monochrome preserves endpoints, equal channels and alpha across texture
         p.* = .{ code, code, code, @intCast(i) };
     }
     const before = frame;
-    try finish(std.testing.allocator, &frame, 64);
+    try finish(std.testing.allocator, &frame, 64, .zr);
     var changed: usize = 0;
     for (frame, before) |p, q| {
         try std.testing.expectEqual(q[3], p[3]);
@@ -137,10 +163,44 @@ test "ZR shadow detail ignores the opposite side of a row break" {
 test "ZR contrast tapers before the highlight plateau and preserves shadow detail" {
     const frame: [25]Pixel = @splat(.{ 0, 0, 0, 0 });
     var table = [_]f32{76};
-    const src = Source{ .pixels = &frame, .width = 5, .table = &table };
+    const src = Source{ .mode = .zr, .pixels = &frame, .width = 5, .table = &table };
     try std.testing.expectApproxEqAbs(@as(f32, 76.3464), src.estimate(0, 4, 10), 0.00001);
     table[0] = 88;
     try std.testing.expectEqual(@as(f32, 88), src.estimate(4, 0, 10));
     table[0] = 9;
     try std.testing.expectApproxEqAbs(@as(f32, 8.49615), src.estimate(2, 2, -10), 0.00001);
+}
+
+test "compressed Sony delays broad contrast and uses less gain on the dark side" {
+    const frame: [25]Pixel = @splat(.{ 0, 0, 0, 0 });
+    var table = [_]f32{28};
+    const src = Source{ .mode = .a7iv, .pixels = &frame, .width = 5, .table = &table };
+    try std.testing.expectEqual(@as(f32, 28), src.estimate(0, 0, 10));
+    var plus = src;
+    plus.mode = .a7iv_plus;
+    try std.testing.expectApproxEqAbs(@as(f32, 28.15), plus.estimate(0, 0, 10), 0.00001);
+    table[0] = 48;
+    try std.testing.expectApproxEqAbs(@as(f32, 48.6), src.estimate(2, 2, 10), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 47.6), src.estimate(2, 2, -10), 0.00001);
+    table[0] = 88;
+    try std.testing.expectEqual(@as(f32, 88), src.estimate(4, 4, -10));
+}
+
+test "compressed Sony keeps shadow and highlight codes around textured midtones" {
+    var frame: [65 * 67]Pixel = undefined;
+    const codes = [_]u16{ 0, 5200, 29000, 31500, 44000, 62000, 65535 };
+    for (&frame, 0..) |*p, i| {
+        const code = codes[i % codes.len];
+        p.* = .{ code, code, code, @intCast(i) };
+    }
+    const before = frame;
+    try finish(std.testing.allocator, &frame, 65, .a7iv);
+    var changed: usize = 0;
+    for (before, frame) |a, b| {
+        if (a[0] <= 5200 or a[0] >= 62000) try std.testing.expectEqual(a, b);
+        try std.testing.expectEqual(a[3], b[3]);
+        try std.testing.expect(b[0] == b[1] and b[1] == b[2]);
+        if (a[0] != b[0]) changed += 1;
+    }
+    try std.testing.expect(changed > 0);
 }

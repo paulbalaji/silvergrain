@@ -149,6 +149,12 @@ int32_t sg_a7iv_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                     size_t points_len, bool monochrome, bool signed_noise,
                     const double *rows, size_t row_count, bool zoom, bool perturbed);
 
+// Directional Monochrome input for the calibrated replay, before local contrast.
+int32_t sg_a7iv_sdr_replay(const uint8_t *bytes, size_t len, const uint8_t *profile,
+                           size_t profile_len, uint16_t *rgba, size_t width, size_t height,
+                           const uint8_t *table, size_t table_len, const uint8_t *points,
+                           size_t points_len, bool perturbed);
+
 // Controlled neutral or Adobe Color with signed reconstruction on lossless ISO 12800.
 int32_t sg_a7iv_sdr_noise(const uint8_t *bytes, size_t len, const uint8_t *profile,
                           size_t profile_len, uint16_t *rgba, size_t width, size_t height,
