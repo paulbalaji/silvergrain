@@ -742,7 +742,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     allocator.free(camera);
     if (result != 0) return result;
     if (color_detail) {
-        @import("canon_color_detail.zig").finish(allocator, job.rgba, w, input.orientation, perturbed) catch return 7;
+        @import("canon_color_detail.zig").finish(allocator, job.rgba, w, input.orientation, perturbed, input.iso) catch return 7;
         return 0;
     }
     if (mono and upright_low) {

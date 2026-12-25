@@ -3336,6 +3336,8 @@ Scripts/zig.sh render -- --5d4-color-detail "$raw" "$dcp" .build/5d4-detail-plus
 
 At zero user exposure all six RGB16 results matched the earlier
 `--canon-color-detail` probe pixel for pixel, including rotated frame 54.
+The +1 EV results below precede the
+[second pass at ISO 6400 to 8000](#recover-5d-mark-iv-adobe-color-detail-at-1-ev).
 At +1 EV the filter allows twice the local L* standard deviation.
 It keeps the same limit on isolated lightness steps and uses a
 fourth-power falloff for weak chroma restoration. The correction runs
@@ -3412,6 +3414,93 @@ The filter also protects strong lightness steps, restores weak
 colour differences and adjusts shadows and midtones. The highlight
 adjustment reaches −0.025 L* at a surround of 98. Converting back to
 RGB16 preserves any pixel with an existing or proposed channel endpoint.
+
+#### Recover 5D Mark IV Adobe Color detail at +1 EV
+
+For ISO 6400 through 8000, the optional `--5d4-color-detail` probe with
+`--perturbed` now refines the preceding RGB16 result. On the same four
+stable, aligned Adobe Color pairs, all four clear 0.99 Y SSIM, up from
+two. **None meets either ΔE00 threshold.** Frame 96 at ISO 4000 stays
+unchanged. The same exclusions apply to 54 and 99. The default SDR
+comparison, zero exposure, untouched import and desktop renderer are
+unchanged.
+
+| Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dkamera 06 | 6400 | 2.45814 | 2.26490 | 6.35189 | 5.86495 | 0.994338 | 0.995548 |
+| Photography Blog 28 | 6400 | 1.86785 | 1.66899 | 4.48478 | 4.15431 | 0.989010 | 0.993484 |
+| Photography Blog 97 | 8000 | 2.02412 | 1.86380 | 5.17286 | 4.76690 | 0.988580 | 0.993258 |
+
+We fitted this stage on 06 and 28. All three changed frames informed
+the choice of filters. We have no independent shoot at these settings.
+On the three frames all 27 required tiles and 229 of 231 dense tiles
+still aligned at zero. The endpoint counts stayed identical. Pixels
+with ΔE00 ≥ 3 fell from 17,896,586 to 15,162,201 of 90,316,800.
+
+All 144 full-resolution gradient measures improved across six
+brightness bands. Supported colour reversals fell from 1,068,423 to
+871,808 on 103,550,292 coherent changes. Misses, reversals and false
+changes also fell for each frame on 4 × 4 colour blocks. There is
+a tradeoff in local contrast. Gain on supported colour changes
+fell from 0.892 to 0.869 on 06, from 0.942 to 0.899
+on 28 and from 0.918 to 0.869 on 97. Restoring extra contrast in
+an earlier trial increased false changes and reversals.
+
+Across all four eligible frames the mean of frame means fell from
+2.01320 to 1.87510 ΔE00. We also checked luminance gradients on the
+three changed frames after averaging linear pixels. All 72 measures
+improved at 2 × 2. At 4 × 4, 63 improved, one tied and eight worsened.
+Frame 06 missed one more change in 72,029 strong pairs in one band.
+The other seven losses were on 28 between Y = 0.01 and 1/32.
+Mean ΔE00 and Y SSIM improved in all 192 regions at every scale.
+Y RMSE improved in 191 regions at full size, 190 at 2 × 2 and 186 at
+4 × 4. At full size it rose from 0.003486 to 0.003594 on 06 in the
+region starting at (840, 560).
+
+Where Lightroom clipped any channel, mean and p95 ΔE00 fell on each
+frame. Fully black regions showed mixed results. On 97, false luminance
+changes between adjacent black reference pixels rose from 422 to 425
+of 922. On 06, mean ΔE00 rose from 0.077 to 0.140 for the 578 pixels
+with a completely black 3 × 3 reference neighbourhood.
+
+We also refitted just this stage three times, omitting one frame each
+time. In 805 patches of 32 × 32 pixels per omitted frame, mean and p95
+ΔE00 fell on each. False luminance changes on 06 rose from 12,279 to
+12,861 in that refit. Keep this probe optional pending independent
+validation. The Zig output matched the numerical prototype exactly
+on all three full frames.
+
+To reproduce the correction, start with the earlier optional result
+in D50 Lab. Use the [same phase groups](#correct-the-remaining-bayer-pattern-in-monochrome)
+over 9 × 9 pixels and subtract the centre Lab vector from each group
+mean. For each Bayer phase start at (10, 10) plus its row and column
+offsets, stepping by 32 up to but excluding row 4468 and column 6708
+before adding the offsets. Predict the Lightroom minus render Lab
+difference at the centre less its 9 × 9 mean. Fit each phase across
+both frames, pooling the two greens. Interpolate linearly between
+mean L* knots 10, 30, 50, 70 and 90, clamping outside. Divide squared
+error by `1 + (σL/4)² + (σa/7)² + (σb/7)²` using the local population
+standard deviations. Add 10 to the normal matrix diagonal and round
+the [coefficients](../Zig/canon_color_residual.zig) to five decimals.
+
+Apply three quarters of the L* estimate and five eighths of each
+chroma estimate. Fade both weights to zero as the largest absolute
+L* step to the four axial neighbours rises from 24 to 48. This protects
+isolated bright detail. For each chroma difference vector `v` from a
+neighbour to the centre, define `W(v) = v / (1 + (|v| / 0.30)⁸)`.
+Add the sum of the four W terms and round to ProPhoto RGB16.
+
+For each linear Y difference `x`, use `F(x) = x / (1 + (x / 0.0005)⁴)`.
+Add 1/16 of the sum of the four F terms, fading in from Y = 1/32 to
+1/16. Repeat on all overlapping 2 × 2 means with neighbours two pixels
+away. Average the sums for the four cells containing the pixel, add
+one quarter of that average and fade this second term in from Y = 1/16
+to 1/8. Both use the same input Y. In the shadows, sum
+`W(v) / 2 − v / (16 × (1 + (|v| / 4)⁴))` on the four chroma differences.
+Use L* after both Y adjustments. Add the sum at full strength below
+16, fading to zero at 36. Reflect at image borders without duplicating
+the outermost sample. At each RGB16 step preserve pixels with any channel at either
+endpoint and reject changes that would introduce a new endpoint.
 
 ### Check high-ISO 5D Mark IV import
 

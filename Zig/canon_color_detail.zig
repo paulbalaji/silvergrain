@@ -41,6 +41,22 @@ const Frame = struct {
         return @min(3, lower, 4 * (percentile(samples, 0.01) - lower));
     }
 
+    fn readStrip(f: Frame, input: anytype, src: []Lab, first: usize, count: usize, in_place: bool) void {
+        const stride = f.width + 12;
+        for (0..count + 12) |y| {
+            const sy = reflect(first + y, f.height);
+            const row = src[y * stride ..][0..stride];
+            if (in_place and sy < first) {
+                // The previous strip still holds the original six Lab rows.
+                // A short final strip can reflect back into them at both ends.
+                const previous = strip + 6 - (first - sy);
+                @memcpy(row, src[previous * stride ..][0..stride]);
+            } else {
+                for (row, 0..) |*p, x| p.* = f.read(input, reflect(x, f.width), sy);
+            }
+        }
+    }
+
     fn run(f: Frame, allocator: std.mem.Allocator, input: anytype, output: anytype) !void {
         const black = try f.blackLevel(allocator, input);
         const in_place = input.ptr == output.ptr;
@@ -57,18 +73,7 @@ const Frame = struct {
         var first: usize = 0;
         while (first < f.height) : (first += strip) {
             const count = @min(strip, f.height - first);
-            for (0..count + 12) |y| {
-                const sy = reflect(first + y, f.height);
-                const row = src[y * stride ..][0..stride];
-                if (in_place and sy < first) {
-                    // The previous strip still holds the original six Lab rows.
-                    // A short final strip can reflect back into them at both ends.
-                    const previous = strip + 6 - (first - sy);
-                    @memcpy(row, src[previous * stride ..][0..stride]);
-                } else {
-                    for (row, 0..) |*p, x| p.* = f.read(input, reflect(x, f.width), sy);
-                }
-            }
+            f.readStrip(input, src, first, count, in_place);
             const band = stats[0 .. pitch * (count + 4)];
             try window.measure(allocator, src[0 .. stride * (count + 12)], stride, band, f.perturbed);
             for (0..count + 4) |y| {
@@ -86,6 +91,70 @@ const Frame = struct {
                     const result = adjust(corrected, i, pitch, band[i], black, f.perturbed);
                     const original = input[dst][0..3].*;
                     output[dst][0..3].* = encode(result, original);
+                }
+            }
+        }
+    }
+
+    // Work from the rounded Color detail result. Each pass reads an
+    // immutable neighbourhood, including rows that cross a strip boundary.
+    fn refine(f: Frame, allocator: std.mem.Allocator, pixels: anytype) !void {
+        const stride = f.width + 12;
+        const pitch = f.width + 4;
+        const src = try allocator.alloc(Lab, stride * (strip + 12));
+        defer allocator.free(src);
+        const field = try allocator.alloc(Lab, pitch * (strip + 4));
+        defer allocator.free(field);
+        var first: usize = 0;
+        while (first < f.height) : (first += strip) {
+            const count = @min(strip, f.height - first);
+            f.readStrip(pixels, src, first, count, true);
+            for (0..count + 4) |y| {
+                for (0..pitch) |x| {
+                    const i = (y + 4) * stride + x + 4;
+                    const l = src[i][0];
+                    // The fitted residual models noise and fine detail. Fade
+                    // it out across isolated high-contrast luminance steps.
+                    const step = @max(@abs(l - src[i - 1][0]), @abs(l - src[i + 1][0]), @abs(l - src[i - stride][0]), @abs(l - src[i + stride][0]));
+                    const weight = unit((48 - step) / 24);
+                    const delta = @import("canon_color_residual.zig").predict(src, stride, i, y & 1, x & 1);
+                    field[y * pitch + x] = .{
+                        src[i][0] + weight * 0.75 * delta[0],
+                        src[i][1] + weight * 0.625 * delta[1],
+                        src[i][2] + weight * 0.625 * delta[2],
+                    };
+                }
+            }
+            for (0..count) |y| {
+                for (0..f.width) |x| {
+                    const dst = &pixels[f.index(x, first + y)];
+                    const i = (y + 2) * pitch + x + 2;
+                    dst[0..3].* = encode(restore(field, i, pitch), dst[0..3].*);
+                }
+            }
+        }
+
+        // Return each overlapping 2x2 change to its four sites. The
+        // preceding row plus the last pair suffice for the rolling sum.
+        const previous = try allocator.alloc(f64, f.width + 1);
+        defer allocator.free(previous);
+        first = 0;
+        while (first < f.height) : (first += strip) {
+            const count = @min(strip, f.height - first);
+            f.readStrip(pixels, src, first, count, true);
+            for (0..count + 1) |y| {
+                var left: f64 = 0;
+                for (previous, 0..) |*above, x| {
+                    const i = (y + 5) * stride + x + 5;
+                    const delta = cellChange(src, i, stride);
+                    const pair = if (y == 0) delta else above.* + delta;
+                    above.* = delta;
+                    if (x > 0 and y > 0) {
+                        const dst = &pixels[f.index(x - 1, first + y - 1)];
+                        const result = balance(src, i, stride, (left + pair) / 4);
+                        dst[0..3].* = encode(result, dst[0..3].*);
+                    }
+                    left = pair;
                 }
             }
         }
@@ -125,6 +194,78 @@ fn flux(a: Lab, b: Lab, perturbed: bool) [2]f64 {
     return .{ u / limit, v / limit };
 }
 
+fn weakChroma(p: Lab, q: Lab) [2]f64 {
+    const a = p[1] - q[1];
+    const b = p[2] - q[2];
+    const ratio = (sq(a) + sq(b)) / sq(0.30);
+    const limit = 1 + sq(sq(ratio));
+    return .{ a / limit, b / limit };
+}
+
+fn restore(src: []const Lab, i: usize, pitch: usize) Lab {
+    var lab = src[i];
+    for ([_]usize{ i - pitch, i + pitch, i - 1, i + 1 }) |j| {
+        const v = weakChroma(src[i], src[j]);
+        lab[1] += v[0];
+        lab[2] += v[1];
+    }
+    return lab;
+}
+
+fn linearY(lightness: f64) f64 {
+    if (lightness <= 8) return lightness * (3 * sq(6.0 / 29.0) / 116);
+    const f = (lightness + 16) / 116;
+    return f * f * f;
+}
+
+fn weakStep(d: f64) f64 {
+    return d / (1 + sq(sq(d / 0.0005)));
+}
+
+fn cell(src: []const Lab, i: usize, pitch: usize) f64 {
+    const a = linearY(src[i][0]) + linearY(src[i + pitch][0]);
+    const b = linearY(src[i + 1][0]) + linearY(src[i + pitch + 1][0]);
+    return (a + b) / 4;
+}
+
+fn cellChange(src: []const Lab, i: usize, pitch: usize) f64 {
+    const y = cell(src, i, pitch);
+    var change: f64 = 0;
+    for ([_]usize{ i - 2 * pitch, i + 2 * pitch, i - 2, i + 2 }) |j| {
+        change += weakStep(y - cell(src, j, pitch));
+    }
+    return change;
+}
+
+// Preserve weak linear-light steps in brighter regions while damping
+// chroma fluctuations in shadows. Fade both corrections continuously.
+fn balance(src: []const Lab, i: usize, pitch: usize, pooled: f64) Lab {
+    var lab = src[i];
+    const y = linearY(lab[0]);
+    var light: f64 = 0;
+    var colour: [2]f64 = @splat(0);
+    for ([_]usize{ i - pitch, i + pitch, i - 1, i + 1 }) |j| {
+        const other = src[j];
+        const diff = y - linearY(other[0]);
+        light += weakStep(diff);
+        const a = lab[1] - other[1];
+        const b = lab[2] - other[2];
+        const limit = 1 + sq((sq(a) + sq(b)) / 16);
+        const weak = weakChroma(lab, other);
+        colour[0] += weak[0] / 2 - a / (16 * limit);
+        colour[1] += weak[1] / 2 - b / (16 * limit);
+    }
+    if (y > 1.0 / 32.0) {
+        const fine = unit(y * 32 - 1) * light / 16;
+        const coarse = unit(y * 16 - 1) * pooled / 4;
+        lab[0] = 116 * std.math.cbrt(y + fine + coarse) - 16;
+    }
+    const weight = unit((36 - lab[0]) / 20);
+    lab[1] += weight * colour[0];
+    lab[2] += weight * colour[1];
+    return lab;
+}
+
 fn adjust(src: []const Lab, i: usize, pitch: usize, stats: window.Stats, black: f64, perturbed: bool) Lab {
     var lab = src[i];
     const amount = stats.amount;
@@ -156,7 +297,7 @@ fn encode(lab: Lab, original: Pixel) Pixel {
     return rgb;
 }
 
-fn process(allocator: std.mem.Allocator, input: anytype, output: anytype, width: usize, height: usize, orientation: u16, perturbed: bool) !void {
+fn process(allocator: std.mem.Allocator, input: anytype, output: anytype, width: usize, height: usize, orientation: u16, perturbed: bool, iso: u16) !void {
     if (orientation != 1 and orientation != 8) return error.InvalidOrientation;
     if (width < 7 or height < 7 or width > 6720 or height > 6720) return error.InvalidDimensions;
     const table = try allocator.create(Table);
@@ -171,17 +312,18 @@ fn process(allocator: std.mem.Allocator, input: anytype, output: anytype, width:
         .table = table,
     };
     try f.run(allocator, input[0 .. width * height], output[0 .. width * height]);
+    if (perturbed and iso >= 6400 and iso <= 8000) try f.refine(allocator, output[0 .. width * height]);
 }
 
 /// Apply the same correction to upright ProPhoto RGBA16, leaving alpha intact.
-pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orientation: u16, perturbed: bool) !void {
+pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orientation: u16, perturbed: bool, iso: u16) !void {
     if (width == 0 or pixels.len % width != 0) return error.InvalidDimensions;
-    try process(allocator, pixels.ptr, pixels.ptr, width, pixels.len / width, orientation, perturbed);
+    try process(allocator, pixels.ptr, pixels.ptr, width, pixels.len / width, orientation, perturbed, iso);
 }
 
 // Disjoint, contiguous ProPhoto RGB16 buffers in upright order.
 pub export fn sg_canon_color_detail(input: [*]const Pixel, output: [*]Pixel, width: usize, height: usize, orientation: u16) c_int {
-    process(std.heap.page_allocator, input, output, width, height, orientation, false) catch |err| return if (err == error.OutOfMemory) 2 else 1;
+    process(std.heap.page_allocator, input, output, width, height, orientation, false, 0) catch |err| return if (err == error.OutOfMemory) 2 else 1;
     return 0;
 }
 
@@ -209,7 +351,7 @@ test "5D IV Color in-place RGBA matches disjoint RGB across strips and a one-row
         for (&pixels, input, 0..) |*p, rgb, i| p.* = .{ rgb[0], rgb[1], rgb[2], @intCast(i) };
         try std.testing.expectEqual(@as(c_int, 0), sg_canon_color_detail(&input, &expected, width, input.len / width, orientation));
         try std.testing.expect(!std.mem.eql(Pixel, &input, &expected));
-        try finish(std.testing.allocator, &pixels, width, orientation, false);
+        try finish(std.testing.allocator, &pixels, width, orientation, false, 0);
         for (pixels, expected, 0..) |p, rgb, i| {
             try std.testing.expectEqual(rgb, p[0..3].*);
             try std.testing.expectEqual(@as(u16, @intCast(i)), p[3]);
@@ -224,4 +366,78 @@ test "5D IV Color at one stop restores weaker chroma steps and limits stronger o
     try std.testing.expect(flux(origin, small, true)[0] > flux(origin, small, false)[0]);
     try std.testing.expect(flux(origin, large, true)[1] < flux(origin, large, false)[1]);
     try std.testing.expectEqual([2]f64{ 0, 0 }, flux(origin, .{ 60, 0, 0 }, true));
+}
+
+test "5D IV high ISO balance preserves non-neutral fields through the Lab toe" {
+    for ([_]f64{ 0, 4, 8, 16, 50, 95 }) |l| {
+        const flat: [9]Lab = @splat(.{ l, -12, 7 });
+        const result = balance(&flat, 4, 3, 0);
+        for (result, flat[4]) |v, expected| try std.testing.expectApproxEqAbs(expected, v, 1e-12);
+    }
+}
+
+test "5D IV Color residual matches independent RGB16 across strip seams and one reflected row" {
+    const w = 18;
+    const h = 129;
+    var input: [w * h]Pixel = undefined;
+    for (&input, 0..) |*p, i| {
+        for (p, 0..) |*v, c| v.* = @intCast(9000 + i * (i + 19 * c + 1) % 14000);
+    }
+    input[3][0] = 0;
+    input[64 * w + 5][2] = 65535;
+    input[22] = .{ 63000, 46000, 58700 };
+    input[35] = .{ input[34][0] + 3, input[34][1] + 4, input[34][2] + 2 };
+    const table = try std.testing.allocator.create(Table);
+    defer std.testing.allocator.destroy(table);
+    for (table, 0..) |*v, i| v.* = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 65535, 461.0 / 256.0);
+    const ids = [_]usize{ 0, 3, 17, 22, 34, 35, 1151, 1152, 1157, 1158, 2303, 2304, 2321 };
+    const expected = [_]Pixel{
+        .{ 9357, 9364, 10727 },
+        .{ 0, 9069, 9126 },
+        .{ 9212, 9669, 9806 },
+        .{ 63000, 46000, 58700 },
+        .{ 10239, 10954, 11456 },
+        .{ 10133, 10717, 11273 },
+        .{ 18821, 12551, 20302 },
+        .{ 22380, 18540, 8625 },
+        .{ 18806, 12789, 65535 },
+        .{ 22638, 17373, 12083 },
+        .{ 10744, 12392, 12423 },
+        .{ 14111, 15817, 18687 },
+        .{ 15907, 10903, 6992 },
+    };
+    var rgba: [w * h][4]u16 = undefined;
+    for ([_]bool{ false, true }) |rotated| {
+        const frame: Frame = .{ .width = w, .height = h, .rotated = rotated, .perturbed = true, .table = table };
+        for (input, 0..) |pixel, i| {
+            rgba[frame.index(i % w, i / w)] = .{ pixel[0], pixel[1], pixel[2], @intCast(i) };
+        }
+        try frame.refine(std.testing.allocator, &rgba);
+        for (ids, expected) |i, value| {
+            const q = rgba[frame.index(i % w, i / w)];
+            try std.testing.expectEqual(value, q[0..3].*);
+        }
+        for (input, 0..) |pixel, i| {
+            const q = rgba[frame.index(i % w, i / w)];
+            try std.testing.expectEqual(@as(u16, @intCast(i)), q[3]);
+            for (pixel, q[0..3]) |v, code| {
+                try std.testing.expectEqual(v == 0, code == 0);
+                try std.testing.expectEqual(v == 65535, code == 65535);
+            }
+        }
+    }
+}
+
+test "a weak two-pixel colour detail step stays local and does not depend on chroma" {
+    const y = 0.25;
+    const step: f64 = 0.0005;
+    const low = 116 * std.math.cbrt(@as(f64, y)) - 16;
+    const high = 116 * std.math.cbrt(@as(f64, y + step)) - 16;
+    var src: [36]Lab = @splat(.{ low, -2, 5 });
+    for ([_]usize{ 14, 15, 20, 21 }) |i| src[i] = .{ high, 21, -4 };
+    try std.testing.expectApproxEqAbs(2 * step, cellChange(&src, 14, 6), 1e-13);
+    const still = balance(&src, 14, 6, 0);
+    const moved = balance(&src, 14, 6, step);
+    try std.testing.expectApproxEqAbs(step / 4, linearY(moved[0]) - linearY(still[0]), 1e-13);
+    try std.testing.expectEqual(still[1..3].*, moved[1..3].*);
 }
