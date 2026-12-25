@@ -89,6 +89,10 @@ int32_t sg_gr3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                    const uint8_t *table, size_t table_len, const uint8_t *points,
                    size_t points_len, bool monochrome, bool imported, bool detail_import, bool perturbed);
 
+// Desktop 5D Mark IV profile exports require upright full-size ISO 100 CR2,
+// standard or Dual Pixel. Leave imported, perturbed and color_detail false for 0 EV.
+bool sg_5d4_profile_supported(const uint8_t *bytes, size_t len);
+
 // Same SDR layout and Look inputs. Query the oriented 5D Mark IV crop first.
 bool sg_5d4_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);
 // Perturbed applies +1 EV to controlled renders only. Color detail requires

@@ -23,6 +23,10 @@ pub const Input = struct {
     iso: u16,
     orientation: u16,
     dual: bool,
+
+    pub fn uprightIso100(self: Input) bool {
+        return self.orientation == 1 and self.iso == 100;
+    }
 };
 
 fn long(ifd: Ifd, tag: u16) !u32 {
@@ -156,6 +160,11 @@ pub fn parse(data: []const u8) !Input {
     };
 }
 
+pub export fn sg_5d4_profile_supported(bytes: [*]const u8, len: usize) bool {
+    const input = parse(bytes[0..len]) catch return false;
+    return input.uprightIso100();
+}
+
 fn fixture() [4316]u8 {
     var data: [4316]u8 = @splat(0);
     @memcpy(data[0..12], header);
@@ -215,6 +224,25 @@ fn fixture() [4316]u8 {
     tiff.field(&data, 3770, .little, 0xc6dd, 3, 256, 3786);
     @memcpy(data[4306..], "\xff\xd8A\xff\xd9\xff\xd8B\xff\xd9");
     return data;
+}
+
+test "5D IV desktop profiles require upright ISO 100 standard or Dual Pixel RAW" {
+    var data = fixture();
+    try std.testing.expect(sg_5d4_profile_supported(&data, data.len));
+    try std.testing.expect(!sg_5d4_profile_supported(&data, data.len - 1));
+
+    data[74] = 8;
+    try std.testing.expect(!sg_5d4_profile_supported(&data, data.len));
+    data[74] = 1;
+    @memset(data[3650..3654], 0);
+    const regular = data[0..4311];
+    try std.testing.expect(sg_5d4_profile_supported(regular, regular.len));
+
+    for ([_]u8{ 50, 200 }) |iso| {
+        data[134] = iso;
+        try std.testing.expectEqual(@as(u16, iso), (try parse(regular)).iso);
+        try std.testing.expect(!sg_5d4_profile_supported(regular, regular.len));
+    }
 }
 
 test "5D IV reads the primary strip and averages both green responses" {

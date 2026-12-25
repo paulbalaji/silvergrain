@@ -170,6 +170,7 @@ enum NativeExport {
         guard let profile else { return (try Imaging.renderProRAW(raw), nil) }
         let dcp = try Imaging.readCameraFile(URL(fileURLWithPath: profile), limit: 64 << 20)
         let camera: ProfileCamera? = switch mode {
+        case .eos5d4SDR, .eos5d4Import, .eos5d4ColorDetail: .canon5d4
         case .gr3SDR, .gr3Import, .gr3ImportDetail: .gr3
         case .zrSDR, .zrImport: .zr
         case .iphoneSDR: .iphone
@@ -178,18 +179,15 @@ enum NativeExport {
         }
         if let camera {
             return (try Imaging.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look, imported: mode.isImport,
-                                                  detail: mode == .gr3ImportDetail, perturbed: perturbed,
+                                                  detail: mode == .gr3ImportDetail || mode == .eos5d4ColorDetail,
+                                                  perturbed: perturbed,
                                                   monoNeutral: monoNeutral), nil)
         }
         let shading = try lens.map(SonyShading.init)
         return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
             var width = 0, height = 0
-            if mode.is5D4 {
-                guard sg_5d4_dimensions(source, bytes.count, &width, &height) else {
-                    throw Failure("Expected a supported full-size 5D Mark IV CR2.")
-                }
-            } else if mode.isA7IV {
+            if mode.isA7IV {
                 (width, height) = (7008, 4672)
             } else {
                 (width, height) = try Imaging.q3Dimensions(source, count: bytes.count)
@@ -223,24 +221,16 @@ enum NativeExport {
                                 return sg_a7iv_sdr_noise(source, bytes.count, profile, input.count, rgba, width, height,
                                                          table.baseAddress, table.count, points, curve.count, perturbed)
                             }
-                            if mode.isA7IV {
-                                return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                                   table.baseAddress, table.count, points, curve.count, mono,
-                                                   mode.signedSony, shading?.samples,
-                                                   (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false, perturbed)
-                            }
-                            return sg_5d4_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                              table.baseAddress, table.count, points, curve.count, mono,
-                                              mode.isImport, perturbed, mode == .eos5d4ColorDetail)
+                            return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                               table.baseAddress, table.count, points, curve.count, mono,
+                                               mode.signedSony, shading?.samples,
+                                               (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false, perturbed)
                         }
                     }
                 }
             }
             guard status == 0 else {
                 if status == 10 { throw Failure("Invalid or mismatched Sony RAW lens profile.") }
-                if status == 9 && mode == .eos5d4ColorDetail {
-                    throw Failure("5D Mark IV color detail requires ISO 2500–8000 and high optical black levels.")
-                }
                 if status == 9 && mode == .q3ImportDetail {
                     throw Failure("Q3 import detail requires ISO 100 to 500 or 3200 to 12500.")
                 }

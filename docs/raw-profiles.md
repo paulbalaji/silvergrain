@@ -2247,6 +2247,12 @@ We also tried `--auto-black` with the new Adobe Color settings. It
 increased p95 from 1.386 to 1.501 and from 1.548 to 1.596, so it
 remains off.
 
+### Export a controlled 5D Mark IV TIFF
+
+The [File menu command](../README.md#export-a-5d-mark-iv-profile-tiff) uses the same renderer as `--5d4-sdr` with Adobe Color or Adobe Monochrome at 0 EV. It reads the original again to check the camera, full-size layout, EXIF orientation 1 and ISO 100 before loading the local Canon EOS 5D Mark IV Adobe Standard DCP and selected Look. Both standard and Dual Pixel RAW produce a 6720 × 4480 TIFF. The second Dual Pixel image does not contribute to the output.
+
+For a desktop integration check, set `CANON_CR2` to a supported file and `CANON_PROFILE_RESOURCES` to the Lightroom Classic Resources folder before running `Scripts/zig.sh test`. Keep these comparisons separate from untouched imports, high-ISO detail tests and the offline Monochrome replay.
+
 ### Render a 5D Mark IV SDR comparison
 
 RenderPairs can run the [directional recipe](#decode-a-5d-mark-iv-cr2-in-zig)

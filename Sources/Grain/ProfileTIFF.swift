@@ -3,6 +3,7 @@ import Foundation
 import GrainZig
 
 package enum ProfileCamera: String, Sendable {
+    case canon5d4 = "5D Mark IV"
     case gr3 = "GR III"
     case zr = "Nikon ZR"
     case iphone = "iPhone"
@@ -10,6 +11,12 @@ package enum ProfileCamera: String, Sendable {
 
     func profileName(for raw: Data) throws -> String {
         switch self {
+        case .canon5d4:
+            let supported = raw.withUnsafeBytes { bytes in
+                sg_5d4_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            }
+            guard supported else { throw Failure("Expected a supported upright full-size 5D Mark IV CR2 at ISO 100.") }
+            return "Canon EOS 5D Mark IV Adobe Standard"
         case .gr3: return "RICOH GR III Adobe Standard"
         case .q3:
             let supported = raw.withUnsafeBytes { bytes in
@@ -64,6 +71,7 @@ extension Photo {
     // Menu hint only. Recheck the layout and ISO on the verified original.
     package var profileCamera: ProfileCamera? {
         switch (format, camera.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        case ("CR2", "Canon EOS 5D Mark IV") where cameraSettings.iso == 100: .canon5d4
         case ("DNG", "RICOH GR III"): .gr3
         case ("DNG", "LEICA Q3") where (100...500).contains(cameraSettings.iso ?? 0): .q3
         case _ where proRAWCandidate: .iphone
@@ -76,7 +84,7 @@ extension Photo {
 extension Imaging {
     package func exportProfileTIFF(_ photo: Photo, profile: ExportProfile, resources: URL, to destination: URL) throws {
         try Task.checkCancellation()
-        guard let camera = photo.profileCamera else { throw Failure("Select one supported GR III, Leica Q3 or iPhone 18 Pro DNG or Nikon ZR NEF.") }
+        guard let camera = photo.profileCamera else { throw Failure("Select one original that supports profile TIFF export.") }
         try exportOriginalTIFF(photo, to: destination) { raw in
             let (dcp, look) = try profile.read(for: camera, raw: raw, from: resources)
             return try Self.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look)
@@ -100,6 +108,10 @@ extension Imaging {
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
             var width = 0, height = 0
             switch camera {
+            case .canon5d4:
+                guard sg_5d4_dimensions(source, bytes.count, &width, &height) else {
+                    throw Failure("Expected a supported full-size 5D Mark IV CR2.")
+                }
             case .q3:
                 (width, height) = try q3Dimensions(source, count: bytes.count)
             case .gr3:
@@ -122,6 +134,10 @@ extension Imaging {
                             let points = curve.bindMemory(to: UInt8.self).baseAddress
                             let mono = look?.monochrome ?? false
                             switch camera {
+                            case .canon5d4:
+                                return sg_5d4_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                  table.baseAddress, table.count, points, curve.count, mono,
+                                                  imported, perturbed, detail)
                             case .q3:
                                 return sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                  table.baseAddress, table.count, points, curve.count, mono,
@@ -150,6 +166,8 @@ extension Imaging {
             case 4 where camera == .iphone: throw Failure("Unsupported or mismatched iPhone 18 Pro camera profile.")
             case 4: throw Failure("Unsupported or mismatched \(camera.rawValue) camera profile.")
             case 8: throw Failure("Unsupported Look or mismatched base profile.")
+            case 9 where camera == .canon5d4 && detail:
+                throw Failure("5D Mark IV color detail requires ISO 2500–8000 and high optical black levels.")
             case 9 where detail: throw Failure("GR III detail requires a supported ISO 500 DNG.")
             case 9: throw Failure("\(camera.rawValue) import requires a valid EXIF ISO.")
             default: throw Failure("Unsupported \(camera.rawValue) input or rendering failure (\(status)).")

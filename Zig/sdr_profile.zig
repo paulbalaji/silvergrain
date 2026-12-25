@@ -751,7 +751,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     };
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    const upright_low = input.iso == 100 and input.orientation == 1;
+    const upright_low = input.uprightIso100();
     const needs_shoulder = !imported and (mono or look != null) and upright_low and
         canon_mono.needsShoulder(camera, w, transform.neutral);
     const patch = if (needs_shoulder)

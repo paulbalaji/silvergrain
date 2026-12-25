@@ -34,7 +34,7 @@ import SwiftUI
         try checkBasicReset(root)
         print("PASS Basic group resets, Auto Sync, Undo and Redo")
         try checkOriginalTIFFSelection(root)
-        print("PASS single-photo ProRAW, GR III, Leica Q3 and Nikon ZR TIFF selection")
+        print("PASS single-photo ProRAW, GR III, Leica Q3, Nikon ZR and 5D Mark IV TIFF selection")
         try checkDetailReset(root)
         print("PASS explicit RAW detail resets, Auto Sync, Undo and Redo")
         try checkMixers(root)
@@ -253,8 +253,26 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
                                        width: 9520, height: 6336)
     alternate.exif = leica.exif
     guard alternate.profileCamera == nil else { throw Failure("Q3 43 selected for Q3 export") }
-    try catalogue.save([first, jpeg, ricoh, other, nikon, leica])
+    let model = "Canon EOS 5D Mark IV"
+    var canon = try workspacePhoto(root.appending(path: "canon.CR2"), bytes: Data([11]), camera: model)
+    guard canon.profileCamera == nil else { throw Failure("Missing 5D Mark IV ISO") }
+    canon.exif = canon.cameraSettings
+    for iso in [50.0, 200, 3200] {
+        canon.exif?.iso = iso
+        guard canon.profileCamera == nil else { throw Failure("Unsupported 5D Mark IV ISO") }
+    }
+    canon.exif?.iso = 100
+    var previous = try workspacePhoto(root.appending(path: "previous.CR2"), bytes: Data([12]), camera: "Canon EOS 5D Mark III")
+    previous.exif = canon.exif
+    guard previous.profileCamera == nil else { throw Failure("5D Mark III selected for 5D Mark IV export") }
+    var converted = try workspacePhoto(root.appending(path: "converted.DNG"), bytes: Data([13]), camera: model)
+    converted.exif = canon.exif
+    guard converted.profileCamera == nil else { throw Failure("Converted DNG selected for 5D Mark IV export") }
+    try catalogue.save([first, jpeg, ricoh, other, nikon, leica, canon])
     let lib = try Library(catalogue: catalogue)
+    lib.select(canon)
+    guard lib.profileSelection?.id == canon.id, lib.profileExportTitle == "Export 5D Mark IV TIFF",
+          lib.proRAWSelection == nil else { throw Failure("5D Mark IV selection") }
     lib.select(leica)
     guard lib.profileSelection?.id == leica.id, lib.profileExportTitle == "Export Leica Q3 TIFF",
           lib.proRAWSelection == nil else { throw Failure("Leica Q3 selection") }

@@ -66,7 +66,28 @@ extension Checks {
         try FileManager.default.removeItem(at: dng)
         try expect(!FileManager.default.fileExists(atPath: output.path), "failed Leica Q3 export leaves no TIFF")
 
+        let cr2 = root.appending(path: "canon.cr2")
+        try FileManager.default.copyItem(at: jpeg.url, to: cr2)
+        record["url"] = cr2.absoluteString
+        record["camera"] = "Canon EOS 5D Mark IV"
+        record["exif"] = ["iso": 100]
+        record["width"] = 6720
+        record["height"] = 4480
+        let canon = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        try expect(canon.profileCamera == .canon5d4, "5D Mark IV menu recognises an ISO 100 CR2")
+        do {
+            try await engine.exportProfileTIFF(canon, profile: .color, resources: root, to: output)
+            throw Failure("Accepted mislabeled CR2")
+        } catch {
+            try expect(error.localizedDescription.contains("5D Mark IV CR2"), "5D Mark IV checks verified camera bytes before profiles")
+        }
+        try FileManager.default.removeItem(at: cr2)
+        try expect(!FileManager.default.fileExists(atPath: output.path), "failed 5D Mark IV export leaves no TIFF")
+
         let env = ProcessInfo.processInfo.environment
+        if let path = env["CANON_CR2"], let resources = env["CANON_PROFILE_RESOURCES"] {
+            try await checkProfileTIFF(.canon5d4, path: path, resources: resources, engine: engine, output: output)
+        }
         if let path = env["Q3_DNG"], let resources = env["Q3_PROFILE_RESOURCES"] {
             try await checkProfileTIFF(.q3, path: path, resources: resources, engine: engine, output: output)
         }
@@ -106,6 +127,7 @@ extension Checks {
                       let image = CGImageSourceCreateImageAtIndex(file, 0, nil),
                       let pixels = image.dataProvider?.data else { throw Failure("Missing \(camera.rawValue) TIFF pixels") }
                 let fullSize = switch camera {
+                case .canon5d4: image.width == 6720 && image.height == 4480
                 case .q3: min(image.width, image.height) == 6336 && max(image.width, image.height) == 9520
                 case .gr3: min(image.width, image.height) == 4000 && max(image.width, image.height) == 6000
                 case .zr: image.width == 6048 && image.height == 4032
