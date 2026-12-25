@@ -1076,11 +1076,11 @@ or an upright full-size Sony α7 IV ARW. For Sony
 the script accepts lossless ISO 100 and compressed ARW2 at ISO 250. The [ISO 12800 calibration](raw-profiles.md#calibrate-an-offline-sony-monochrome-replay)
 is a separate experiment.
 
-For a [converted EOS R6 Mark III DNG](#compare-monochrome-on-converted-r6-mark-iii-files),
-use the LibRaw command below instead. It reads the mosaic and calibration
-from the same file.
+For the [EOS R6 Mark III](#compare-monochrome-on-r6-mark-iii-files),
+use a supported upright ISO 100 RAW CR3 or its lossless DNG conversion.
 
-To build RenderPairs for the other six cameras, run the neutral command for the
+To build RenderPairs, run the neutral command for the
+[EOS R6 Mark III](raw-profiles.md#compare-an-original-r6-mark-iii-cr3),
 [Q3](raw-profiles.md#render-a-q3-sdr-comparison),
 [GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison),
 [EOS 5D Mark IV](raw-profiles.md#render-a-5d-mark-iv-sdr-comparison),
@@ -1315,24 +1315,26 @@ to 71,491 of 17,966,139 strong pairs. The replay still has 2,715,131
 extra whites. This offline experiment leaves import and the app unchanged.
 
 
-#### Compare Monochrome on converted R6 Mark III files
+#### Compare Monochrome on R6 Mark III files
 
-Use an [upright, lossless conversion](raw-profiles.md#render-a-converted-r6-mark-iii-dng)
-of a full-size EOS R6 Mark III CR3 at ISO 100. We tested the RF20mm F1.4 L VCM,
-RF45mm F1.2 STM and RF50mm F1.4 L VCM. Build [LibRaw](raw-profiles.md#run-the-camera-space-probe)
-and use the local Adobe Standard DCP for this camera. Use the same XMP,
-hue chart, tone ramp and new output path as above.
+Use the [same command](#render-a-monochrome-tiff-from-one-raw-file) for
+a [supported original CR3](raw-profiles.md#compare-an-original-r6-mark-iii-cr3)
+or its lossless Lightroom Classic DNG conversion. Both inputs now require
+`--renderer`. The offline comparison no longer needs a separate LibRaw build.
+RenderPairs produces neutral and Monochrome TIFFs with the same relative
+interpolation and lens correction. Only neutral gets the extra Bayer detail
+correction. The replay combines these two renders with the measured chart
+response. It does not need a Lightroom TIFF of the subject.
 
-```sh
-LIBRAW_ROOT="$PWD/.build/LibRaw" "$py" Scripts/mono_render.py \
-  "$converted" "$dcp" "$mono_xmp" "$output" \
-  --measured-tone "$ramp" --hue-chart "$chart"
-```
+On the 12 original controls at 0 EV, mean ΔE00 against Lightroom fell
+from 0.33059 with the earlier DNG replay to 0.31994 with the native
+inputs. Mean frame p95 fell from 0.90559 to 0.87680. Pixels at ΔE00 ≥ 3
+fell from 261,603 to 216,409 across 387,532,800 pixels. Three frames
+had more such pixels. The separate File menu export skips this replay.
 
-Add `--perturbed` for +1 EV. The script decodes the conversion once and
-uses the same calibration, crop and warp for neutral and Monochrome.
-Only neutral uses the extra Bayer detail correction. The validated hue
-chart supplies the ProPhoto ICC profile. No TIFF of the subject is needed.
+#### Earlier R6 Mark III DNG experiment
+
+The following measurements used the previous LibRaw conversion workflow.
 
 On one 0 EV frame the usual paired replay darkened smooth shadows too
 much. Mean ΔE00 rose from 0.541 to 0.583. We kept a quarter of the local
