@@ -1517,6 +1517,82 @@ fewer transitions reached strong contrast in the correct direction.
 These results measure offline clipping agreement. They do not
 establish visible texture recovery or performance on another shoot.
 
+#### Test an R6 colour correction learned from synthetic patches
+
+Keep this correction offline. It reduced large Adobe Color errors on
+two RF20mm frames, but missed more colour edges. All six full-size
+exports already passed the absolute thresholds.
+
+Use the controlled ISO 100 SDR recipe above. The measurements used
+Lightroom Classic 16.1 build 202612111216, process 15.4, Adobe Standard,
+As Shot and the Adobe Color Look. The public reference set has 14 registered
+frames at 0 EV and 13 at +1 EV. Exclude 35 at both settings and 37 at
++1 EV. Report each exposure separately. These historical 0 EV captures
+inherited Adobe Color and lack an explicit XMP digest for paired scoring.
+
+**Separate colour from spatial effects.** Make a synthetic RGGB DNG
+using only the camera identity, calibration, white balance and exposure
+tags from each of the public 40 and 16 conversions. Use a black level of
+512, white 14507, baseline +0.26 EV and a black border. Use 40-pixel
+square patches. Measure the median of the central 12 × 12 pixels.
+Shuffling the same 6,080 patches on the first chart changed mean
+Adobe Color ΔE00 by less than 0.00003 at 0 EV. Both Looks repeated
+exactly within each capture. Only the second white balance retained
+identical neutral anchors between the two exposure batches.
+
+For each white balance and exposure, form a 17 × 17 × 17 grid from
+all combinations of these fractions of the black-subtracted range.
+
+```
+0 .002 .005 .01 .02 .04 .065 .1 .15 .21 .28 .36 .45 .55 .68 .84 1
+```
+
+At each node subtract the renderer's constant-patch D50 Lab from
+Lightroom's. Use zero scene black adjustment for the chart. Interpolate
+this difference linearly along each sensor axis. On 1,039 other colours
+drawn by squaring uniform samples from 0.03 to 0.96, both grids
+reduced mean ΔE00 at 0 EV. With the white balance from 40,
+it fell from 2.289 to 0.305. With 16, it fell from 2.152 to 0.293.
+However, applying the first grid directly raised mean ΔE00 on 10 of
+12 sampled development photos. The grid also introduced colour on
+nearly grey patches.
+
+**Restrict the correction to strong predictions.** Use the filtered
+camera RGB before green recovery. Divide by the camera white and
+multiply by each chart's camera white before looking up its grid.
+Average the two predicted Lab changes for that exposure. Apply the
+change to the native Adobe Color pixel after detail, weighted by three
+linear ramps clamped to the unit interval.
+
+- Predicted ΔE00 from the original pixel, from 1 to 2.
+- Largest white-balanced camera channel including exposure, from 0.20 to 0.45.
+- Native C* in Lab, from 0 to 10.
+
+Multiply the three weights. Retain the original pixel if any channel
+starts or ends at a coding endpoint. We froze the rule before scoring
+04 and 39. On the 13-pixel sampling grid, mean ΔE00 still rose slightly
+on B at both exposures. Linear Y RMSE rose on 03 and 33 at +1 EV.
+
+The full-resolution checks below cover 32,294,400 pixels per row.
+40 informed development. 39 and 04 were reserved for transfer.
+04 stayed identical at both exposures.
+
+| Frame | EV | Mean ΔE00 before | Mean ΔE00 after | Pixels ≥ 3 before | Pixels ≥ 3 after |
+|---|---:|---:|---:|---:|---:|
+| 40 | 0 | 0.506670 | 0.483380 | 449,215 | 246,568 |
+| 40 | +1 | 0.604328 | 0.569312 | 715,519 | 333,114 |
+| 39 | 0 | 0.560668 | 0.558524 | 359,665 | 358,651 |
+| 39 | +1 | 0.677269 | 0.660148 | 473,426 | 415,569 |
+
+Across the six exports the channel endpoint masks stayed identical.
+Of 387,463,200 adjacent pairs, missed colour edges rose from 353,145
+to 358,616 and spurious colour edges from 190,889 to 192,922.
+Three passes of a separable nine-pixel box filter on the Lab correction
+still increased spurious luminance edges on 40 at +1 EV, from 468,389
+to 473,866. Reject both variants. Test the correction before Bayer
+detail next. These measurements do not cover untouched import or
+Develop edits.
+
 ### Verify R6 sensor samples before demosaicing
 
 Use the same twelve upright ISO 100 conversions as the controlled
