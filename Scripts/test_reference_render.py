@@ -113,8 +113,6 @@ class ReferenceRenderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RENDER_PAIRS"), "requires a local RenderPairs build")
 class SDRTests(unittest.TestCase):
-    perturbed_modes = ("--iphone-sdr", "--5d4-sdr", "--gr3-sdr", "--zr-sdr", "--a7iv-sdr")
-
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -141,6 +139,8 @@ class SDRTests(unittest.TestCase):
         args = [raw, dcp, folder]
         usage = b"--q3-import-pair ORIGINAL.dng PROFILE.dcp NEW_FOLDER COLOR.xmp"
         self.assertIn(usage, self.reject(*args))
+        self.assertIn(usage, self.reject(*args, "--perturbed"))
+        self.assertIn(usage, self.reject(*args, look, "--perturbed"))
         self.assertIn(usage, self.reject(*args, self.output, look))
         look.write_text(MONO)
         self.assertIn(b"requires Adobe Color", self.reject(*args, look))
@@ -254,9 +254,8 @@ class SDRTests(unittest.TestCase):
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, self.output]
         usage = f"{self.command[-1]} ORIGINAL{raw.suffix} PROFILE.dcp NEW.tif COLOR.xmp".encode()
-        if self.command[-1] in ("--gr3-import", "--gr3-import-detail", "--5d4-import", "--zr-import"):
-            self.assertIn(usage, self.reject(*args, "--perturbed"))
-            self.assertIn(usage, self.reject(*args, look, "--perturbed"))
+        self.assertIn(usage, self.reject(*args, "--perturbed"))
+        self.assertIn(usage, self.reject(*args, look, "--perturbed"))
         self.assertIn(usage, self.reject(*args))
         self.assertIn(usage, self.reject(*args, look, look))
         look.write_text(MONO)
@@ -446,21 +445,19 @@ class SDRTests(unittest.TestCase):
         self.assertIn(usage, self.reject(raw, dcp))
         self.assertIn(usage, self.reject(raw, dcp, self.output, "one.xmp", "two.xmp"))
         self.assertIn(geometry, self.reject(raw, dcp, self.output))
-        if self.command[-1] in self.perturbed_modes:
-            args = [raw, dcp, self.output, "--perturbed"]
-            self.assertIn(geometry, self.reject(*args))
-            self.assertIn(usage, self.reject(raw, dcp, "--perturbed", self.output))
-            for extra in ("--perturbed", "look.xmp"):
-                with self.subTest(extra=extra):
-                    self.assertIn(usage + b" [--perturbed]", self.reject(*args, extra))
+        args = [raw, dcp, self.output, "--perturbed"]
+        self.assertIn(geometry, self.reject(*args))
+        self.assertIn(usage, self.reject(raw, dcp, "--perturbed", self.output))
+        for extra in ("--perturbed", "look.xmp"):
+            with self.subTest(extra=extra):
+                self.assertIn(usage + b" [--perturbed]", self.reject(*args, extra))
         look = self.root / "look.xmp"
         for label, xml, message in (("invalid", XML, b"Invalid or unsupported fixed SDR Look"),
                                     ("color", COLOR, geometry), ("mono", MONO, geometry)):
             with self.subTest(look=label):
                 look.write_text(xml, encoding="utf-8")
                 self.assertIn(message, self.reject(raw, dcp, self.output, look))
-                if self.command[-1] in self.perturbed_modes:
-                    self.assertIn(message, self.reject(raw, dcp, self.output, look, "--perturbed"))
+                self.assertIn(message, self.reject(raw, dcp, self.output, look, "--perturbed"))
         for suffix in (".jpg", ".png"):
             with self.subTest(suffix=suffix):
                 self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(suffix)))
@@ -714,7 +711,7 @@ class SDRTests(unittest.TestCase):
 
         neutral = render(self.output)
         self.assertFalse(identical(neutral[..., 0], neutral[..., 1]))
-        plus = check_exposure(neutral) if self.command[-1] in self.perturbed_modes else None
+        plus = check_exposure(neutral)
         for variable in (f"{camera}_COLOR_XMP", f"{camera}_MONO_XMP"):
             with self.subTest(look=variable):
                 if not os.getenv(variable):
@@ -728,13 +725,12 @@ class SDRTests(unittest.TestCase):
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
-                if plus is not None:
-                    brighter = check_exposure(rgb, os.environ[variable])
-                    self.assertFalse(identical(brighter, plus))
-                    gray = variable == f"{camera}_MONO_XMP"
-                    self.assertEqual(identical(brighter[..., 0], brighter[..., 1]), gray)
-                    if gray:
-                        self.assertTrue(identical(brighter[..., 1], brighter[..., 2]))
+                brighter = check_exposure(rgb, os.environ[variable])
+                self.assertFalse(identical(brighter, plus))
+                gray = variable == f"{camera}_MONO_XMP"
+                self.assertEqual(identical(brighter[..., 0], brighter[..., 1]), gray)
+                if gray:
+                    self.assertTrue(identical(brighter[..., 1], brighter[..., 2]))
                 if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "IPHONE"):
                     full = render(self.root / "import.tif", os.environ[variable], imported=True)
                     self.assertEqual(full.shape, rgb.shape)

@@ -449,7 +449,7 @@ pub const Render = struct {
 
 // Caller owns disjoint, tightly packed upright RGBA16 sRGB. Discard on failure.
 pub export fn sg_q3_profile(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize) c_int {
-    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, null, w, h, .srgb, null);
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, null, w, h, .srgb, null, false);
 }
 
 fn supportsLook(name: []const u8) bool {
@@ -462,18 +462,18 @@ pub fn readLook(table: ?[*]const u8, table_len: usize, points: ?[*]const u8, poi
     return try enhanced.init(table.?[0..table_len], points.?[0..points_len]);
 }
 
-pub export fn sg_q3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool) c_int {
-    if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
+pub export fn sg_q3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, perturbed: bool) c_int {
+    if (imported and (perturbed or mono or table_len == 0 or points_len == 0)) return 8;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const treatment: Treatment = if (imported) .imported else if (mono) .monochrome else .prophoto;
-    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, null, w, h, treatment, look);
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, null, w, h, treatment, look, perturbed);
 }
 
 pub export fn sg_q3_import_pair(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, plain: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
     const look = (readLook(table, table_len, points, points_len, false) catch return 8) orelse return 8;
     defer look.deinit();
-    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, plain, w, h, .imported, look);
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, plain, w, h, .imported, look, false);
 }
 
 const sony_shading = @import("sony_shading.zig");
@@ -599,7 +599,7 @@ test "Sony rejects mismatched dimensions, treatments and malformed originals bef
 const zr = @import("zr_correct.zig");
 const nef = @import("zr_frame.zig");
 
-fn zrExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
+fn controlledExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
     const exposure: f64 = if (perturbed) 1 else 0;
     const ramp = @exp2(ev + exposure);
     // Preserve the full exposure. Only the shoulder lookup stops at the
@@ -609,12 +609,15 @@ fn zrExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.Pa
     return .{ ramp, patch };
 }
 
-test "ZR +1 EV doubles scene gain even beyond the last shoulder knot" {
+test "controlled +1 EV doubles scene gain even beyond the last shoulder knot" {
+    const within = RGB{ 0.625, 1, 0.75 };
+    const lifted = try controlledExposure(within, 0, true);
+    try std.testing.expectEqual(try headroom.PatchShoulder.init(within, 2), lifted[1]);
     const wb = RGB{ 0.375, 1, 0.625 };
-    const gain, const patch = try zrExposure(wb, 0, true);
+    const gain, const patch = try controlledExposure(wb, 0, true);
     try std.testing.expectEqual(@as(f64, 2), gain);
     try std.testing.expectEqual(try headroom.PatchShoulder.init(wb, 1.5), patch);
-    try std.testing.expectError(error.UnsupportedGain, zrExposure(wb, 1, false));
+    try std.testing.expectError(error.UnsupportedGain, controlledExposure(wb, 1, false));
 }
 
 pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, perturbed: bool) c_int {
@@ -631,7 +634,7 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     const ev = 0.25 + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const transform = Transform.init(p, "Nikon ZR", 0, input.neutral) catch return 4;
-    const ramp, const patch = zrExposure(transform.neutral, ev, perturbed) catch return 4;
+    const ramp, const patch = controlledExposure(transform.neutral, ev, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
     const camera = zr.cameraFrame(allocator, input) catch |err| return if (err == error.OutOfMemory) 5 else 1;
     defer allocator.free(camera);
@@ -914,7 +917,7 @@ test "Q3 Monochrome sensor response fades in and leaves white fixed" {
     try std.testing.expectEqual(1, monoLuminance(1, 1));
 }
 
-fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, plain: ?[*][4]u16, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look) c_int {
+fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, plain: ?[*][4]u16, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look, perturbed: bool) c_int {
     var geometry: [17]f64 = undefined;
     if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return 1;
     if (w != @as(usize, @intFromFloat(geometry[0])) or h != @as(usize, @intFromFloat(geometry[1]))) return 2;
@@ -927,8 +930,7 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, plain: ?[*]
     if (look != null and !supportsLook(p.name)) return 8;
     if (p.curve != null or p.disable_black or !(p.exposure_offset >= 0 and p.exposure_offset <= 32)) return 4;
     const transform = Transform.init(p, "LEICA Q3", 0, calibration.neutral) catch return 4;
-    const ramp = @exp2(p.exposure_offset);
-    const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
+    const ramp, const patch = controlledExposure(transform.neutral, p.exposure_offset, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
     const controlled_colour = treatment == .prophoto and look != null;
     const noise = bayer.Q3Noise{
@@ -1314,9 +1316,12 @@ test "ProPhoto codes round trip across the entire transfer and clamp at both end
 test "SDR rejects missing Look data for monochrome and partial Look data for colour" {
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
     for ([_]bool{ false, true }) |mono| {
-        try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, mono, true));
+        try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, mono, true, false));
     }
-    try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, true, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, "x", 1, null, 0, false, false));
+    for ([_]bool{ false, true }) |perturbed| {
+        try std.testing.expectEqual(@as(c_int, 1), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false, false, perturbed));
+        try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, true, false, perturbed));
+        try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, "x", 1, null, 0, false, false, perturbed));
+    }
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }

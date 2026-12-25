@@ -48,11 +48,9 @@ enum NativeExport {
     }
 
     static func run(_ arguments: [String], mode: Mode) async throws {
-        let supportsPerturbed = mode == .iphoneSDR || mode == .eos5d4SDR || mode == .eos5d4ColorDetail ||
-            mode == .gr3SDR || mode == .zrSDR || (mode.isA7IV && !mode.isA7IVImport)
-        let perturbed = supportsPerturbed && arguments.last == "--perturbed"
-        let arguments = arguments.dropLast(perturbed ? 1 : 0)
         let sdr = mode != .q3Profile
+        let perturbed = sdr && !mode.isImport && arguments.last == "--perturbed"
+        let arguments = arguments.dropLast(perturbed ? 1 : 0)
         if mode.isA7IVImport {
             guard arguments.count == 5 && !arguments.contains("--perturbed") else {
                 throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp")
@@ -70,15 +68,13 @@ enum NativeExport {
                 throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp [--perturbed]")
             }
         } else if mode.isImport {
-            let rejectsPerturbed = mode == .eos5d4Import || mode.isGR3Import || mode == .zrImport
-            guard arguments.count == 4 && !(rejectsPerturbed && arguments.contains("--perturbed")) else {
+            guard arguments.count == 4 && !arguments.contains("--perturbed") else {
                 let output = mode == .q3ImportPair ? "NEW_FOLDER" : "NEW.tif"
                 throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp \(output) COLOR.xmp")
             }
         } else if sdr {
-            guard (3...4).contains(arguments.count) && !(supportsPerturbed && arguments.contains("--perturbed")) else {
-                let extra = supportsPerturbed ? " [--perturbed]" : ""
-                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp NEW.tif [LOOK.xmp]\(extra)")
+            guard (3...4).contains(arguments.count) && !arguments.contains("--perturbed") else {
+                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp NEW.tif [LOOK.xmp] [--perturbed]")
             }
         } else if arguments.count != 3 {
             throw Failure("Expected --q3-profile ORIGINAL.dng PROFILE.dcp NEW.tif|NEW.jpg")
@@ -247,7 +243,8 @@ enum NativeExport {
                                                  mode.isImport, perturbed)
                             }
                             return sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                             table.baseAddress, table.count, points, curve.count, mono, mode.isImport)
+                                             table.baseAddress, table.count, points, curve.count, mono,
+                                             mode.isImport, perturbed)
                         }
                     }
                 }

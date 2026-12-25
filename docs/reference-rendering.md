@@ -609,6 +609,7 @@ Run the generated script once as above. By default it retains Adobe Color for th
 
 For the [iPhone](raw-profiles.md#compare-both-iphone-profiles-at-1-ev),
 [GR III](raw-profiles.md#compare-the-gr-iii-at-1-ev),
+[Leica Q3](raw-profiles.md#compare-the-q3-at-1-ev),
 [Nikon ZR](raw-profiles.md#compare-nikon-zr-at-1-ev),
 [Sony α7 IV](raw-profiles.md#compare-sony-at-1-ev) or
 [R6 Mark III](raw-profiles.md#check-both-r6-adobe-profiles-at-1-ev) +1 EV comparison,

@@ -140,7 +140,7 @@ Scripts/zig.sh render -- --q3-sdr "$raw" "$dcp" .build/q3-color.tif "$color_xmp"
 Scripts/zig.sh render -- --q3-sdr "$raw" "$dcp" .build/q3-mono.tif "$mono_xmp"
 ```
 
-All three commands use as-shot white balance, zero user exposure,
+By default all three commands use as-shot white balance, zero user exposure,
 bicubic lens correction, automatic black estimation, green recovery
 and the fitted SDR response. No Lightroom export is needed to render.
 An unsupported profile or occupied destination fails the command.
@@ -207,6 +207,57 @@ For the native integration tests, supply `RENDER_PAIRS`, `Q3_DNG`,
 `Q3_DCP`, `Q3_COLOR_XMP` and `Q3_MONO_XMP` as local absolute paths
 and run `python -m unittest -v Scripts.test_reference_render`.
 The synthetic Look tests only require the executable.
+
+### Compare the Q3 at +1 EV
+
+Append `--perturbed` after the optional Look. The offline renderer doubles
+scene gain. It limits the highlight curve lookup to the calibrated peak of
+4× while preserving the full exposure for rendering and black estimation.
+Untouched imports and replay inputs stay at their original exposure.
+
+```sh
+Scripts/zig.sh render -- --q3-sdr "$raw" "$dcp" "$color_plus" "$color_xmp" --perturbed
+Scripts/zig.sh render -- --q3-sdr "$raw" "$dcp" "$mono_plus" "$mono_xmp" --perturbed
+```
+
+Two Lightroom Classic 16.1 runs used the same seven 60 MP DNGs at ISO 100
+to 250, including one portrait frame. Both used Adobe Standard v2 and
+process 15.4. Each Adobe Look repeated exactly within each run. Five
+frames repeated across runs. Two changed at all nine stages despite
+identical readbacks. We scored the same native pixels against both
+versions. Each row averages frame scores over the same 422,231,040 pixels.
+
+| Treatment at +1 EV | Run | Passed / eligible | Mean ΔE00 | Mean frame p95 ΔE00 | Mean Y SSIM |
+|---|---|---:|---:|---:|---:|
+| Adobe Color | First | 7/7 | 0.604184 | 1.805698 | 0.999286 |
+| Adobe Color | Second | 7/7 | 0.604123 | 1.805551 | 0.999286 |
+| Adobe Monochrome | First | 7/7 | 0.506601 | 1.590217 | 0.996863 |
+| Adobe Monochrome | Second | 7/7 | 0.506474 | 1.590224 | 0.996864 |
+
+All nine required tiles aligned on each frame. The denser check found
+536 of 539 tiles at zero displacement per Look in each run. Neutral has
+one +1 EV export per run. The five repeatable pairs passed, averaging
+0.519702 mean ΔE00, 1.463010 frame p95 and 0.999354 Y SSIM. For each
+excluded frame, an older export with matching controls reproduced one
+of the two versions exactly. Both separate neutral checks passed.
+
+On those five stable frames we also measured the change from neutral
+over 301,593,600 pixels. The RMS error in the Adobe Color Lab change
+fell from 2.45408 with no Look to 0.38272 with the Look. For Monochrome
+the lightness error fell from 2.54247 to 0.94645. Of 189,149,227 Lightroom
+lightness changes larger than one L* unit, 4,157,346 reversed direction.
+The renderer still omits the profile’s +8 Clarity.
+
+In the first run we also doubled scene gain while holding the highlight
+curve at 0 EV. Advancing the curve reduced white disagreements from
+4,010,310 to 748,305 for Adobe Color and from 3,893,376 to 665,941 for
+Monochrome. It missed 618,821 fewer luminance changes in Adobe Color and
+1,054,123 fewer in Monochrome over 844,351,088 adjacent pairs per Look.
+Adobe Color missed 326 more colour changes. Monochrome mean ΔE00 fell
+from 0.521960 to 0.506601, but its average p95 rose from 1.588118 to
+1.590217 and Y SSIM fell from 0.996869 to 0.996863. The last frame had
+higher mean error with both Looks. The seven files differ from those
+in the earlier 0 EV table.
 
 ### Compare a Q3 untouched import
 

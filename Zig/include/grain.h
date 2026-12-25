@@ -38,10 +38,11 @@ int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
 // RenderPairs only. Same output layout in single-gamma ProPhoto RGB.
 // Pass a decoded Look table and native Float32 curve pairs together, or
 // zero byte counts for neutral. Monochrome requires a Look. Import requires a colour Look.
+// perturbed selects +1 EV for controlled renders only.
 int32_t sg_q3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                   const uint8_t *table, size_t table_len, const uint8_t *points,
-                  size_t points_len, bool monochrome, bool imported);
+                  size_t points_len, bool monochrome, bool imported, bool perturbed);
 
 // Two disjoint, equally sized ProPhoto RGBA16 outputs. The plain image
 // shares the Q3 import's camera processing and skips noise reduction and sharpening.
