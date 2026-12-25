@@ -121,6 +121,9 @@ def render(raw, dcp, profile, output, *, renderer=None, measured_tone, hue_chart
             # The iPhone hue replay was calibrated with the fixed shoulder used by native Monochrome.
             control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
             subprocess.run([*command, neutral, *control, *flags], check=True)
+            # Q3 replay uses the original Monochrome input before the native 0 EV detail pass.
+            if mode == "--q3-sdr" and not perturbed:
+                flags = ["--replay-source"]
             subprocess.run([*command, native, profile, *flags], check=True)
         neutrals = None
         if cr2_probe is not None:

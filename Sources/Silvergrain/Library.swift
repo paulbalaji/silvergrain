@@ -754,9 +754,13 @@ final class Library {
         }
         let panel = NSSavePanel()
         panel.title = title
+        let clarity = switch photo.profileCamera {
+        case .q3, .zr: "Monochrome approximates +8 Clarity. "
+        default: "Monochrome omits +8 Clarity. "
+        }
         panel.message = "Use Lightroom Classic’s local \(profile.rawValue) profile at 0 EV with As Shot white balance. " +
             "The full-size 16-bit ProPhoto RGB TIFF skips edits and crops. " +
-            (profile == .monochrome ? "Monochrome omits +8 Clarity. " : "") + "Choose a new filename."
+            (profile == .monochrome ? clarity : "") + "Choose a new filename."
         panel.allowedContentTypes = [.tiff]
         panel.nameFieldStringValue = photo.url.deletingPathExtension().lastPathComponent + "-\(profile.rawValue).tif"
         guard panel.runModal() == .OK, let url = panel.url else { return }

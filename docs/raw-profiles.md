@@ -150,19 +150,57 @@ By default all three commands use as-shot white balance, zero user exposure,
 bicubic lens correction, automatic black estimation, green recovery
 and the fitted SDR response. No Lightroom export is needed to render.
 An unsupported profile or occupied destination fails the command.
-The desktop app and regular comparison batches still use Apple RAW.
+Develop and regular comparison batches still use Apple RAW.
 
 The native path applies the Look table before the base tone response
 and the Look curve after it. Neutral and Adobe Color then use the
 [bounded colour detail pass](#check-colour-detail-on-controlled-q3-renders)
 with a row of context on each side of a strip. Monochrome projects the
-Look result to D50 luminance before encoding and omits the profile’s
-+8 Clarity. This direct projection avoids inverting a previously
-quantised neutral image. Above ISO 800, the Q3 uses separate
+Look result to D50 luminance before encoding. This direct projection
+avoids inverting a previously quantised neutral image. Above ISO 800,
+the Q3 uses separate
 [Adobe Color](reference-rendering.md#reconstruct-high-iso-q3-adobe-color)
 and [Monochrome](reference-rendering.md#reconstruct-green-for-high-iso-q3-monochrome)
 interpolation adjustments. Output uses a single gamma of 461/256,
 including in the shadows.
+
+At 0 EV and ISO 100 to 500, the Q3 TIFF export and RenderPairs
+approximate the local contrast of Adobe Monochrome’s +8 Clarity.
+The adjustment preserves the black and white masks. It does not
+run at +1 EV or higher ISO.
+
+We compared 14 public 60 MP DNGs against repeat Lightroom Classic
+16.1 exports at 0 EV with As Shot white balance and Adobe Standard v2.
+Two frames were portraits. All 14 passed before and after the change.
+These scenes helped select the adjustment. The first four rows average
+the individual frame scores.
+
+| Q3 Adobe Monochrome at 0 EV | Before | After |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.516377 | 0.469180 |
+| Frame p95 ΔE00 | 1.669770 | 1.536911 |
+| Linear Y SSIM | 0.996762 | 0.997176 |
+| Linear Y RMSE | 0.009384 | 0.007602 |
+| Pixels with ΔE00 ≥ 3 of 844,462,080 | 6,297,873 | 5,685,172 |
+| Missed Y edges | 8,614,107 | 7,009,025 |
+| Reversed Y edges | 7,317,531 | 7,107,480 |
+| Spurious Y edges | 7,411,978 | 6,836,942 |
+
+Each edge count covers 1,688,702,176 horizontal and vertical adjacent
+pairs. All 126 required tiles aligned. One of 1,078 dense tiles was
+ambiguous in both versions. The native render still missed 1,887,208
+pixels that Lightroom clipped to white.
+
+Frames E and F also had matching Lightroom renders with Clarity
+disabled. We compared the change in linear Y from the new pass with
+Lightroom’s change from Clarity off to the profile default. The RMS
+error in that change fell from 0.01284 to 0.01024 on E and from
+0.00597 to 0.00499 on F.
+
+To reproduce the earlier Monochrome result below, append
+`--replay-source` after `"$mono_xmp"` in the last command.
+On the Q3 this option requires Adobe Monochrome at 0 EV and skips
+the local contrast adjustment.
 
 Each row covers the same seven public exposures, 422,231,040 pixels,
 including one portrait frame. All seven used the Adobe Standard v2

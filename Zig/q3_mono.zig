@@ -1,0 +1,155 @@
+//! Local contrast for low ISO Q3 Adobe Monochrome at zero user exposure.
+const std = @import("std");
+const scene = @import("import_scene.zig");
+const detail = @import("mono_detail.zig");
+const Pixel = [4]u16;
+
+fn smooth(t: f32) f32 {
+    const x = std.math.clamp(t, 0, 1);
+    return x * x * (3 - 2 * x);
+}
+
+// Lift the light side more than we deepen the dark side. The native
+// conversion is already dark in shadows. Roll off before white.
+fn contrast(light: f32, signal: f32) f32 {
+    const gain: f32 = if (signal > 0) 0.075 else 0.03;
+    return light + signal * gain * smooth((light - 46) / 24) * smooth((99 - light) / 36);
+}
+
+fn luminance(l: f32) f32 {
+    const f = (l + 16) / 116;
+    return if (l > 8) f * f * f else l * (27.0 / 24389.0);
+}
+
+fn weight(square: f32, comptime width: f32) f32 {
+    const d = 1 + square / (width * width);
+    return 1 / (d * d);
+}
+
+// The local contrast pass can amplify noise and obscure faint edges.
+// Smooth small variations, but maintain the weakest differences in
+// textured areas. Neither term crosses a strong luminance edge.
+fn refine(light: []const f32, i: usize, width: usize, original: f32) f32 {
+    const c = light[i];
+    const y = luminance(c);
+    const x = i % width;
+    const adjacent = [_]usize{
+        if (x == 0) i else i - 1,
+        if (x + 1 == width) i else i + 1,
+        if (i < width) i else i - width,
+        if (i + width >= light.len) i else i + width,
+    };
+    var energy: f32 = 0;
+    var correction: f32 = 0;
+    var largest: f32 = 0;
+    for (adjacent) |j| {
+        const dy = luminance(light[j]) - y;
+        const square = dy * dy;
+        energy += square;
+        largest = @max(largest, @abs(light[j] - c));
+        correction += (light[j] - c) * (0.20 * weight(square, 0.00125) - 0.75 * weight(square, 0.00036));
+    }
+    const strength = energy / (energy + 4 * 0.0007 * 0.0007);
+    const adjusted = c + smooth((original - 46) / 12) * strength * correction;
+    // A bright sample next to a much darker one can sit well above
+    // the surrounding shadows. Fade the whole adjustment at that edge.
+    const blend = smooth((original - 46 - 0.7 * largest) / 8);
+    return original + blend * (adjusted - original);
+}
+
+pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize) !void {
+    const table = try allocator.alloc(f32, 65536);
+    defer allocator.free(table);
+    for (table, 0..) |*out, i| {
+        const v = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 65535, 461.0 / 256.0);
+        out.* = @floatCast(scene.toLab(@splat(v))[0]);
+    }
+    const light = try allocator.alloc(f32, pixels.len);
+    defer allocator.free(light);
+    for (pixels, light) |p, *v| v.* = table[p[0]];
+    try detail.contrast(light, width);
+    for (pixels, light) |p, *v| v.* = contrast(table[p[0]], v.*);
+    for (pixels, 0..) |*p, i| {
+        const original = table[p[0]];
+        if (original <= 46 or p[0] == 65535) continue;
+        const value = refine(light, i, width, original);
+        if (value == original or value >= 100 or value <= 0) continue;
+        const code = scene.proPhoto(scene.fromLab(.{ value, 0, 0 })[0]);
+        if (code != 0 and code != 65535) p.* = .{ code, code, code, p[3] };
+    }
+}
+
+test "Q3 contrast is asymmetric and fades at shadows and highlights" {
+    try std.testing.expectEqual(@as(f32, 46), contrast(46, 10));
+    try std.testing.expectEqual(@as(f32, 99), contrast(99, -10));
+    // Half gain at each end of the active range.
+    try std.testing.expectApproxEqAbs(@as(f32, 58.375), contrast(58, 10), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 57.85), contrast(58, -10), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 81.375), contrast(81, 10), 0.00001);
+}
+
+test "Q3 refinement ignores row wraps and separates weak and medium steps" {
+    var light: [9]f32 = @splat(60);
+    light[2] = 60.02;
+    try std.testing.expectEqual(@as(f32, 60), refine(&light, 3, 3, 60));
+    // An orthogonal strong edge supplies texture without pulling the centre.
+    light[6] = 65;
+    try std.testing.expectEqual(@as(f32, 60), refine(&light, 3, 3, 60));
+    light[4] = 60.02;
+    try std.testing.expect(refine(&light, 3, 3, 60) < 59.999);
+    light[4] = 60.1;
+    try std.testing.expect(refine(&light, 3, 3, 60) > 60.001);
+    light[6] = 95;
+    try std.testing.expectEqual(@as(f32, 59), refine(&light, 3, 3, 59));
+}
+
+test "Q3 Monochrome leaves constant fields unchanged" {
+    for ([_]u16{ 12000, 35000, 60000 }) |code| {
+        const pixel: Pixel = .{ code, code, code, 212 };
+        var frame: [65 * 67]Pixel = @splat(pixel);
+        try finish(std.testing.allocator, &frame, 65);
+        for (frame) |p| try std.testing.expectEqual(pixel, p);
+    }
+}
+
+test "Q3 Monochrome preserves a rising ramp from black to white" {
+    const width = 257;
+    var frame: [width * 65]Pixel = undefined;
+    for (&frame, 0..) |*p, i| {
+        const code: u16 = @intCast((i % width) * 65535 / (width - 1));
+        p.* = .{ code, code, code, 65535 };
+    }
+    try finish(std.testing.allocator, &frame, width);
+    for (frame, 0..) |p, i| {
+        const x = i % width;
+        if (x == 0) try std.testing.expectEqual(0, p[0]) else try std.testing.expect(p[0] > frame[i - 1][0]);
+        if (x == width - 1) try std.testing.expectEqual(65535, p[0]);
+    }
+}
+
+test "Q3 Monochrome adds edge contrast while preserving channels, alpha and endpoint masks" {
+    const width = 65;
+    var frame: [width * 65]Pixel = undefined;
+    for (&frame, 0..) |*p, i| {
+        const code: u16 = switch (i % width) {
+            0 => 0,
+            1 => 1,
+            2...31 => 32000,
+            32...62 => 42000,
+            63 => 65534,
+            else => 65535,
+        };
+        p.* = .{ code, code, code, @intCast(i) };
+    }
+    const before = frame;
+    try finish(std.testing.allocator, &frame, width);
+    for (frame, before) |p, q| {
+        try std.testing.expect(p[0] == p[1] and p[0] == p[2]);
+        try std.testing.expectEqual(q[3], p[3]);
+        try std.testing.expectEqual(q[0] == 0, p[0] == 0);
+        try std.testing.expectEqual(q[0] == 65535, p[0] == 65535);
+    }
+    const edge = 32 * width + 32;
+    try std.testing.expect(frame[edge - 1][0] < 32000);
+    try std.testing.expect(frame[edge][0] > 42000);
+}

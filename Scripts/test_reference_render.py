@@ -475,6 +475,25 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--5d4-sdr"
         self.check_sdr_inputs(b"Expected a supported full-size 5D Mark IV CR2", "other.CR2")
 
+    def test_q3_replay_source_requires_monochrome_at_zero_ev(self):
+        raw, dcp, look = (self.root / name for name in ("bad.dng", "bad.dcp", "look.xmp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, self.output]
+        replay = "--replay-source"
+        usage = b"--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source"
+        look.write_text(MONO)
+        for extra in ([replay], [replay, look], [look, replay, replay], [look, "--perturbed", replay],
+                      [look, replay, "--perturbed"]):
+            with self.subTest(extra=extra):
+                self.assertIn(usage, self.reject(*args, *extra))
+        self.assertIn(b"full-size Q3 DNG", self.reject(*args, look, replay))
+        look.write_text(COLOR)
+        self.assertIn(b"requires Adobe Monochrome", self.reject(*args, look, replay))
+        for mode in ("--q3-import", "--q3-import-detail", "--q3-import-pair", "--q3-profile"):
+            self.command[-1] = mode
+            self.assertIn(usage, self.reject(*args, look, replay))
+
     def test_5d4_replay_source_accepts_only_neutral_or_monochrome_at_zero_ev(self):
         self.command[-1] = "--5d4-sdr"
         raw, dcp, look = (self.root / name for name in ("bad.CR2", "bad.dcp", "look.xmp"))
@@ -492,7 +511,7 @@ class SDRTests(unittest.TestCase):
             self.assertIn(b"5D Mark IV CR2", self.reject(*args, *profile, replay))
         look.write_text(COLOR)
         self.assertIn(b"neutral or Adobe Monochrome", self.reject(*args, look, replay))
-        for mode in ("--5d4-import", "--5d4-color-detail", "--q3-sdr"):
+        for mode in ("--5d4-import", "--5d4-color-detail", "--gr3-sdr"):
             self.command[-1] = mode
             self.assertIn(usage, self.reject(*args, look, replay))
 
@@ -787,6 +806,8 @@ class SDRTests(unittest.TestCase):
                                     check=True, capture_output=True, timeout=300 if imported else 180)
             self.assertEqual(b"untouched import" in result.stdout, imported)
             self.assertEqual(b"+1 EV" in result.stdout, "--perturbed" in look)
+            if camera == "Q3":
+                self.assertEqual(b"relative replay source" in result.stdout, "--replay-source" in look)
             rgb = prophoto.read_tiff(output, mmap=True)
             if camera == "GR3":
                 with tifffile.TiffFile(raw) as original:
@@ -844,6 +865,21 @@ class SDRTests(unittest.TestCase):
                 self.assertEqual(identical(brighter[..., 0], brighter[..., 1]), gray)
                 if gray:
                     self.assertTrue(identical(brighter[..., 1], brighter[..., 2]))
+                if gray and camera == "Q3":
+                    replay = render(self.root / "replay.tif", os.environ[variable], "--replay-source")
+                    self.assertEqual(replay.shape, rgb.shape)
+                    self.assertTrue(identical(replay[..., 0], replay[..., 1]))
+                    self.assertTrue(identical(replay[..., 1], replay[..., 2]))
+                    with tifffile.TiffFile(raw) as original:
+                        exif = original.pages[0].tags.valueof(34665)
+                    iso = exif.get("ISOSpeedRatings") if isinstance(exif, dict) else None
+                    if isinstance(iso, int) and not 100 <= iso <= 500:
+                        self.assertTrue(identical(rgb, replay))
+                    for endpoint in (0, 65535):
+                        for start in range(0, len(rgb), 256):
+                            rows = slice(start, start + 256)
+                            self.assertTrue(np.array_equal(rgb[rows, :, 0] == endpoint, replay[rows, :, 0] == endpoint))
+                    del replay
                 if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "IPHONE", "R6"):
                     full = render(self.root / "import.tif", os.environ[variable], imported=True)
                     self.assertEqual(full.shape, rgb.shape)

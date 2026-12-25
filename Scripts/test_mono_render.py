@@ -234,7 +234,8 @@ class MonoRenderTests(unittest.TestCase):
              patch.object(mono_render.look_replay, "replay") as replay, \
              patch.object(mono_render.mono_detail, "render") as detail:
             for model, mode, *sensor in (
-                ("LEICA Q3", "--q3-sdr"),
+                ("LEICA Q3", "--q3-sdr", None, 100),
+                ("LEICA Q3", "--q3-sdr", None, 3200),
                 ("RICOH GR III".ljust(19), "--gr3-sdr"),  # Padded TIFF Model tag.
                 ("iPhone 18 Pro", "--iphone-sdr"),
                 ("ILCE-7M4", "--a7iv-sdr", 32767, 250),
@@ -254,11 +255,13 @@ class MonoRenderTests(unittest.TestCase):
                     self.assertFalse(neutral.parent.exists())
                     base = [self.options["renderer"].resolve(), mode, self.raw, self.dcp]
                     control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
-                    zero_ev = ["--replay-source"] if mode == "--5d4-sdr" else []
-                    flags = ["--perturbed"] if ev else zero_ev
+                    neutral_flags = ["--replay-source"] if mode == "--5d4-sdr" else []
+                    mono_flags = ["--replay-source"] if mode in ("--5d4-sdr", "--q3-sdr") else []
+                    if ev:
+                        neutral_flags = mono_flags = ["--perturbed"]
                     self.assertEqual(run.call_args_list, [
-                        call([*base, neutral, *control, *flags], check=True),
-                        call([*base, native, self.profile, *flags], check=True),
+                        call([*base, neutral, *control, *neutral_flags], check=True),
+                        call([*base, native, self.profile, *mono_flags], check=True),
                     ])
                     replay.assert_called_with(neutral, hue, args, "samples", monochrome=True, weights="weights")
                     detail.assert_called_with(hue, self.out, replay=True, linear=native,

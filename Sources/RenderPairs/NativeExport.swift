@@ -64,9 +64,14 @@ enum NativeExport {
         let arguments = arguments.dropLast(perturbed || replaySource ? 1 : 0)
         let monoNeutral = mode == .iphoneSDR && arguments.last == "--mono-neutral"
         if replaySource || arguments.contains("--replay-source") {
-            guard mode == .eos5d4SDR, replaySource, (3...4).contains(arguments.count),
-                  !arguments.contains(where: { $0.hasPrefix("--") }) else {
-                throw Failure("Expected --5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source")
+            let validCount = switch mode {
+            case .q3SDR: arguments.count == 4
+            case .eos5d4SDR: (3...4).contains(arguments.count)
+            default: false
+            }
+            guard replaySource, validCount, !arguments.contains(where: { $0.hasPrefix("--") }) else {
+                throw Failure("Expected --5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source or " +
+                              "--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source")
             }
         } else if monoNeutral {
             guard arguments.count == 4 && !arguments.contains("--perturbed") else {
@@ -129,6 +134,7 @@ enum NativeExport {
         }
         let look = arguments.count >= 4 && !monoNeutral ? try SDRLook(Imaging.readCameraFile(URL(fileURLWithPath: arguments[3]), limit: 1 << 20)) : nil
         if replaySource, let look, !look.monochrome {
+            if mode == .q3SDR { throw Failure("Q3 --replay-source requires Adobe Monochrome.") }
             throw Failure("--replay-source accepts only neutral or Adobe Monochrome.")
         }
         if mode.isImport && !embedded && look?.name != "Adobe Color" {
@@ -165,6 +171,7 @@ enum NativeExport {
         case .q3ImportDetail: "relative + import detail"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
+        case .q3SDR where replaySource: "relative replay source"
         case .eos5d4SDR where replaySource: "directional replay source"
         case .eos5d4SDR where !perturbed: "directional (adaptive on qualifying upright ISO 100 scenes)"
         case .q3SDR, .q3Import, .q3ImportPair, .r6SDR, .r6Probe: "relative"
@@ -180,7 +187,18 @@ enum NativeExport {
         case .q3Profile: "fitted SDR · sRGB"
         default: "fitted SDR · ProPhoto RGB · " + (look?.name ?? (monoNeutral ? "Monochrome neutral" : "neutral"))
         }
-        let note = mode.isImport ? " · untouched import" : look?.monochrome == true ? " · omits +8 Clarity" : ""
+        let note: String
+        if mode.isImport {
+            note = " · untouched import"
+        } else if look?.monochrome != true {
+            note = ""
+        } else if mode == .q3SDR && !perturbed && !replaySource {
+            note = " · approximates +8 Clarity at ISO 100–500"
+        } else if mode == .zrSDR {
+            note = " · approximates +8 Clarity at ISO 100"
+        } else {
+            note = " · omits +8 Clarity"
+        }
         print("\(mode.camera) \(interpolation)\(exposure) · \(treatment)\(note) · \(image.width) × \(image.height)")
     }
 

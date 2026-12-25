@@ -1134,6 +1134,11 @@ mean error further but introduced one missed gradient and removed
 another on Main. We kept the more conservative cutoff. A second public
 shoot is still needed to test transfer.
 
+For the Q3 at 0 EV, `Scripts/mono_render.py` passes `--replay-source`
+only to the [Monochrome command](raw-profiles.md#render-a-q3-sdr-comparison).
+This keeps the native input used for calibration and the comparison
+below. The neutral input and both +1 EV renders are unchanged.
+
 The Q3 check at 0 EV used seven public originals from two shoots at
 ISO 100 to 250. All seven Lightroom pairs repeated exactly within one
 run. Each covered 60,318,720 pixels. Keep these results separate from
