@@ -1958,8 +1958,11 @@ In linear ProPhoto HSV take every combination of hue 0° to 350° by
 0.325, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1 and 1.15, with
 value varying fastest. Append 240 greys equally spaced from 0 to
 1.18 inclusive. Undo the [forward matrix](../Zig/dcp_matrix.zig)
-and +0.26 EV gain, then multiply by camera neutral. Clamp to the unit
-interval and round to the nearest sensor code from 512 to 13995.
+and +0.26 EV gain, then multiply by camera neutral. For synthesis and
+prediction derive the DCP transform from the matching CR3 and use
+its full-precision neutral (1024 divided by each recorded gain).
+Retain the conversion's rounded AsShotNeutral in the chart metadata.
+Clamp to the unit interval and round to the nearest sensor code from 512 to 13995.
 Use the quantised values for both predictions.
 
 Capture the [paired SDR profiles](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
@@ -2013,15 +2016,30 @@ alone on 40 reduced that chart's Color count from 55 to six. The
 first two charts informed the experiment. B and 33 checked transfer
 to other calibrations.
 
+A follow-up on these same patches kept the hue and tone changes but
+used a different sensor lift. Apply the existing `balance` calculation
+in [colour_tone.zig](../Zig/colour_tone.zig) with the camera neutral
+and a 0.25 knee. Omit the exposure attenuation and peak fade.
+No lifted channel reached sensor white on these patches. Across the
+4,630 chromatic patches the resulting mean and maximum ΔE00 were
+0.06043 and 0.22812 on neutral and 0.14809 and 0.87252 on Color.
+This is a development result on unclipped signals.
+
 **Keep the renderer unchanged.** On the preceding 12-pixel grid,
-compare the two plain outputs against the same real N10 and I10
-references. Limit the trial to positive matrix RGB where the peak
-before or after the HueSatMap exceeds the knee. Require camera
-channels between 0.01 and 0.98 and no green recovery. Retain original
-pixels at either RGB16 endpoint. On 40 the Color count at ΔE00 ≥ 3
-fell from 13,683 to 12,048 of 224,460. On 04 mean Color error
+compare the current transform and the three-step trial from the table
+against the real N10 and I10 references without final spatial detail.
+Limit the trial to positive matrix RGB where the peak
+before or after the HueSatMap exceeds the knee. Require all camera
+channels strictly between 0.01 and 0.98. Require green ≤ 0.5 or the
+mean of white-balanced red and blue ≤ 1. Compare sensor RGB before
+and after [green recovery](../Zig/profile_headroom.zig) and keep the
+original prediction on any change. On 40 this last check excluded
+727 of 30,679 candidates that inherited a lift from neighbours.
+Retain original pixels at either RGB16 endpoint. The Color count
+at ΔE00 ≥ 3 fell from 13,683 to 12,057 of 224,460. On 04 mean Color error
 rose from 1.29909 to 1.30026 and neutral p95 rose from 0.85617 to
-0.86579. Flat patches do not test spatial detail or the transition
+0.86579. The 0.25-knee follow-up also raised neutral p95 on 04,
+to 0.86583. Flat patches do not test spatial detail or the transition
 into sensor clipping.
 
 ### Read embedded R6 Mark III lens corrections
@@ -6059,7 +6077,7 @@ the projection earlier.
 #### Isolate the neutral input to GR III Monochrome
 
 The [early hue chart](#compare-monochrome-projection-order-on-the-gr-iii)
-still missed the exposure change on Photography Blog 23. We tested
+raised response RMS on Photography Blog sample 23. We tested
 whether the difference came from the input to the Look, the tone
 curve round trip or colour detail processing.
 
@@ -6067,7 +6085,7 @@ We repeated the same six ISO 100 pairs in Classic 16.1 with process
 15.4 and As Shot white balance. All 12 Adobe Monochrome targets and
 their corresponding neutral exports matched the archived pixels.
 We used the renderer at `b7f89d0` and the same 72 chart weights in
-every row. For the two RGB16 inputs we decoded ProPhoto and inverted
+every row. For each RGB16 input we decoded ProPhoto and inverted
 the fitted camera curve before applying the Look. The target was
 normal Adobe Monochrome, including its built-in Clarity.
 
