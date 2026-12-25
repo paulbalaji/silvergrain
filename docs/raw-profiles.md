@@ -5301,6 +5301,63 @@ and were used to tune the correction. This comparison only covers
 `--zr-import`, shared by the desktop Adobe Color with Import Detail export.
 The controlled profiles are separate.
 
+### Compare a reduced Nikon ZR import preview
+
+[The offline ZR comparison](../Scripts/zr_preview.py) measures upright
+ISO 100 lossless NEFs at 2048 × 1366. It leaves Develop, cached previews
+and exports unchanged. Use the local Nikon ZR Adobe Standard DCP, the
+Adobe Color XMP and two independent full-size ProPhoto RGB16 TIFFs from
+the same untouched Lightroom import. Verify the treatment and As Shot
+white balance in the [capture readback](reference-rendering.md).
+
+The [renderer](../Zig/zr_preview.zig) reconstructs camera RGB and applies
+the lens correction at full resolution. It averages the corrected camera
+samples over each preview pixel before highlight recovery and the profile.
+This avoids full-size profile processing. It retains the import black
+adjustment and skips sharpening and detail filters designed for the
+sensor grid. Reducing the Bayer mosaic before reconstruction left colour
+fringes on textured regions in the two development frames.
+
+Run the control with the comparison environment. Training and calibrated
+scoring use the [local MLX environment](#calibrate-an-offline-q3-import-replay).
+Choose a new weights path. Keep originals, profiles, references and
+weights local. Use different originals for training and evaluation.
+
+```sh
+python Scripts/zr_preview.py score "$dcp" "$color" "$nef" "$ref" "$repeat"
+python Scripts/zr_preview.py train "$dcp" "$color" "$weights" \
+  --pair "$first" "$first_ref" "$first_repeat" \
+  --pair "$second" "$second_ref" "$second_repeat"
+python Scripts/zr_preview.py score "$dcp" "$color" "$nef" "$ref" "$repeat" --weights "$weights"
+```
+
+The [optional correction](../Scripts/zr_residual.py) estimates a local
+D50 Lab change from lightness, colour and detail at two scales. It
+preserves channel endpoints. The reference averages full-size Lightroom
+pixels in linear ProPhoto RGB. Scoring checks both the control and the
+corrected image for alignment. Exit 0 requires all nine tiles at zero
+displacement, mean ΔE00 below 1, p95 below 3 and linear Y SSIM above
+0.99. Exit 1 indicates a threshold miss and 2 an input or registration
+failure.
+
+Six public NEFs from one shoot had matching Lightroom Classic 16.1
+repeats. We fitted the correction on two frames and froze it before
+scoring the other four. All six had informed earlier full-size renderer
+work. The table reports only the four frames excluded from this fit.
+
+| 2048 × 1366, four frames | Control | Calibrated |
+| --- | ---: | ---: |
+| Preview passes | 2 | 4 |
+| Average mean ΔE00 | 0.95026 | 0.57816 |
+| Highest frame p95 ΔE00 | 2.88855 | 1.66696 |
+| Lowest frame linear Y SSIM | 0.99037 | 0.99847 |
+| Pixels at ΔE00 ≥ 3 out of 11,190,272 | 306,240 | 50,593 |
+
+Both fit frames passed after calibration. All 54 standard and 462
+additional dense tiles across the six frames aligned before and after.
+This comparison covers one lens and one shoot. Independent shoots and
+interactive display latency remain unverified.
+
 ### Replay the projected ZR lens map
 
 The earlier ZR shading comparison used the direct NEF polynomial. The current offline renderer shares [the app’s lens projection](reference-rendering.md#nikon-zr-lens-alignment) and samples the full camera RGB buffer with cubic interpolation. The optional vignette gain still uses the native green source radius. For a matching lossless ZR conversion, `--reference-dng` supplies calibration, the baseline and white level. The original NEF supplies the lens geometry. The app needs no conversion.
