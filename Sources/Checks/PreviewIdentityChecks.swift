@@ -66,6 +66,25 @@ extension Checks {
         let regenerated = try await engine.preview(photo, edge: 300)
         try expect(regenerated.width == 300, "matching original can regenerate a missing preview")
 
+        try manager.removeItem(at: cache.appending(path: "\(photo.digest)-0.jpg"))
+        var cropped = photo
+        guard let framing = CropFraming(rect: [0.25, 0.25, 0.75, 0.75], angle: 0) else {
+            throw Failure("Invalid preview crop fixture.")
+        }
+        cropped.edits.framing = framing
+        let first = try await engine.preview(cropped, edge: 640)
+        try manager.removeItem(at: source)
+        let offline = Imaging(previews: cache)
+        let reopened = try await offline.preview(cropped, edge: 640)
+        try expect(first.width == 450 && first.height == 300, "framed filmstrip keeps the available crop resolution")
+        let sameCrop = try matches(first, reopened)
+        try expect(sameCrop, "regenerated lens-off filmstrip crop matches the saved proxy offline")
+        var square = photo
+        square.edits.crop = .square
+        let tileCrop = try await offline.preview(square, edge: 640)
+        try expect(tileCrop.width == 600 && tileCrop.height == 600, "offline grid crops to the aspect ratio before resizing")
+        try bytes.write(to: source)
+
         if let path = ProcessInfo.processInfo.environment["SILVERGRAIN_TEST_REDUCED_CR2"] {
             let samples = URL(fileURLWithPath: path)
             for name in ["medium.CR2", "small.CR2"] {

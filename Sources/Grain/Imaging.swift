@@ -377,6 +377,8 @@ package actor Imaging {
                 // the original on the next request after reconnection.
                 cacheable = false
             }
+            // Crop before reducing the proxy to the grid or filmstrip size.
+            let proxyEdge = edits.framing != nil || edits.crop.ratio != nil ? 2048 : edge
             let revision = photo.proxyRevision(lens: edits.lens)
             let file = cache(photo.digest, lens: edits.lens, revision: revision)
             // Keep disconnected catalogues usable until the new proxy can
@@ -397,13 +399,13 @@ package actor Imaging {
                 }
                 for url in previous {
                     if let old = CGImageSourceCreateWithURL(url as CFURL, nil),
-                       let proxy = Self.thumbnail(old, edge: edge) {
+                       let proxy = Self.thumbnail(old, edge: proxyEdge) {
                         cacheable = false
                         return try render(CIImage(cgImage: proxy), edits: edits, edge: edge, geometryOnly: geometryOnly)
                     }
                 }
             }
-            return try makePreview(photo, file: file, edits: edits, edge: edge, geometryOnly: geometryOnly)
+            return try makePreview(photo, file: file, edits: edits, edge: edge, proxyEdge: proxyEdge, geometryOnly: geometryOnly)
         }
         try Task.checkCancellation()
         if cacheable {
@@ -417,13 +419,13 @@ package actor Imaging {
         return image
     }
 
-    private func makePreview(_ photo: Photo, file: URL, edits: Edits, edge: Int, geometryOnly: Bool) throws -> CGImage {
+    private func makePreview(_ photo: Photo, file: URL, edits: Edits, edge: Int, proxyEdge: Int, geometryOnly: Bool) throws -> CGImage {
         let source: CIImage
         // Keep one decoded Develop frame for slider changes. Grid thumbnails never evict it.
-        if edge == 2048, let activePreview, activePreview.file == file {
+        if proxyEdge == 2048, let activePreview, activePreview.file == file {
             source = CIImage(cgImage: activePreview.frame)
         } else if let existing = CGImageSourceCreateWithURL(file as CFURL, nil),
-           let frame = Self.thumbnail(existing, edge: edge) {
+           let frame = Self.thumbnail(existing, edge: proxyEdge) {
             if edge == 2048 { activePreview = (file, frame) }
             source = CIImage(cgImage: frame)
         } else {
@@ -435,8 +437,15 @@ package actor Imaging {
             try Task.checkCancellation()
             let frame = try render(decoded, edits: Edits(), edge: 2048)
             try Task.checkCancellation()
-            try? jpeg(frame, quality: 0.94).write(to: file, options: .atomic)
-            source = CIImage(cgImage: frame)
+            // Apply edits to the same thumbnail on the first request and after a cache hit.
+            if let data = try? jpeg(frame, quality: 0.94),
+               let proxy = CGImageSourceCreateWithData(data as CFData, nil),
+               let thumbnail = Self.thumbnail(proxy, edge: proxyEdge) {
+                try? data.write(to: file, options: .atomic)
+                source = CIImage(cgImage: thumbnail)
+            } else {
+                source = CIImage(cgImage: frame)
+            }
         }
         try Task.checkCancellation()
         return try render(source, edits: edits, edge: edge, geometryOnly: geometryOnly)
