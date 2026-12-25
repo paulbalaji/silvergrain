@@ -22,7 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 STAGES = ("matrix", "map", "look", "tone", "colour-tone")
 
 
-@lru_cache(maxsize=2)
+# A single render can alternate between profile, warp and detail kernels.
+# Each caller uses a fixed Zig source. Compile each once per process.
+@lru_cache(maxsize=None)
 def _library(source):
     pinned = ROOT / ".build/toolchain/bin/python-zig"
     zig = os.environ.get("ZIG") or (pinned if pinned.is_file() else "zig")
