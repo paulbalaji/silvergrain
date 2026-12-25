@@ -179,7 +179,7 @@ pub const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { iphone, gr3_plus: headroom.PatchShoulder, r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, iso500, detail }, canon5d4: ?headroom.PatchShoulder },
+    sensor: union(enum) { iphone, gr3_shoulder: headroom.PatchShoulder, r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, iso500, detail }, canon5d4: ?headroom.PatchShoulder },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -206,7 +206,7 @@ pub const Render = struct {
     fn linearPixel(self: *const Render, i: usize) !RGB {
         const src = headroom.unpack(self.camera[i]);
         var linear = switch (self.sensor) {
-            .gr3_plus, .r6, .q3, .a7iv, .zr => |patch| blk: {
+            .gr3_shoulder, .r6, .q3, .a7iv, .zr => |patch| blk: {
                 const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
                 break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
             },
@@ -325,7 +325,7 @@ pub const Render = struct {
             // Ricoh and Canon keep the full RGB result at unit sharpness.
             const code = switch (self.sensor) {
                 .q3, .a7iv, .zr => sharpenLightness(table, original, sharp),
-                .iphone, .gr3_plus, .r6 => unreachable,
+                .iphone, .gr3_shoulder, .r6 => unreachable,
                 .gr3, .canon5d4 => sharp,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
@@ -395,7 +395,7 @@ pub const Render = struct {
                     }
                     if (i >= start and i < end) self.rgba[i] = .{ codes[0], codes[1], codes[2], 65535 };
                 }
-                const mode: detail.Mode = if (self.sensor == .gr3_plus) .gr3_plus else .standard;
+                const mode: detail.Mode = if (self.sensor == .gr3_shoulder) .gr3 else .standard;
                 if (detail.render(input, output, self.width, (start - first) / self.width, mode) != 0) return;
                 for (self.rgba[start..end], output) |*dst, rgb| {
                     const code = Camera{ proPhoto(rgb[0]), proPhoto(rgb[1]), proPhoto(rgb[2]) };
@@ -408,7 +408,7 @@ pub const Render = struct {
                     const rgb: Camera = switch (self.treatment) {
                         .srgb => encode(linear),
                         .monochrome => blk: {
-                            if (self.sensor == .gr3_plus) break :blk @splat(proPhoto(gr3MonoLuminance(linear)));
+                            if (self.sensor == .gr3_shoulder) break :blk @splat(proPhoto(gr3MonoLuminance(linear)));
                             const code = proPhoto(monoLuminance(scene.luminance(linear), self.mono_noise));
                             if (!r6_mono or code <= r6_start) break :blk @splat(code);
                             const alternate = proPhoto(scene.luminance(self.develop(i) catch return));
@@ -834,6 +834,30 @@ pub export fn sg_gr3_dimensions(bytes: [*]const u8, len: usize, width: *usize, h
     return true;
 }
 
+fn gr3Shoulder(neutral: RGB, ramp: f64, treatment: Treatment, perturbed: bool) !?headroom.PatchShoulder {
+    if (treatment == .imported or (!perturbed and treatment != .prophoto)) return null;
+    // Cap only the lookup. At 0 EV retain the original rendering below
+    // the first measured knot. The +1 EV probe still requires a shoulder.
+    const limit = 4 * @min(neutral[0], neutral[1], neutral[2]);
+    return headroom.PatchShoulder.init(neutral, @min(ramp, limit)) catch |err| {
+        if (perturbed) return err;
+        return null;
+    };
+}
+
+test "GR III shares the calibrated shoulder across colour exposures and preserves the 0 EV fallback" {
+    const wb = RGB{ 0.5, 1, 0.625 };
+    const first = try headroom.PatchShoulder.init(wb, 0.75);
+    const last = try headroom.PatchShoulder.init(wb, 2);
+    try std.testing.expectEqual(first, (try gr3Shoulder(wb, 0.75, .prophoto, false)).?);
+    try std.testing.expectEqual(last, (try gr3Shoulder(wb, 3, .prophoto, true)).?);
+    try std.testing.expectEqual(last, (try gr3Shoulder(wb, 2, .monochrome, true)).?);
+    try std.testing.expect(try gr3Shoulder(wb, 1, .monochrome, false) == null);
+    try std.testing.expect(try gr3Shoulder(wb, 1, .imported, false) == null);
+    try std.testing.expect(try gr3Shoulder(wb, 0.74, .prophoto, false) == null);
+    try std.testing.expectError(error.UnsupportedGain, gr3Shoulder(wb, 0.74, .prophoto, true));
+}
+
 pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, detail_import: bool, perturbed: bool) c_int {
     if (detail_import and !imported) return 8;
     if (imported and (perturbed or mono or table_len == 0 or points_len == 0)) return 8;
@@ -852,10 +876,8 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     if (p.curve != null or p.disable_black or !std.math.isFinite(ev) or @abs(ev) > 32) return 4;
     const transform = Transform.init(p, "RICOH GR III", 0, input.neutral) catch return 4;
     const ramp = @exp2(ev);
-    // Keep the +1 EV gain through the full render. Only the measured
-    // shoulder selection stops at the largest calibrated peak gain.
-    const limit = 4 * @min(transform.neutral[0], transform.neutral[1], transform.neutral[2]);
-    const patch = if (perturbed) headroom.PatchShoulder.init(transform.neutral, @min(ramp, limit)) catch return 4 else null;
+    const treatment: Treatment = if (imported) .imported else if (mono) .monochrome else .prophoto;
+    const patch = gr3Shoulder(transform.neutral, ramp, treatment, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
     // Use the same sensor reconstruction at both controlled exposures.
     const frame = ricoh.cameraFrame(allocator, input, if (imported) .imported else .controlled) catch return 5;
@@ -865,12 +887,12 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     return runProfile(.{
         .response = &response,
         .sensor = if (patch) |curve|
-            .{ .gr3_plus = curve }
+            .{ .gr3_shoulder = curve }
         else
             .{ .gr3 = if (detail_import) .detail else if (iso500) .iso500 else .standard },
         .import_iso = iso,
         .look = look,
-        .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
+        .treatment = treatment,
         .camera = frame[0 .. w * h],
         .rgba = rgba[0 .. w * h],
         .width = w,
@@ -979,7 +1001,7 @@ fn runProfile(settings: Render) c_int {
     if (job.camera_chroma > 0) {
         @import("camera_guide.zig").filter(allocator, job.camera, job.width, job.transform.neutral, job.camera_chroma) catch return 6;
     }
-    if (job.treatment == .imported or ((job.sensor == .q3 or job.sensor == .zr or job.sensor == .gr3_plus) and job.treatment == .prophoto)) {
+    if (job.treatment == .imported or ((job.sensor == .q3 or job.sensor == .zr or job.sensor == .gr3_shoulder) and job.treatment == .prophoto)) {
         const table = allocator.create([65536]f64) catch return 7;
         decodeTable(table);
         job.decode = table;
@@ -1219,8 +1241,8 @@ test "green recovery sees adjacent rows across strips and writes the last partia
 
     // Hold the gain and shoulder fixed to isolate Ricoh colour detail.
     const standard = rgba;
-    try std.testing.expectEqual(0, detail.render(&input, &output, w, 0, .gr3_plus));
-    filtered.sensor = .{ .gr3_plus = job.sensor.q3 };
+    try std.testing.expectEqual(0, detail.render(&input, &output, w, 0, .gr3));
+    filtered.sensor = .{ .gr3_shoulder = job.sensor.q3 };
     try filtered.render();
     try std.testing.expect(!std.mem.eql([4]u16, &standard, &rgba));
     for (rgba, output) |actual, expected| {

@@ -3960,6 +3960,50 @@ and reversals fell from 3,325,799 to 2,697,270 of 288,012,666 strong
 pairs. Mean and p95 ΔE00 and Y SSIM improved on each frame. The
 native Monochrome command does not apply this trial.
 
+#### Recover GR III highlights at 0 EV
+
+On the same 18 scenes, the native renderer now passes all 54 controlled
+0 EV comparisons. We kept exposure fixed. Neutral and Adobe Color use
+the [green recovery, highlight curve and 3 × 3 colour detail pass](#compare-the-gr-iii-at-1-ev)
+from +1 EV. White balance and exposure set the peak gain. Below the
+first measured gain of 1.5, 0 EV keeps the previous rendering. Above 4
+only the curve lookup stops at 4. The exposure multiplier stays intact.
+
+The baseline below includes the green interpolation change above.
+Adding the colour detail pass alone left both misses on sample 17.
+With recovery and highlight compression, its neutral p95 ΔE00 fell
+from 3.56196 to 2.61630 and Adobe Color from 3.28246 to 2.82886.
+In the same 320 × 320 tile, Adobe Color p95 fell from 10.690 to 9.260.
+These are development scenes. The full-frame limit of 3 does not
+guarantee a local match.
+
+| Treatment | Passed before | Passed after | Mean ΔE00 before | Mean ΔE00 after | White disagreements before | White disagreements after |
+|---|---:|---:|---:|---:|---:|---:|
+| Neutral | 17/18 | 18/18 | 0.52547 | 0.49738 | 814,360 | 84,423 |
+| Adobe Color | 17/18 | 18/18 | 0.61042 | 0.58585 | 272,879 | 64,525 |
+
+Each row covers 432 million pixels. The count of black disagreements stayed
+unchanged. Among 36 comparisons, mean error rose on ten, p95 rose on
+five and Y SSIM fell on 14. The largest mean increase was 0.03120
+on sample 25 in Adobe Color. On sample 44, the 200 × 200 tile starting
+at (800, 4800) darkened. Its mean Adobe Color error rose from 1.400
+to 1.463. Across all 1,172,771,115 strong reference pairs, reversed
+Y gradients fell from 10,218,196 to 10,186,496 and missed gradients
+from 10,106,750 to 9,457,747. Sample 17 neutral gained 10,524 reversals.
+
+All 18 native 0 EV Monochrome results, 54 controlled +1 EV results and
+ten earlier default imports stayed identical in RGB16. In the separate
+nine-scene Monochrome detail trial above, changing the neutral input
+reduced mean ΔE00 from 0.31816 to 0.30869 and reversals from 2,697,270
+to 2,677,249. Samples 12 and 44 regressed on both mean and p95 ΔE00.
+
+Untouched Adobe Color import passed 15/18. Of the eight added DNGs,
+two were ISO 100 and six were ISO 200. All eight imports matched
+their Lightroom repeats within the batch. Seven passed. All 72
+required tiles aligned, as did 614 of 616 additional tiles. Sample
+17 missed at mean ΔE00 1.11910 and p95 3.38184. The two original ISO
+500 misses remain. Neither controlled change affects the import path.
+
 #### Compare the GR III at +1 EV
 
 Append `--perturbed` after the optional Look. Both GR III import modes
@@ -4192,10 +4236,12 @@ the lightness correction.
 "$py" Scripts/reference_score.py .build/gr3-guarded.tif "$imported" "$imported_repeat" --gradients
 ```
 
-With the [new controlled interpolation](#compare-gr-iii-green-interpolation-at-0-ev)
+With [green interpolation alone](#compare-gr-iii-green-interpolation-at-0-ev)
 as the Adobe Color input and the same native import, all three replays
 still passed. Mean ΔE00 was 0.85604 on sample 33, 0.99468 on 02 and
-0.98283 on 44. The table below uses the original directional input.
+0.98283 on 44. After [0 EV highlight recovery](#recover-gr-iii-highlights-at-0-ev),
+all three still passed at 0.86450, 0.99475 and 0.98266 respectively.
+The table below uses the original directional input.
 
 The calibration below includes an initial ISO 320 trial on sample 27.
 We excluded that ISO after testing sample 32 independently.
