@@ -206,10 +206,7 @@ pub const Render = struct {
                 const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
                 break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
             },
-            .iphone => |curve| if (curve) |active|
-                try active.render(self.transform, src, self.ramp, self.transform.look)
-            else
-                try headroom.develop(self.transform, src, self.ramp, self.transform.look, null, false),
+            .iphone => try headroom.develop(self.transform, src, self.ramp, self.transform.look, null, false),
             .gr3, .canon5d4 => blk: {
                 if (self.sensor == .canon5d4) {
                     if (self.sensor.canon5d4) |patch| {
@@ -229,6 +226,12 @@ pub const Render = struct {
     }
 
     fn develop(self: *const Render, i: usize) !RGB {
+        if (self.sensor == .iphone) {
+            if (self.sensor.iphone) |curve| {
+                const sample = try curve.render(self.transform, headroom.unpack(self.camera[i]), self.ramp, self.transform.look);
+                return profile.developPhone(sample, self.black, self.response, self.look);
+            }
+        }
         const linear = try self.linearPixel(i);
         if (self.look) |look| return profile.applyLook(look, self.response, linear);
         return curves.applyTone(linear, self.response, profile.lookup);

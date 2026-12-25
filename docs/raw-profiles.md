@@ -4424,8 +4424,8 @@ also uses a fixed-shoulder calibration input.
 
 | Rear camera | App mean ΔE00 | Offline mean ΔE00 | Offline p95 ΔE00 | Offline linear Y SSIM |
 | --- | ---: | ---: | ---: | ---: |
-| Main | 15.251559 | 0.639532 | 1.262044 | 0.999051 |
-| Ultra wide | 6.726029 | 0.454613 | 1.178744 | 0.999479 |
+| Main | 15.251559 | 0.639406 | 1.262044 | 0.999051 |
+| Ultra wide | 6.726029 | 0.454612 | 1.178744 | 0.999479 |
 | Telephoto | 6.215034 | 0.401232 | 0.817892 | 0.999068 |
 
 The same three public frames repeated exactly in RGB16. All 27 required
@@ -4475,7 +4475,7 @@ tiles aligned at zero displacement. Each row covers 48,771,072 pixels.
 
 | Rear camera | Profile | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
 | --- | --- | ---: | ---: | ---: |
-| Main | Adobe Color | 0.624784 | 1.186950 | 0.999094 |
+| Main | Adobe Color | 0.624610 | 1.186950 | 0.999094 |
 | Main | Adobe Monochrome | 0.787105 | 1.884777 | 0.996481 |
 | Ultra wide | Adobe Color | 0.486955 | 1.202691 | 0.999404 |
 | Ultra wide | Adobe Monochrome | 0.742565 | 1.761371 | 0.997706 |
@@ -4495,17 +4495,37 @@ With the highlight curve held fixed, the adjustment reduced pixels
 at ΔE00 ≥ 3 from 6,858 to 4,175 across the three Color frames.
 Of 144 brightness-band gradient checks, 89 improved and 55 tied.
 
+On the same three frames, reversing the camera LookTable and highlight
+compression added 30,853 false luminance edges on Main Color. Instead,
+for bright saturated pixels, sample the table in both orders. Transfer
+five eighths of the hue difference at the rendered channel span, with
+a gradual transition in chroma and saturation. Subtract 255/256 of the
+resulting linear Y change from each channel. Fade the correction near
+zero and limit it to half the available channel headroom to smooth the
+transition to clipped pixels. The correction applies to
++1 EV neutral and Adobe Color only.
+
+This reduced pixels at ΔE00 ≥ 3 from 4,175 to 676 in Color and from
+2,079 to 1,431 in neutral. Each treatment covers 146,313,216 pixels.
+Main and Ultra wide improved. Telephoto stayed identical. Across the
+six frames, 15 of 280 populated brightness-band gradient checks
+improved and 265 tied. No individual pair acquired a missed, reversed
+or false luminance or colour edge. Main Color RMS error relative to
+neutral fell from 0.243878 to 0.243266 Lab units. Its full-frame gain
+moved further from one, from 0.961907 to 0.961784. The affected pixels
+had the opposite bias, with excessive profile strength.
+
 Compared with the fixed shoulder and original Look, mean Adobe Color ΔE00 fell from
 0.789007, 0.614067 and 0.514419 in camera order. Across the six
 neutral and Color renders, pixels at ΔE00 ≥ 3 fell from 12,562 to
-6,254. All six kept identical per-channel clipping masks. None of
+2,107. All six kept identical per-channel clipping masks. None of
 the 35 populated brightness bands gained missed, reversed or false
 luminance or colour edges.
 
 On 116,277,776 strong Lightroom Color changes from neutral, reversals
 fell from 628 to 18 and misses from four to zero. The change to neutral
 also reduced Monochrome reversals from 1,352,766 to 1,127,079 without
-changing any Monochrome pixels. Two secondary measures worsened.
+changing any Monochrome pixels. Two Monochrome measures worsened.
 Ultra wide Monochrome gain moved from 0.998643 to 1.007851, further
 from one. Telephoto Monochrome cosine fell from 0.989417 to 0.987556.
 See the [Clarity comparison](reference-rendering.md#isolate-the-clarity-built-into-adobe-monochrome).

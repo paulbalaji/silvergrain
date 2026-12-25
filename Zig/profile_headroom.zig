@@ -223,12 +223,51 @@ pub const PhoneShoulder = struct {
         return result;
     }
 
-    pub fn render(self: PhoneShoulder, transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table) !RGB {
-        return self.apply(try exposed(transform, camera, ramp, look, null, false));
+    pub const Sample = struct {
+        linear: RGB,
+        alternate: ?RGB = null,
+        weight: f64 = 0,
+    };
+
+    fn fade(x: f64) f64 {
+        const t = std.math.clamp(x, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    fn hueWeight(rgb: RGB) f64 {
+        const peak = @max(rgb[0], rgb[1], rgb[2]);
+        const span = peak - @min(rgb[0], rgb[1], rgb[2]);
+        // Fade in over the measured high-chroma range. Near white a
+        // large absolute span alone can still select low saturation.
+        if (span <= 0.5625) return 0;
+        return fade((span - 0.5625) / 0.1875) * fade((span / peak - 0.625) / 0.125);
+    }
+
+    pub fn render(self: PhoneShoulder, transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table) !Sample {
+        const raw = try beforeLook(transform, camera, ramp, null, false);
+        const rgb = try finishExposure(raw, look, false);
+        const primary = Sample{ .linear = self.apply(rgb) };
+        const table = look orelse return primary;
+        if (self.inset == 0) return primary;
+        // With a one-stop lift the LookTable can rotate saturated highlights
+        // too far. Sample it at the compressed value for a second hue estimate.
+        const weight = hueWeight(rgb);
+        if (weight == 0) return primary;
+        // Fade out over the last saturation interval of the measured
+        // eight-node table. Never feed signed channels to the alternate.
+        const low = @min(raw[0], raw[1], raw[2]);
+        if (low <= 0) return primary;
+        const strength = weight * fade(7 * low / @max(raw[0], raw[1], raw[2]));
+        return .{ .linear = primary.linear, .alternate = maps.apply(table, self.apply(raw)), .weight = strength };
     }
 };
 
 fn exposed(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table, patch: ?PatchShoulder, early_shoulder: bool) !RGB {
+    const raw = try beforeLook(transform, camera, ramp, patch, early_shoulder);
+    return finishExposure(raw, look, early_shoulder);
+}
+
+fn beforeLook(transform: probe.Transform, camera: RGB, ramp: f64, patch: ?PatchShoulder, early_shoulder: bool) !RGB {
     if (!(ramp > 0) or !std.math.isFinite(ramp)) return error.InvalidGain;
     var rgb = try matrix.convert(transform.first, transform.second, transform.share, transform.neutral, camera);
     if (early_shoulder) {
@@ -244,6 +283,11 @@ fn exposed(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table,
         v.* *= ramp;
         if (!std.math.isFinite(v.*)) return error.InvalidSample;
     }
+    return rgb;
+}
+
+fn finishExposure(raw: RGB, look: ?dcp.Table, early_shoulder: bool) !RGB {
+    var rgb = raw;
     if (look) |table| rgb = mapped(table, table, 1, rgb);
     for (&rgb) |*v| {
         if (!std.math.isFinite(v.*)) return error.InvalidSample;
@@ -499,4 +543,36 @@ test "iPhone zero EV limits compression to the darker response, including at hig
     try std.testing.expect(main.apply(mid)[0] < wide.apply(mid)[0]);
     try std.testing.expect(main.apply(mid)[0] != plus_one.apply(mid)[0]);
     try std.testing.expectEqual(shoulder(0.5, 2), wide.apply(@splat(2))[0]);
+}
+
+test "iPhone hue correction needs both high chroma and high saturation" {
+    const weight = PhoneShoulder.hueWeight;
+    try std.testing.expectEqual(0, weight(@splat(0)));
+    try std.testing.expectEqual(0, weight(.{ 0.625, 0.25, 0.0625 }));
+    try std.testing.expectEqual(0, weight(.{ 2, 1, 0.75 }));
+    try std.testing.expectEqual(0.5, weight(.{ 2, 0.625, 1 }));
+    try std.testing.expectEqual(0.5, weight(.{ 0.09375, 0.75, 0.5 }));
+    try std.testing.expectEqual(1, weight(.{ 0.25, 0.5, 1 }));
+}
+
+test "iPhone alternate samples the LookTable after compression only at plus one" {
+    const forward = [9]f64{ 0.7977, 0.1352, 0.0313, 0.2880, 0.7119, 0.0001, 0, 0, 0.8249 };
+    const p = dcp.Profile{ .model = "Test", .matrix1 = forward, .forward1 = forward };
+    const t = try probe.Transform.init(p, "Test", 5000, @splat(1));
+    const pixel = RGB{ 0.75, 0.25, 0.1 };
+    const gain = 2;
+    const zero = PhoneShoulder.init(t.neutral, gain, false);
+    const plus = PhoneShoulder.init(t.neutral, gain, true);
+    const table = fixture(1, 0.75);
+    try std.testing.expect((try zero.render(t, pixel, gain, table)).alternate == null);
+    try std.testing.expect((try plus.render(t, pixel, gain, null)).alternate == null);
+    const result = try plus.render(t, pixel, gain, table);
+    const raw = try exposed(t, pixel, gain, null, null, false);
+    try std.testing.expectEqual(plus.apply(try exposed(t, pixel, gain, table, null, false)), result.linear);
+    try std.testing.expectEqual(maps.apply(table, plus.apply(raw)), result.alternate.?);
+    try std.testing.expect(result.weight > 0);
+    const near = try plus.render(t, .{ 0.75, 0.25, 0.001 }, gain, table);
+    try std.testing.expect(near.weight >= 0 and near.weight < 0.001);
+    const signed = try plus.render(t, .{ 0.75, 0.25, -0.1 }, gain, table);
+    try std.testing.expect(signed.alternate == null);
 }
