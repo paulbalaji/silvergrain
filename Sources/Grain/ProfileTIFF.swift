@@ -119,6 +119,7 @@ extension Imaging {
             case 0: break
             case 1 where camera == .iphone: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
             case 1 where camera == .zr: throw Failure("Expected a supported upright lossless Nikon ZR NEF.")
+            case 4 where camera == .iphone: throw Failure("Unsupported or mismatched iPhone 18 Pro camera profile.")
             case 4: throw Failure("Unsupported or mismatched \(camera.rawValue) camera profile.")
             case 8: throw Failure("Unsupported Look or mismatched base profile.")
             case 9 where detail: throw Failure("GR III detail requires a supported ISO 500 DNG.")

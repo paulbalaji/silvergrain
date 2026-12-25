@@ -261,7 +261,6 @@ enum NativeExport {
                 if status == 9 { throw Failure("\(mode.camera) import requires a valid EXIF ISO.") }
                 if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
                 if status == 4 { throw Failure("Unsupported or mismatched \(mode.camera) camera profile.") }
-                if status == 1 && mode.isPhone { throw Failure("Expected a supported linear iPhone 18 Pro DNG.") }
                 if status == 1 && mode.isA7IV { throw Failure("Expected a supported upright full-size α7 IV ARW.") }
                 throw Failure("Unsupported \(mode.camera) input or rendering failure (\(status)).")
             }
