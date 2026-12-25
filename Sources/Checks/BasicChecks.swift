@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import Grain
 import CoreGraphics
@@ -144,6 +145,17 @@ extension Checks {
                    CropFraming.fromSensor(rect: [0, 0, 1, 1], angle: 5, width: 900, height: 600, orientation: 1) == nil &&
                    CropFraming.fromSensor(rect: diagonal, angle: 0, width: 900, height: 600, orientation: 7) == nil,
                    "reject malformed, out-of-frame and unverified crop orientations")
+        // The clockwise portrait is decoded upright before the imported crop.
+        guard let clockwise = CropFraming.fromSensor(rect: [0.211, 0.121, 0.541, 0.742], angle: -4.25,
+                                                      width: 6000, height: 4000, orientation: 6) else {
+            throw Failure("Missing clockwise crop.")
+        }
+        let upright = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 4000, height: 6000))
+        var portraitEdits = Edits()
+        portraitEdits.framing = clockwise
+        let portraitCrop = try await engine.render(upright, edits: portraitEdits, edge: 0)
+        try expect(portraitCrop.width == 2624 && portraitCrop.height == 1791 && clockwise.angle == -4.25,
+                   "clockwise sensor crop preserves the signed angle and Classic dimensions")
         var framed = photo
         framed.edits.framing = crop
         let reloaded = try JSONDecoder().decode(Photo.self, from: JSONEncoder().encode(framed))

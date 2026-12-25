@@ -104,7 +104,7 @@ pub export fn sg_render_plan(settings: ?*const Settings, result: ?*Steps) i32 {
 pub export fn sg_render_framing(sensor: ?*const Bounds, degrees: f64, width: i64, height: i64, orientation: i64, result: ?*Bounds) i32 {
     const r = sensor orelse return 1;
     const out = result orelse return 1;
-    if (width <= 0 or height <= 0 or (orientation != 1 and orientation != 8)) return 1;
+    if (width <= 0 or height <= 0) return 1;
     if (!(degrees >= -45 and degrees <= 45 and
         r.left >= 0 and r.left < r.right and r.right <= 1 and
         r.top >= 0 and r.top < r.bottom and r.bottom <= 1)) return 1;
@@ -126,11 +126,29 @@ pub export fn sg_render_framing(sensor: ?*const Bounds, degrees: f64, width: i64
     const right = @min(1, cx + x / w);
     const top = @max(0, cy - y / h);
     const bottom = @min(1, cy + y / h);
-    out.* = if (orientation == 1)
-        .{ .left = left, .top = top, .right = right, .bottom = bottom }
-    else
-        .{ .left = top, .top = 1 - right, .right = bottom, .bottom = 1 - left };
+    // The decoder already rotated the image. Rotate the bounds about its
+    // centre after straightening in sensor pixels. Rotations preserve angle.
+    out.* = switch (orientation) {
+        1 => .{ .left = left, .top = top, .right = right, .bottom = bottom },
+        3 => .{ .left = 1 - right, .top = 1 - bottom, .right = 1 - left, .bottom = 1 - top },
+        6 => .{ .left = 1 - bottom, .top = left, .right = 1 - top, .bottom = right },
+        8 => .{ .left = top, .top = 1 - right, .right = bottom, .bottom = 1 - left },
+        else => return 1,
+    };
     return 0;
+}
+
+// Classic rounds the long edge of a straightened frame first. Preserve
+// the aspect ratio when deriving the other edge, even for portrait crops.
+pub export fn sg_render_framed_size(width: f64, height: f64) Rect {
+    const longest = @max(width, height);
+    const scale = if (longest > 0) @round(longest) / longest else 1;
+    return .{
+        .x = 0,
+        .y = 0,
+        .width = @max(1, @round(width * scale)),
+        .height = @max(1, @round(height * scale)),
+    };
 }
 
 pub export fn sg_render_crop(extent: ?*const Rect, ratio: f64, center_x: f64, center_y: f64, result: ?*Rect) i32 {
@@ -472,8 +490,25 @@ test "sensor diagonal straightens in pixels before mapping to EXIF orientation" 
     try testing.expectApproxEqAbs(@as(f64, 400), (frame.right - frame.left) * 900, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 300), (frame.bottom - frame.top) * 600, 1e-9);
     const left = Bounds{ .left = 0, .top = 0.25, .right = 0.5, .bottom = 1 };
+    try testing.expectEqual(@as(i32, 0), sg_render_framing(&left, 0, 900, 600, 3, &frame));
+    try testing.expectEqual(Bounds{ .left = 0.5, .top = 0, .right = 1, .bottom = 0.75 }, frame);
+    try testing.expectEqual(@as(i32, 0), sg_render_framing(&left, 0, 900, 600, 6, &frame));
+    try testing.expectEqual(Bounds{ .left = 0, .top = 0, .right = 0.75, .bottom = 0.5 }, frame);
     try testing.expectEqual(@as(i32, 0), sg_render_framing(&left, 0, 900, 600, 8, &frame));
     try testing.expectEqual(Bounds{ .left = 0.25, .top = 0.5, .right = 1, .bottom = 1 }, frame);
+}
+
+test "straightened crop derives the short edge from the rounded long edge" {
+    // Two independent proportions where rounding each edge would add a pixel.
+    const phone = sg_render_framed_size(4233.6, 4838.4);
+    try testing.expectEqual(@as(f64, 4233), phone.width);
+    try testing.expectEqual(@as(f64, 4838), phone.height);
+    const ricoh = sg_render_framed_size(3895.0466, 1765.5061);
+    try testing.expectEqual(@as(f64, 3895), ricoh.width);
+    try testing.expectEqual(@as(f64, 1765), ricoh.height);
+    const thin = sg_render_framed_size(0.1, 0.2);
+    try testing.expectEqual(@as(f64, 1), thin.width);
+    try testing.expectEqual(@as(f64, 1), thin.height);
 }
 
 test "invalid sensor framing leaves output untouched" {
@@ -482,7 +517,9 @@ test "invalid sensor framing leaves output untouched" {
     try testing.expectEqual(@as(i32, 1), sg_render_framing(null, 0, 900, 600, 1, &frame));
     try testing.expectEqual(@as(i32, 1), sg_render_framing(&full, 0, 900, 600, 1, null));
     try testing.expectEqual(@as(i32, 1), sg_render_framing(&full, 0, 0, 600, 1, &frame));
-    try testing.expectEqual(@as(i32, 1), sg_render_framing(&full, 0, 900, 600, 7, &frame));
+    for ([_]i64{ 0, 2, 4, 5, 7, 9 }) |orientation| {
+        try testing.expectEqual(@as(i32, 1), sg_render_framing(&full, 0, 900, 600, orientation, &frame));
+    }
     for ([_]f64{ -46, -5, 5, 46, std.math.nan(f64) }) |degrees| {
         try testing.expectEqual(@as(i32, 1), sg_render_framing(&full, degrees, 900, 600, 1, &frame));
     }

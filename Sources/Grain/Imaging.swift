@@ -229,8 +229,8 @@ package actor Imaging {
 
     private static func framed(_ source: CIImage, _ framing: CropFraming) -> CIImage {
         let r = source.extent, box = framing.rect
-        let width = max(1, ((box[2] - box[0]) * r.width).rounded())
-        let height = max(1, ((box[3] - box[1]) * r.height).rounded())
+        let size = sg_render_framed_size((box[2] - box[0]) * r.width, (box[3] - box[1]) * r.height)
+        let width = size.width, height = size.height
         let cx = r.minX + (box[0] + box[2]) * r.width / 2
         let cy = r.maxY - (box[1] + box[3]) * r.height / 2
         // Core Image's y axis points upwards. Move the crop centre to the

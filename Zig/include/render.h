@@ -72,9 +72,12 @@ typedef struct {
 int32_t sg_render_plan(const sg_render_settings *settings, sg_render_steps *result);
 
 // Normalized top-left sensor corners to straightened, display-oriented bounds.
-// Width and height are sensor pixels. Supported EXIF orientations are 1 and 8.
+// Width and height are sensor pixels. Supported EXIF orientations are 1, 3, 6 and 8.
 int32_t sg_render_framing(const sg_render_bounds *sensor, double degrees, int64_t width,
                           int64_t height, int64_t orientation, sg_render_bounds *result);
+
+// Straightened display dimensions in pixels before rounding.
+sg_render_rect sg_render_framed_size(double width, double height);
 
 // extent follows orientation and finishing geometry. center_y is measured downward.
 int32_t sg_render_crop(const sg_render_rect *extent, double ratio, double center_x,
