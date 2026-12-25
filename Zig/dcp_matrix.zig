@@ -49,14 +49,23 @@ pub fn cameraWhite(neutral: [3]f64) ![3]f64 {
 /// Row-major ForwardMatrix1/2, identity CameraCalibration and unity AnalogBalance.
 /// Camera samples are linear and unbalanced. Preserve signed values and headroom.
 pub fn convert(first: [9]f64, second: [9]f64, weightFirst: f64, neutral: [3]f64, camera: [3]f64) ![3]f64 {
+    const forward = try interpolateForward(first, second, weightFirst);
+    return applyForward(forward, try cameraWhite(neutral), camera);
+}
+
+pub fn interpolateForward(first: [9]f64, second: [9]f64, weightFirst: f64) ![9]f64 {
     if (!finite(weightFirst) or weightFirst < 0 or weightFirst > 1) return error.InvalidWeight;
     var forward: [9]f64 = undefined;
     for (&forward, first, second) |*coefficient, a, b| {
         if (!finite(a) or !finite(b)) return error.InvalidMatrix;
         coefficient.* = weightFirst * a + (1 - weightFirst) * b;
     }
+    return forward;
+}
 
-    const white = try cameraWhite(neutral);
+/// Use the frame's interpolated matrix and bounded cameraWhite result.
+/// Keep the division and both matrix products in their original order.
+pub fn applyForward(forward: [9]f64, white: [3]f64, camera: [3]f64) ![3]f64 {
     var balanced: [3]f64 = undefined;
     for (&balanced, camera, white) |*channel, sample, n| {
         if (!finite(sample)) return error.InvalidSample;

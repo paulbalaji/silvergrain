@@ -269,7 +269,7 @@ fn exposed(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table,
 
 fn beforeLook(transform: probe.Transform, camera: RGB, ramp: f64, patch: ?PatchShoulder, early_shoulder: bool) !RGB {
     if (!(ramp > 0) or !std.math.isFinite(ramp)) return error.InvalidGain;
-    var rgb = try matrix.convert(transform.first, transform.second, transform.share, transform.neutral, camera);
+    var rgb = try matrix.applyForward(transform.forward, transform.neutral, camera);
     if (early_shoulder) {
         // The patch curve measures exposed peaks. Undo only the exposure
         // after compression so HueSatMap still sees pre-exposure values.

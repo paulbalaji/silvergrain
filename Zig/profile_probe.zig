@@ -22,8 +22,7 @@ fn normalized(m: [9]f64) ![9]f64 {
 
 pub const Transform = struct {
     kelvin: f64,
-    first: [9]f64,
-    second: [9]f64,
+    forward: [9]f64,
     share: f64,
     neutral: RGB,
     map1: ?dcp.Table,
@@ -39,11 +38,13 @@ pub const Transform = struct {
         const dual = p.matrix2 != null;
         if (dual != (p.forward2 != null) or ((dual and p.map1 != null) != (p.map2 != null))) return error.IncompletePair;
         const resolved = if (kelvin == 0) try wb.infer(p, neutral) else kelvin;
+        const first = try normalized(a);
+        const second = try normalized(p.forward2 orelse a);
+        const share = try wb.weight(p, resolved);
         return .{
             .kelvin = resolved,
-            .first = try normalized(a),
-            .second = try normalized(p.forward2 orelse a),
-            .share = try wb.weight(p, resolved),
+            .forward = try matrix.interpolateForward(first, second, share),
+            .share = share,
             .neutral = try matrix.cameraWhite(neutral),
             .map1 = p.map1,
             .map2 = p.map2,
@@ -56,7 +57,7 @@ pub const Transform = struct {
         // Clip each sensor channel at its neutral before the matrix mixes channels.
         var clipped = camera;
         for (&clipped, self.neutral) |*c, n| c.* = @min(c.*, n);
-        var linear = try matrix.convert(self.first, self.second, self.share, self.neutral, clipped);
+        var linear = try matrix.applyForward(self.forward, self.neutral, clipped);
         for (&linear) |*c| c.* = std.math.clamp(c.*, 0, 1);
         const mapped = if (self.map1) |a| maps.applyDual(a, self.map2 orelse a, self.share, linear) else linear;
         const looked = if (self.look) |t| maps.apply(t, mapped) else mapped;
@@ -146,6 +147,31 @@ test "probe matches exact camera identity and requires complete forward matrices
     try std.testing.expectEqual(1.0, warm.share);
     const cool = try Transform.init(p, p.model, 7000, white);
     try std.testing.expectEqual(0.0, cool.share);
+}
+
+test "frame matrix matches per-sample conversion with unequal row sums and bounded white" {
+    const first = [9]f64{ 2, 1, 0, 0, 1, 0, 0, 0, 4 };
+    const second = [9]f64{ 0, 1, 1, 0, 4, 1, 1, 0, 0 };
+    const p = dcp.Profile{
+        .model = "Dual",
+        .matrix1 = first,
+        .matrix2 = second,
+        .forward1 = first,
+        .forward2 = second,
+        .illuminant1 = 17,
+        .illuminant2 = 21,
+    };
+    const neutral = RGB{ 0.0002, 2, 1 };
+    const t = try Transform.init(p, p.model, 4700, neutral);
+    const a = try normalized(first);
+    const b = try normalized(second);
+    const share = try matrix.weight(2856, 6504, 4700);
+    const clipped = RGB{ 0.001, 0.25, 0.5 };
+    var expected = try matrix.convert(a, b, share, neutral, clipped);
+    for (&expected) |*c| c.* = std.math.clamp(c.*, 0, 1);
+    try std.testing.expectEqual(expected, (try t.stages(.{ 0.5, 0.25, 1 })).linear);
+    const signed = RGB{ -0.0005, 1.25, 0.75 };
+    try std.testing.expectEqual(try matrix.convert(a, b, share, neutral, signed), try matrix.applyForward(t.forward, t.neutral, signed));
 }
 
 test "zero Kelvin infers D65 from neutral while explicit Kelvin only controls the blend" {
