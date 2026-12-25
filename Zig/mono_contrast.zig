@@ -100,6 +100,10 @@ fn refine(light: []const f32, i: usize, width: usize, original: f32, mode: Mode)
 }
 
 pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode: Mode) !void {
+    return finishFrame(allocator, pixels, width, mode, pixels.len >= 256 * 1024);
+}
+
+fn finishFrame(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode: Mode, parallel: bool) !void {
     const table = try allocator.alloc(f32, 65536);
     defer allocator.free(table);
     for (table, 0..) |*out, i| {
@@ -115,7 +119,12 @@ pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode:
         try detail.contrast(light, width);
         for (pixels, light) |p, *v| v.* = contrast(table[p[0]], v.*, mode);
     }
-    for (pixels, 0..) |*p, i| {
+    // Each strip reads neighbours from the finished lightness plane.
+    detail.runRows(pixels.len / width, parallel, encode, .{ pixels, light, table, width, mode });
+}
+
+fn encode(pixels: []Pixel, light: []const f32, table: []const f32, width: usize, mode: Mode, _: usize, first: usize, last: usize) void {
+    for (pixels[first * width .. last * width], first * width..) |*p, i| {
         const original = table[p[0]];
         if (p[0] == 0 or p[0] == 65535) continue;
         switch (mode) {
@@ -127,6 +136,33 @@ pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode:
         if (value == original or value >= 100 or value <= 0) continue;
         const code = scene.proPhoto(scene.fromLab(.{ value, 0, 0 })[0]);
         if (code != 0 and code != 65535) p.* = .{ code, code, code, p[3] };
+    }
+}
+
+test "Monochrome strip encoding matches serial refinement across uneven rows in every mode" {
+    const width = 67;
+    const height = 75; // Nine rows per strip and three extra rows in the last.
+    var original: [width * height]Pixel = undefined;
+    for (&original, 0..) |*p, i| {
+        const code: u16 = switch (i % 47) {
+            0 => 0,
+            1 => 65535,
+            else => @intCast(28000 + 2000 * (i / width % 11) + (i * 31 % 173)),
+        };
+        p.* = .{ code, code, code, @intCast(i) };
+    }
+    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus, .iphone }) |mode| {
+        var expected = original;
+        var actual = original;
+        try finishFrame(std.testing.allocator, &expected, width, mode, false);
+        try finishFrame(std.testing.allocator, &actual, width, mode, true);
+        var changed: usize = 0;
+        for (original, expected, actual) |p, serial, out| {
+            try std.testing.expectEqual(serial, out);
+            try std.testing.expectEqual(p[3], out[3]);
+            if (p[0] != out[0]) changed += 1;
+        }
+        try std.testing.expect(changed > width);
     }
 }
 

@@ -108,7 +108,8 @@ class MonoDetailTests(unittest.TestCase):
         tifffile.imwrite(self.source, rgb, photometric="rgb", iccprofile=self.icc, metadata=None)
 
     def test_odd_edges_and_fractional_depth(self):
-        y, x = np.indices((257, 213))
+        # Trigger parallel reconstruction with uneven thread and strip boundaries.
+        y, x = np.indices((537, 513))
         grey = np.random.default_rng(28).integers(0, 8001, x.shape, dtype=np.uint16)
         grey += (17000 * ((x//37 + y//49) % 4)).astype(np.uint16)
         grey[127:130, -6:] = [0, 1, 2, 65533, 65534, 65535]

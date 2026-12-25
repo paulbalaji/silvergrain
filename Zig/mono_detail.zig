@@ -225,30 +225,90 @@ fn apply(input: ?[*]f32, len: usize, width: usize, height: usize, comptime mode:
     const half = src.reduce(alloc) catch return 2;
     const quarter = half.reduce(alloc) catch return 2;
     const low = coarse(alloc, quarter, @log2(@as(f32, @floatFromInt(@min(width, height))) / 32)) catch return 2;
-    const mid = half.blank(alloc) catch return 2;
-    for (mid.data, half.data, 0..) |*out, l, j| {
-        out.* = remap(l - quarter.expand(j % half.w, j / half.w));
-    }
-    const broad = half.blank(alloc) catch return 2;
-    for (broad.data, 0..) |*v, j| v.* = low.expand(j % half.w, j / half.w);
-    const guide = if (replay) Replay.init(alloc, width) catch return 2 else {};
+    // Replay reads ahead in the original rows. The other modes only
+    // read neighbours in the immutable, reduced planes.
+    const parallel = !replay and count >= 256 * 1024 and height >= max_workers * strip_height;
+    const rows: usize = @min(half.height(), strip_height / 2 + 2);
+    const size = 2 * rows * half.w;
+    const buffers = alloc.alloc(f32, if (parallel) size * max_workers else size) catch return 2;
+    const frame = Frame{ .src = src, .half = half, .quarter = quarter, .low = low };
     if (replay) {
+        const guide = Replay.init(alloc, width) catch return 2;
         guide.prepare(src, 0);
         guide.prepare(src, 1);
-    }
-    for (0..height) |y| {
-        if (replay) guide.prepare(src, y + 2);
-        for (src.data[y * width ..][0..width], 0..) |*v, x| {
-            const high = half.expand(x, y);
-            const fine = remap(v.* - high) + mid.expand(x, y);
-            const correction = if (replay) guide.correction(x, y, height) else 0;
-            const wide = broad.expand(x, y);
-            const signal = fine + correction + wide - 0.2 * @abs(wide);
-            v.* = if (mode == .contrast) signal else adjust(v.*, signal);
-        }
+        frame.render(buffers, 0, height, mode, guide);
+    } else {
+        const Worker = struct {
+            fn run(f: Frame, scratch: []f32, stride: usize, index: usize, first: usize, last: usize) void {
+                f.render(scratch[index * stride ..][0..stride], first, last, mode, {});
+            }
+        };
+        runRows(height, parallel, Worker.run, .{ frame, buffers, size });
     }
     return 0;
 }
+
+const strip_height = 64;
+const max_workers = 8;
+
+/// Pass the worker index and an exclusive range of rows after args.
+/// Even starts preserve the phase of the half-resolution bands.
+pub fn runRows(height: usize, parallel: bool, comptime run: anytype, args: anytype) void {
+    const span = height / max_workers / 2 * 2;
+    var threads: [max_workers - 1]std.Thread = undefined;
+    var started: usize = 0;
+    if (!@import("builtin").single_threaded and parallel and span != 0) {
+        for (&threads, 0..) |*thread, i| {
+            thread.* = std.Thread.spawn(.{}, run, args ++ .{ i, i * span, (i + 1) * span }) catch break;
+            started += 1;
+        }
+    }
+    // The caller covers any strips that did not start and the final rows.
+    @call(.auto, run, args ++ .{ started, started * span, height });
+    for (threads[0..started]) |thread| thread.join();
+}
+
+const Frame = struct {
+    src: Plane,
+    half: Plane,
+    quarter: Plane,
+    low: Plane,
+
+    fn render(self: Frame, scratch: []f32, first: usize, last: usize, comptime mode: Mode, guide: anytype) void {
+        const src = self.src;
+        const w = self.half.w;
+        var top = first;
+        while (top < last) : (top += strip_height) {
+            const end = @min(top + strip_height, last);
+            // An expansion sees at most one extra half-resolution row
+            // on either side. Reflect only at the original image edges.
+            const start = top / 2 -| 1;
+            const stop = @min((end - 1) / 2 + 2, self.half.height());
+            const size = (stop - start) * w;
+            const mid = Plane{ .data = scratch[0..size], .w = w };
+            const broad = Plane{ .data = scratch[size..][0..size], .w = w };
+            for (start..stop) |y| {
+                for (0..w) |x| {
+                    const j = (y - start) * w + x;
+                    mid.data[j] = remap(self.half.data[y * w + x] - self.quarter.expand(x, y));
+                    broad.data[j] = self.low.expand(x, y);
+                }
+            }
+            for (top..end) |y| {
+                if (mode == .replay) guide.prepare(src, y + 2);
+                const local = y - 2 * start;
+                for (src.data[y * src.w ..][0..src.w], 0..) |*v, x| {
+                    const high = self.half.expand(x, y);
+                    const fine = remap(v.* - high) + mid.expand(x, local);
+                    const correction = if (mode == .replay) guide.correction(x, y, src.height()) else 0;
+                    const wide = broad.expand(x, local);
+                    const signal = fine + correction + wide - 0.2 * @abs(wide);
+                    v.* = if (mode == .contrast) signal else adjust(v.*, signal);
+                }
+            }
+        }
+    }
+};
 
 test "invalid mono planes leave all input samples untouched" {
     var data: [32 * 33]f32 = @splat(40);
