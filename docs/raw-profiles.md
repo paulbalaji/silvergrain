@@ -5799,6 +5799,58 @@ than 1 L* in either direction, 458,630 moved the opposite way before
 recovery and 2,225 after. Sample 11 counts only at 0 EV. Transfer to
 other shoots remains unverified.
 
+#### Compare Monochrome projection order on the GR III
+
+Projecting the mapped colour to grey before tone mapping reduced
+large exposure errors in this test. It also increased some edge
+errors and made individual exports worse. The native renderer keeps
+its existing projection.
+
+We rendered 12 public ISO 100 DNGs at 0 and +1 EV with the native
+camera path from `2d44385`. The controls were repeated Lightroom
+Classic 16.1 exports with process 15.4, As Shot white balance and
+Adobe Monochrome. All 24 default renders reproduced the previous
+RGB16 hashes. Each frame has 24,000,000 pixels.
+
+Both experiments took linear RGB immediately after the Look table.
+One used D50 luminance. The other used the 72 weights from the
+[synthetic hue chart](reference-rendering.md#measure-monochrome-by-hue-before-tone)
+with `grayByHue`. Each applied the fitted camera response and then the
+Look curve to that grey value. Both bypassed the native blue and red
+adjustments. Comparing the two early projections isolates the hue
+weights. Comparing either with the default also includes the change
+in finishing.
+
+Only six originals had matching neutral controls at both exposures.
+The [exposure comparison](reference-rendering.md#compare-the-change-from-0-to-1-ev)
+counts absolute errors of at least 3 L* in the change from 0 to +1 EV.
+The other six originals contribute only to the individual export scores.
+
+| Photography Blog sample | Default (pixels) | Early D50 (pixels) | Early hue chart (pixels) |
+| --- | ---: | ---: | ---: |
+| 23 | 261 | 28,429 | 83 |
+| 28 | 24,742 | 96 | 77 |
+| 29 | 6,018 | 31 | 31 |
+| 41 | 74,818 | 247 | 212 |
+| 43 | 424,933 | 241 | 233 |
+| 57 | 176,716 | 342 | 340 |
+| Total across 144,000,000 pixels | 707,488 | 29,386 | 976 |
+
+Across the six pairs, exposure RMS error fell from 0.59815 L* to
+0.43677 with early D50 and 0.42215 with the hue chart. The chart
+raised RMS error on samples 23 and 29. On 23 it rose from 0.51282 to
+0.59436 L* even as the count fell from 261 to 83.
+
+Across all 24 exports, mean ΔE00 fell from 0.42282 to 0.40121 with
+the chart, but rose on six exports. Sample 23 at +1 EV added 21,209
+pixels at ΔE00 ≥ 3. The chart also regressed 122 of 2,880 luminance
+gradient checks across 19 exports. We used the four measures and six
+bands in the [blue tone comparison](#gr-iii-blue-tones-in-adobe-monochrome-at-iso-100)
+at five scales. We found 21 regressions at native resolution and
+101 after pooling.
+Check the reduced scales and the individual exposures before moving
+the projection earlier.
+
 #### GR III warm highlights in Adobe Monochrome at ISO 100
 
 At +1 EV the brightest red areas in two public GR III originals were
