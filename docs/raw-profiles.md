@@ -5262,6 +5262,34 @@ RGB16 hashes after sharing the SDR renderer. Changing only the GR III
 EXIF ISO to 3200 on a test copy gave the same import as the offline
 pipeline. This checks the ISO input and noise filter on the same data.
 
+#### GR III warm highlights in Adobe Monochrome at ISO 100
+
+At +1 EV the brightest red areas in two public GR III originals were
+too dark. The renderer measures red above 11/16 and above 1.5 times
+both green and blue in the linear Look. It averages that excess across
+neighbouring Bayer phases. The lift starts above 7/16 linear luminance
+and fades out where fewer than half the sites in the 29 × 29 window
+qualify. At one quarter coverage or less the original grey stays exact.
+The separate 0 EV blue correction, replay source, import and Adobe Color
+paths are unchanged.
+
+These Photography Blog samples both informed the fit. Each has
+24,000,000 pixels. The numbers compare +1 EV against its own repeated
+Lightroom Classic 16.1 Adobe Monochrome export.
+
+| Sample | Mean ΔE00 before | Mean ΔE00 after | ΔE00 ≥ 3 before (pixels) | ΔE00 ≥ 3 after (pixels) | Y SSIM before | Y SSIM after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 43 | 0.351657 | 0.351191 | 151,126 | 149,481 | 0.997121 | 0.997127 |
+| 42 | 0.458272 | 0.457695 | 168,130 | 167,914 | 0.997036 | 0.997055 |
+
+All 240 gradient checks across the two frames improved or tied using
+the five scales and six bands below. Neither endpoint mask changed.
+On 43, the number of errors of at least 3 L* in the change from 0 to
++1 EV fell from 429,739 to 424,933. Sample 42 has dissimilar neutral
+captures, so only its absolute +1 EV result counts. The ten other
+ISO 100 originals did not trigger the lift. Transfer to other shoots
+with broad red highlights remains unverified.
+
 #### GR III blue tones in Adobe Monochrome at ISO 100
 
 At 0 EV, projecting the Monochrome Look directly to D50 luminance
@@ -5274,9 +5302,8 @@ Averaging red over the four adjacent Bayer sites and limiting the
 correction at weak edges preserves more local contrast than subtracting
 blue excess directly.
 
-This applies only to controlled 0 EV Adobe Monochrome at ISO 100.
-The +1 EV projection, calibrated replay source, neutral, Adobe Color
-and import paths are unchanged. The [seven-camera baseline](reference-rendering.md#seven-camera-sdr-exposure-response)
+The blue adjustment applies only to controlled 0 EV Adobe Monochrome
+at ISO 100. The table below predates the +1 EV warm highlight change. The [seven-camera baseline](reference-rendering.md#seven-camera-sdr-exposure-response)
 predates this adjustment.
 
 Both affected originals are from the same Photography Blog shoot.

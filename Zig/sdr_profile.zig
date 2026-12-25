@@ -10,7 +10,7 @@ const phone = @import("iphone_frame.zig");
 const ricoh = @import("gr3_frame.zig");
 const q3_detail = @import("q3_detail.zig");
 const q3_noise = @import("q3_import_noise.zig");
-const gr3_blue = @import("gr3_blue.zig");
+const gr3_mono = @import("gr3_mono.zig");
 const gr3_detail = @import("gr3_detail.zig");
 const bayer = @import("bayer.zig");
 const q3 = @import("q3_render.zig");
@@ -197,7 +197,7 @@ pub const Render = struct {
     canon_early: bool = false,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
-    gr3_blue_pass: bool = false,
+    gr3_mono_pass: bool = false,
 
     // The R6 strip still holds the original filtered samples here.
     // Measure the change in peak code with the longer shoulder.
@@ -491,10 +491,10 @@ pub const Render = struct {
                     const rgb: Camera = switch (self.treatment) {
                         .srgb => encode(linear),
                         .monochrome => blk: {
-                            if (self.sensor == .gr3_shoulder) break :blk @splat(proPhoto(gr3MonoLuminance(linear)));
-                            const code = proPhoto(monoLuminance(scene.luminance(linear), self.mono_noise));
-                            if (self.gr3_blue_pass) {
-                                out.* = gr3_blue.pack(linear, code);
+                            const shoulder = self.sensor == .gr3_shoulder;
+                            const code = proPhoto(if (shoulder) gr3MonoLuminance(linear) else monoLuminance(scene.luminance(linear), self.mono_noise));
+                            if (self.gr3_mono_pass) {
+                                out.* = if (shoulder) gr3_mono.packRed(linear, code) else gr3_mono.packBlue(linear, code);
                                 continue;
                             }
                             if (!r6_mono or code <= r6_start) break :blk @splat(code);
@@ -1157,7 +1157,7 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
     profile.sg_fitted_response(&response);
     // Keep controlled black estimation independent of import defaults.
     const mono_iso = if (treatment == .monochrome and !replay_only) gr3.importIso(data) catch 0 else 0;
-    const blue_pass = mono_iso == 100 and !perturbed;
+    const mono_pass = mono_iso == 100;
     const status = runProfile(.{
         .response = &response,
         .sensor = if (patch) |curve|
@@ -1165,7 +1165,7 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
         else
             .{ .gr3 = if (detail_import) .detail else if (!iso500) .standard else if (replay_only) .replay else .iso500 },
         .import_iso = iso,
-        .gr3_blue_pass = blue_pass,
+        .gr3_mono_pass = mono_pass,
         .look = look,
         .treatment = treatment,
         .camera = frame[0 .. w * h],
@@ -1176,11 +1176,11 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
     });
     allocator.free(frame);
     if (status != 0) return status;
-    if (blue_pass) {
+    if (mono_pass) {
         const table = allocator.create([65536]f64) catch return 7;
         defer allocator.destroy(table);
         decodeTable(table);
-        gr3_blue.finish(rgba[0 .. w * h], w, table);
+        if (perturbed) gr3_mono.finish(true, rgba[0 .. w * h], w, table) else gr3_mono.finish(false, rgba[0 .. w * h], w, table);
     } else if (mono_iso >= 320 and mono_iso <= 500) {
         @import("mono_contrast.zig").finish(allocator, rgba[0 .. w * h], w, if (perturbed) .gr3_plus else .gr3) catch return 7;
     }
