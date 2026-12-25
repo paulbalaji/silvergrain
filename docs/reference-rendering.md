@@ -783,6 +783,13 @@ at least 3 L*. Where the reference changes by more than 1 L* in either
 direction, count opposite signs as reversed and changes smaller than
 0.25 L* in magnitude as missed. The counts can overlap.
 
+For Adobe Color, `chroma` separately compares the signed changes in
+D50 a* and b*. Subtract Lightroom’s change vector from the renderer’s
+before taking the Euclidean length. Use the same thresholds in a*b*
+units. A negative dot product marks a reversal. Equal-channel RGB
+has zero a* and b*. A blue cast can grow as L* error falls,
+so a regression such as `chroma.ge3` fails the comparison on its own.
+
 Append `--neutral "$neutral_zero" "$neutral_plus"` to compare both
 Looks with one unchanged pair of native neutral renders. If the renderer
 also changes neutral, pass the old pair to `--neutral` and the new pair to
@@ -800,15 +807,15 @@ Use separate ProPhoto RGB16 files for every argument, even when the two
 versions give identical pixels at 0 EV. Match the RAW, white balance and
 camera profile, including Adobe Standard v2 on the Q3. Each neutral pair
 must brighten at +1 EV and align with Lightroom and its corresponding
-Look. With two pairs, `neutral` reports the change in L* from 0 to +1 EV
-against Lightroom’s neutral change. A regression such as `neutral.reversed`
+Look. With two pairs, `neutral` reports the change in L* and
+`neutral.chroma` the change in a*b* from 0 to +1 EV against Lightroom’s
+neutral change. A regression such as `neutral.chroma.reversed`
 fails the comparison even if the Look improves. Repeat with `--monochrome`
 and the two Monochrome pairs. A changed neutral can affect both profile
 scores even when only one Look changed.
 
-The ordinary exposure score still measures L*. With `--neutral`,
-`effects.zero` and `effects.plus` also compare the Look minus neutral
-at the corresponding exposure. For each renderer, `effects.response`
+With `--neutral`, `effects.zero` and `effects.plus` also compare the
+Look minus neutral at the corresponding exposure. For each renderer, `effects.response`
 subtracts the 0 EV effect from the +1 EV effect, then compares the
 result with Lightroom’s. This isolates changes in the profile from
 errors already present in neutral. Monochrome uses signed L*. Adobe

@@ -290,6 +290,72 @@ class ExposureResponseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "equal-channel"):
             self.measure()
 
+    def test_blue_shift_with_better_lightness_fails_color_response(self):
+        zero, plus = self.base.copy(), self.bright.copy()
+        zero[..., 1] += 500
+        plus[..., 1] += 3000
+        for pair in (self.before, self.after):
+            self.write(pair[0], zero)
+            self.write(pair[1], plus)
+        # Reduce lightness error at the last pixel while introducing a blue cast.
+        old = plus.copy()
+        old[-1, -1] += 100
+        self.write(self.before[1], old)
+        changed = plus.copy()
+        changed[-1, -1, 2] += 9000
+        self.write(self.after[1], changed)
+        status, report = self.cli("--color")
+        self.assertEqual(status, 1)
+        self.assertLess(report["after"]["rms"], report["before"]["rms"])
+        self.assertIn("chroma.ge3", report["worse"])
+        self.assertTrue(all(key.startswith("chroma.") for key in report["worse"]))
+        chroma = report["chroma"]
+        self.assertEqual(chroma["space"], "a*b*")
+        self.assertEqual(chroma["after"]["ge3"], 1)
+        error = prophoto.lab(changed[-1, -1]) - prophoto.lab(plus[-1, -1])
+        self.assertAlmostEqual(chroma["after"]["rms"], np.linalg.norm(error[1:]) / np.sqrt(report["pixels"]))
+
+    def test_neutral_colour_drift_cannot_hide_behind_monochrome(self):
+        zero, plus = self.base + 1000, self.bright + 1000
+        old = plus.copy()
+        old[128, 0] += 100
+        before = self.neutrals(zero, old)
+        after = self.root / "new_n0.tif", self.root / "new_n1.tif"
+        self.write(after[0], zero)
+        changed = plus.copy()
+        changed[128, 0, 2] += 9000
+        self.write(after[1], changed)
+        status, result = self.cli("--monochrome", "--neutral", *map(str, before),
+                                  "--after-neutral", *map(str, after))
+        self.assertEqual(status, 1)
+        self.assertNotIn("chroma", result)
+        self.assertCountEqual(result["worse"], ["neutral.chroma." + key for key in ("rms", "mae", "ge3")])
+        self.assertEqual(result["neutral"]["chroma"]["strong"], 0)
+
+    def test_reversed_chromatic_response_preserves_length(self):
+        grey = np.full_like(self.base, 25000)
+        color = grey.copy()
+        color[..., 1] += 3000
+        report = exposure_response._compare((grey, color), (grey, color), (color, grey), False)
+        chroma = report["chroma"]
+        self.assertEqual(chroma["strong"], chroma["pixels"])
+        self.assertEqual(chroma["after"]["reversed"], chroma["pixels"])
+        self.assertEqual(chroma["after"]["missed"], 0)
+        motion = (prophoto.lab(color) - prophoto.lab(grey))[..., 1:]
+        self.assertAlmostEqual(chroma["after"]["mae"], 2 * np.linalg.norm(motion, axis=-1).mean())
+        self.assertIn("chroma.reversed", report["worse"])
+
+    def test_grey_ramps_have_no_chromatic_direction(self):
+        codes = np.arange(65536, dtype=np.uint16).reshape(256, 256, 1)
+        ramp = np.repeat(codes, 3, axis=2)
+        grey = np.full_like(ramp, 12000)
+        color = np.full_like(ramp, [14500, 17500, 14500])
+        report = exposure_response._compare((grey, color), (grey, color), (grey, ramp), False)
+        self.assertEqual(report["chroma"]["after"]["reversed"], 0)
+        self.assertEqual(report["chroma"]["after"]["missed"], codes.size)
+        report = exposure_response._compare((grey, ramp), (grey, ramp), (grey, grey), False)
+        self.assertEqual(report["chroma"]["after"]["rms"], 0)
+
     def test_permuting_identical_errors_is_a_tie(self):
         rng = np.random.default_rng(130)
         zero = np.tile(rng.integers(12000, 46000, (219, 111, 1), dtype=np.uint16), (1, 2, 3))

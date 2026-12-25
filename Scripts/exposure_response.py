@@ -1,4 +1,4 @@
-"""Compare two renderers' 0 to +1 EV lightness changes with a repeated Lightroom Look.
+"""Compare two renderers' 0 to +1 EV responses with a repeated Lightroom Look.
 
 Use one-based frame numbers in completed controlled captures. Each candidate
 pair contains separate ProPhoto RGB16 renders in exposure order. Exit 1 if
@@ -66,35 +66,60 @@ def _separate(roots, candidates):
                 check(path)
 
 
+def _accumulate(totals, target, old, new):
+    """Subtract signed changes before measuring their length in L*, a*b* or Lab."""
+    def magnitude(delta):
+        if delta.shape[-1] == 1:
+            return np.abs(delta[..., 0])
+        return np.linalg.norm(delta, axis=-1)
+
+    mask = magnitude(target) > 1
+    for row, actual in zip(totals, (old, new)):
+        error = magnitude(actual - target)
+        dot = np.einsum("...c,...c->...", actual, target)
+        row += (np.square(error).sum(), error.sum(), np.count_nonzero(error >= 3),
+                np.count_nonzero(mask & (dot < 0)),
+                np.count_nonzero(mask & (magnitude(actual) < .25)))
+    return np.count_nonzero(mask)
+
+
 def _compare(reference, before, after, monochrome):
     if monochrome:
         # All three channels are equal. Use the same D50 conversion once per code.
         gray = np.arange(65536, dtype=np.uint16)
         light = prophoto.lab(np.repeat(gray[:, None], 3, axis=1))[:, 0]
 
+    def lab(rgb):
+        values = prophoto.lab(rgb)
+        # D50 conversion can leave roundoff on the neutral axis. A grey
+        # ramp has no chromatic direction, even when its lightness changes.
+        grey = (rgb[..., 0] == rgb[..., 1]) & (rgb[..., 1] == rgb[..., 2])
+        values[grey, 1:] = 0
+        return values
+
     def delta(pair, rows):
         a, b = pair
         if monochrome:
-            return light[b[rows, :, 0]] - light[a[rows, :, 0]]
-        return prophoto.lab(b[rows])[..., 0] - prophoto.lab(a[rows])[..., 0]
+            return (light[b[rows, :, 0]] - light[a[rows, :, 0]])[..., None]
+        return lab(b[rows]) - lab(a[rows])
 
     height, width = reference[0].shape[:2]
     pixels = height * width
     totals = np.zeros((2, 5))
-    strong = 0
+    chroma = np.zeros_like(totals)
+    strong = chromatic = 0
     for top in range(0, height, 128):
         rows = slice(top, top + 128)
-        expected = delta(reference, rows)
-        mask = np.abs(expected) > 1
-        strong += np.count_nonzero(mask)
-        for row, pair in zip(totals, (before, after)):
-            actual = delta(pair, rows)
-            error = np.abs(actual - expected)
-            row += (np.square(error).sum(), error.sum(), np.count_nonzero(error >= 3),
-                    np.count_nonzero(mask & (actual * expected < 0)),
-                    np.count_nonzero(mask & (np.abs(actual) < .25)))
+        changes = [delta(pair, rows) for pair in (reference, before, after)]
+        strong += _accumulate(totals, *(d[..., :1] for d in changes))
+        if not monochrome:
+            chromatic += _accumulate(chroma, *(d[..., 1:] for d in changes))
 
-    return _report(totals, pixels, strong, "L*")
+    result = _report(totals, pixels, strong, "L*")
+    if not monochrome:
+        result["chroma"] = _report(chroma, pixels, chromatic, "a*b*")
+        result["worse"].extend("chroma." + key for key in result["chroma"]["worse"])
+    return result
 
 
 def _report(totals, pixels, strong, space):
@@ -117,11 +142,6 @@ def _profile(looks, neutrals, monochrome):
     totals = np.zeros((3, 2, 5))
     strong = np.zeros(3, dtype=int)
 
-    def magnitude(delta):
-        if monochrome:
-            return np.abs(delta[..., 0])
-        return np.linalg.norm(delta, axis=-1)
-
     for top in range(0, height, 128):
         rows = slice(top, top + 128)
         effects = []
@@ -129,17 +149,8 @@ def _profile(looks, neutrals, monochrome):
             zero, plus = (look_effect._change(n[rows], image[rows], monochrome)
                           for n, image in zip(neutral, look))
             effects.append((zero, plus, plus - zero))
-        # Subtract vectors before taking lengths. A rotation in Lab can leave
-        # both the lightness and the length of a Color change unchanged.
-        for i, (target, old, new) in enumerate(zip(*effects)):
-            mask = magnitude(target) > 1
-            strong[i] += np.count_nonzero(mask)
-            for row, actual in zip(totals[i], (old, new)):
-                error = magnitude(actual - target)
-                dot = np.einsum("...c,...c->...", actual, target)
-                row += (np.square(error).sum(), error.sum(), np.count_nonzero(error >= 3),
-                        np.count_nonzero(mask & (dot < 0)),
-                        np.count_nonzero(mask & (magnitude(actual) < .25)))
+        for i, changes in enumerate(zip(*effects)):
+            strong[i] += _accumulate(totals[i], *changes)
     return {name: _report(total, height * width, count, "L*" if monochrome else "Lab")
             for name, total, count in zip(("zero", "plus", "response"), totals, strong)}
 
