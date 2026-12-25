@@ -215,6 +215,39 @@ class MonoDetailTests(unittest.TestCase):
         for code in (0, 65535):
             np.testing.assert_array_equal(actual == code, native == code)
 
+    def test_five_d_neutral_change_preserves_ramp_and_endpoints(self):
+        codes = np.arange(65536, dtype=np.uint16).reshape(256, 256)
+        rgb = np.repeat(codes[..., None], 3, axis=-1)
+        table = prophoto.lab(rgb)[..., 0].ravel()
+        before = np.zeros_like(rgb)
+        after = np.full_like(rgb, 65535)
+        for pair in ((before, after), (after, before), (before, before)):
+            data = mono_detail._five_d_strips(codes, codes, table, pair)
+            pixels = np.frombuffer(b"".join(data), dtype=np.uint16).reshape(rgb.shape)
+            np.testing.assert_array_equal(pixels[..., :2], pixels[..., 1:])
+            result = pixels[..., 0].ravel()
+            self.assertTrue(np.all(result[1:] >= result[:-1]))
+            for endpoint in (0, 65535):
+                np.testing.assert_array_equal(result == endpoint, codes.ravel() == endpoint)
+            np.testing.assert_array_equal(result[table >= 80], codes.ravel()[table >= 80])
+            if pair[0] is pair[1]:
+                np.testing.assert_array_equal(pixels, rgb)
+            else:
+                sign = 1 if pair[0] is before else -1
+                change = sign * np.minimum(6, table / 2) * np.interp(table, [70, 80], [1, 0])
+                np.testing.assert_allclose(table[result], table + change, atol=.002, rtol=0)
+
+    def test_five_d_neutrals_require_matching_frames(self):
+        rgb = np.full((32, 32, 3), 12000, dtype=np.uint16)
+        self.write(rgb)
+        other = self.source.with_name("other.tif")
+        tifffile.imwrite(other, rgb[:-1], photometric="rgb", iccprofile=self.icc, metadata=None)
+        for mode, paths in ((False, (self.source, self.source)), (True, (self.source,)), (True, (other, self.source))):
+            with self.assertRaisesRegex(ValueError, "5D"):
+                mono_detail.render(self.source, self.output, replay=True, linear=self.source,
+                                   five_d=mode, five_d_neutrals=paths)
+            self.assertFalse(self.output.exists())
+
     def test_r6_tapers_only_shadow_darkening_and_preserves_native_endpoints(self):
         levels = np.array([10., 20., 30., 40., 50.])
         codes = prophoto.encode(((levels + 16) / 116)**3)

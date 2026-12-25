@@ -1248,6 +1248,49 @@ On Photography Blog 42, changes below 0.25 L\* in magnitude rose from
 On that frame 160,432 pixels gained a change of at least 0.25 L\* in
 the right direction and 3,116 lost one.
 
+##### Share the 5D Mark IV neutral correction at +1 EV
+
+For the [directional ISO 100 comparison](raw-profiles.md#compare-iso-100-5d-mark-iv-color-and-neutral-at-1-ev),
+supply the CR2 probe executable as well as RenderPairs. Both read the same
+original. The probe must report black levels of 512, 511, 511 and 512 in
+RGGB order. Keep the local Adobe Standard DCP, Adobe Monochrome XMP,
+synthetic tone ramp and hue chart from the paired replay.
+
+```sh
+.build/toolchain/bin/python-zig build-exe Zig/cr2_render.zig -OReleaseSafe -femit-bin=.build/cr2_render
+"$py" Scripts/mono_render.py "$raw" "$dcp" "$mono_xmp" "$output" \
+  --renderer .build/release/RenderPairs --measured-tone "$ramp" --hue-chart "$chart" \
+  --perturbed --cr2-probe .build/cr2_render
+```
+
+The hue replay still uses native neutral. After detail recovery, add 75%
+of the difference in L\* between corrected and native neutral. Limit the
+change to six units and half the original lightness. Fade it to zero
+between L\* 70 and 80. This keeps the transfer monotone for a fixed
+neutral difference and preserves the replay’s black and white masks.
+Omit `--cr2-probe` for the previous replay.
+
+For both columns use the same corrected neutral when measuring the
+[change from neutral](#measure-the-change-from-neutral). The six repeatable
++1 EV files above informed the fit. Of five further public CR2s already used
+at 0 EV, only two repeated exactly in both +1 EV export orders. Only
+one of those neutrals also matched an older export. All eight passed
+the frame targets with either replay. All 72 required tiles aligned.
+Five of 616 additional tiles were ambiguous.
+
+| +1 EV Monochrome | Frames | Mean ΔE00 before | After | Mean p95 before | After | Mean profile RMS before (L\*) | After (L\*) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 6 | 0.58513 | 0.44287 | 1.43608 | 1.18704 | 0.97994 | 0.70127 |
+| Additional | 2 | 0.53248 | 0.48846 | 1.98538 | 1.83402 | 1.06742 | 1.00984 |
+
+Across 240,844,800 pixels, ΔE00 ≥ 3 fell from 1,162,525 to 845,915.
+Of 154,626,879 strong Lightroom changes, reversals fell from 4,589,804
+to 2,072,300 and suppressed changes from 3,762,141 to 1,782,174.
+Whole-frame gradient errors improved on every file at both scales.
+Below linear Y of 1/64, missed single-pixel edges rose from 70,305
+to 71,491 of 17,966,139 strong pairs. The replay still has 2,715,131
+extra whites. This offline experiment leaves import and the app unchanged.
+
 
 #### Compare Monochrome on converted R6 Mark III files
 

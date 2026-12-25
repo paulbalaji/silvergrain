@@ -8,9 +8,10 @@ import tifffile
 from PIL import TiffImagePlugin, TiffTags
 
 if __package__:
-    from . import baseline_metrics, look_replay, mono_detail, mono_response, profile_render, prophoto
+    from . import baseline_metrics, canon_color, look_replay, mono_detail, mono_response, profile_render, prophoto
 else:
     import baseline_metrics
+    import canon_color
     import look_replay
     import mono_detail
     import mono_response
@@ -88,7 +89,7 @@ def _r6_pair(raw, dcp, profile, hue_chart, neutral, native, perturbed):
         profile_render.render(frame, dcp, native, monochrome_profile=profile, **settings)
 
 
-def render(raw, dcp, profile, output, *, renderer=None, measured_tone, hue_chart, perturbed=False):
+def render(raw, dcp, profile, output, *, renderer=None, measured_tone, hue_chart, perturbed=False, cr2_probe=None):
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     if output.suffix.lower() not in (".tif", ".tiff"):
@@ -96,6 +97,8 @@ def render(raw, dcp, profile, output, *, renderer=None, measured_tone, hue_chart
     if not raw.is_file():
         raise ValueError("Expected a regular DNG, CR2, ARW or NEF file")
     mode = _mode(raw)
+    if cr2_probe is not None and (mode != "--5d4-sdr" or not perturbed):
+        raise ValueError("The CR2 probe requires a 5D Mark IV at +1 EV")
     if mode != "--r6-dng" and renderer is None:
         raise _MissingRenderer("Supply --renderer for this camera")
 
@@ -116,10 +119,17 @@ def render(raw, dcp, profile, output, *, renderer=None, measured_tone, hue_chart
             control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
             subprocess.run([*command, neutral, *control, *exposure], check=True)
             subprocess.run([*command, native, profile, *exposure], check=True)
+        neutrals = None
+        if cr2_probe is not None:
+            frame = Path(folder) / "directional"
+            corrected = Path(folder) / "corrected.tif"
+            subprocess.run([cr2_probe.resolve(), raw, frame], check=True)
+            canon_color.render(frame, dcp, None, neutral, corrected, perturbed=True)
+            neutrals = neutral, corrected
         look_replay.replay(neutral, hue, args, samples, monochrome=True, weights=weights)
         mono_detail.render(hue, output, replay=True, linear=native,
                            shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr",
-                           r6=mode == "--r6-dng", five_d=mode == "--5d4-sdr")
+                           r6=mode == "--r6-dng", five_d=mode == "--5d4-sdr", five_d_neutrals=neutrals)
 
 
 def main(argv=None):
@@ -133,6 +143,8 @@ def main(argv=None):
     parser.add_argument("output", type=Path, help="New ProPhoto RGB16 TIFF")
     parser.add_argument("--renderer", type=Path,
                         help="Built RenderPairs executable, required except for R6 Mark III (uses LIBRAW_ROOT)")
+    parser.add_argument("--cr2-probe", type=Path,
+                        help="Use the built cr2_render executable to share the 5D Mark IV +1 EV neutral correction")
     parser.add_argument("--measured-tone", type=Path, required=True, help="Verified tone ramp capture")
     parser.add_argument("--hue-chart", type=Path, required=True, help="Matching Monochrome hue chart capture")
     parser.add_argument("--perturbed", action="store_true", help="Render at +1 EV")

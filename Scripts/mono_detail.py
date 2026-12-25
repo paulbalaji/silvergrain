@@ -109,7 +109,13 @@ def _zr_strips(hue, native, table):
         yield np.repeat(grey[..., None], 3, axis=-1).tobytes()
 
 
-def _five_d_strips(gray, native, table):
+def _gray_codes(light, base):
+    proposed = prophoto.encode(np.where(light > 8, ((light + 16) / 116)**3, light * 27 / 24389))
+    keep = (base == 0) | (base == 65535) | (proposed == 0) | (proposed == 65535)
+    return np.where(keep, base, proposed)
+
+
+def _five_d_strips(gray, native, table, neutrals=None):
     """Transfer the smooth replay difference, preserving the CR2 detail and highlight shoulder."""
     for y in range(0, len(gray), 128):
         end = min(len(gray), y + 128)
@@ -122,13 +128,22 @@ def _five_d_strips(gray, native, table):
         light = table[base]
         # Neighbours can reintroduce a correction next to a clipped pixel.
         light += delta * np.minimum(1, base / 2048) * np.clip((96 - light) / 40, 0, 1)
-        proposed = prophoto.encode(np.where(light > 8, ((light + 16) / 116)**3, light * 27 / 24389))
-        keep = (base == 0) | (base == 65535) | (proposed == 0) | (proposed == 65535)
-        yield np.repeat(np.where(keep, base, proposed)[..., None], 3, axis=-1).tobytes()
+        codes = _gray_codes(light, base)
+        if neutrals is not None:
+            # At +1 EV share part of the neutral correction below the shoulder.
+            # Bound the change to half the original L* and six units so the
+            # transfer stays increasing for any fixed neutral difference.
+            before, after = neutrals
+            change = prophoto.lab(after[y:end])[..., 0] - prophoto.lab(before[y:end])[..., 0]
+            original = table[codes]
+            limit = np.minimum(8, original * 2 / 3)
+            weight = .75 * np.clip((80 - original) / 10, 0, 1)
+            codes = _gray_codes(original + weight * np.clip(change, -limit, limit), codes)
+        yield np.repeat(codes[..., None], 3, axis=-1).tobytes()
 
 
 def render(source, output, *, replay=False, canon_orientation=None, linear=None,
-           shadows=False, zr=False, r6=False, five_d=False):
+           shadows=False, zr=False, r6=False, five_d=False, five_d_neutrals=None):
     if five_d and (linear is None or shadows or zr or r6):
         raise ValueError("5D detail requires a paired replay without other camera corrections")
     if r6 and (linear is None or shadows or zr):
@@ -151,6 +166,12 @@ def render(source, output, *, replay=False, canon_orientation=None, linear=None,
         linear = prophoto.read_tiff(linear, mmap=True)
         if linear.shape != rgb.shape or not np.array_equal(linear[..., :2], linear[..., 1:]):
             raise ValueError("Expected a matching grayscale baseline")
+    if five_d_neutrals is not None:
+        if not five_d or len(five_d_neutrals) != 2:
+            raise ValueError("Expected a 5D replay with native and corrected neutrals")
+        five_d_neutrals = tuple(prophoto.read_tiff(p, mmap=True) for p in five_d_neutrals)
+        if any(image.shape != rgb.shape for image in five_d_neutrals):
+            raise ValueError("Expected matching 5D neutral dimensions")
     codes = np.arange(65536, dtype=np.uint16)
     table = prophoto.lab(np.repeat(codes[:, None], 3, axis=1))[:, 0]
 
@@ -200,7 +221,7 @@ def render(source, output, *, replay=False, canon_orientation=None, linear=None,
                 yield pixels.tobytes()
         if five_d:
             del light
-            yield from _five_d_strips(gray, linear[..., 0], table)
+            yield from _five_d_strips(gray, linear[..., 0], table, five_d_neutrals)
         if canon:
             corrected = _canon_phase(gray, canon_orientation)
             for y in range(0, height, 128):

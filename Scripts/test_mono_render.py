@@ -177,7 +177,7 @@ class MonoRenderTests(unittest.TestCase):
                 ])
                 self.assertEqual(len({neutral, native, hue}), 3)
                 detail.assert_called_with(hue, self.out, replay=True, linear=native,
-                                          shadows=False, zr=False, r6=True, five_d=False)
+                                          shadows=False, zr=False, r6=True, five_d=False, five_d_neutrals=None)
                 self.assertFalse(neutral.parent.exists())
 
             replay.reset_mock()
@@ -195,6 +195,34 @@ class MonoRenderTests(unittest.TestCase):
         self.profile.write_text(COLOR)
         with self.assertRaisesRegex(ValueError, "Monochrome"):
             self.render()
+
+    def test_cr2_probe_requires_5d_plus_one(self):
+        for model, iso, ev in (("Canon EOS 5D Mark IV", 100, False), ("iPhone 18 Pro", None, True)):
+            self.source(model, iso=iso)
+            with self.assertRaisesRegex(ValueError, "CR2 probe"):
+                self.render(cr2_probe=Path("probe"), perturbed=ev)
+
+    def test_cr2_probe_uses_the_same_raw_and_profile(self):
+        self.source("Canon EOS 5D Mark IV", iso=100)
+        self.profile.write_text(MONO)
+        probe = self.raw.with_name("cr2_render")
+        with patch.object(mono_render.baseline_metrics, "measured_response"), \
+             patch.object(mono_render.profile_render, "_kernel", return_value=(None, None, "kernel")), \
+             patch.object(mono_render.mono_response, "calibrate", return_value=("weights", ("16", "15", "1"))), \
+             patch.object(mono_render.subprocess, "run") as run, \
+             patch.object(mono_render.canon_color, "render") as correct, \
+             patch.object(mono_render.look_replay, "replay") as replay, \
+             patch.object(mono_render.mono_detail, "render") as detail:
+            self.render(perturbed=True, cr2_probe=probe)
+            neutral, corrected = detail.call_args.kwargs["five_d_neutrals"]
+            self.assertTrue(detail.call_args.kwargs["five_d"])
+            self.assertEqual(neutral, replay.call_args.args[0])
+            self.assertEqual(neutral, run.call_args_list[0].args[0][4])
+            self.assertNotEqual(neutral, corrected)
+            frame = correct.call_args.args[0]
+            run.assert_called_with([probe.resolve(), self.raw, frame], check=True)
+            correct.assert_called_once_with(frame, self.dcp, None, neutral, corrected, perturbed=True)
+            self.assertFalse(frame.parent.exists())
 
     def test_matching_inputs_and_exposure(self):
         self.profile.write_text(MONO)
@@ -234,7 +262,7 @@ class MonoRenderTests(unittest.TestCase):
                     replay.assert_called_with(neutral, hue, args, "samples", monochrome=True, weights="weights")
                     detail.assert_called_with(hue, self.out, replay=True, linear=native,
                                               shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr",
-                                              r6=False, five_d=mode == "--5d4-sdr")
+                                              r6=False, five_d=mode == "--5d4-sdr", five_d_neutrals=None)
 
             replay.reset_mock()
             detail.reset_mock()
