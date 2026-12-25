@@ -6144,6 +6144,54 @@ neutral still raised response RMS on sample 23 from the default
 0.51282 to 0.58973 L*. Keep the existing renderer and investigate
 the neutral channel range before changing the hue weights.
 
+#### Test highlight compression order on the GR III
+
+Moving highlight compression between the two DCP tables cut large
+errors on synthetic patches at +1 EV. It raised Monochrome exposure
+error on all six photographs. Keep the existing order.
+
+Use the same Adobe Standard profile and Classic 16.1 settings as
+[the neutral comparison](#isolate-the-neutral-input-to-gr-iii-monochrome).
+Make two RGGB charts with the As Shot white balances of Photography
+Blog 23 and 43 (6150 K and 5000 K). Multiply the 16 camera RGB bands
+in [profile_patches.py](../Scripts/profile_patches.py) by each level
+below and the corresponding AsShotNeutral channel. Round to the nearest
+sensor code between black 64 and white 16312. Set BaselineExposure to
+−33188/65536 EV. Compare median RGB16 values in the central 24 × 24
+pixels of each 64 × 64 patch at 0 and +1 EV.
+
+```text
+0 .005 .02 .06 .10 .125 .15 .18 .20 .225 .25 .30
+.35 .40 .45 .50 .55 .60 .65 .70 .775 .85 .925 .975
+```
+
+Keep the fitted camera curve and the same gain lookup at each
+exposure. Apply the shoulder to the exposed minimum and maximum and
+interpolate the middle channel. For the first two placements undo the
+exposure multiplier before HueSatMap and restore it afterwards. The
+last placement uses the existing late path, which clips negative
+channels before compression.
+
+| Compression placement | +1 EV mean ΔE00 | +1 EV p95 ΔE00 | +1 EV patches ≥ 3 ΔE00 | Colour response RMS (Lab units) |
+| --- | ---: | ---: | ---: | ---: |
+| ProPhoto before HueSatMap (current) | 0.77311 | 3.09862 | 41 | 2.46656 |
+| White-balanced camera RGB before the matrix | 0.66442 | 2.26478 | 6 | 2.03949 |
+| Between HueSatMap and LookTable | 0.42198 | 1.61655 | 6 | 1.29362 |
+| After LookTable | 0.63527 | 2.21916 | 6 | 1.51451 |
+
+The first three metrics cover 768 patches. The last column measures
+the RMS length of the difference between Silvergrain and Lightroom
+0 to +1 EV Lab changes on the same 720 non-grey band samples.
+At +1 EV all four placements gave identical grey patch codes.
+
+Repeat the Monochrome comparison on the 499,848 paired sites above.
+Use the neutral path before colour detail, its scene black estimate
+and the same early chart projection after the RGB16 round trip.
+Changing compression at +1 EV alone raised response RMS from 0.41342
+L* to 0.42947 L* between the tables. Moving it at both exposures
+gave 0.42404 L*. The camera-space and late placements at +1 EV alone
+also raised RMS, to 0.43787 and 0.42501 L* respectively.
+
 #### GR III warm highlights in Adobe Monochrome at ISO 100
 
 At +1 EV the brightest red areas in two public GR III originals were
