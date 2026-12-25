@@ -120,7 +120,7 @@ Silvergrain checks again when you reopen the project. A new file must stay uncha
 
 ### Locate a moved original
 
-Silvergrain checks linked originals when you open a project, return to the app, reconnect a drive or change files in a watched folder. The **Unavailable** filter counts affected frames, including virtual copies. **Offline** means a file is missing or stored only in the cloud. **Changed** means its contents differ from the imported file. **Unreadable** means Silvergrain could not verify it. A cached preview may still be visible in all three cases.
+Silvergrain checks linked originals when you open a project, return to the app, reconnect a drive or change files in a watched folder. The **Unavailable** filter counts affected frames, including virtual copies. **Offline** means a file is missing or stored only in the cloud. **Changed** means its contents differ from the imported file. **Unreadable** means Silvergrain could not verify it. A cached preview may still be visible in all three cases. If the current preview is missing or damaged while the original is offline, Silvergrain checks for an older preview with compatible lens corrections. RAW thumbnails with lens correction off retry when the drive reconnects.
 
 The first check reads each locally available original in the background. Later checks reuse file identity, size and timestamps to avoid rereading unchanged files. Choose **File → Check Originals** for a fresh content check or **Stop Checking Originals** to cancel the current pass. Checks leave files and catalogue links untouched.
 

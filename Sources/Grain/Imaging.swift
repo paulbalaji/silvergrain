@@ -59,10 +59,11 @@ extension Photo {
         }
     }
 
-    // Revisit a disconnected RAW or a proxy waiting for regeneration.
+    // Lens-off RAW previews may need the original even without a proxy revision.
+    // Import only writes the lens-on preview.
     package func retryPreviewOnReconnect(edge: Int, original: Bool = false) -> Bool {
         let lens = original || edits.lens
-        return needsRawPreview(edge: edge) || proxyRevision(lens: lens) != nil || canBorrowImportProxy(lens: lens)
+        return needsRawPreview(edge: edge) || proxyRevision(lens: lens) != nil || (isRaw && !lens)
     }
 
     package func needsRawPreview(edge: Int) -> Bool {
@@ -377,35 +378,7 @@ package actor Imaging {
                 // the original on the next request after reconnection.
                 cacheable = false
             }
-            // Crop before reducing the proxy to the grid or filmstrip size.
-            let proxyEdge = edits.framing != nil || edits.crop.ratio != nil ? 2048 : edge
-            let revision = photo.proxyRevision(lens: edits.lens)
-            let file = cache(photo.digest, lens: edits.lens, revision: revision)
-            // Keep disconnected catalogues usable until the new proxy can
-            // be built. Never retain a legacy frame after reconnection.
-            let borrow = photo.canBorrowImportProxy(lens: edits.lens)
-            if revision != nil || borrow, !FileManager.default.fileExists(atPath: file.path),
-               (try? FileStamp(photo.url))?.placeholder != false {
-                var previous: [URL] = []
-                if revision == "zr-2" {
-                    previous.append(cache(photo.digest, lens: true, revision: "optics"))
-                }
-                if revision != nil { previous.append(cache(photo.digest, lens: edits.lens)) }
-                if borrow {
-                    if let key = photo.proxyRevision(lens: true) {
-                        previous.append(cache(photo.digest, lens: true, revision: key))
-                    }
-                    previous.append(cache(photo.digest, lens: true))
-                }
-                for url in previous {
-                    if let old = CGImageSourceCreateWithURL(url as CFURL, nil),
-                       let proxy = Self.thumbnail(old, edge: proxyEdge) {
-                        cacheable = false
-                        return try render(CIImage(cgImage: proxy), edits: edits, edge: edge, geometryOnly: geometryOnly)
-                    }
-                }
-            }
-            return try makePreview(photo, file: file, edits: edits, edge: edge, proxyEdge: proxyEdge, geometryOnly: geometryOnly)
+            return try makePreview(photo, edits: edits, edge: edge, geometryOnly: geometryOnly, cacheable: &cacheable)
         }
         try Task.checkCancellation()
         if cacheable {
@@ -419,7 +392,12 @@ package actor Imaging {
         return image
     }
 
-    private func makePreview(_ photo: Photo, file: URL, edits: Edits, edge: Int, proxyEdge: Int, geometryOnly: Bool) throws -> CGImage {
+    private func makePreview(_ photo: Photo, edits: Edits, edge: Int, geometryOnly: Bool,
+                             cacheable: inout Bool) throws -> CGImage {
+        // Crop before reducing the proxy to the grid or filmstrip size.
+        let proxyEdge = edits.framing != nil || edits.crop.ratio != nil ? 2048 : edge
+        let revision = photo.proxyRevision(lens: edits.lens)
+        let file = cache(photo.digest, lens: edits.lens, revision: revision)
         let source: CIImage
         // Keep one decoded Develop frame for slider changes. Grid thumbnails never evict it.
         if proxyEdge == 2048, let activePreview, activePreview.file == file {
@@ -429,6 +407,29 @@ package actor Imaging {
             if edge == 2048 { activePreview = (file, frame) }
             source = CIImage(cgImage: frame)
         } else {
+            // A corrupt proxy is a cache miss too. Only use older or equivalent
+            // proxies while disconnected, and never keep them after reconnect.
+            guard let stamp = try? FileStamp(photo.url), !stamp.placeholder else {
+                var previous: [URL] = []
+                if revision == "zr-2" {
+                    previous.append(cache(photo.digest, lens: true, revision: "optics"))
+                }
+                if revision != nil { previous.append(cache(photo.digest, lens: edits.lens)) }
+                if photo.canBorrowImportProxy(lens: edits.lens) {
+                    if let key = photo.proxyRevision(lens: true) {
+                        previous.append(cache(photo.digest, lens: true, revision: key))
+                    }
+                    previous.append(cache(photo.digest, lens: true))
+                }
+                for url in previous {
+                    if let old = CGImageSourceCreateWithURL(url as CFURL, nil),
+                       let proxy = Self.thumbnail(old, edge: proxyEdge) {
+                        cacheable = false
+                        return try render(CIImage(cgImage: proxy), edits: edits, edge: edge, geometryOnly: geometryOnly)
+                    }
+                }
+                throw Failure("Original and preview are unavailable.")
+            }
             // A reinserted card can reuse the path. Never cache its frame under another original's digest.
             guard try Self.digest(photo.url) == photo.digest else {
                 throw Failure("Original changed since import. Preview skipped.")

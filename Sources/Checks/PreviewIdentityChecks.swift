@@ -153,11 +153,36 @@ extension Checks {
         try await expectError("a correctable RAW cannot borrow the other lens mode") {
             _ = try await engine.preview(capable, edge: 640)
         }
+        record["width"] = 4000
+        record["height"] = 3000
+        var unversioned = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        unversioned.edits.lens = false
+        try bytes.write(to: cache.appending(path: "\(raw.digest)-1.jpg"), options: .withoutOverwriting)
+        try await expectError("a missing lens-off proxy cannot be replaced by a correctable import preview") {
+            _ = try await engine.preview(unversioned, edge: 640)
+        }
+        try expect(unversioned.retryPreviewOnReconnect(edge: 640) &&
+                   !unversioned.retryPreviewOnReconnect(edge: 640, original: true),
+                   "lens-off RAW without a proxy revision retries on reconnect and Before keeps the import proxy")
         let legacy = cache.appending(path: "\(raw.digest)-0.jpg")
         try fixture(at: legacy, stripes: false)
-        let exact = try await engine.preview(capable, edge: 640)
+        let matching = try await engine.preview(capable, edge: 640)
         let preferred = try await engine.preview(raw, edge: 640)
-        try expect(try pixels(exact) == pixels(preferred), "a matching older lens mode takes priority")
+        try expect(try pixels(matching) == pixels(preferred), "a matching older lens mode takes priority")
+
+        let damaged = cache.appending(path: "\(raw.digest)-edge-0.jpg")
+        raw.edits.basic = BasicEdits()
+        raw.edits.basic?.profile = .mono
+        capable.edits = raw.edits
+        for edge in [640, 512, 2048] {
+            let exact = try await engine.preview(capable, edge: edge)
+            try Data().write(to: damaged, options: .withoutOverwriting)
+            let fallback = try await engine.preview(raw, edge: edge)
+            let same = try matches(fallback, exact)
+            try expect(same && engine.cachedPreview(raw, edge: edge) == nil,
+                       "damaged proxy falls back to matching older lens mode without caching at \(edge)")
+            try FileManager.default.removeItem(at: damaged)
+        }
         try FileManager.default.removeItem(at: legacy)
         try Data([1]).write(to: raw.url)
         try await expectError("a different mounted original cannot use the borrowed proxy") {
