@@ -494,26 +494,29 @@ class SDRTests(unittest.TestCase):
             self.command[-1] = mode
             self.assertIn(usage, self.reject(*args, look, replay))
 
-    def test_5d4_replay_source_accepts_only_neutral_or_monochrome_at_zero_ev(self):
+    def test_5d4_replay_source_accepts_only_neutral_or_monochrome_at_both_exposures(self):
         self.command[-1] = "--5d4-sdr"
         raw, dcp, look = (self.root / name for name in ("bad.CR2", "bad.dcp", "look.xmp"))
         raw.write_bytes(b"invalid")
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, self.output]
         replay = "--replay-source"
-        usage = b"--5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source"
+        usage = b"--5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source [--perturbed]"
         look.write_text(MONO)
-        for extra in ([replay, look], [replay, replay], [replay, "--perturbed"], ["--perturbed", replay],
-                      [look, "--perturbed", replay], [look, replay, "--perturbed"]):
+        for extra in ([replay, look], [replay, replay], ["--perturbed", replay], [look, "--perturbed", replay],
+                      [replay, replay, "--perturbed"], [look, replay, "--perturbed", "--perturbed"]):
             with self.subTest(extra=extra):
                 self.assertIn(usage, self.reject(*args, *extra))
-        for profile in ([], [look]):
-            self.assertIn(b"5D Mark IV CR2", self.reject(*args, *profile, replay))
-        look.write_text(COLOR)
-        self.assertIn(b"neutral or Adobe Monochrome", self.reject(*args, look, replay))
-        for mode in ("--5d4-import", "--5d4-color-detail", "--gr3-sdr"):
-            self.command[-1] = mode
-            self.assertIn(usage, self.reject(*args, look, replay))
+        for suffix in ([replay], [replay, "--perturbed"]):
+            self.command[-1] = "--5d4-sdr"
+            look.write_text(MONO)
+            for profile in ([], [look]):
+                self.assertIn(b"5D Mark IV CR2", self.reject(*args, *profile, *suffix))
+            look.write_text(COLOR)
+            self.assertIn(b"neutral or Adobe Monochrome", self.reject(*args, look, *suffix))
+            for mode in ("--5d4-import", "--5d4-color-detail", "--gr3-sdr"):
+                self.command[-1] = mode
+                self.assertIn(usage, self.reject(*args, look, *suffix))
 
     def test_zr_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--zr-sdr"

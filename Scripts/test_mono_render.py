@@ -217,6 +217,8 @@ class MonoRenderTests(unittest.TestCase):
             neutral, corrected = detail.call_args.kwargs["five_d_neutrals"]
             self.assertTrue(detail.call_args.kwargs["five_d"])
             self.assertEqual(neutral, replay.call_args.args[0])
+            for command in run.call_args_list[:2]:
+                self.assertEqual(command.args[0][-2:], ["--replay-source", "--perturbed"])
             self.assertEqual(neutral, run.call_args_list[0].args[0][4])
             self.assertNotEqual(neutral, corrected)
             frame = correct.call_args.args[0]
@@ -258,7 +260,7 @@ class MonoRenderTests(unittest.TestCase):
                     neutral_flags = ["--replay-source"] if mode == "--5d4-sdr" else []
                     mono_flags = ["--replay-source"] if mode in ("--5d4-sdr", "--q3-sdr") else []
                     if ev:
-                        neutral_flags = mono_flags = ["--perturbed"]
+                        neutral_flags = mono_flags = neutral_flags + ["--perturbed"]
                     self.assertEqual(run.call_args_list, [
                         call([*base, neutral, *control, *neutral_flags], check=True),
                         call([*base, native, self.profile, *mono_flags], check=True),

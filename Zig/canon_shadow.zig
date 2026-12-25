@@ -86,6 +86,25 @@ pub fn adjust(src: RGB, neutral: RGB, bias: f64) RGB {
     return result;
 }
 
+// Keep directional endpoints. At +1 EV the neutral route can saturate
+// before the Look. Allow recovery only with a spare stop on at least
+// one camera plane and no new clipped channels. Fade the new shoulder
+// in with the reconstruction to avoid a jump at the texture threshold.
+pub fn finish(base: Camera, adjusted: Camera, sensor: Camera, recover: bool, weight: f64) Camera {
+    const low = @min(base[0], base[1], base[2]);
+    if (@min(low, adjusted[0], adjusted[1], adjusted[2]) == 0) return base;
+    if (@max(adjusted[0], adjusted[1], adjusted[2]) == 65535 and low != 65535) return base;
+    if (@max(base[0], base[1], base[2]) == 65535 and
+        (!recover or @min(sensor[0], sensor[1], sensor[2]) >= 32768)) return base;
+    if (weight == 1) return adjusted;
+    var out: Camera = undefined;
+    for (base, adjusted, &out) |a, b, *dst| {
+        const delta: f64 = @floatFromInt(@as(i32, b) - a);
+        dst.* = quantize(@as(f64, @floatFromInt(a)) + weight * delta);
+    }
+    return out;
+}
+
 const testing = std.testing;
 const test_neutral = RGB{ 0.5, 1, 0.625 };
 
@@ -138,4 +157,20 @@ test "5D IV floor is quadratic below the exposure cap and preserves weak channel
     try testing.expectEqual(zero, adjust(zero, test_neutral, 0.03125));
     const high = RGB{ 0.125, 0.125, 0.078125 };
     try testing.expectEqual(high, adjust(high, test_neutral, 0.03125));
+}
+
+test "5D IV early shoulder keeps clips and fades in recovered neutral highlights" {
+    const base = Camera{ 65535, 64000, 63000 };
+    const alt = Camera{ 62111, 61412, 60230 };
+    const low = Camera{ 41000, 32767, 60000 };
+    try testing.expectEqual(base, finish(@splat(65535), base, low, true, 1));
+    try testing.expectEqual(base, finish(base, .{ 61000, 65535, 61000 }, low, true, 1));
+    try testing.expectEqual(base, finish(base, alt, low, false, 1));
+    try testing.expectEqual(base, finish(base, alt, @splat(32768), true, 1));
+    try testing.expectEqual(alt, finish(base, alt, low, true, 1));
+    try testing.expectEqual(base, finish(base, alt, low, true, 0));
+    try testing.expectEqual(Camera{ 63823, 62706, 61615 }, finish(base, alt, low, true, 0.5));
+    try testing.expectEqual(base, finish(base, .{ 1, 2, 0 }, low, true, 1));
+    try testing.expectEqual(alt, finish(alt, base, low, true, 1));
+    try testing.expectEqual(Camera{ 2, 0, 2 }, finish(.{ 2, 0, 2 }, alt, low, true, 1));
 }

@@ -60,17 +60,18 @@ enum NativeExport {
         let sdr = mode != .q3Profile
         let embedded = mode == .iphoneImport
         let perturbed = sdr && !mode.isImport && arguments.last == "--perturbed"
-        let replaySource = arguments.last == "--replay-source"
-        let arguments = arguments.dropLast(perturbed || replaySource ? 1 : 0)
+        let inputs = arguments.dropLast(perturbed ? 1 : 0)
+        let replaySource = inputs.last == "--replay-source"
+        let arguments = inputs.dropLast(replaySource ? 1 : 0)
         let monoNeutral = mode == .iphoneSDR && arguments.last == "--mono-neutral"
         if replaySource || arguments.contains("--replay-source") {
             let validCount = switch mode {
-            case .q3SDR: arguments.count == 4
+            case .q3SDR: !perturbed && arguments.count == 4
             case .eos5d4SDR: (3...4).contains(arguments.count)
             default: false
             }
             guard replaySource, validCount, !arguments.contains(where: { $0.hasPrefix("--") }) else {
-                throw Failure("Expected --5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source or " +
+                throw Failure("Expected --5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source [--perturbed] or " +
                               "--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source")
             }
         } else if monoNeutral {
@@ -173,13 +174,13 @@ enum NativeExport {
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
         case .q3SDR where replaySource: "relative replay source"
         case .eos5d4SDR where replaySource: "directional replay source"
-        case .eos5d4SDR where !perturbed: "directional (adaptive on qualifying upright ISO 100 scenes)"
+        case .eos5d4SDR: "directional (adaptive on qualifying upright ISO 100 scenes)"
         case .q3SDR, .q3Import, .q3ImportPair, .r6SDR, .r6Probe: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
         case .gr3SDR: "edge-aware green"
         case .gr3Import: "Bayer"
-        case .q3Profile, .eos5d4SDR, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
+        case .q3Profile, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
         }
         let exposure = perturbed ? " · +1 EV" : ""
         let treatment = switch mode {

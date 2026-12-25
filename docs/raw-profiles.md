@@ -2378,9 +2378,9 @@ still miss, including one with 18.51% white endpoint disagreement.
 
 The offline Monochrome replay uses `--replay-source` after the neutral
 or Monochrome arguments below to keep its directional calibration at
-0 EV. Using the new inputs for that replay increased p95 on one frame.
-The untouched import, +1 EV, higher ISO, Develop and JPEG paths keep
-their existing processing.
+both exposures. At +1 EV, put `--perturbed` last. Using the new 0 EV
+inputs for that replay increased p95 on one frame. Untouched import,
+higher ISO, Develop and JPEG keep their existing processing.
 
 ### Render a 5D Mark IV SDR comparison
 
@@ -2473,6 +2473,63 @@ It worsened seven Adobe Color gradient checks and added no passes.
 We kept the baseline curve. These results cover one exposure edit
 in the offline comparison. Untouched import, the desktop renderer and
 other slider settings need separate checks.
+
+#### Check textured 5D Mark IV shadows at +1 EV
+
+Use the three `--perturbed` commands above on upright, full-size
+ISO 100 originals. Keep the same shadow measurement, interpolation
+and camera black adjustment as at [0 EV](#recover-shadow-detail-on-the-5d-mark-iv).
+The extra stop changes scene gain. Keep the highlight curve calibrated
+at sensor exposure and apply it before the Look on the second pass.
+If the gain is outside the curve's calibration, keep the first pass.
+
+At +1 EV the directional neutral can clip before the sensor runs out
+of headroom. Allow the second pass to recover neutral highlights when
+at least one camera channel is below half scale. Preserve zeros and
+reject new clipped channels. Only a fully white neutral pixel can
+become partially clipped. Both Adobe profiles retain the directional
+endpoint masks. A final pass restores weak bright edges by comparing
+four neighbours and shifting RGB together by at most eight codes.
+The shoulder and detail adjustment fade in with the shadow correction.
+
+Lightroom Classic 16.1 build 202612111216, process 15.4, As Shot,
+6720 × 4480 ProPhoto RGB16. Eight of twelve public CR2s repeated in
+opposite capture orders. Exclude dkamera 03 and Photography Blog 01,
+09 and 70 from these results. Require mean ΔE00 below 1, p95 below 3
+and linear Y SSIM above 0.99 on every frame. Both profiles cover
+240,844,800 pixels each.
+
+| Profile at +1 EV | Passes before | Passes after | Mean ΔE00 before | Mean ΔE00 after | Pixels at ΔE00 ≥ 3 before | Pixels at ΔE00 ≥ 3 after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Adobe Color | 6/8 | 8/8 | 0.934 | 0.834 | 6,687,977 | 4,864,764 |
+| Adobe Monochrome | 8/8 | 8/8 | 0.736 | 0.710 | 2,466,993 | 2,238,073 |
+
+Only dkamera 01 and 02 changed in this set. Their Color means fell from
+1.512 to 0.989 and 1.082 to 0.802. Neutral rose from four passes on
+five registered frames to six on six. The second frame now aligns at
+all nine required tiles, but 7.37% of pixels still disagree on white
+clipping. Neutral on dkamera 04 and 05 remains unregistered.
+
+All 192 brightness-band gradient measures improved across the five
+changed comparisons that aligned both ways. Narrower contrast ranges
+still exposed some missed weak edges in Monochrome. On the five frames
+with registered neutral and profiles before and after, Color effect RMS
+fell from 0.629 to 0.497 Lab units and Monochrome from 1.080 to 1.030 L*.
+Only dkamera 01 changed on that denominator. Both active frames informed
+the work and share a source. Check a different shoot and partial
+reconstruction weights before drawing a wider conclusion.
+
+Check dkamera 03 separately against the two repeats within each run.
+Both profiles pass in each order, but the reference pixels differ between
+runs. On this excluded frame the new Color render adds about 2,060
+false bright edges per run. Keep that diagnostic separate from the
+eight stable comparisons.
+
+This tests a controlled RenderPairs exposure. It does not change desktop
+0 EV TIFFs, untouched import, Develop or JPEG delivery. The calibrated
+Monochrome replay keeps the previous directional sources. To reproduce
+those inputs, insert `--replay-source` immediately before `--perturbed`
+in the neutral and Monochrome commands above.
 
 #### Adjust 5D Mark IV Monochrome detail at +1 EV
 

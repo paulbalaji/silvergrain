@@ -116,7 +116,7 @@ bool sg_5d4_profile_supported(const uint8_t *bytes, size_t len);
 bool sg_5d4_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);
 // Perturbed applies +1 EV to controlled renders only. Color detail requires
 // a controlled high-ISO Adobe Color render with high optical black levels.
-// Replay sources retain the directional neutral and Monochrome calibration at 0 EV.
+// Replay sources retain the directional neutral and Monochrome calibration at 0 and +1 EV.
 int32_t sg_5d4_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                    size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                    const uint8_t *table, size_t table_len, const uint8_t *points,
