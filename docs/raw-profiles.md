@@ -505,6 +505,14 @@ a reversal in the weakest channel when interpolating sparse ramp
 samples. A measured curve, a scene black estimate or a separate
 enhanced Look keeps the previous response.
 
+With equal white-balance gains and no separate highlight treatment,
+the same fitted neutral probe also adjusts camera samples before the
+matrix. For a channel `x`, use weight `max(0, (4x − 1)/3)²`. Lift the
+weaker red or blue toward the stronger by that fraction of the gap.
+Then lift green toward the adjusted red-blue mean using green’s own
+weight, only if green lies below the mean. This leaves greys and the
+strongest channel unchanged. Unequal gains need separate calibration.
+
 The grey ramp already includes automatic black. Apply the fitted black
 response above to the input channels, then sort them as `l ≤ m ≤ h`.
 For grey in the inset estimate, use the original combined response directly. Otherwise let
@@ -526,20 +534,30 @@ channel reaches that endpoint.
 
 | Metric across all 1,152 synthetic patches | `tone` | `colour-tone` |
 |---|---:|---:|
-| Mean ΔE00 | 0.29810 | 0.12373 |
-| p95 ΔE00 | 1.11784 | 0.35409 |
-| Maximum RGB16 error (codes) | 7,717 | 2,392 |
+| Mean ΔE00 | 0.29810 | 0.07779 |
+| p95 ΔE00 | 1.11784 | 0.23914 |
+| Maximum RGB16 error (codes) | 7,717 | 329 |
 | Black disagreements (patches) | 67 | 59 |
 | White disagreements (patches) | 9 | 0 |
 
-The previous colour fit gave mean ΔE00 0.14981 and p95 0.45954 on
-these patches. Refining the shadows kept the maximum and both
-endpoint counts unchanged. On 11 separate Q3 synthetic charts of 384
-patches each, mean ΔE00 fell on all seven supported white balances
-and two dark clipping charts. Two brighter clipping charts were
-unchanged. No chart had a higher p95, maximum code error or endpoint
-disagreement count. We excluded the unity-gain white balance that
-both runs of the patch shoulder reject.
+Refining the shadows alone reduced mean ΔE00 from 0.14981 to
+0.12373 and p95 from 0.45954 to 0.35409. The highlight adjustment
+then reduced the maximum from 2,392 codes to 329. Both steps preserved
+the endpoint counts.
+
+On 11 separate Q3 synthetic charts of 384 patches each, the shadow
+fit improved mean ΔE00 on seven white balances and two dark clipping
+charts. Two brighter clipping charts were unchanged. No chart had a
+higher p95, maximum code error or endpoint disagreement count.
+The highlight change left all 11 outputs identical.
+
+Use the remaining Q3 chart with equal gains without the patch shoulder,
+which requires a peak gain of at least 1.5. Adding the highlight step
+reduced mean ΔE00 from 0.33693 to 0.09845, p95 from 1.83187 to 0.21344
+and maximum error from 2,278 to 214 codes over 384 patches. White
+disagreements fell from 5 to 4. Extending the correction to unequal
+gains increased error at several white balances, so that extension
+was rejected.
 
 These patches informed the model. An earlier experimental application
 of the original colour fit in the Q3 Adobe Color path improved sampled mean ΔE00 and

@@ -8,6 +8,38 @@ fn black(x: f64) f64 {
     return v * v;
 }
 
+fn lift(x: f64, target: f64) f64 {
+    if (x <= 0.25 or x >= target) return x;
+    const t = (x - 0.25) / 0.75;
+    return x + t * t * (target - x);
+}
+
+// Neutral-gain controls put all three sensor whites on the same scale.
+// Lift the weaker red or blue first. Green follows their adjusted mean.
+pub fn balanceHighlights(camera: RGB) RGB {
+    const red = lift(camera[0], camera[2]);
+    const blue = lift(camera[2], camera[0]);
+    return .{ red, lift(camera[1], (red + blue) / 2), blue };
+}
+
+test "unity highlights preserve greys, red-blue symmetry and the stronger channel" {
+    const expected: f64 = 0.75 + 1.0 / 9.0;
+    try std.testing.expectApproxEqAbs(expected, balanceHighlights(.{ 0.75, 0, 1 })[0], 1e-15);
+    try std.testing.expectEqual(RGB{ 0.25, 0.25, 1 }, balanceHighlights(.{ 0.25, 0.25, 1 }));
+    try std.testing.expectApproxEqAbs(0.5 + ((1 + expected) / 2 - 0.5) / 9, balanceHighlights(.{ 0.75, 0.5, 1 })[1], 1e-15);
+    var previous: RGB = @splat(0);
+    for (0..1025) |i| {
+        const x = @as(f64, @floatFromInt(i)) / 1024;
+        try std.testing.expectEqual(RGB{ x, x, x }, balanceHighlights(@splat(x)));
+        const a = balanceHighlights(.{ x, 0.75 * x, 0.95 * x });
+        const b = balanceHighlights(.{ 0.95 * x, 0.75 * x, x });
+        try std.testing.expectEqual(RGB{ a[2], a[1], a[0] }, b);
+        try std.testing.expectEqual(x, a[0]);
+        for (a, previous) |v, last| try std.testing.expect(v >= last and v <= x);
+        previous = a;
+    }
+}
+
 fn inverseBlack(x: f64) f64 {
     const v = @max(0, 1 - @sqrt(2 * x));
     return 0.995 * x + 0.005 * (1 - v * v);

@@ -512,6 +512,25 @@ class ProfileRenderTests(unittest.TestCase):
         np.testing.assert_allclose(np.load(self.root / "colour-tone.npy")[0, 0],
                                    np.load(self.root / "tone.npy")[0, 0], atol=2e-6)
 
+    def test_neutral_highlights_precede_the_camera_matrix(self):
+        self.write_profile([t for t in self.tags if t[0] != 50940])
+        (self.root / "meta.json").write_text(json.dumps(dict(self.meta, neutral=[1, 1, 1])))
+        args = dict(stage="colour-tone", fitted_tone=True, baseline=.5, kelvin=6500)
+        camera = np.zeros((4, 5, 3), dtype="<u2")
+        camera[1, 1] = [49151, 0, 65535]
+        camera.tofile(self.root / "camera.bin")
+        actual = self.root / "actual.npy"
+        render(self.root, self.profile, actual, **args)
+
+        # A scene estimate bypasses the lift. Supply the expected camera
+        # red explicitly and ask for a zero scene offset.
+        camera[1, 1, 0] = round((.75 + .25 * 4/9) * 65535)
+        camera.tofile(self.root / "camera.bin")
+        expected = self.root / "expected.npy"
+        with patch(render.__module__ + "._camera_black", return_value=0.0):
+            render(self.root, self.profile, expected, auto_black=True, **args)
+        np.testing.assert_allclose(np.load(actual), np.load(expected), atol=3e-5)
+
     def test_measured_tone_requires_missing_curve_and_default_black(self):
         output = self.root / "measured.npy"
         plain = [t for t in self.tags if t[0] != 50940]
