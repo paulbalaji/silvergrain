@@ -56,7 +56,7 @@ def replay(neutral, candidate, args, samples, *, monochrome=False, weights=None)
                          iccprofile=icc, photometric="rgb", metadata=None)
 
 
-def _check_neutral_inputs(root, manifest, paths):
+def _check_neutral_inputs(root, manifest, paths, baselines=None):
     if len(paths) != len(manifest["frames"]):
         raise ValueError("Supply one neutral image per frame in capture order")
 
@@ -72,18 +72,35 @@ def _check_neutral_inputs(root, manifest, paths):
         stages += ("mono", "mono_repeat")
     if manifest.get("isolate_clarity"):
         stages += ("off", "off_repeat")
+
+    native = set()
+    if baselines is not None:
+        native = {identity(path) for path in baselines}
+        if len(baselines) != len(paths) or len(native) != len(paths) or native.intersection(supplied):
+            raise ValueError("Supply one separate Monochrome baseline per neutral")
+        # A second capture can have identical targets but different inodes.
+        for path in (*paths, *baselines):
+            folder = path.resolve().parent
+            if folder.name in (*stages, "off", "off_repeat") and (folder.parent / "manifest.json").is_file():
+                raise ValueError("Supply renders separate from Lightroom captures")
+
     allowed = ("perturbed",) if manifest.get("look_exposure_ev") == 1 else ("neutral", "repeat")
     for i, frame in enumerate(manifest["frames"]):
         name = Path(frame["file"]).with_suffix(".tif")
         for stage in stages:
-            index = supplied.get(identity(root / stage / name))
+            key = identity(root / stage / name)
+            if key in native or (key in supplied and baselines is not None):
+                raise ValueError("Supply renders separate from the reference capture")
+            index = supplied.get(key)
             if index is not None and (index != i or stage not in allowed):
                 raise ValueError("Expected neutral input separate from other stages and frames")
 
 
 def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, gradients=False,
-        without_clarity=False, look_plus_one=False, hue_chart=None, hue_detail=False):
+        without_clarity=False, look_plus_one=False, hue_chart=None, hue_detail=False, mono_baselines=None):
     manifest, build = reference_run.validate(root, look_plus_one=look_plus_one)
+    if mono_baselines is not None and (not hue_detail or neutral_inputs is None):
+        raise ValueError("--mono-baseline requires --hue-detail and supplied neutrals")
     if hue_detail and (not monochrome or hue_chart is None or without_clarity):
         raise ValueError("--hue-detail requires --monochrome, --hue-chart and the normal Clarity target")
     if hue_chart is not None and not monochrome:
@@ -103,7 +120,7 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, 
             raise ValueError("Capture requires the same Adobe Color profile")
         stage = "look"
     if neutral_inputs is not None:
-        _check_neutral_inputs(root, manifest, neutral_inputs)
+        _check_neutral_inputs(root, manifest, neutral_inputs, mono_baselines)
     expected = (manifest["lightroom"], manifest["process"], build)
     weights = None
     if hue_chart is not None:
@@ -119,7 +136,9 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, 
         target, repeat = root / stage / name, root / (stage + "_repeat") / name
         with tempfile.TemporaryDirectory() as scratch:
             before = neutral
-            if monochrome:
+            if mono_baselines is not None:
+                before = mono_baselines[index]
+            elif monochrome:
                 before = Path(scratch) / "luminance.tif"
                 replay(neutral, before, args if hue_detail else None, samples, monochrome=True)
             out = Path(scratch) / "replay.tif"
@@ -137,7 +156,8 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, 
     if monochrome:
         report["omitted_adjustments"] = look["adjustments"]
     if hue_detail:
-        report.update(projection="measured hue with replay detail", baseline="linear Y after tone")
+        report.update(projection="measured hue with replay detail",
+                      baseline="supplied Monochrome" if mono_baselines is not None else "linear Y after tone")
     elif weights is not None:
         report["projection"] = "measured hue before tone"
     if without_clarity or look_plus_one or weights is not None:
@@ -159,7 +179,9 @@ def main(argv=None):
     parser.add_argument("--hue-chart", type=Path,
                         help="Project to gray before tone using a separate linear hue chart capture")
     parser.add_argument("--hue-detail", action="store_true",
-                        help="Compare hue and local detail against ordinary Monochrome replay")
+                        help="Compare hue and local detail against the Monochrome baseline")
+    parser.add_argument("--mono-baseline", dest="mono_baselines", type=Path, action="append",
+                        help="Use a matched Monochrome render per supplied neutral for hue detail and scoring")
     parser.add_argument("--gradients", action="store_true",
                         help="Report luminance and colour edge errors before and after replay")
     parser.add_argument("--neutral", dest="neutral_inputs", type=Path, action="append",

@@ -414,6 +414,48 @@ class ReferenceCaptureTests(unittest.TestCase):
                     look_replay.run(self.root, profile, self.root, hue_detail=True, **options)
             kernel.assert_not_called()
 
+    def test_supplied_monochrome_controls_detail_and_comparison(self):
+        self.mono_capture("Adobe Standard")
+        mono = self.root.parent / "fixture.xmp"
+        chart = self.root.parent / "chart"
+        neutral = self.root.parent / "input.tif"
+        baseline = self.root.parent / "gray.tif"
+        neutral.touch()
+        baseline.touch()
+        options = dict(monochrome=True, hue_chart=chart, mono_baselines=[baseline])
+        with self.assertRaisesRegex(ValueError, "supplied neutrals"):
+            look_replay.run(self.root, mono, self.root, hue_detail=True, **options)
+        with self.assertRaisesRegex(ValueError, "hue-detail"):
+            look_replay.run(self.root, mono, self.root, neutral_inputs=[neutral], **options)
+        alias = self.root.parent / "alias.tif"
+        os.link(self.root / "mono/Frame001.tif", alias)
+        sibling = self.root.parent / "second"
+        (sibling / "mono").mkdir(parents=True)
+        (sibling / "manifest.json").write_text(json.dumps(self.manifest))
+        other = sibling / "mono/Frame001.tif"
+        other.touch()
+        for invalid in ([], [neutral], [alias], [other], [self.root / "mono_repeat/Frame001.tif"]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "separate"):
+                look_replay._check_neutral_inputs(self.root, self.manifest, [neutral], invalid)
+        output = io.StringIO()
+        with patch.object(look_replay.profile_render, "_kernel"), \
+             patch.object(look_replay.mono_response, "measure"), \
+             patch.object(look_replay.baseline_metrics, "measured_response"), \
+             patch.object(look_replay, "replay") as replay, \
+             patch.object(mono_detail, "render") as detail, \
+             patch.object(look_replay.reference_score, "score", return_value=dict(eligible=True, passed=True)) as score, \
+             redirect_stdout(output):
+            status = look_replay.main([str(self.root), str(mono), str(self.root), "--monochrome",
+                                       "--hue-chart", str(chart), "--hue-detail", "--neutral", str(neutral),
+                                       "--mono-baseline", str(baseline)])
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(output.getvalue())["baseline"], "supplied Monochrome")
+        replay.assert_called_once()
+        self.assertEqual(replay.call_args.args[0], neutral)
+        before, after = score.call_args_list
+        self.assertEqual(before.args[0], baseline)
+        detail.assert_called_once_with(replay.call_args.args[1], after.args[0], replay=True, linear=baseline)
+
     def test_hue_detail_scores_linear_look_against_detailed_hue(self):
         self.mono_capture("Adobe Standard")
         mono = self.root.parent / "fixture.xmp"
@@ -493,6 +535,13 @@ class ReferenceCaptureTests(unittest.TestCase):
                     self.assertNotIn("target", report)
                     self.assertNotIn("look_exposure_ev", report)
         look_replay._check_neutral_inputs(self.root, self.manifest, [neutral])
+
+        baseline = self.root.parent / "baseline.tif"
+        baseline.touch()
+        linked = self.root.parent / "linked-neutral.tif"
+        os.link(neutral, linked)
+        with self.assertRaisesRegex(ValueError, "separate"):
+            look_replay._check_neutral_inputs(self.root, self.manifest, [linked], [baseline])
 
     def test_supplied_neutrals_follow_capture_order_even_through_links(self):
         self.look_capture()

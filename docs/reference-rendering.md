@@ -932,6 +932,50 @@ Ultra Wide at 0 EV, down from 0.998256 to 0.998150. These frames helped
 select the filter. Check independent scenes before considering a default
 change.
 
+#### Use native Monochrome as the replay baseline
+
+To preserve the native render’s endpoint masks, supply a matching
+`--mono-baseline` for each `--neutral`. Use the same source, crop and
+exposure for both. Supply both lists in capture order. The native
+Monochrome render replaces the ordinary replay in the broad brightness
+adjustment and in the before score. The projected hue and fine detail
+still come from the neutral. For a single +1 EV capture, run
+
+```sh
+"$py" Scripts/look_replay.py "$pair" "$mono_xmp" "$ramp" --monochrome \
+  --hue-chart "$chart" --hue-detail --look-plus-one --gradients \
+  --neutral "$native_neutral" --mono-baseline "$native_mono"
+```
+
+Use separate Silvergrain renders. The comparison rejects linked files
+from the reference set and recognised Lightroom capture paths. Detached
+copies carry no reliable exposure or provenance information. Verify
+their sources independently.
+
+We used the [native Q3 SDR comparison](raw-profiles.md#compare-the-q3-at-1-ev) at +1 EV and
+the normal Adobe Monochrome target. Five low-ISO originals matched
+across both Lightroom captures. Each had 60,318,720 pixels. Means give
+each frame equal weight. The p95 row averages five frame percentiles.
+
+| Measure on the five repeatable Q3 frames | Native Monochrome | Hue and detail replay |
+|---|---:|---:|
+| Mean ΔE00 | 0.52060 | 0.37267 |
+| Mean frame p95 ΔE00 | 1.62961 | 1.13580 |
+| Mean Y SSIM | 0.996742 | 0.998257 |
+| Pixels at ΔE00 ≥ 3 of 301,593,600 | 2,832,169 | 403,526 |
+| Black mask disagreements (pixels) | 22,937 | 22,937 |
+| White mask disagreements (pixels) | 54,377 | 54,377 |
+| Reversed Look changes of 189,149,227 strong L\* changes | 4,157,346 | 1,566,872 |
+| Reversed Y gradients of 460,588,912 strong pairs | 3,755,046 | 2,273,846 |
+
+Mean and p95 ΔE00 fell and Y SSIM rose on all five frames. Each also
+had fewer spurious, missed and reversed Y gradients. The other two
+originals differed between Lightroom runs. Both improved on these
+measures against each version separately. Keep them out of the table.
+This offline test uses two Silvergrain renders, a measured neutral ramp
+and a separate synthetic hue calibration. It omits the profile’s +8
+Clarity and leaves the native renderer and desktop app unchanged.
+
 ### Measure the isolated Monochrome detail response
 
 We repeated the Clarity comparison on seven more public exposures from the GR III, EOS 5D Mark IV, EOS R6 Mark III, ZR and Q3. On all nine frames, moving +8 from the profile to Develop gave identical pixels. Cancelling it in Develop matched setting both values to zero. Both EOS R6 Mark III untouched imports changed between repeats, so we excluded those import pairs. The controlled exports repeated exactly.
