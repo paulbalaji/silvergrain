@@ -125,16 +125,22 @@ pub fn filter(allocator: std.mem.Allocator, table: *const [65536]f64, src: []con
     // Normalise noise to ISO 8000. Increasing the blue gain for white
     // balance amplifies shadow colour errors, particularly in warm light.
     const params = Params{ .iso = @min(1.5, @as(f64, @floatFromInt(iso)) / 8000), .blue = @min(2.25, sq(0.4 / neutral[2])) };
-    const labs = try allocator.alloc(Lab, src.len);
-    defer allocator.free(labs);
+    // The widest restore reads through i + 3 rows. The mask still needs
+    // i - 1 row. Shift the two views by four rows plus one pixel so the
+    // next blur replaces only an original that the mask has finished with.
+    const shift = @min(src.len, 4 * w + 1);
+    const storage = try allocator.alloc(Lab, src.len + shift);
+    defer allocator.free(storage);
+    const labs = storage[shift..];
+    const broad = storage[0..src.len];
     const est = try allocator.alloc(Lab, src.len);
     defer allocator.free(est);
     for (src, labs) |code, *lab| lab.* = scene.toLab(sdr.decodePixel(table, code));
     for (est, 0..) |*val, i| val.* = response(labs, w, i, params);
-    const broad = try allocator.alloc(Lab, src.len);
-    defer allocator.free(broad);
-    for (broad, 0..) |*val, i| val.* = local(est, w, i);
+    const ahead = 3 * w;
+    for (broad[0..@min(src.len, offset + ahead)], 0..) |*val, i| val.* = local(est, w, i);
     for (dst, offset..) |*pixel, i| {
+        if (i + ahead < broad.len) broad[i + ahead] = local(est, w, i + ahead);
         const original = src[i];
         pixel.* = .{ original[0], original[1], original[2], 65535 };
         const channels: @Vector(3, u16) = original;
@@ -216,4 +222,24 @@ test "Q3 high ISO preserves every channel endpoint and handles a one-pixel strip
     try std.testing.expect(edits > 0);
     try filter(alloc, table, in[1..2], 1, 0, out[0..1], 3200, .{ 0.6, 1, 0.35 });
     try std.testing.expectEqual(in[1], out[0][0..3].*);
+}
+
+test "Q3 high ISO reuses original Lab storage without changing a partial strip" {
+    const alloc = std.testing.allocator;
+    const table = try alloc.create([65536]f64);
+    defer alloc.destroy(table);
+    sdr.decodeTable(table);
+    const w = 11;
+    const n = 19 * w;
+    var src: [n]Pixel = undefined;
+    // A subtle vertical stripe has no vertical variation. If the blur
+    // overwrites the top neighbour one pixel early, the mask opens.
+    for (&src, 0..) |*rgb, i| rgb.* = if (i % w == 5) .{ 30100, 30000, 30000 } else @splat(30000);
+    const neutral = [3]f64{ 0.5, 1, 0.3 };
+    var scratch: [2 * n + 4 * w + 1]Lab = undefined;
+    var buf = std.heap.FixedBufferAllocator.init(std.mem.asBytes(&scratch));
+    var part: [5 * w + 1][4]u16 = undefined;
+    const start = halo * w + 2;
+    try filter(buf.allocator(), table, &src, w, start, &part, 6400, neutral);
+    for (part, src[start..][0..part.len]) |pixel, original| try std.testing.expectEqual(original, pixel[0..3].*);
 }
