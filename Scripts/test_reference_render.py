@@ -113,7 +113,7 @@ class ReferenceRenderTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RENDER_PAIRS"), "requires a local RenderPairs build")
 class SDRTests(unittest.TestCase):
-    perturbed_modes = ("--iphone-sdr", "--5d4-sdr", "--gr3-sdr", "--zr-sdr")
+    perturbed_modes = ("--iphone-sdr", "--5d4-sdr", "--gr3-sdr", "--zr-sdr", "--a7iv-sdr")
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -231,6 +231,8 @@ class SDRTests(unittest.TestCase):
         args = [raw, dcp, self.output, look]
         usage = f"{mode} ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp".encode()
         self.assertIn(usage, self.reject(*args))
+        self.assertIn(usage, self.reject(*args, "--perturbed"))
+        self.assertIn(usage, self.reject(*args, lens, "--perturbed"))
         self.assertIn(usage, self.reject(*args, lens, lens))
         look.write_text(MONO)
         self.assertIn(b"requires Adobe Color", self.reject(*args, lens))
@@ -400,15 +402,17 @@ class SDRTests(unittest.TestCase):
         raw.write_bytes(b"invalid")
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, self.output]
-        usage = b"--a7iv-sdr-noise ORIGINAL.ARW PROFILE.dcp NEW.tif [COLOR.xmp]"
+        usage = b"--a7iv-sdr-noise ORIGINAL.ARW PROFILE.dcp NEW.tif [COLOR.xmp] [--perturbed]"
         self.assertIn(usage, self.reject(raw, dcp))
-        self.assertIn(usage, self.reject(*args, "--perturbed"))
+        self.assertIn(usage, self.reject(*args, "--perturbed", look))
+        self.assertIn(usage, self.reject(*args, "--perturbed", "--perturbed"))
         self.assertIn(usage, self.reject(*args, look, "lens.lcp"))
-        look.write_text(MONO)
-        self.assertIn(b"neutral or Adobe Color", self.reject(*args, look))
-        look.write_text(COLOR)
-        self.assertIn(b"IV ARW", self.reject(*args))
-        self.assertIn(b"IV ARW", self.reject(*args, look))
+        for suffix in ([], ["--perturbed"]):
+            look.write_text(MONO)
+            self.assertIn(b"neutral or Adobe Color", self.reject(*args, look, *suffix))
+            look.write_text(COLOR)
+            self.assertIn(b"IV ARW", self.reject(*args, *suffix))
+            self.assertIn(b"IV ARW", self.reject(*args, look, *suffix))
         self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg")))
         self.output.write_bytes(b"keep")
         self.assertIn(b"already exists", self.reject(*args, look))
@@ -420,13 +424,14 @@ class SDRTests(unittest.TestCase):
         raw.write_bytes(b"invalid")
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, self.output]
-        usage = b"--a7iv-mono-noise ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp"
-        self.assertIn(usage, self.reject(*args))
-        self.assertIn(usage, self.reject(*args, look, look))
-        look.write_text(COLOR)
-        self.assertIn(b"requires Adobe Monochrome", self.reject(*args, look))
-        look.write_text(MONO)
-        self.assertIn(b"IV ARW", self.reject(*args, look))
+        usage = b"--a7iv-mono-noise ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp [--perturbed]"
+        for extra in ([], [look, look], ["--perturbed"], ["--perturbed", look], [look, "--perturbed", "--perturbed"]):
+            self.assertIn(usage, self.reject(*args, *extra))
+        for suffix in ([], ["--perturbed"]):
+            look.write_text(COLOR)
+            self.assertIn(b"requires Adobe Monochrome", self.reject(*args, look, *suffix))
+            look.write_text(MONO)
+            self.assertIn(b"IV ARW", self.reject(*args, look, *suffix))
         self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look))
         self.output.write_bytes(b"keep")
         self.assertIn(b"already exists", self.reject(*args, look))
@@ -613,48 +618,52 @@ class SDRTests(unittest.TestCase):
         "A7IV_MONO_NOISE_ARW", "A7IV_DCP", "A7IV_COLOR_XMP", "A7IV_ARW", "A7IV_ZOOM_ARW")),
         "requires a lossless ISO 12800 α7 IV ARW, lower ISO controls and local profiles")
     def test_a7iv_sdr_noise_is_opt_in(self):
-        raw = os.environ["A7IV_MONO_NOISE_ARW"]
         dcp, color = os.environ["A7IV_DCP"], os.environ["A7IV_COLOR_XMP"]
         self.command[-1] = "--a7iv-sdr-noise"
         for key in ("A7IV_ARW", "A7IV_ZOOM_ARW"):
-            self.assertIn(b"ISO 12800", self.reject(os.environ[key], dcp, self.output))
-        signed = []
-        for label, look in (("neutral", []), ("Adobe Color", [color])):
-            images = []
-            for mode in ("--a7iv-sdr", "--a7iv-sdr-noise"):
-                output = self.root / f"{mode}-{label}.tif"
-                result = subprocess.run([self.command[0], mode, raw, dcp, output, *look],
-                                        check=True, capture_output=True, timeout=300)
-                self.assertIn(label.encode(), result.stdout)
-                self.assertNotIn(b"untouched import", result.stdout)
-                self.assertEqual(b"signed reconstruction" in result.stdout, mode == "--a7iv-sdr-noise")
-                rgb = prophoto.read_tiff(output, mmap=True)
-                self.assertEqual(rgb.shape, (4672, 7008, 3))
-                self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
-                self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
-                images.append(rgb)
-            self.assertFalse(identical(*images))
-            signed.append(images[1])
-        self.assertFalse(identical(*signed))
+            for suffix in ([], ["--perturbed"]):
+                self.assertIn(b"ISO 12800", self.reject(os.environ[key], dcp, self.output, *suffix))
+        neutral = self.check_a7iv_noise("neutral")
+        colour = self.check_a7iv_noise("Adobe Color", color)
+        for base, look in zip(neutral, colour):
+            self.assertFalse(identical(base, look))
 
     @unittest.skipUnless(all(os.getenv(key) for key in ("A7IV_MONO_NOISE_ARW", "A7IV_DCP", "A7IV_MONO_XMP")),
                          "requires a lossless ISO 12800 α7 IV ARW, matching profile and Adobe Monochrome")
     def test_a7iv_mono_noise_is_opt_in(self):
-        raw = os.environ["A7IV_MONO_NOISE_ARW"]
-        dcp, mono = os.environ["A7IV_DCP"], os.environ["A7IV_MONO_XMP"]
-        images = []
-        for mode in ("--a7iv-sdr", "--a7iv-mono-noise"):
-            output = self.root / f"{mode}.tif"
-            result = subprocess.run([self.command[0], mode, raw, dcp, output, mono],
-                                    check=True, capture_output=True, timeout=180)
-            self.assertNotIn(b"untouched import", result.stdout)
-            rgb = prophoto.read_tiff(output, mmap=True)
-            self.assertEqual(rgb.shape, (4672, 7008, 3))
-            self.assertTrue(identical(rgb[..., 0], rgb[..., 1]))
-            self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
-            self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
-            images.append(rgb)
-        self.assertFalse(identical(*images))
+        self.command[-1] = "--a7iv-mono-noise"
+        self.check_a7iv_noise("Adobe Monochrome", os.environ["A7IV_MONO_XMP"])
+
+    def check_a7iv_noise(self, label, *look):
+        raw, dcp = os.environ["A7IV_MONO_NOISE_ARW"], os.environ["A7IV_DCP"]
+        mono = label == "Adobe Monochrome"
+        signed = []
+        baseline = {}
+        for suffix in ([], ["--perturbed"]):
+            images = []
+            for mode in ("--a7iv-sdr", self.command[-1]):
+                output = self.root / f"{mode}-{label}-{len(suffix)}.tif"
+                result = subprocess.run([self.command[0], mode, raw, dcp, output, *look, *suffix],
+                                        check=True, capture_output=True, timeout=300)
+                self.assertIn(label.encode(), result.stdout)
+                self.assertNotIn(b"untouched import", result.stdout)
+                self.assertEqual(b"signed reconstruction" in result.stdout, mode == self.command[-1])
+                self.assertEqual(b"+1 EV" in result.stdout, bool(suffix))
+                rgb = prophoto.read_tiff(output, mmap=True)
+                self.assertEqual(rgb.shape, (4672, 7008, 3))
+                self.assertGreater(np.std(rgb[::32, ::32, 1]), 100)
+                self.assertEqual(identical(rgb[..., 0], rgb[..., 1]), mono)
+                if mono:
+                    self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
+                lightness = np.mean(prophoto.y(rgb[::32, ::32]))
+                if suffix:
+                    self.assertGreater(lightness, baseline[mode])
+                else:
+                    baseline[mode] = lightness
+                images.append(rgb)
+            self.assertFalse(identical(*images))
+            signed.append(images[1])
+        return signed
 
     @unittest.skipUnless(os.getenv("ZR_NEF") and os.getenv("ZR_DCP"),
                          "requires an upright lossless ZR NEF and matching local profile")

@@ -82,6 +82,7 @@ int32_t sg_zr_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   size_t points_len, bool monochrome, bool imported, bool perturbed);
 
 // Same SDR layout and Look inputs. α7 IV requires an upright 7008 × 4672 crop.
+// perturbed selects +1 EV for controlled renders only.
 // signed_noise requires a lossless ISO 12800 ARW, with either Adobe
 // Monochrome or the Adobe Color import and its lens profile.
 // Only import supplies LCP rows. Each row has five doubles, sorted by
@@ -90,13 +91,13 @@ int32_t sg_a7iv_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                     size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                     const uint8_t *table, size_t table_len, const uint8_t *points,
                     size_t points_len, bool monochrome, bool signed_noise,
-                    const double *rows, size_t row_count, bool zoom);
+                    const double *rows, size_t row_count, bool zoom, bool perturbed);
 
 // Controlled neutral or Adobe Color with signed reconstruction on lossless ISO 12800.
 int32_t sg_a7iv_sdr_noise(const uint8_t *bytes, size_t len, const uint8_t *profile,
                           size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                           const uint8_t *table, size_t table_len, const uint8_t *points,
-                          size_t points_len);
+                          size_t points_len, bool perturbed);
 
 // True only for a recognized Nikon ZR NEF declaring required distortion correction.
 bool sg_nef_requires_warp(const uint8_t *bytes, size_t len);

@@ -4362,6 +4362,55 @@ Neither native mode reproduced partial black clipping. Test another
 exposure before changing defaults. The standard `--a7iv-sdr` mode,
 untouched import and desktop app are unchanged.
 
+#### Compare Sony at +1 EV
+
+Append `--perturbed` as the last argument on the three controlled α7 IV
+commands. `--a7iv-mono-noise` requires the Monochrome Look. Both import commands reject it. For example, run
+
+```sh
+Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$color_plus" "$color" --perturbed
+Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$mono_plus" "$mono" --perturbed
+```
+
+Lightroom Classic 16.1 reproduced all nine exports per frame across two
+runs on seven public ARWs. We compared the +1 EV Looks to their own repeats
+and the neutral render to the two independent +1 EV neutral exports. Each
+comparison covers 32,741,376 pixels. The compressed ISO 250 frame and four
+lossless ISO 100 frames passed all three treatments. Another ISO 100 frame
+had only eight reliable registration tiles out of nine. We excluded it
+from all scores. The five passing frames had 384 of 385 dense tiles at
+zero displacement per Look. The averages below give each frame equal weight.
+
+| Treatment at +1 EV | Passed / eligible | Mean ΔE00 | Mean frame p95 ΔE00 | Mean Y SSIM |
+|---|---:|---:|---:|---:|
+| Neutral | 5/5 | 0.681024 | 2.037340 | 0.998526 |
+| Adobe Color | 5/5 | 0.710407 | 2.246161 | 0.998436 |
+| Adobe Monochrome | 5/5 | 0.533801 | 1.503892 | 0.996017 |
+
+The renderer doubles scene gain and keeps the base highlight curve.
+Advancing its lookup by one stop up to the calibrated limit reduced mean
+Adobe Color error by 0.000011 ΔE00 but increased white disagreements on
+all five frames. With the base curve, Adobe Color white disagreements fell
+from 745,036 to 722,106 and Monochrome from 660,198 to 637,246 per
+163,706,880 pixels. Adobe Color missed 1,399 fewer luminance changes
+but reversed 158 more colour changes over 327,355,360 adjacent pairs.
+
+
+| ISO 12800 at +1 EV | Mean ΔE00 | p95 ΔE00 | Y SSIM |
+|---|---:|---:|---:|
+| Neutral | 4.859275 | 11.853751 | 0.964586 |
+| Neutral filtered | 3.658802 | 8.638074 | 0.982497 |
+| Adobe Color | 4.868943 | 11.807021 | 0.964167 |
+| Adobe Color filtered | 3.695078 | 8.773585 | 0.981963 |
+| Adobe Monochrome | 1.649920 | 4.528114 | 0.949356 |
+| Adobe Monochrome filtered | 1.008979 | 2.773677 | 0.980913 |
+
+Filtering Adobe Color missed 3,537 more colour changes in the darkest
+band. Removing the existing Monochrome contrast correction reduced missed
+luminance changes by 35,618 but raised mean ΔE00 to 1.192616 and p95 to
+3.115097, and lowered Y SSIM to 0.977690. One noisy scene cannot establish
+a general noise correction. Monochrome still omits the Look’s +8 Clarity.
+
 #### Compare a Sony import directly from the original
 
 Use the offline RenderPairs command with the upright, full-size α7 IV

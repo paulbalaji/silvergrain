@@ -480,21 +480,40 @@ const sony_shading = @import("sony_shading.zig");
 
 // The optional lens calibration selects the untouched import
 // comparison. Both the Look and the calibration come from local files.
-pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, signed_noise: bool, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool) c_int {
-    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, mono, if (signed_noise) .signed else .directional, rows, row_count, zoom);
+pub export fn sg_a7iv_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, signed_noise: bool, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool, perturbed: bool) c_int {
+    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, mono, if (signed_noise) .signed else .directional, rows, row_count, zoom, perturbed);
 }
 
 // Controlled neutral and Adobe Color only. No import corrections or monochrome contrast.
-pub export fn sg_a7iv_sdr_noise(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
-    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, false, .colour, null, 0, false);
+pub export fn sg_a7iv_sdr_noise(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, perturbed: bool) c_int {
+    return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, false, .colour, null, 0, false, perturbed);
 }
 
-fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mode: @import("arw2_render.zig").Mode, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool) c_int {
+fn sonyExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
+    // On the α7 IV, advancing the shoulder with exposure clipped more
+    // whites on every aligned frame. Keep its calibration at base gain.
+    const base = @exp2(ev);
+    const patch = try headroom.PatchShoulder.init(neutral, base);
+    const ramp = if (perturbed) 2 * base else base;
+    return .{ ramp, patch };
+}
+
+test "Sony +1 EV doubles scene gain and preserves the base shoulder" {
+    const wb = RGB{ 0.375, 1, 0.625 };
+    const base, const original = try sonyExposure(wb, 0.35, false);
+    const gain, const patch = try sonyExposure(wb, 0.35, true);
+    try std.testing.expectEqual(@as(f64, @exp2(0.35)), base);
+    try std.testing.expectEqual(2 * base, gain);
+    try std.testing.expectEqual(try headroom.PatchShoulder.init(wb, base), original);
+    try std.testing.expectEqual(original, patch);
+}
+
+fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mode: @import("arw2_render.zig").Mode, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool, perturbed: bool) c_int {
     const sony = @import("sony_frame.zig");
     if (w != sony.width or h != sony.height) return 2;
     const imported = rows != null;
     if (imported != (row_count != 0) or row_count > 512 or (!imported and zoom)) return 10;
-    if (imported and (mono or table_len == 0 or points_len == 0)) return 8;
+    if (imported and (perturbed or mono or table_len == 0 or points_len == 0)) return 8;
     if (mode == .signed and !mono and !imported) return 8;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
@@ -524,8 +543,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     };
     defer allocator.free(camera);
     const transform = Transform.init(p, "Sony ILCE-7M4", 0, input.neutral) catch return 4;
-    const ramp = @exp2(ev);
-    const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
+    const ramp, const patch = sonyExposure(transform.neutral, ev, perturbed) catch return 4;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
     return runProfile(.{
@@ -562,17 +580,19 @@ test "Sony noise contrast preserves endpoints, symmetry and gray order" {
 
 test "Sony rejects mismatched dimensions, treatments and malformed originals before writing" {
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
-    try std.testing.expectEqual(@as(c_int, 2), sg_a7iv_sdr_noise("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0));
-    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr_noise("", 0, "", 0, &pixel, 7008, 4672, null, 1, null, 0));
-    try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr_noise("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0));
-    try std.testing.expectEqual(@as(c_int, 2), sg_a7iv_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false, false, null, 0, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true, null, 0, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, false, null, 0, false));
-    try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 2), sg_a7iv_sdr_noise("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr_noise("", 0, "", 0, &pixel, 7008, 4672, null, 1, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr_noise("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 2), sg_a7iv_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false, false, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, false, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, null, 0, false, false));
     const lens = [_]sony_shading.Row{.{ 50, 4, -1, 0, 0 }};
-    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, &lens, 1, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true, &lens, 1, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, true, &lens, 1, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, &lens, 1, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, true, &lens, 1, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true, true, &lens, 1, false, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr_noise("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, true));
+    try std.testing.expectEqual(@as(c_int, 1), sg_a7iv_sdr("", 0, "", 0, &pixel, 7008, 4672, null, 0, null, 0, false, false, null, 0, false, true));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 

@@ -49,12 +49,12 @@ enum NativeExport {
 
     static func run(_ arguments: [String], mode: Mode) async throws {
         let supportsPerturbed = mode == .iphoneSDR || mode == .eos5d4SDR || mode == .eos5d4ColorDetail ||
-            mode == .gr3SDR || mode == .zrSDR
+            mode == .gr3SDR || mode == .zrSDR || (mode.isA7IV && !mode.isA7IVImport)
         let perturbed = supportsPerturbed && arguments.last == "--perturbed"
         let arguments = arguments.dropLast(perturbed ? 1 : 0)
         let sdr = mode != .q3Profile
         if mode.isA7IVImport {
-            guard arguments.count == 5 else {
+            guard arguments.count == 5 && !arguments.contains("--perturbed") else {
                 throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp")
             }
         } else if mode == .eos5d4ColorDetail {
@@ -63,11 +63,11 @@ enum NativeExport {
             }
         } else if mode == .a7ivSDRNoise {
             guard (3...4).contains(arguments.count) && !arguments.contains("--perturbed") else {
-                throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif [COLOR.xmp]")
+                throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif [COLOR.xmp] [--perturbed]")
             }
         } else if mode == .a7ivMonoNoise {
-            guard arguments.count == 4 else {
-                throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp")
+            guard arguments.count == 4 && !arguments.contains("--perturbed") else {
+                throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp [--perturbed]")
             }
         } else if mode.isImport {
             let rejectsPerturbed = mode == .eos5d4Import || mode.isGR3Import || mode == .zrImport
@@ -219,13 +219,13 @@ enum NativeExport {
                             }
                             if mode == .a7ivSDRNoise {
                                 return sg_a7iv_sdr_noise(source, bytes.count, profile, input.count, rgba, width, height,
-                                                         table.baseAddress, table.count, points, curve.count)
+                                                         table.baseAddress, table.count, points, curve.count, perturbed)
                             }
                             if mode.isA7IV {
                                 return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                    table.baseAddress, table.count, points, curve.count, mono,
                                                    mode.signedSony, shading?.samples,
-                                                   (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false)
+                                                   (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false, perturbed)
                             }
                             if mode == .iphoneSDR {
                                 return sg_iphone_sdr(source, bytes.count, profile, input.count, rgba, width, height,
