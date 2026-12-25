@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import csv
 import io
 from hashlib import sha256
@@ -15,13 +15,14 @@ import tifffile
 
 if __package__:
     from .reference_capture import prepare
-    from . import look_replay, reference_run
+    from . import look_replay, mono_detail, reference_run
     from .reference_run import STAGES, ZERO, validate
     from .test_enhanced_profile import XML
     from .test_prophoto import profile
 else:
     from reference_capture import prepare
     import look_replay
+    import mono_detail
     import reference_run
     from reference_run import STAGES, ZERO, validate
     from test_enhanced_profile import XML
@@ -400,6 +401,56 @@ class ReferenceCaptureTests(unittest.TestCase):
             look_replay.run(self.root, self.root.parent / "fixture.xmp", self.root,
                             monochrome=True, without_clarity=True)
 
+    def test_hue_detail_requires_normal_monochrome_and_chart(self):
+        color = self.root.parent / "color.xmp"
+        color.write_text(COLOR)
+        self.mono_capture("Adobe Standard", color=color, isolate_clarity=True)
+        mono = self.root.parent / "fixture.xmp"
+        chart = self.root.parent / "chart"
+        with patch.object(look_replay.profile_render, "_kernel") as kernel:
+            for profile, options in ((mono, dict(monochrome=True)), (color, dict(hue_chart=chart)),
+                                     (mono, dict(monochrome=True, hue_chart=chart, without_clarity=True))):
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    look_replay.run(self.root, profile, self.root, hue_detail=True, **options)
+            kernel.assert_not_called()
+
+    def test_hue_detail_scores_linear_look_against_detailed_hue(self):
+        self.mono_capture("Adobe Standard")
+        mono = self.root.parent / "fixture.xmp"
+        chart = self.root.parent / "chart"
+        neutral = self.root / "neutral/Frame001.tif"
+        args = look_replay.profile_render._look(mono, monochrome=True)[1]
+        output = io.StringIO()
+        with patch.object(look_replay.profile_render, "_kernel") as kernel, \
+             patch.object(look_replay.mono_response, "measure") as measure, \
+             patch.object(look_replay.baseline_metrics, "measured_response") as tone, \
+             patch.object(look_replay, "replay") as replay, \
+             patch.object(mono_detail, "render") as detail, \
+             patch.object(look_replay.reference_score, "score", return_value=dict(eligible=True, passed=True)) as score, \
+             redirect_stdout(output):
+            status = look_replay.main([str(self.root), str(mono), str(self.root),
+                                       "--monochrome", "--hue-chart", str(chart), "--hue-detail"])
+        self.assertEqual(status, 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["projection"], "measured hue with replay detail")
+        self.assertEqual(report["baseline"], "linear Y after tone")
+        self.assertEqual(report["target"], "mono")
+        measure.assert_called_once_with(chart, ("16.1", "15.4", "123"), self.manifest["monochrome"],
+                                        args, kernel.return_value[2])
+        linear, hue = replay.call_args_list
+        for call in (linear, hue):
+            self.assertEqual(call.args[0], neutral)
+            self.assertEqual(call.args[2:], (args, tone.return_value))
+            self.assertTrue(call.kwargs["monochrome"])
+        self.assertIsNone(linear.kwargs.get("weights"))
+        self.assertIs(hue.kwargs["weights"], measure.return_value)
+        before, after = score.call_args_list
+        self.assertEqual(before.args[0], linear.args[1])
+        self.assertEqual(len({before.args[0], hue.args[1], after.args[0]}), 3)
+        detail.assert_called_once_with(hue.args[1], after.args[0], replay=True, linear=before.args[0])
+        for call in (before, after):
+            self.assertEqual(call.args[1:], (self.root / "mono/Frame001.tif", self.root / "mono_repeat/Frame001.tif"))
+
     def test_replay_clarity_targets(self):
         self.check_replay_targets(plus=False)
 
@@ -433,6 +484,8 @@ class ReferenceCaptureTests(unittest.TestCase):
                 for call in score.call_args_list:
                     self.assertEqual(call.args[1:], (self.root / target / "Frame001.tif",
                                                      self.root / (target + "_repeat") / "Frame001.tif"))
+                self.assertNotIn("projection", report)
+                self.assertNotIn("baseline", report)
                 if plus or target == "off":
                     self.assertEqual(report["target"], target)
                     self.assertEqual(report["look_exposure_ev"], int(plus))

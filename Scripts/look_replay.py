@@ -10,9 +10,10 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import baseline_metrics, mono_response, profile_render, prophoto, reference_run, reference_score
+    from . import baseline_metrics, mono_detail, mono_response, profile_render, prophoto, reference_run, reference_score
 else:
     import baseline_metrics
+    import mono_detail
     import mono_response
     import profile_render
     import prophoto
@@ -81,8 +82,10 @@ def _check_neutral_inputs(root, manifest, paths):
 
 
 def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, gradients=False,
-        without_clarity=False, look_plus_one=False, hue_chart=None):
+        without_clarity=False, look_plus_one=False, hue_chart=None, hue_detail=False):
     manifest, build = reference_run.validate(root, look_plus_one=look_plus_one)
+    if hue_detail and (not monochrome or hue_chart is None or without_clarity):
+        raise ValueError("--hue-detail requires --monochrome, --hue-chart and the normal Clarity target")
     if hue_chart is not None and not monochrome:
         raise ValueError("Hue projection requires Monochrome")
     if without_clarity and not (monochrome and manifest.get("isolate_clarity")):
@@ -118,9 +121,13 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, 
             before = neutral
             if monochrome:
                 before = Path(scratch) / "luminance.tif"
-                replay(neutral, before, None, samples, monochrome=True)
+                replay(neutral, before, args if hue_detail else None, samples, monochrome=True)
             out = Path(scratch) / "replay.tif"
             replay(neutral, out, args, samples, monochrome=monochrome, weights=weights)
+            if hue_detail:
+                trial = Path(scratch) / "detail.tif"
+                mono_detail.render(out, trial, replay=True, linear=before)
+                out = trial
             rows.append(dict(frame=len(rows)+1,
                              before=reference_score.score(before, target, repeat, gradients=gradients),
                              after=reference_score.score(out, target, repeat, gradients=gradients)))
@@ -129,7 +136,9 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, 
                   build=build, look=look["name"], local_sha256=look["sha256"], frames=rows)
     if monochrome:
         report["omitted_adjustments"] = look["adjustments"]
-    if weights is not None:
+    if hue_detail:
+        report.update(projection="measured hue with replay detail", baseline="linear Y after tone")
+    elif weights is not None:
         report["projection"] = "measured hue before tone"
     if without_clarity or look_plus_one or weights is not None:
         report.update(target=stage, look_exposure_ev=manifest.get("look_exposure_ev", 0))
@@ -149,6 +158,8 @@ def main(argv=None):
                         help="Replay a +1 EV pair using the +1 EV neutral")
     parser.add_argument("--hue-chart", type=Path,
                         help="Project to gray before tone using a separate linear hue chart capture")
+    parser.add_argument("--hue-detail", action="store_true",
+                        help="Compare hue and local detail against ordinary Monochrome replay")
     parser.add_argument("--gradients", action="store_true",
                         help="Report luminance and colour edge errors before and after replay")
     parser.add_argument("--neutral", dest="neutral_inputs", type=Path, action="append",

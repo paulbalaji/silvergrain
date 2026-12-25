@@ -147,6 +147,53 @@ class MonoDetailTests(unittest.TestCase):
                     np.testing.assert_array_equal(result == code, rgb == code)
                 self.source.unlink()
 
+    def test_hue_detail_matches_full_frame_triangular_filter(self):
+        path = self.source.with_name("linear.tif")
+        for height, width in ((32, 33), (129, 75), (259, 91)):
+            with self.subTest(height=height):
+                y, x = np.indices((height, width))
+                hue = np.repeat((11000 + (2311*x + 41*y) % 40000)[..., None], 3, axis=2).astype(np.uint16)
+                linear = hue.copy()
+                linear[:, :width//2] -= 9000
+                linear[:, width//2:] += 11000
+                linear[::7, 0] = 0
+                linear[::11, -1] = 65535
+                hue[::5, 4] = 65535
+                self.write(hue)
+                tifffile.imwrite(path, linear, photometric="rgb", iccprofile=self.icc, metadata=None)
+                mono_detail.render(self.source, self.output, replay=True, linear=path)
+                actual = prophoto.read_tiff(self.output)
+
+                # A pair of 33-pixel means is one 65-tap triangular filter.
+                kernel = np.convolve(np.ones(33), np.ones(33)) / 33**2
+                broad = prophoto.lab(linear)[..., 0] - prophoto.lab(hue)[..., 0]
+                for axis in (1, 0):
+                    broad = np.apply_along_axis(
+                        lambda row: np.convolve(np.pad(row, 32, mode="reflect"), kernel, mode="valid"),
+                        axis, broad)
+                gray = reference(hue, replay=True)
+                lab = prophoto.lab(np.repeat(gray[..., None], 3, axis=-1))
+                lab[..., 0] += broad / 2
+                proposed = prophoto.from_lab(lab, linear).astype(float)
+                gain = np.interp(linear, [0, 2048, 65535-2048, 65535], [0, 1, 1, 0])
+                expected = np.rint(linear * (1-gain) + proposed * gain)
+                np.testing.assert_allclose(actual, expected, atol=1)
+                for endpoint in (0, 65535):
+                    np.testing.assert_array_equal(actual == endpoint, linear == endpoint)
+                self.output.unlink()
+
+    def test_hue_detail_requires_matching_gray_replay(self):
+        rgb = np.full((75, 53, 3), 12000, dtype=np.uint16)
+        self.write(rgb)
+        path = self.source.with_name("linear.tif")
+        with self.assertRaisesRegex(ValueError, "requires replay"):
+            mono_detail.render(self.source, self.output, linear=path)
+        for invalid in (rgb[:-1], rgb + np.array([0, 1, 0], dtype=np.uint16)):
+            tifffile.imwrite(path, invalid, photometric="rgb", iccprofile=self.icc, metadata=None)
+            with self.assertRaisesRegex(ValueError, "matching grayscale"):
+                mono_detail.render(self.source, self.output, replay=True, linear=path)
+        self.assertFalse(self.output.exists())
+
     def test_canon_matches_full_frame_across_strips_and_at_endpoints(self):
         grey = np.random.default_rng(51).integers(0, 65536, (257, 67), dtype=np.uint16)
         grey[125:132, :7] = 2048

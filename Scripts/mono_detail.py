@@ -59,7 +59,21 @@ def _canon_strip(gray, first, last):
     return np.rint(z + change * np.minimum(1, (65535 - z) / 16384)).astype(np.uint16)
 
 
-def render(source, output, *, replay=False, canon_orientation=None):
+def _broad_difference(linear, hue, table, first, end):
+    """Two reflected 33-pixel box means in each axis, covering 32 rows beyond each strip."""
+    start = max(0, first - 32)
+    stop = min(len(hue), end + 32)
+    delta = table[linear[start:stop, :, 0]] - table[hue[start:stop, :, 0]]
+    padding = ((32 - (first - start), 32 - (stop - end)), (32, 32))
+    band = np.pad(delta, padding, mode="reflect")
+    for _ in range(2):
+        for axis in (0, 1):
+            sums = np.pad(band, ((1, 0), (0, 0)) if axis == 0 else ((0, 0), (1, 0))).cumsum(axis=axis)
+            band = (sums[33:] - sums[:-33] if axis == 0 else sums[:, 33:] - sums[:, :-33]) / 33
+    return band
+
+
+def render(source, output, *, replay=False, canon_orientation=None, linear=None):
     canon = canon_orientation is not None
     if replay and canon:
         raise ValueError("Choose either Canon detail or replay")
@@ -68,9 +82,15 @@ def render(source, output, *, replay=False, canon_orientation=None):
     height, width = rgb.shape[:2]
     if min(height, width) < 32 or not np.array_equal(rgb[..., :2], rgb[..., 1:]):
         raise ValueError("Expected a grayscale RGB16 frame at least 32 pixels on each side")
+    if linear is not None:
+        if not replay:
+            raise ValueError("A linear Y baseline requires replay detail")
+        linear = prophoto.read_tiff(linear, mmap=True)
+        if linear.shape != rgb.shape or not np.array_equal(linear[..., :2], linear[..., 1:]):
+            raise ValueError("Expected a matching grayscale baseline")
     codes = np.arange(65536, dtype=np.uint16)
-    table = prophoto.lab(np.repeat(codes[:, None], 3, axis=1))[:, 0].astype(np.float32)
-    light = np.ascontiguousarray(table[rgb[..., 0]])
+    table = prophoto.lab(np.repeat(codes[:, None], 3, axis=1))[:, 0]
+    light = np.ascontiguousarray(table.astype(np.float32)[rgb[..., 0]])
     library = profile_render._library("mono_detail.zig")
     kernel = library.sg_mono_replay_detail if replay else library.sg_mono_detail
     kernel.argtypes = [np.ctypeslib.ndpointer(np.float32, ndim=2, flags="C_CONTIGUOUS,WRITEABLE"),
@@ -88,6 +108,17 @@ def render(source, output, *, replay=False, canon_orientation=None):
             lab = np.zeros(rgb[rows].shape, dtype=np.float64)
             lab[..., 0] = light[rows]
             pixels = prophoto.from_lab(lab, rgb[rows])
+            if linear is not None:
+                # Retain hue detail, split the broad difference equally, and
+                # use the ordinary replay as the endpoint and gamut guard.
+                lab[..., 0] = table[pixels[..., 0]] + 0.5 * _broad_difference(linear, rgb, table, y, end)
+                base = linear[rows, :, 0]
+                proposed = prophoto.from_lab(lab, linear[rows])[..., 0]
+                # A hard switch at clipped pixels outlines highlight plateaus.
+                # Fade over 1/32 of the encoded range at each end.
+                gain = np.minimum(1, np.minimum(base, 65535 - base) / 2048)
+                blended = np.rint(base + gain * (proposed.astype(float) - base)).astype(np.uint16)
+                pixels = np.repeat(blended[..., None], 3, axis=-1)
             if canon:
                 gray[y:end] = _canon_strip(pixels[..., 0], y == 0, end == height)
             else:

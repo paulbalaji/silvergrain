@@ -887,6 +887,49 @@ at both exposures. Saturated dark blues also remain a weakness on synthetic
 controls. These results measure the Look on known neutral inputs. They
 add no app, untouched import or camera passes.
 
+#### Compare hue and detail against normal Monochrome
+
+Add `--hue-detail` to the hue chart replay to test fine detail and broad
+brightness separately. This mode requires the normal Lightroom +8 target.
+It rejects `--without-clarity`. It changes the comparison baseline to
+the ordinary Monochrome replay, including the table and point curve.
+
+```sh
+"$py" Scripts/look_replay.py "$pair" "$mono_xmp" "$ramp" --monochrome \
+  --hue-chart "$chart" --hue-detail --gradients
+```
+
+Both candidates start from the same neutral. The trial applies the
+[replay detail filter](#limit-fine-detail-on-monochrome-replays) to
+the hue projection. In L\* it adds half the difference between ordinary
+and hue replay after smoothing the difference twice with a 33 × 33 mean.
+This retains fine detail from the hue projection and averages the two
+brightness estimates over broader areas. The adjustment fades within
+2,048 RGB16 levels of black or white and keeps the ordinary replay’s
+endpoint masks. A hard cutoff produced false edges near clipped Q3
+highlights. The filter approximates local contrast. It does not implement
+Lightroom’s Clarity slider.
+
+Use one `--neutral` per subject in capture order for Silvergrain inputs.
+For +1 EV add `--look-plus-one` and supply matching +1 EV neutrals.
+These are offline SDR comparisons on previously studied scenes. The
+iPhone rows use six Silvergrain neutrals from three public linear DNGs.
+The other nine use Lightroom neutrals from the Q3, GR III, ZR, α7 IV,
+EOS R6 Mark III and EOS 5D Mark IV. All nine registration tiles aligned
+on each comparison. Each mean weights its frames equally.
+
+| Neutral source | Frames | Mean ΔE00 before | Mean ΔE00 after | Strong Y pairs | Reversals before | Reversals after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Silvergrain iPhone at 0 and +1 EV | 6 | 0.78330 | 0.54014 | 332,466,212 | 260,175 | 2,507 |
+| Lightroom on six other bodies at 0 EV | 9 | 0.47556 | 0.35006 | 425,935,306 | 655,803 | 14,300 |
+
+Mean and p95 ΔE00 fell on every frame, with fewer missed, spurious and
+reversed Y gradients. Black and white endpoint masks stayed identical to
+the baseline. Y SSIM improved on 14 frames. The exception was iPhone
+Ultra Wide at 0 EV, down from 0.998256 to 0.998150. These frames helped
+select the filter. Check independent scenes before considering a default
+change.
+
 ### Measure the isolated Monochrome detail response
 
 We repeated the Clarity comparison on seven more public exposures from the GR III, EOS 5D Mark IV, EOS R6 Mark III, ZR and Q3. On all nine frames, moving +8 from the profile to Develop gave identical pixels. Cancelling it in Develop matched setting both values to zero. Both EOS R6 Mark III untouched imports changed between repeats, so we excluded those import pairs. The controlled exports repeated exactly.
