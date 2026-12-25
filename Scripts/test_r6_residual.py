@@ -78,7 +78,8 @@ class R6ResidualTests(unittest.TestCase):
             np.testing.assert_array_equal(result, expected)
             for limit in (0, 65535):
                 np.testing.assert_array_equal(result == limit, data == limit)
-            self.assertEqual(rr.prophoto.reference_icc(self.out, result.shape), profile())
+            self.assertEqual(rr.prophoto.reference_icc(self.out, result.shape),
+                             rr.prophoto.reference_icc(self.native, result.shape))
             with self.assertRaises(FileExistsError):
                 rr.apply(self.weights, None, "1", self.native, self.out)
         with self.assertRaisesRegex(ValueError, "even"):

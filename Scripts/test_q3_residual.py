@@ -41,25 +41,59 @@ class ResidualTests(unittest.TestCase):
     def test_phase_cannot_create_texture_in_flat_fields(self):
         for h, w in [(32, 48), (48, 32)]:
             a = np.full((h, w, 3), [12000, 34000, 22000], np.uint16)
-            result = np.concatenate(list(qr._strips(self.model, (a, a + 31, a - 72))))
-            np.testing.assert_array_equal(result, a)
+            for symmetric in (False, True):
+                strips = qr._strips(self.model, (a, a + 31, a - 72), symmetric=symmetric)
+                np.testing.assert_array_equal(np.concatenate(list(strips)), a)
+
+    def test_symmetric_replay_tracks_phase_and_attenuates_disagreement(self):
+        # Predict L* from the left neighbour and chroma from the horizontal
+        # phase. The inverse views gather four neighbours and both phases.
+        def predict(view):
+            left = view[:, 1:-1, :-2, :1]
+            phase = view[:, 1:-1, 1:-1, 12:13]
+            return qr.mx.concatenate((left, phase, 2 * phase), axis=-1)
+
+        x = np.zeros((1, 7, 10, 16), np.float32)
+        x[..., 0] = np.arange(70).reshape(7, 10) ** 2
+        x[..., 12] = np.arange(10) % 2 * 2 - 1
+        x[..., 13] = np.arange(7)[:, None] % 2 * 2 - 1
+        y = np.asarray(qr._symmetric(predict, qr.mx.array(x)))
+        light = x[..., 0]
+        expected = (light[:, :-2, 1:-1] + light[:, 2:, 1:-1]
+                    + light[:, 1:-1, :-2] + light[:, 1:-1, 2:]) / 4
+        np.testing.assert_array_equal(y[..., 0], expected)
+        phase = x[:, 1:-1, 1:-1, 12:14].mean(axis=-1)
+        np.testing.assert_array_equal(y[..., 1], phase)
+        np.testing.assert_array_equal(y[..., 2], 2 * phase)
+
+        # Predictions +1 and 0 have mean 1/2 and reliability 1/2.
+        x[..., 12] = 1
+        x[..., 13] = 0
+        y = np.asarray(qr._symmetric(predict, qr.mx.array(x)))
+        np.testing.assert_array_equal(y[..., 1], .25)
+        np.testing.assert_array_equal(y[..., 2], .5)
 
     def test_all_strip_seams_both_orientations_and_short_final_strip(self):
-        for shape in [(258, 320), (320, 258)]:
-            self.layers(shape)
-            with patch.object(qr.q3_replay, "Q3_SHAPE", tuple(sorted(shape))):
-                layers = qr._layers(self.root)
-                expected = next(qr._strips(self.model, layers, step=512))
-                qr.apply(self.weights, self.root, self.out)
-            result = qr.prophoto.read_tiff(self.out)
-            np.testing.assert_array_equal(result, expected)
-            np.testing.assert_array_equal(result[1, 5], layers[0][1, 5])
-            np.testing.assert_array_equal(result[-1, 1], layers[0][-1, 1])
-            self.assertEqual(qr.prophoto.reference_icc(self.out, result.shape),
-                             qr.prophoto.reference_icc(self.root / "detail.tif", result.shape))
-            with self.assertRaises(FileExistsError):
-                qr.apply(self.weights, self.root, self.out)
-            self.out.unlink()
+        for symmetric in (False, True):
+            for shape in [(258, 320), (320, 258)]:
+                with self.subTest(shape=shape, symmetric=symmetric):
+                    self.check_strips(shape, symmetric)
+
+    def check_strips(self, shape, symmetric):
+        self.layers(shape)
+        with patch.object(qr.q3_replay, "Q3_SHAPE", tuple(sorted(shape))):
+            layers = qr._layers(self.root)
+            expected = next(qr._strips(self.model, layers, step=512, symmetric=symmetric))
+            qr.apply(self.weights, self.root, self.out, symmetric=symmetric)
+        result = qr.prophoto.read_tiff(self.out)
+        np.testing.assert_array_equal(result, expected)
+        np.testing.assert_array_equal(result[1, 5], layers[0][1, 5])
+        np.testing.assert_array_equal(result[-1, 1], layers[0][-1, 1])
+        self.assertEqual(qr.prophoto.reference_icc(self.out, result.shape),
+                         qr.prophoto.reference_icc(self.root / "detail.tif", result.shape))
+        with self.assertRaises(FileExistsError):
+            qr.apply(self.weights, self.root, self.out, symmetric=symmetric)
+        self.out.unlink()
 
     def test_training_rejects_different_repeats_and_identical_inputs(self):
         self.layers((258, 320))

@@ -8274,6 +8274,36 @@ Across the 17 held-out frame comparisons, mean ΔE00 fell on 16,
 averaging 0.711789 before and 0.663455 after. D regressed from
 1.00436 to 1.03451. Keep this replay separate from ordinary import.
 
+For a slower replay with the same weights, add `--symmetric` to
+`q3_residual apply`. Each strip runs through the model eight times.
+Reflections carry the phase values with the pixels. Transposing the
+image also swaps the two phase channels. After undoing each transform,
+average the Lab corrections. Scale the a* and b* correction by the
+squared length of the mean chroma correction divided by the mean of
+the squared lengths. This reduces colour shifts when views disagree.
+
+With the same two fits, the eight-view replay lowered sampled mean
+ΔE00 on all 17 frames and p95 on 15 compared with a single view.
+The 4,456,448 sampled pixels included 7,798,784 adjacent pairs
+within patches. Counts below are totals across both groups.
+
+| Replay | Average frame mean ΔE00 | Average frame p95 ΔE00 | Pixels at ΔE00 ≥ 3 | Reversed colour transitions |
+|---|---:|---:|---:|---:|
+| Ordinary import | 0.711789 | 1.981848 | 79,322 | 14,081 |
+| One view | 0.663455 | 1.817791 | 70,776 | 14,740 |
+| Eight views | 0.645177 | 1.765330 | 64,548 | 13,125 |
+
+The two difficult frames still missed the full-size targets when
+trained only on the five originals from the other shoot. Clipping
+counts matched ordinary import. The last column compares spurious
+luminance transitions against ordinary import over 120,621,584 pairs
+per frame. Desktop export and ordinary import stay unchanged.
+
+| Frame | Eight-view mean ΔE00 | Eight-view p95 ΔE00 | Y SSIM | Change in spurious Y |
+|---|---:|---:|---:|---:|
+| D | 1.010548 | 3.172743 | 0.998050 | +10,428 |
+| Q4 | 1.081786 | 2.750597 | 0.997458 | +17,055 |
+
 ### Calibrate an offline Q3 import replay
 
 This local experiment estimates how much detail the two Silvergrain

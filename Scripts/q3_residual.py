@@ -134,7 +134,31 @@ def _contrast(original, proposal):
         order.reverse()
 
 
-def _strips(model, layers, step=128):
+def _symmetric(model, x):
+    """Average the eight square symmetries, attenuating inconsistent chroma."""
+    total = energy = 0
+    for transpose in (False, True):
+        view = x
+        if transpose:
+            # Phase values travel with their pixels. Only transposition exchanges axes.
+            view = mx.swapaxes(x, 1, 2)
+            view = mx.concatenate((view[..., :12], view[..., 13:11:-1], view[..., 14:]), axis=-1)
+        for dy, dx in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            delta = model(view[:, ::dy, ::dx])[:, ::dy, ::dx]
+            if transpose:
+                delta = mx.swapaxes(delta, 1, 2)
+            total = total + delta
+            energy = energy + mx.sum(mx.square(delta[..., 1:]), axis=-1, keepdims=True)
+            # Bound live activations to one forward pass.
+            mx.eval(total, energy)
+    mean = total / 8
+    # Mean chroma power plus summed variance equals the mean squared norm.
+    power = mx.sum(mx.square(mean[..., 1:]), axis=-1, keepdims=True)
+    gain = power / mx.maximum(energy / 8, 1e-12)
+    return mx.concatenate((mean[..., :1], mean[..., 1:] * gain), axis=-1)
+
+
+def _strips(model, layers, step=128, *, symmetric=False):
     detail, native, plain = layers
     h, w = detail.shape[:2]
     # Four sweeps of four nearest-neighbour passes need up to 16 rows of
@@ -149,7 +173,8 @@ def _strips(model, layers, step=128):
             return np.pad(lab, ((0, 0), (6, 6), (0, 0)), mode="edge")[None]
 
         x = _features(padded(detail), padded(native), padded(plain), h > w)
-        delta = np.asarray(model(mx.array(x)))[0]
+        features = mx.array(x)
+        delta = np.asarray(_symmetric(model, features) if symmetric else model(features))[0]
         source = detail[first:last]
         base = prophoto.lab(source)
         # Project the actual RGB16 proposal so the correction respects the
@@ -160,7 +185,7 @@ def _strips(model, layers, step=128):
         yield prophoto.from_lab(proposal[take], source[take])
 
 
-def apply(weights, folder, output):
+def apply(weights, folder, output, *, symmetric=False):
     if weights.suffix != ".safetensors" or output.suffix.lower() not in (".tif", ".tiff"):
         raise ValueError("Expected local .safetensors weights and a new TIFF")
     if output.exists() or output.is_symlink():
@@ -172,7 +197,8 @@ def apply(weights, folder, output):
     icc = prophoto.reference_icc(folder / "detail.tif", shape)
     with output.open("xb") as f:
         try:
-            strips = (np.ascontiguousarray(row, dtype="<u2") for row in _strips(model, layers))
+            strips = (np.ascontiguousarray(row, dtype="<u2")
+                      for row in _strips(model, layers, symmetric=symmetric))
             tifffile.imwrite(f, strips, shape=shape, dtype="<u2", photometric="rgb",
                              rowsperstrip=128, iccprofile=icc, metadata=None)
         except BaseException:
@@ -190,11 +216,13 @@ def main():
     run = commands.add_parser("apply")
     for name in ("weights", "folder", "output"):
         run.add_argument(name, type=Path)
+    run.add_argument("--symmetric", action="store_true",
+                     help="average eight orientations and reduce uncertain colour corrections")
     args = parser.parse_args()
     if args.command == "train":
         train(args.weights, args.example)
     else:
-        apply(args.weights, args.folder, args.output)
+        apply(args.weights, args.folder, args.output, symmetric=args.symmetric)
 
 
 if __name__ == "__main__":
