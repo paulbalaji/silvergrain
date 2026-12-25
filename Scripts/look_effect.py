@@ -14,10 +14,19 @@ else:
     import registration
 
 
+def _lab(rgb):
+    values = prophoto.lab(rgb)
+    # D50 conversion can leave roundoff on the neutral axis. A grey
+    # ramp has no chromatic direction, even when its lightness changes.
+    grey = (rgb[..., 0] == rgb[..., 1]) & (rgb[..., 1] == rgb[..., 2])
+    values[grey, 1:] = 0
+    return values
+
+
 def _change(neutral, look, monochrome):
     if monochrome and not np.array_equal(look[..., :2], look[..., 1:]):
         raise ValueError("Expected an equal-channel Monochrome render")
-    delta = prophoto.lab(look) - prophoto.lab(neutral)
+    delta = _lab(look) - _lab(neutral)
     return delta[..., :1] if monochrome else delta
 
 
@@ -87,7 +96,8 @@ def measure(neutral, look, *, monochrome=False, without_clarity=()):
         total += expected.sum(dtype=float)
         applied += actual.sum(dtype=float)
         dot += projection.sum(dtype=float)
-        error += np.square(candidate - reference).sum(dtype=float)
+        residual = candidate - reference
+        error += np.einsum("ijk,ijk->ij", residual, residual).sum(dtype=float)
         mask = expected > 1
         strong += np.count_nonzero(mask)
         reversed_count += np.count_nonzero(mask & (projection < 0))

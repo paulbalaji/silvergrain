@@ -821,8 +821,12 @@ result with Lightroom’s. This isolates changes in the profile from
 errors already present in neutral. Monochrome uses signed L*. Adobe
 Color uses Lab vectors, taking lengths after subtraction and counting
 a negative dot product as a reversal. The thresholds above apply to
-the magnitudes of these changes. The report lists regressions such as
-`effects.response.reversed` in the top-level `worse` array.
+the magnitudes of these changes. For Adobe Color each effect also
+reports signed L* under `lightness` and the a*b* vector under `chroma`.
+Both are checked independently. For example, a smaller lightness error
+can lower the combined Lab error while the colour shift reverses.
+In that case `effects.response.chroma.reversed` in the top-level
+`worse` array fails the comparison.
 
 Exit 0 means no measure worsened, 1 lists regressions in `worse` and
 2 excludes invalid or unregistered comparisons. Use the separate

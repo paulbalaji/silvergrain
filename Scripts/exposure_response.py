@@ -89,19 +89,11 @@ def _compare(reference, before, after, monochrome):
         gray = np.arange(65536, dtype=np.uint16)
         light = prophoto.lab(np.repeat(gray[:, None], 3, axis=1))[:, 0]
 
-    def lab(rgb):
-        values = prophoto.lab(rgb)
-        # D50 conversion can leave roundoff on the neutral axis. A grey
-        # ramp has no chromatic direction, even when its lightness changes.
-        grey = (rgb[..., 0] == rgb[..., 1]) & (rgb[..., 1] == rgb[..., 2])
-        values[grey, 1:] = 0
-        return values
-
     def delta(pair, rows):
         a, b = pair
         if monochrome:
             return (light[b[rows, :, 0]] - light[a[rows, :, 0]])[..., None]
-        return lab(b[rows]) - lab(a[rows])
+        return look_effect._lab(b[rows]) - look_effect._lab(a[rows])
 
     height, width = reference[0].shape[:2]
     pixels = height * width
@@ -139,8 +131,11 @@ def _report(totals, pixels, strong, space):
 def _profile(looks, neutrals, monochrome):
     """Compare signed Look changes against the corresponding neutral pairs."""
     height, width = looks[0][0].shape[:2]
-    totals = np.zeros((3, 2, 5))
-    strong = np.zeros(3, dtype=int)
+    axes = {"L*": slice(None)} if monochrome else {
+        "Lab": slice(None), "L*": slice(1), "a*b*": slice(1, None),
+    }
+    totals = {axis: np.zeros((3, 2, 5)) for axis in axes}
+    strong = {axis: np.zeros(3, dtype=int) for axis in axes}
 
     for top in range(0, height, 128):
         rows = slice(top, top + 128)
@@ -150,9 +145,20 @@ def _profile(looks, neutrals, monochrome):
                           for n, image in zip(neutral, look))
             effects.append((zero, plus, plus - zero))
         for i, changes in enumerate(zip(*effects)):
-            strong[i] += _accumulate(totals[i], *changes)
-    return {name: _report(total, height * width, count, "L*" if monochrome else "Lab")
-            for name, total, count in zip(("zero", "plus", "response"), totals, strong)}
+            for axis, channels in axes.items():
+                strong[axis][i] += _accumulate(totals[axis][i], *(d[..., channels] for d in changes))
+
+    result = {}
+    for i, name in enumerate(("zero", "plus", "response")):
+        scores = {axis: _report(totals[axis][i], height * width, strong[axis][i], axis)
+                  for axis in axes}
+        report = scores["L*" if monochrome else "Lab"]
+        if not monochrome:
+            for key, axis in (("lightness", "L*"), ("chroma", "a*b*")):
+                report[key] = scores[axis]
+                report["worse"].extend(f"{key}.{metric}" for metric in scores[axis]["worse"])
+        result[name] = report
+    return result
 
 
 def measure(zero, plus, before, after, *, monochrome=False, neutral=None, after_neutral=None):

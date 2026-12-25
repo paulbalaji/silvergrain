@@ -189,6 +189,41 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertEqual(score["before"]["rms"], 0)
         self.assertAlmostEqual(score["after"]["rms"], np.sqrt((error**2).sum(axis=-1).mean()))
         self.assertIn("effects.response.rms", result["worse"])
+        self.assertIn("effects.response.chroma.rms", result["worse"])
+        self.assertIn("effects.response.lightness.rms", result["worse"])
+
+    def test_profile_chroma_reversal_hidden_by_lightness(self):
+        def green(rgb, amount):
+            rgb[..., 1] += amount
+            return rgb
+
+        # The new Look matches both exports. The native neutral drifts
+        # toward green, reversing part of the isolated profile response.
+        zero = self.base + 1800
+        zero[..., 1] -= 1200
+        neutral = self.neutrals(zero, green(self.bright + 100, 1200))
+        self.write(self.before[0], green(self.base - 3200, 600))
+        self.write(self.before[1], green(self.bright + 1800, 5800))
+        self.write(self.after[0], green(self.base.copy(), 500))
+        self.write(self.after[1], green(self.bright.copy(), 3000))
+
+        status, result = self.cli("--color", "--neutral", *map(str, neutral))
+        self.assertEqual(status, 1)
+        response = result["effects"]["response"]
+        self.assertLess(response["after"]["rms"], response["before"]["rms"])
+        self.assertTrue(all(key.startswith("effects.response.chroma.") for key in result["worse"]))
+        for key in ("ge3", "reversed", "missed"):
+            self.assertIn("effects.response.chroma." + key, result["worse"])
+            self.assertEqual(response["chroma"]["before"][key], 0)
+            self.assertGreater(response["chroma"]["after"][key], 0)
+
+    def test_profile_greys_have_exactly_zero_chroma(self):
+        grey = np.repeat(np.arange(65536, dtype=np.uint16).reshape(256, 256, 1), 3, axis=2)
+        look = grey, grey[::-1]
+        neutral = grey // 2, grey // 3
+        effects = exposure_response._profile((neutral, neutral, look), (neutral,) * 3, False)
+        for stage in effects.values():
+            self.assertEqual(stage["chroma"]["after"]["rms"], 0)
 
     def test_after_neutral_requires_an_independent_aligned_pair(self):
         old = self.neutrals(self.base, self.bright)
@@ -219,6 +254,8 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertEqual(status, 0)
         for name, metrics in report["effects"].items():
             self.assertEqual(metrics["space"], "L*")
+            self.assertNotIn("chroma", metrics)
+            self.assertNotIn("lightness", metrics)
             self.assertEqual(metrics["after"]["rms"], 0)
             self.assertEqual(metrics["before"]["ge3"], int(name != "zero"))
         plus[..., 0] += 3500
