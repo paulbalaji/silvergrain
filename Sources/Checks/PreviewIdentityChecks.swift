@@ -278,6 +278,28 @@ extension Checks {
         let unchanged = try await rendered([jpeg], prefix: "unchanged")
         try expect(paired == direct && paired != unchanged && paired != neutral,
                    "paired delivery matches the edited RAW instead of the neutral RAW or JPEG")
+
+        // Resetting a centred crop through Auto Sync leaves a sibling's pan unchanged.
+        var square = Edits()
+        square.crop = .square
+        jpeg.edits = square
+        jpeg.edits.centerX = 0.8
+        jpeg.edits.sync(from: square, to: Edits())
+        let reset = try await rendered([edited, jpeg], prefix: "reset")
+        try expect(reset == direct, "a stored pan with no crop keeps the edited RAW in paired delivery")
+
+        guard let framing = CropFraming(rect: [0.1, 0.2, 0.8, 0.9], angle: 0) else {
+            throw Failure("Invalid paired crop.")
+        }
+        var framed = Edits(), rotated = Edits()
+        framed.framing = framing
+        rotated.turns = 1
+        for (label, edits) in [("square", square), ("framed", framed), ("rotated", rotated)] {
+            jpeg.edits = edits
+            let expected = try await rendered([jpeg], prefix: label)
+            let result = try await rendered([jpeg, edited], prefix: label + "pair")
+            try expect(result == expected && result != direct, "paired delivery preserves the \(label) JPEG")
+        }
     }
 
     private static func rawPreviewChecks(input: URL, folder: URL) async throws {

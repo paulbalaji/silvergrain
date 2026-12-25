@@ -58,6 +58,8 @@ extension Photo {
             case .lensVignette: finish.lensAmount != 0
             case .vignette: finish.amount != 0
             case .grain: finish.grain > 0
+            // Auto Sync can leave a stored pan after the crop returns to Original.
+            case .crop: edits.framing != nil || edits.crop != .original || edits.turns % 4 != 0
             case .lensProfile: correctable
             case .grayMixer: edits.basic?.profile == .mono
             default: true
