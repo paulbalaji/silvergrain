@@ -5306,6 +5306,49 @@ Each Monochrome reference repeated exactly. Two files had neutral
 drift between capture batches. On the three with identical controls,
 response RMS fell from 0.537264 to 0.534523 L*.
 
+**GR III Monochrome with matched exposure controls**
+
+We repeated both Lightroom Classic 16.1 batches (build 202612111216,
+process 15.4) with the [Clarity control](reference-rendering.md#isolate-the-clarity-built-into-adobe-monochrome).
+The [five public Photography Blog originals](https://www.photographyblog.com/reviews/ricoh_gr_iii_review)
+produced 110 TIFFs. Immediate repeats matched. Four fresh pairs also
+matched at both Adobe Standard exposures. Sample 44 failed that check.
+Keep the original three eligible pairs (02, 32 and 44). For 27 and 33,
+the new 0 EV batch matches both neutral controls of the earlier +1 EV
+batch. This gives five distinct eligible originals. Require matching RAW
+and Look digests, As Shot white balance, exact neutral and perturbed
+pixels and nine aligned tiles at each registration check before comparing
+the change in L*.
+
+An offline trial moved the gray mix between the Monochrome Look table
+and both tone curves. On mapped linear RGB, interpolate the gray
+fraction by hue between red, yellow, green, cyan, blue and magenta
+(0.286426, 1, 0.768079, 0.525731, 0.066230, 0.245656, rounded).
+Add that fraction of the channel span to the minimum channel. Apply
+the fitted and composite curves to the gray value. Before the existing
+local contrast pass, blend from the original luminance `a` to this
+luminance `b` with weight `t²(3 − 2t)`, where `t` is the product of
+`128 min(a,b)` and `8 (13/16 − max(a,b))`, each clamped to [0,1].
+The six fractions came from 20 GR III originals, including 02, 32
+and 44. Samples 27 and 33 were excluded from that fit.
+
+Each row compares 24,000,000 pixels from 0 to +1 EV. The baseline is
+`84d6220`. The trial changes only controlled Monochrome at ISO 320–500.
+
+| Sample | ISO | Baseline RMS L* | Trial RMS L* | Baseline errors ≥3 L* | Trial errors ≥3 L* |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 02 | 500 | 0.357453 | 0.305781 | 11,808 | 1,455 |
+| 27 | 320 | 0.696685 | 0.417644 | 136,337 | 14,910 |
+| 32 | 320 | 0.371649 | 0.320566 | 12 | 3 |
+| 33 | 400 | 0.444120 | 0.363519 | 618 | 922 |
+| 44 | 500 | 0.768927 | 0.457807 | 392,781 | 1,263 |
+
+**Rejected.** Response RMS fell on all five originals. Across 120 million
+pixels, errors of at least 3 L* fell from 541,556 to 18,553. Missed and
+reversed response counts stayed unchanged. Sample 33 had 304 more
+severe response errors. The earlier three eligible pairs alone would
+have missed this regression.
+
 Import requires a valid EXIF ISO, filters colour
 noise before Adobe Color and sharpens all three channels at unit
 BaselineSharpness. The Q3 import restores the original chroma after
