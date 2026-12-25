@@ -5,6 +5,7 @@ import GrainZig
 package enum ProfileCamera: String, Sendable {
     case canon5d4 = "5D Mark IV"
     case gr3 = "GR III"
+    case a7iv = "Sony α7 IV"
     case zr = "Nikon ZR"
     case iphone = "iPhone"
     case q3 = "Leica Q3"
@@ -24,6 +25,12 @@ package enum ProfileCamera: String, Sendable {
             }
             guard supported else { throw Failure("Expected a supported 60 MP Leica Q3 DNG at ISO 100–500.") }
             return "LEICA Q3 Adobe Standard v2"
+        case .a7iv:
+            let supported = raw.withUnsafeBytes { bytes in
+                sg_a7iv_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            }
+            guard supported else { throw Failure("Expected an upright Sony α7 IV ARW, compressed at ISO 250 or lossless at ISO 100.") }
+            return "Sony ILCE-7M4 Adobe Standard"
         case .zr:
             let supported = raw.withUnsafeBytes { bytes in
                 sg_zr_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
@@ -75,6 +82,7 @@ extension Photo {
         case ("DNG", "RICOH GR III"): .gr3
         case ("DNG", "LEICA Q3") where (100...500).contains(cameraSettings.iso ?? 0): .q3
         case _ where proRAWCandidate: .iphone
+        case ("ARW", "ILCE-7M4") where cameraSettings.iso == 100 || cameraSettings.iso == 250: .a7iv
         case ("NEF", "NIKON ZR") where cameraSettings.iso == 100: .zr
         default: nil
         }
@@ -118,6 +126,8 @@ extension Imaging {
                 guard sg_gr3_dimensions(source, bytes.count, &width, &height) else {
                     throw Failure("Expected a supported full-size GR III DNG.")
                 }
+            case .a7iv:
+                (width, height) = (7008, 4672)
             case .zr:
                 (width, height) = (6048, 4032)
             case .iphone:
@@ -150,6 +160,10 @@ extension Imaging {
                                 return sg_iphone_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                      table.baseAddress, table.count, points, curve.count, mono,
                                                      perturbed, monoNeutral)
+                            case .a7iv:
+                                return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                   table.baseAddress, table.count, points, curve.count, mono,
+                                                   false, nil, 0, false, perturbed)
                             case .zr:
                                 return sg_zr_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                  table.baseAddress, table.count, points, curve.count, mono,
@@ -162,6 +176,7 @@ extension Imaging {
             switch status {
             case 0: break
             case 1 where camera == .iphone: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
+            case 1 where camera == .a7iv: throw Failure("Expected a supported upright full-size α7 IV ARW.")
             case 1 where camera == .zr: throw Failure("Expected a supported upright lossless Nikon ZR NEF.")
             case 4 where camera == .iphone: throw Failure("Unsupported or mismatched iPhone 18 Pro camera profile.")
             case 4: throw Failure("Unsupported or mismatched \(camera.rawValue) camera profile.")

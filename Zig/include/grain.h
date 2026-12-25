@@ -112,6 +112,9 @@ int32_t sg_zr_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   const uint8_t *table, size_t table_len, const uint8_t *points,
                   size_t points_len, bool monochrome, bool imported, bool perturbed);
 
+// Desktop profile export requires compressed ISO 250 or lossless ISO 100.
+bool sg_a7iv_profile_supported(const uint8_t *bytes, size_t len);
+
 // Same SDR layout and Look inputs. α7 IV requires an upright 7008 × 4672 crop.
 // perturbed selects +1 EV for controlled renders only.
 // signed_noise requires a lossless ISO 12800 ARW, with either Adobe

@@ -28,6 +28,16 @@ pub const Input = struct {
     neutral: [3]f64,
     iso: u16,
 
+    fn supportsProfile(self: *const Input) bool {
+        const measured = switch (self.layout) {
+            .compressed => self.iso == 250,
+            .lossless => self.iso == 100,
+        };
+        if (!measured) return false;
+        _ = self.lateralCA() catch return false;
+        return true;
+    }
+
     pub fn rawSize(self: *const Input) [2]usize {
         return switch (self.layout) {
             .compressed => .{ sensor_width, sensor_height },
@@ -159,6 +169,13 @@ fn tileStarts(raw: Ifd, start: usize, size: usize) ![140]u32 {
     }
     if (cursor != size) return error.InvalidTile;
     return starts;
+}
+
+// Restrict desktop exports to the measured layouts. The offline renderer
+// also accepts other sensitivities for calibration and noise experiments.
+pub export fn sg_a7iv_profile_supported(bytes: [*]const u8, len: usize) bool {
+    const input = parse(bytes[0..len]) catch return false;
+    return input.supportsProfile();
 }
 
 pub fn parse(bytes: []const u8) !Input {
@@ -351,6 +368,17 @@ test "Sony lateral CA reads signed red then blue knots inside the metadata prefi
         .neutral = .{ 1, 1, 1 },
         .iso = 250,
     };
+    try std.testing.expect(!sg_a7iv_profile_supported("", 0));
+    try std.testing.expect(input.supportsProfile());
+    var other = input;
+    other.iso = 100;
+    try std.testing.expect(!other.supportsProfile());
+    other.layout = .{ .lossless = @splat(0) };
+    try std.testing.expect(other.supportsProfile());
+    for ([_]u16{ 250, 12800 }) |iso| {
+        other.iso = iso;
+        try std.testing.expect(!other.supportsProfile());
+    }
     const ca = try input.lateralCA();
     try std.testing.expectEqual(-16, ca[0][0]);
     try std.testing.expectEqual(-1, ca[0][15]);
@@ -359,6 +387,7 @@ test "Sony lateral CA reads signed red then blue knots inside the metadata prefi
     for ([_]usize{ 18, 38 }) |i| {
         bytes[i] ^= 1;
         try std.testing.expectError(error.UnsupportedArw, input.lateralCA());
+        try std.testing.expect(!input.supportsProfile());
         bytes[i] ^= 1;
     }
     for ([_]usize{ 24, 26 }) |i| {

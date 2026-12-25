@@ -84,7 +84,33 @@ extension Checks {
         try FileManager.default.removeItem(at: cr2)
         try expect(!FileManager.default.fileExists(atPath: output.path), "failed 5D Mark IV export leaves no TIFF")
 
+        let arw = root.appending(path: "sony.arw")
+        try FileManager.default.copyItem(at: jpeg.url, to: arw)
+        record["url"] = arw.absoluteString
+        record["camera"] = "ILCE-7M4"
+        record["exif"] = ["iso": 100]
+        record["width"] = 7008
+        record["height"] = 4672
+        let sony = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        try expect(sony.profileCamera == .a7iv, "Sony α7 IV menu recognises an ISO 100 ARW")
+        do {
+            try await engine.exportProfileTIFF(sony, profile: .color, resources: root, to: output)
+            throw Failure("Accepted a mislabeled Sony original")
+        } catch {
+            try expect(error.localizedDescription.contains("ARW"), "Sony checks verified camera bytes before profiles")
+        }
+        try FileManager.default.removeItem(at: arw)
+        try expect(!FileManager.default.fileExists(atPath: output.path), "failed Sony α7 IV export leaves no TIFF")
+
         let env = ProcessInfo.processInfo.environment
+        if let resources = env["A7IV_PROFILE_RESOURCES"] {
+            for (key, iso) in [("A7IV_LOSSLESS_ARW", 100.0), ("A7IV_COMPRESSED_ARW", 250.0)] {
+                if let path = env[key] {
+                    try await checkProfileTIFF(.a7iv, path: path, resources: resources, engine: engine,
+                                               output: output, expectedISO: iso)
+                }
+            }
+        }
         if let path = env["CANON_CR2"], let resources = env["CANON_PROFILE_RESOURCES"] {
             try await checkProfileTIFF(.canon5d4, path: path, resources: resources, engine: engine, output: output)
         }
@@ -103,9 +129,12 @@ extension Checks {
     }
 
     private static func checkProfileTIFF(_ camera: ProfileCamera, path: String, resources: String,
-                                         engine: Imaging, output: URL) async throws {
+                                         engine: Imaging, output: URL, expectedISO: Double? = nil) async throws {
         var photo = try await engine.ingest(URL(fileURLWithPath: path))
         try expect(photo.profileCamera == camera, "recognised " + camera.rawValue)
+        if let expectedISO {
+            try expect(photo.cameraSettings.iso == expectedISO, "\(camera.rawValue) fixture expects ISO \(expectedISO)")
+        }
         photo.edits.exposure = 1
         photo.edits.crop = .square
         let profiles = URL(fileURLWithPath: resources)
@@ -127,6 +156,7 @@ extension Checks {
                       let image = CGImageSourceCreateImageAtIndex(file, 0, nil),
                       let pixels = image.dataProvider?.data else { throw Failure("Missing \(camera.rawValue) TIFF pixels") }
                 let fullSize = switch camera {
+                case .a7iv: image.width == 7008 && image.height == 4672
                 case .canon5d4: image.width == 6720 && image.height == 4480
                 case .q3: min(image.width, image.height) == 6336 && max(image.width, image.height) == 9520
                 case .gr3: min(image.width, image.height) == 4000 && max(image.width, image.height) == 6000

@@ -34,7 +34,7 @@ import SwiftUI
         try checkBasicReset(root)
         print("PASS Basic group resets, Auto Sync, Undo and Redo")
         try checkOriginalTIFFSelection(root)
-        print("PASS single-photo ProRAW, GR III, Leica Q3, Nikon ZR and 5D Mark IV TIFF selection")
+        print("PASS single-photo ProRAW, GR III, Leica Q3, Nikon ZR, 5D Mark IV and Sony α7 IV TIFF selection")
         try checkDetailReset(root)
         print("PASS explicit RAW detail resets, Auto Sync, Undo and Redo")
         try checkMixers(root)
@@ -268,8 +268,31 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     var converted = try workspacePhoto(root.appending(path: "converted.DNG"), bytes: Data([13]), camera: model)
     converted.exif = canon.exif
     guard converted.profileCamera == nil else { throw Failure("Converted DNG selected for 5D Mark IV export") }
-    try catalogue.save([first, jpeg, ricoh, other, nikon, leica, canon])
+    var sony = try workspacePhoto(root.appending(path: "sony.ARW"), bytes: Data([14]), camera: "ILCE-7M4",
+                                  width: 7008, height: 4672)
+    guard sony.profileCamera == nil else { throw Failure("Missing Sony α7 IV ISO") }
+    sony.exif = sony.cameraSettings
+    for iso in [50.0, 200, 320, 12800] {
+        sony.exif?.iso = iso
+        guard sony.profileCamera == nil else { throw Failure("Unsupported Sony α7 IV ISO \(iso)") }
+    }
+    sony.exif?.iso = 100
+    guard sony.profileCamera == .a7iv else { throw Failure("Sony α7 IV selection at ISO 100") }
+    sony.exif?.iso = 250
+    var otherSony = try workspacePhoto(root.appending(path: "other.ARW"), bytes: Data([15]), camera: "ILCE-7RM4",
+                                       width: 7008, height: 4672)
+    otherSony.exif = sony.exif
+    guard otherSony.profileCamera == nil else { throw Failure("α7R IV selected for α7 IV export") }
+    var sonyDNG = try workspacePhoto(root.appending(path: "sony.DNG"), bytes: Data([16]), camera: "ILCE-7M4",
+                                       width: 7008, height: 4672)
+    sonyDNG.exif = sony.exif
+    guard sonyDNG.profileCamera == nil else { throw Failure("DNG selected for Sony ARW export") }
+    try catalogue.save([first, jpeg, ricoh, other, nikon, leica, canon, sony])
     let lib = try Library(catalogue: catalogue)
+    lib.select(sony)
+    guard lib.profileSelection?.id == sony.id, lib.profileSelection?.profileCamera == .a7iv,
+          lib.profileExportTitle == "Export Sony α7 IV TIFF",
+          lib.proRAWSelection == nil else { throw Failure("Sony α7 IV selection at ISO 250") }
     lib.select(canon)
     guard lib.profileSelection?.id == canon.id, lib.profileExportTitle == "Export 5D Mark IV TIFF",
           lib.proRAWSelection == nil else { throw Failure("5D Mark IV selection") }

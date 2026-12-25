@@ -172,6 +172,7 @@ enum NativeExport {
         let camera: ProfileCamera? = switch mode {
         case .eos5d4SDR, .eos5d4Import, .eos5d4ColorDetail: .canon5d4
         case .gr3SDR, .gr3Import, .gr3ImportDetail: .gr3
+        case .a7ivSDR: .a7iv
         case .zrSDR, .zrImport: .zr
         case .iphoneSDR: .iphone
         case .q3SDR, .q3Import: .q3

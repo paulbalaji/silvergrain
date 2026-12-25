@@ -5522,9 +5522,25 @@ Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$mono_out" "$mono"
 Scripts/zig.sh render -- --a7iv-mono-noise "$raw" "$dcp" "$noise_out" "$mono"
 ```
 
-This offline comparison covers controlled neutral and the two SDR Looks.
-It omits Monochrome Clarity +8, optional import distortion and shading,
-import detail and Develop adjustments. The desktop renderer is unchanged.
+The [desktop TIFF command](../README.md#export-a-sony-α7-iv-profile-tiff)
+uses the same controlled Adobe Color and Adobe Monochrome renderer at
+0 EV. It checks the original for the ILCE-7M4 model, upright orientation,
+the full-size mosaic and active lateral correction tables. The measured
+combinations are compressed ISO 250 and lossless ISO 100. The command
+skips Monochrome Clarity +8, optional import distortion and shading,
+import detail and Develop adjustments. Neutral, +1 EV and high ISO
+experiments remain offline.
+
+Desktop exports matched the offline renderer exactly on six public ARWs
+per Look, one compressed and five lossless. All 12 TIFFs passed against
+repeat Lightroom Classic 16.1 exports. Each frame had 32,741,376 pixels,
+nine aligned registration tiles and 77 aligned dense tiles. The table
+shows the worst value of each metric across the six frames.
+
+| Desktop Look | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest Y SSIM |
+|---|---:|---:|---:|
+| Adobe Color | 0.91469 | 2.70188 | 0.998258 |
+| Adobe Monochrome | 0.55331 | 1.71044 | 0.995293 |
 
 Both measured layouts use +0.35 EV before the profile offset. The renderer
 uses the ARW as-shot neutral and the DCP directly. The diagonal calibration
