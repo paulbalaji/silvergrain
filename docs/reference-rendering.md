@@ -783,6 +783,61 @@ Exit 0 means no measure worsened, 1 lists regressions in `worse` and
 frame scores as well. A shared bias can cancel in this test, and L*
 alone does not measure colour accuracy.
 
+### Seven-camera SDR exposure response
+
+All 28 controlled exports passed the absolute checks at `97973da`.
+Mean ΔE00 was below 1, p95 below 3 and linear Y SSIM above 0.99.
+The signed response still differs from Lightroom. For example, on the
+GR III Monochrome frame, 324,077 of 24 million pixels differed by
+at least 3 L* in their change from 0 to +1 EV. Of those, 324,029
+changed less than in Lightroom.
+
+We used one public original per camera, full-resolution ProPhoto RGB16,
+As Shot white balance, Adobe Standard (v2 on the Q3) and the two
+named Adobe Looks. We recorded the same Look digest at both exposures.
+Lightroom Classic 16.1 build 202612111216, process 15.4, repeated each
+Look exactly within its batch. RenderPairs repeated each export exactly
+and `196c1bf` reproduced all 28 outputs pixel for pixel. Each row
+passed four nine-tile registration checks at zero displacement. Neutral
+anchors at both exposures matched across the two selected batches.
+
+The last two columns measure the error in the change in L* over all
+pixels in each row. They have no separate pass threshold.
+
+| Camera | Adobe profile | Pixels | Mean ΔE00 at 0 | Mean ΔE00 at +1 | p95 ΔE00 at 0 | p95 ΔE00 at +1 | Y SSIM at 0 | Y SSIM at +1 | Response RMS (L*) | Absolute response error ≥3 L* (pixels) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ricoh GR III | Color | 24,000,000 | 0.335429 | 0.448087 | 1.048710 | 1.433325 | 0.999534 | 0.999027 | 0.311307 | 144 |
+| Ricoh GR III | Monochrome | 24,000,000 | 0.258283 | 0.359446 | 1.205727 | 1.455358 | 0.998387 | 0.996603 | 0.620265 | 324,077 |
+| Canon EOS 5D Mark IV | Color | 30,105,600 | 0.541092 | 0.926276 | 1.385873 | 1.860691 | 0.998331 | 0.996083 | 0.910852 | 42 |
+| Canon EOS 5D Mark IV | Monochrome | 30,105,600 | 0.640097 | 0.847999 | 1.772973 | 1.879750 | 0.995948 | 0.993943 | 0.870912 | 63,856 |
+| Nikon ZR | Color | 24,385,536 | 0.704693 | 0.764447 | 2.309532 | 2.485189 | 0.999092 | 0.998730 | 0.194387 | 170 |
+| Nikon ZR | Monochrome | 24,385,536 | 0.288089 | 0.364972 | 0.948513 | 1.125189 | 0.998269 | 0.997618 | 0.401899 | 1,693 |
+| Sony α7 IV | Color | 32,741,376 | 0.815233 | 0.813778 | 2.098254 | 2.218219 | 0.998639 | 0.997825 | 0.333684 | 3,998 |
+| Sony α7 IV | Monochrome | 32,741,376 | 0.519990 | 0.583767 | 1.247489 | 1.559451 | 0.996460 | 0.995223 | 0.354319 | 10,794 |
+| iPhone 18 Pro | Color | 48,771,072 | 0.452338 | 0.624610 | 0.888457 | 1.186950 | 0.999437 | 0.999094 | 0.515384 | 0 |
+| iPhone 18 Pro | Monochrome | 48,771,072 | 0.707399 | 0.733763 | 1.729422 | 1.488896 | 0.997728 | 0.996773 | 1.123415 | 1,682 |
+| Leica Q3 | Color | 60,318,720 | 0.669822 | 0.691639 | 1.986696 | 2.156635 | 0.999591 | 0.999524 | 0.323704 | 276 |
+| Leica Q3 | Monochrome | 60,318,720 | 0.442305 | 0.425953 | 1.369499 | 1.385248 | 0.997740 | 0.998014 | 0.527751 | 12,409 |
+| Canon EOS R6 Mark III | Color | 32,294,400 | 0.739731 | 0.526356 | 1.348413 | 1.342239 | 0.997086 | 0.999116 | 0.576240 | 0 |
+| Canon EOS R6 Mark III | Monochrome | 32,294,400 | 0.454286 | 0.354240 | 0.936198 | 0.895073 | 0.996830 | 0.997085 | 0.412742 | 6,775 |
+
+Photography Blog samples were GR III 41, Q3 07 and EOS R6 Mark III 05
+(original CR3). The EOS 5D Mark IV and Sony α7 IV used raw.pixls.us
+983 and 6932 respectively. The Nikon ZR used dkamera 01 and the iPhone
+18 Pro used Prophotos 226571 (main camera, linear DNG).
+
+In the first pair of batches the GR III neutral anchors differed on
+17,212,798 pixels at 0 EV and 16,738,709 at +1 EV. We repeated that
+original alone in reverse exposure order. The new anchors matched.
+The retry changed 16,594,434 Color and 12,226,101 Monochrome pixels
+at 0 EV. Both +1 EV Looks stayed identical. The table uses the retry.
+
+The R6 Mark III untouched import differed between repeats on 404 pixels
+in one batch and 357 in the other. An older Sony +1 EV capture differed
+on 4,936,567 Color and 1,855,583 Monochrome pixels. We excluded the
+untouched imports and the older Sony capture. The comparison covers
+controlled SDR profile exports only.
+
 ### Controlled Monochrome measurements
 
 On 18 public exposures from six required bodies, plain luminance passed 0/18 and Monochrome replay passed 18/18. These are offline profile measurements. Keep them separate from app, import and Adobe Color scores. No public iPhone 18 Pro pair was available.
