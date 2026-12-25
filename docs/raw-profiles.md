@@ -6752,6 +6752,7 @@ omits the per-body diagonal found in the conversions. The comparison
 below holds the seven public exposures and their paired Lightroom
 Classic 16.1, process 15.4 exports fixed. The control is the offline
 recipe using a converted DNG. Each frame covers 32,741,376 pixels.
+These measurements precede the final detail pass described below.
 The first row averages six per-frame results, including the compressed
 ISO 250 prime and five lossless ISO 100 zoom exposures.
 
@@ -6767,6 +6768,40 @@ Over the six passes, pixels with ΔE00 ≥ 3 fell from 4,731,310 to
 and some gradient counts worsened on every frame. The ISO 12800 import
 still missed all three thresholds and lost Y SSIM. Keep this command
 separate from the existing comparisons.
+
+#### Refine Sony import detail
+
+On compressed ISO 250 and lossless ISO 100 inputs with measured lateral
+correction, `--a7iv-import` now reads two more rows on each side of the
+sharpened strip. The [detail pass](../Zig/import_texture.zig) works from
+unchanged D50 Lab neighbours. It reduces one-pixel overshoot and restores
+small colour steps using the row and column phase of the full crop.
+It leaves shadows and nearly flat patches alone and fades the colour
+correction near highlights. It skips the ISO 12800 frame.
+
+On the same six passing frames above, the full-size metrics improved
+on every frame. The table averages per-frame scores with equal weight.
+The last row counts pixels across all 196,448,256 samples.
+
+| Adobe Color import | Before | After |
+|---|---:|---:|
+| Mean ΔE00 | 0.764741 | 0.762387 |
+| Mean p95 ΔE00 | 2.182473 | 2.173325 |
+| Mean Y SSIM | 0.995183 | 0.995370 |
+| Mean Y RMSE | 0.008421 | 0.008140 |
+| Pixels at ΔE00 ≥ 3 | 4,727,765 | 4,664,968 |
+
+Four of the six originals had a second distinct, repeatable Lightroom
+export. All five measures improved against all ten targets. Each aligned
+on 9 required and 77 dense tiles. Across six brightness bands, 80 of 480
+luminance and colour gradient checks improved and 400 tied. Clipping
+masks stayed identical. These frames informed the fit.
+
+As a separate check, averaging linear RGB in 2×2 and 4×4 blocks improved
+all five measures on six reference pairs. With 8×8 blocks, mean ΔE00
+rose by up to 0.00125 on three frames and Y RMSE rose by 0.000063 or less
+on one. These reductions simulate smaller views of full-size TIFFs.
+Lightroom preview rendering remains untested.
 
 #### Compare a noisy Sony import
 

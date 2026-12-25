@@ -27,6 +27,7 @@ const workers = 8;
 const enhanced = @import("enhanced_profile.zig");
 const detail = @import("colour_detail.zig");
 const scene = @import("import_scene.zig");
+const import_texture = @import("import_texture.zig");
 const sharpen = @import("import_sharpen.zig");
 const Treatment = enum { srgb, prophoto, monochrome, sony_mono_noise, imported };
 
@@ -190,6 +191,7 @@ pub const Render = struct {
 
     plain: ?[][4]u16 = null,
     q3_detail_pass: bool = false,
+    texture: ?import_texture.Mode = null,
     import_iso: u16 = 0,
     canon_bias: f64 = 0,
     canon_early: bool = false,
@@ -307,7 +309,6 @@ pub const Render = struct {
         // Two response rows, one blur row and three for the wider colour comparison.
         // Low-ISO Q3 and Ricoh detail use two rows and the plain Look.
         const noise = self.q3_detail_pass and q3_noise.supported(self.import_iso);
-        const zr_detail = self.sensor == .zr and self.import_iso == 100;
         const paired_detail = switch (self.sensor) {
             .q3 => self.q3_detail_pass and !noise,
             .gr3_shoulder => true,
@@ -315,7 +316,7 @@ pub const Render = struct {
             else => false,
         };
         // The default ISO 500 pass needs two more rows of corrected detail.
-        const extra = if (noise) q3_noise.halo * w else if (self.refineRicoh()) 4 * w else if (paired_detail or zr_detail) 2 * w else 0;
+        const extra = if (noise) q3_noise.halo * w else if (self.refineRicoh()) 4 * w else if (paired_detail or self.texture != null) 2 * w else 0;
         const start = begin -| extra;
         const end = @min(self.camera.len, finish + extra);
         // Both Sony layouts measured 1.33 BaselineSharpness. Its wider
@@ -353,16 +354,16 @@ pub const Render = struct {
         else
             sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, top, sharpness);
         if (status != 0) return error.InvalidSample;
-        if (self.q3_detail_pass or zr_detail) {
+        if (self.q3_detail_pass or self.texture != null) {
             for (output, rgb[start - first .. end - first]) |*sharp, original| {
                 sharp.* = sharpenLightness(table, original, sharp.*);
             }
-            if (zr_detail) {
+            if (self.texture) |mode| {
                 const lab = try allocator.alloc(RGB, output.len);
                 defer allocator.free(lab);
                 for (lab, output) |*sample, pixel| sample.* = scene.toLab(decodePixel(table, pixel));
                 for (self.rgba[begin..finish], begin - start..) |*dst, i| {
-                    const adjusted = @import("zr_detail.zig").adjust(lab, w, i, start / w);
+                    const adjusted = import_texture.adjust(lab, w, i, start / w, mode);
                     const code = if (std.mem.eql(f64, &lab[i], &adjusted)) output[i] else protectedCodes(output[i], adjusted);
                     dst.* = .{ code[0], code[1], code[2], 65535 };
                 }
@@ -663,6 +664,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     profile.sg_fitted_response(&response);
     const status = runProfile(.{
         .sensor = .{ .a7iv = patch },
+        .texture = if (imported and mode == .directional and input.supportsProfile()) .a7iv else null,
         .camera_chroma = if (imported and mode == .signed) 1 else 0,
         .look = look,
         .import_iso = if (imported) input.iso else 0,
@@ -781,6 +783,7 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     profile.sg_fitted_response(&response);
     const status = runProfile(.{
         .sensor = .{ .zr = patch },
+        .texture = if (iso == 100) .zr else null,
         .look = look,
         .import_iso = iso,
         .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
@@ -1646,6 +1649,11 @@ test "imports at both sharpening radii match one continuous pass across every wo
     const patch = job.sensor.q3;
     for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .iso500 }, .{ .gr3 = .replay }, .{ .gr3 = .detail }, .{ .canon5d4 = null }, .{ .canon5d4 = patch } }) |sensor| {
         job.sensor = sensor;
+        job.texture = switch (sensor) {
+            .a7iv => .a7iv,
+            .zr => .zr,
+            else => null,
+        };
         job.ramp = if (sensor == .gr3) @exp2(-0.5) else 1;
         job.import_iso = 100;
         job.rgba = &expected;
@@ -1653,11 +1661,14 @@ test "imports at both sharpening radii match one continuous pass across every wo
         job.rgba = &actual;
         try job.render();
         try std.testing.expectEqualSlices([4]u16, &expected, &actual);
-        if (sensor == .zr) {
+        if (job.texture != null) {
             @memset(&actual, @splat(0));
             try job.importStrip(alloc, 0, 3 * width);
             try job.importStrip(alloc, 3 * width, count);
             try std.testing.expectEqualSlices([4]u16, &expected, &actual);
+            job.texture = null;
+            try job.importStrip(alloc, 0, count);
+            try std.testing.expect(!std.mem.eql([4]u16, &expected, &actual));
         }
         job.import_iso = 500;
         try job.render();
