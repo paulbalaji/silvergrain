@@ -124,7 +124,7 @@ def _reflect(batch, rows, cols):
     return batch[:, :-1, :-1]
 
 
-def _fit(model, samples, loss, seed, epochs, rate):
+def _fit(model, samples, loss, seed, epochs, rate, final_rate, *, reflect=False):
     rng = np.random.default_rng(seed)
     optimizer = optim.AdamW(learning_rate=rate)
     optimizer.init(model.trainable_parameters())
@@ -141,10 +141,10 @@ def _fit(model, samples, loss, seed, epochs, rate):
     for epoch in range(epochs):
         order = rng.permutation(len(samples))
         if epoch == epochs * 3 // 4:
-            optimizer.learning_rate = .00015 if loss is _perceptual else .00005
+            optimizer.learning_rate = final_rate
         for start in range(0, len(samples), 32):
             batch = samples[mx.array(order[start:start+32].astype(np.int32))]
-            if model.extended:
+            if reflect:
                 batch = _reflect(batch, rng.random() < .5, rng.random() < .5)
             if rng.random() < .5:
                 batch = batch.transpose(0, 2, 1, 3)
@@ -209,11 +209,15 @@ def train(weights, examples, *, refine=None):
         for layer in (model.more, model.last):
             layer.weight = layer.weight * .1
             layer.bias = layer.bias * 0
-        _fit(model, samples, _perceptual, 40, 40, .0006)
-        _fit(model, samples, _edges, 41, 24, .00018)
+        _fit(model, samples, _perceptual, 40, 40, .0006, .00015, reflect=True)
+        _fit(model, samples, _edges, 41, 24, .00018, .00005, reflect=True)
     else:
-        _fit(model, samples, _perceptual, 38, 36, .001)
-        _fit(model, samples, _edges, 39, 24, .00018)
+        _fit(model, samples, _perceptual, 38, 36, .001, .00015)
+        _fit(model, samples, _edges, 39, 24, .00018, .00005)
+    _save(model, weights)
+
+
+def _save(model, weights):
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "weights.safetensors"
         model.save_weights(str(path))

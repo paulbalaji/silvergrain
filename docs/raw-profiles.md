@@ -5388,6 +5388,65 @@ centre code. Use the shadow estimate through 8192 and fade linearly to
 grey alone at 24576. Extending it across the full range added 11,614
 spurious bright changes at +1 EV.
 
+##### Calibrate an offline Sony Monochrome replay
+
+On the same public ISO 12800 frame, a local fit brought both controlled
+Adobe Monochrome renders inside the three targets. These are SDR calibration
+results for one upright lossless α7 IV ARW. The desktop renderer,
+`--a7iv-mono-noise`, Adobe Color and untouched import are unchanged.
+The native render still omits the Look's +8 Clarity step.
+
+Use the [Q3 calibration environment](#calibrate-an-offline-q3-import-replay)
+on Apple Silicon with Zig 0.17.1. Build RenderPairs using the native command
+above. Supply the Sony ILCE-7M4 Adobe Standard DCP, Adobe Monochrome XMP
+and two complete Lightroom capture directories, one per exposure. Each
+must include the same original, the matching Look, readbacks and repeat
+exports. Frame numbers can differ. Keep all inputs, weights and outputs
+local. Choose new paths for the weights and both ProPhoto RGB16 TIFFs.
+
+```sh
+renderer=.build/release/RenderPairs
+weights=.build/sony-mono.safetensors
+"$py" -m Scripts.sony_mono_replay train "$weights" "$raw" "$dcp" "$mono_xmp" \
+  "$zero_capture" "$plus_capture" --renderer "$renderer"
+"$py" -m Scripts.sony_mono_replay apply "$weights" "$raw" "$dcp" "$mono_xmp" \
+  "$out_zero" --renderer "$renderer"
+"$py" -m Scripts.sony_mono_replay apply "$weights" "$raw" "$dcp" "$mono_xmp" \
+  "$out_plus" --renderer "$renderer" --perturbed
+```
+
+Replay needs no Lightroom export. It combines native grey with the four
+original Bayer phases, retaining signed noise after black subtraction.
+A shared model learns the correction at both settings. Fade the correction
+from code 58368 to zero at 62464. Preserve both endpoint masks. To limit
+brightness shifts, subtract up to three quarters of the mean correction
+in a 5×5 neighbourhood. This fraction peaks at code 32768 and falls
+linearly to zero at 16384 and 49152.
+
+We used Lightroom Classic 16.1 build 202612111216, process 15.4. Each
+full frame contains 32,741,376 pixels. The fit used the same 6,144
+nonoverlapping 56×56 squares per exposure for 48 epochs. Reserve every
+fifth position on the staggered 64-pixel grid before sampling. The spatial
+check pools the 32×32 centres of those 1,570 reserved squares per exposure,
+or 1,607,680 pixels in 25,120 local SSIM windows. No input borders overlap
+the training squares. These checks informed model selection. A second
+scene is still needed to test transfer.
+
+| Sample | Exposure | Mean ΔE00 native | Mean ΔE00 replay | p95 ΔE00 native | p95 ΔE00 replay | Y SSIM native | Y SSIM replay |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Full frame | 0 EV | 0.600532 | 0.366232 | 1.860320 | 1.103972 | 0.992411 | 0.996902 |
+| Full frame | +1 EV | 0.882287 | 0.576386 | 2.443327 | 1.638947 | 0.985019 | 0.993307 |
+| Reserved | 0 EV | 0.605583 | 0.369388 | 1.875083 | 1.114125 | 0.992332 | 0.996809 |
+| Reserved | +1 EV | 0.881661 | 0.576493 | 2.440078 | 1.635570 | 0.984880 | 0.993148 |
+
+Two fits reproduced the same RGB16 pixels. Both settings aligned on
+9 required and 77 dense tiles. All three measures improved in each
+region of an 8×8 grid per setting. All 144 gradient checks improved
+across native, 2×2 and 4×4 scales. Pixels at ΔE00 ≥ 3 fell from 289,054
+to 60,347 at 0 EV and from 826,390 to 213,034 at +1 EV. At least
+one measure worsened in 55 reserved squares at 0 EV and 29 at +1 EV.
+All three worsened in one square at 0 EV and none at +1 EV.
+
 #### Compare a Sony import directly from the original
 
 Use the offline RenderPairs command with the upright, full-size α7 IV
