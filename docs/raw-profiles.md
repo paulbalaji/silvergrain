@@ -3741,7 +3741,8 @@ noise before Adobe Color and sharpens all three channels at unit
 BaselineSharpness. The Q3 import restores the original chroma after
 sharpening. The desktop app still uses Apple RAW.
 
-On one public ISO 100 scene, all 24,839,168 decoded sensor samples
+With the original directional interpolation on one public ISO 100
+scene, all 24,839,168 decoded sensor samples
 matched an independent lossless decoder. The cropped camera RGB16
 values matched the directional LibRaw probe. Each treatment repeated
 exactly and matched the fitted offline renderer on all 72,000,000
@@ -3783,7 +3784,7 @@ below-black values.
 On each file, all 24,839,168 decoded samples matched LibRaw and all
 24,000,000 measured sites in the oriented crop matched the scaled
 sensor codes. The four #3115 outputs stayed identical in RGB16.
-The table covers controlled renders at 0 EV and untouched import.
+The table covers the original directional renders at 0 EV and untouched import.
 We scored full frames against separate, pixel-repeatable Lightroom
 Classic 16.1 exports at process 15.4. All nine required and 77 extra
 registration tiles aligned on each pair. The worst values in each
@@ -3806,6 +3807,54 @@ For the optional native tests in `Scripts.test_reference_render`, set
 to local absolute paths. Run the separate LibRaw comparator in
 `Scripts.test_profile_probe` with `GR3_DNG` set to #3115. That probe
 still expects the upright 64/16314 layout.
+
+#### Compare GR III green interpolation at 0 EV
+
+For controlled SDR, `--gr3-sdr` uses the [same missing-green blend](#compare-the-gr-iii-at-1-ev)
+at 0 and +1 EV. The input DNG and As Shot gains are the same. Only
+exposure and the later profile steps depend on the edit. Both import
+modes and the LibRaw probe retain the original directional interpolation.
+The desktop renderer is unchanged.
+
+We compared the two reconstructions on the ten scenes above and
+eight more Photography Blog DNGs (20, 23, 21, 24, 37, 22, 17 and 25).
+The eight new 0 EV pairs used Lightroom Classic 16.1, process 15.4.
+All eight scenes had been studied at +1 EV. Every target matched its
+own repeat. Sample 20’s neutral differed from its earlier capture,
+so we used the matching 0 EV batch throughout. All 486 required
+registration tiles aligned. Of 4,158 additional tiles, 4,155 aligned
+and three were ambiguous in both runs.
+
+Each of the 54 comparisons improved mean and p95 ΔE00, linear Y SSIM
+and the number of reversed Y gradients. Pass counts stayed the same.
+Each mean weights frames equally. Reversals count horizontal and
+vertical pairs with opposite Y changes above 0.001 on both images.
+
+| Treatment | Passed | Mean ΔE00 before | Mean ΔE00 after | Strong reference pairs | Reversals before | Reversals after |
+|---|---:|---:|---:|---:|---:|---:|
+| Neutral | 17/18 | 0.56148 | 0.52547 | 593,363,456 | 6,741,065 | 4,942,935 |
+| Adobe Color | 17/18 | 0.64943 | 0.61042 | 579,407,659 | 7,102,846 | 5,275,261 |
+| Adobe Monochrome | 18/18 | 0.41329 | 0.40534 | 577,666,412 | 8,722,793 | 7,028,096 |
+
+Both misses were on sample 17. Neutral p95 fell from 3.94244 to
+3.56196 and Adobe Color from 3.85393 to 3.28246. In the 320 × 320
+tile centred at (3120, 3536), Adobe Color p95 rose from 10.121 to
+10.690. Excluding the tile still left p95 at 3.239.
+
+Across 1,296,000,000 pixels, the count at ΔE00 ≥ 3 fell from
+16,415,467 to 12,171,662. Sample 22 Monochrome gained 7,482 such
+pixels. Seven comparisons missed more strong Y gradients despite
+the total falling from 16,876,481 to 16,401,669. On sample 44,
+averaging neutral Y in 2 × 2 blocks increased reversals from 20,922
+to 22,011. All 54 controlled +1 EV results and the ten original
+default imports stayed identical in RGB16.
+
+We also reran the [offline Monochrome detail trial](reference-rendering.md#compare-hue-and-detail-against-normal-monochrome)
+with the nine Photography Blog neutral renders from the original ten.
+Only the neutral input changed. Mean ΔE00 fell from 0.32684 to 0.31816
+and reversals fell from 3,325,799 to 2,697,270 of 288,012,666 strong
+pairs. Mean and p95 ΔE00 and Y SSIM improved on each frame. The
+native Monochrome command does not apply this trial.
 
 #### Compare the GR III at +1 EV
 
@@ -3898,8 +3947,8 @@ rose from 696,125 to 699,467. Across 2,591,460,000 adjacent pairs,
 missed strong brightness gradients fell from 18,716,633 to 18,534,361,
 but increased on samples 02, 32, 33 and 44. Local errors remain
 even on aligned tiles. In the 320 × 320 tile centred at (3120, 3536)
-on sample 17, Adobe Color p95 rose from 6.116 to 8.261. The 30 native
-0 EV renders and ten default imports kept their RGB16 hashes.
+on sample 17, Adobe Color p95 rose from 6.116 to 8.261. At that stage
+the 30 native 0 EV renders and ten default imports kept their RGB16 hashes.
 
 #### Compare native GR III detail at ISO 500
 
@@ -3958,15 +4007,16 @@ for missed, reversed and spurious gradients in both brightness and
 colour.
 
 Keep the [offline Q3 replay](#replay-gr-iii-imports-at-iso-400-and-500)
-separate. Feed it the default import. Applying it to the detail output
-raised the count of pixels at ΔE00 ≥ 3 on sample 02 by 5,361 compared
+separate. Feed it the default import. Using the original directional Adobe Color input, applying it to the
+detail output raised the count of pixels at ΔE00 ≥ 3 on sample 02 by 5,361 compared
 with replay on the default import. It also worsened one colour gradient
 check per frame. The desktop app still uses Apple RAW.
 
 ### Check Q3 detail transfer on the GR III
 
 We applied the [Q3 import replay](#calibrate-an-offline-q3-import-replay)
-without retraining to the public GR III scene above. The first input
+without retraining to the public GR III scene above, using the original
+directional reconstruction. The first input
 was the native untouched import and the second was controlled Adobe Color
 with no detail filtering. Both came directly from RenderPairs. With the
 local weights, comparison environment and paths from the Q3 experiment,
@@ -4037,6 +4087,11 @@ the lightness correction.
   .build/gr3-guarded.tif --gr3-dng "$raw"
 "$py" Scripts/reference_score.py .build/gr3-guarded.tif "$imported" "$imported_repeat" --gradients
 ```
+
+With the [new controlled interpolation](#compare-gr-iii-green-interpolation-at-0-ev)
+as the Adobe Color input and the same native import, all three replays
+still passed. Mean ΔE00 was 0.85604 on sample 33, 0.99468 on 02 and
+0.98283 on 44. The table below uses the original directional input.
 
 The calibration below includes an initial ISO 320 trial on sample 27.
 We excluded that ISO after testing sample 32 independently.
