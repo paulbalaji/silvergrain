@@ -1,0 +1,100 @@
+"""Check the offline Monochrome renderer without a Lightroom export of the subject."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import call, patch
+
+import numpy as np
+import tifffile
+
+if __package__:
+    from . import mono_render
+    from .test_reference_capture import COLOR, MONO
+else:
+    import mono_render
+    from test_reference_capture import COLOR, MONO
+
+
+class MonoRenderTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        self.raw = root / "test.dng"
+        self.out = root / "new.tif"
+        self.dcp = root / "profile.dcp"
+        self.profile = root / "mono.xmp"
+        self.options = dict(renderer=root / "RenderPairs", hue_chart=root / "chart", measured_tone=root / "tone")
+
+    def source(self, model):
+        tifffile.imwrite(self.raw, np.zeros((8, 8), np.uint16), extratags=[(272, "s", 0, model, False)])
+
+    def render(self, **options):
+        mono_render.render(self.raw, self.dcp, self.profile, self.out, **self.options, **options)
+
+    def test_rejects_other_models_and_unsafe_destinations(self):
+        os.mkfifo(self.raw)
+        with self.assertRaisesRegex(ValueError, "regular"):
+            self.render()
+        self.raw.unlink()
+        self.source("Other")
+        with self.assertRaisesRegex(ValueError, "DNG"):
+            self.render()
+        self.out.write_bytes(b"original")
+        with self.assertRaises(FileExistsError):
+            self.render()
+        self.assertEqual(self.out.read_bytes(), b"original")
+        self.out.unlink()
+        self.out.symlink_to(self.dcp)
+        with self.assertRaises(FileExistsError):
+            self.render()
+        self.out = self.out.with_suffix(".jpg")
+        with self.assertRaisesRegex(ValueError, "TIFF"):
+            self.render()
+
+    def test_rejects_color_profile(self):
+        self.source("iPhone 18 Pro")
+        self.profile.write_text(COLOR)
+        with self.assertRaisesRegex(ValueError, "Monochrome"):
+            self.render()
+
+    def test_matching_inputs_and_exposure(self):
+        self.profile.write_text(MONO)
+        look, args = mono_render.profile_render._look(self.profile, monochrome=True)
+        with patch.object(mono_render.baseline_metrics, "measured_response", return_value="samples") as tone, \
+             patch.object(mono_render.profile_render, "_kernel", return_value=(None, None, "kernel")), \
+             patch.object(mono_render.mono_response, "calibrate", return_value=("weights", ("16", "15", "1"))) as chart, \
+             patch.object(mono_render.subprocess, "run") as run, \
+             patch.object(mono_render.look_replay, "replay") as replay, \
+             patch.object(mono_render.mono_detail, "render") as detail:
+            for model, mode in (("LEICA Q3", "--q3-sdr"), ("iPhone 18 Pro", "--iphone-sdr")):
+                self.source(model)
+                for ev in (False, True):
+                    run.reset_mock()
+                    self.render(perturbed=ev)
+                    tone.assert_called_with(self.options["measured_tone"], expected=("16", "15", "1"))
+                    chart.assert_called_with(self.options["hue_chart"], look["sha256"], args, "kernel")
+                    neutral, hue = replay.call_args.args[:2]
+                    native = detail.call_args.kwargs["linear"]
+                    self.assertEqual(len({neutral, native, hue}), 3)
+                    self.assertFalse(neutral.parent.exists())
+                    base = [self.options["renderer"].resolve(), mode, self.raw, self.dcp]
+                    flags = ["--perturbed"] if ev else []
+                    self.assertEqual(run.call_args_list, [
+                        call([*base, neutral, *flags], check=True),
+                        call([*base, native, self.profile, *flags], check=True),
+                    ])
+                    replay.assert_called_with(neutral, hue, args, "samples", monochrome=True, weights="weights")
+                    detail.assert_called_with(hue, self.out, replay=True, linear=native, shadows=mode == "--iphone-sdr")
+
+            replay.reset_mock()
+            detail.reset_mock()
+            run.side_effect = [None, subprocess.CalledProcessError(1, "RenderPairs")]
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.render()
+            replay.assert_not_called()
+            detail.assert_not_called()
+            self.assertFalse(run.call_args.args[0][4].parent.exists())
+            self.assertFalse(self.out.exists())

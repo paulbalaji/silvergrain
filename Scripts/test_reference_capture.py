@@ -384,6 +384,9 @@ class ReferenceCaptureTests(unittest.TestCase):
                              iccprofile=profile(), photometric="rgb", metadata=None)
         weights = response.measure(self.root, expected, sha, (None,) * 4, lambda *args: 0)
         np.testing.assert_allclose(weights, np.full(72, 0.25), atol=0.0001)
+        measured, version = response.calibrate(self.root, sha, (None,) * 4, lambda *args: 0)
+        self.assertEqual(version, expected)
+        np.testing.assert_array_equal(measured, weights)
         with self.assertRaisesRegex(ValueError, "invertible"):
             response.measure(self.root, expected, sha, (None,) * 4, lambda *args: 1)
 

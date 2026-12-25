@@ -58,13 +58,19 @@ def chart_digest():
 
 def measure(root, expected, sha, args, kernel):
     """Infer hue weights using one synthetic strip, never the subject or its target."""
+    return calibrate(root, sha, args, kernel, expected=expected)[0]
+
+
+def calibrate(root, sha, args, kernel, *, expected=None):
+    """Return hue weights and the Lightroom version needed for matching tone controls."""
     if __package__:
         from . import reference_run
     else:
         import reference_run
     manifest, build = reference_run.validate(root)
     frames = manifest["frames"]
-    if ((manifest["lightroom"], manifest["process"], build) != expected
+    version = (manifest["lightroom"], manifest["process"], build)
+    if ((expected is not None and version != expected)
             or not manifest.get("isolate_clarity") or manifest.get("monochrome") != sha
             or len(frames) != 1 or frames[0]["profile"] != PROFILE):
         raise ValueError("Expected a matching Monochrome hue chart capture")
@@ -89,7 +95,7 @@ def measure(root, expected, sha, args, kernel):
             or not np.all(np.diff(curve[0, :, 0]) > 0)):
         raise ValueError("Expected an invertible Monochrome point curve")
     target = np.interp(band("off")[0, :, 0], curve[0, :, 0], ramp)
-    return fit(rgb[0], target)
+    return fit(rgb[0], target), version
 
 
 def fit(rgb, target):

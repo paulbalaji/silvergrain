@@ -59,13 +59,28 @@ def _canon_strip(gray, first, last):
     return np.rint(z + change * np.minimum(1, (65535 - z) / 16384)).astype(np.uint16)
 
 
-def _broad_difference(linear, hue, table, first, end):
+def _broad_difference(linear, hue, table, first, end, shadows=False):
     """Two reflected 33-pixel box means in each axis, covering 32 rows beyond each strip."""
     start = max(0, first - 32)
     stop = min(len(hue), end + 32)
-    delta = table[linear[start:stop, :, 0]] - table[hue[start:stop, :, 0]]
+    light = table[hue[start:stop, :, 0]]
+    delta = table[linear[start:stop, :, 0]] - light
     padding = ((32 - (first - start), 32 - (stop - end)), (32, 32))
-    band = np.pad(delta, padding, mode="reflect")
+    difference = _smooth(delta, padding)
+    if shadows:
+        # In smooth shadows favour the darker native projection only where
+        # the broad mismatch exceeds half a lightness unit.
+        mean = _smooth(light, padding)
+        # Count both hue texture and edges visible only in the baseline.
+        moment = _smooth(light * light + delta * delta, padding)
+        sigma = np.sqrt(np.maximum(0, moment - mean * mean - difference * difference))
+        weight = np.clip(2 - sigma, 0, 1) * np.clip((40 - mean) / 20, 0, 1)
+        difference += weight * np.minimum(0, difference + 0.5)
+    return difference
+
+
+def _smooth(plane, padding):
+    band = np.pad(plane, padding, mode="reflect")
     for _ in range(2):
         for axis in (0, 1):
             sums = np.pad(band, ((1, 0), (0, 0)) if axis == 0 else ((0, 0), (1, 0))).cumsum(axis=axis)
@@ -73,7 +88,9 @@ def _broad_difference(linear, hue, table, first, end):
     return band
 
 
-def render(source, output, *, replay=False, canon_orientation=None, linear=None):
+def render(source, output, *, replay=False, canon_orientation=None, linear=None, shadows=False):
+    if shadows and linear is None:
+        raise ValueError("Shadow weighting requires a linear baseline")
     canon = canon_orientation is not None
     if replay and canon:
         raise ValueError("Choose either Canon detail or replay")
@@ -109,9 +126,9 @@ def render(source, output, *, replay=False, canon_orientation=None, linear=None)
             lab[..., 0] = light[rows]
             pixels = prophoto.from_lab(lab, rgb[rows])
             if linear is not None:
-                # Retain hue detail, split the broad difference equally, and
-                # use the ordinary replay as the endpoint and gamut guard.
-                lab[..., 0] = table[pixels[..., 0]] + 0.5 * _broad_difference(linear, rgb, table, y, end)
+                # Keep hue detail, adjusting only broad brightness. Use the
+                # supplied baseline as the endpoint and gamut guard.
+                lab[..., 0] = table[pixels[..., 0]] + 0.5 * _broad_difference(linear, rgb, table, y, end, shadows)
                 base = linear[rows, :, 0]
                 proposed = prophoto.from_lab(lab, linear[rows])[..., 0]
                 # A hard switch at clipped pixels outlines highlight plateaus.

@@ -182,6 +182,29 @@ class MonoDetailTests(unittest.TestCase):
                     np.testing.assert_array_equal(actual == endpoint, linear == endpoint)
                 self.output.unlink()
 
+    def test_smooth_shadows_preserve_native_edges_and_strip_boundaries(self):
+        # Use quarter L* codes so the expected lightness is exact.
+        table = np.arange(401) / 4
+        hue = np.full((259, 73, 3), 80, dtype=np.uint16)
+        native = hue.copy()
+        native[:128] -= 24
+        native[128:] += 4
+        adjusted = mono_detail._broad_difference(native, hue, table, 0, len(hue), shadows=True)
+        strips = [mono_detail._broad_difference(native, hue, table, i, min(i+128, len(hue)), shadows=True)
+                  for i in range(0, len(hue), 128)]
+        np.testing.assert_allclose(np.concatenate(strips), adjusted, atol=1e-10)
+        plain = mono_detail._broad_difference(native, hue, table, 0, len(hue))
+        np.testing.assert_allclose(adjusted[:96], -11.5)
+        np.testing.assert_allclose(adjusted[127:129], plain[127:129])
+        np.testing.assert_allclose(adjusted[160:], 1)
+        for value, gap in ((80, 2), (180, 8), (240, 12)):
+            hue.fill(value)
+            native.fill(value - gap)
+            result = mono_detail._broad_difference(native, hue, table, 0, len(hue), shadows=True)
+            np.testing.assert_allclose(result, -gap / 4)
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            mono_detail.render(self.source, self.output, replay=True, shadows=True)
+
     def test_hue_detail_requires_matching_gray_replay(self):
         rgb = np.full((75, 53, 3), 12000, dtype=np.uint16)
         self.write(rgb)

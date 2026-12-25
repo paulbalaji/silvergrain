@@ -1000,6 +1000,74 @@ It recovered the Ultra Wide score but introduced 287 extra spurious
 Y gradients on Main at 0 EV and three more reversals at +1 EV.
 We rejected the shadow change. Keep the replay experimental.
 
+#### Render a Monochrome TIFF from one DNG
+
+Use this offline SDR experiment with the [hue chart](#measure-monochrome-by-hue-before-tone)
+and measured tone ramp from the same Lightroom release, process and build.
+The subject needs no Lightroom export. Supply a matching local Adobe
+Standard DCP for the iPhone rear module or Adobe Standard v2 for the Q3,
+the same Adobe Monochrome XMP used for calibration and a new TIFF path.
+Use the release RenderPairs executable built by `Scripts/zig.sh render`.
+
+```sh
+"$py" Scripts/mono_render.py "$raw" "$dcp" "$mono_xmp" "$output" \
+  --renderer .build/release/RenderPairs --measured-tone "$ramp" --hue-chart "$chart"
+```
+
+Add `--perturbed` for +1 EV. Both native renders use that exposure.
+The script keeps intermediate TIFFs in a temporary directory and writes
+a grayscale ProPhoto RGB16 TIFF. The Q3 uses the paired replay above.
+The iPhone 18 Pro linear DNG path also adjusts smooth shadows. Both
+approximate the profile’s +8 Clarity. The app and import paths are unchanged.
+
+On iPhone, the extra correction applies where the smoothed hue projection
+exceeds native Monochrome by more than 0.5 L\*. Move halfway toward the
+native estimate for the excess only. Use the same triangular filter for
+local moments. Fade the correction from full at mean L\* 20 to zero at 40.
+Also fade from full to zero as the square root of the summed variances
+of hue lightness and the projection difference rises from 1 to 2 L\*.
+This protects edges present in only one render.
+
+We used the same three public photos to develop and measure the correction.
+Each row compares 48,771,072 pixels against normal Lightroom Monochrome.
+The before column uses paired replay without the extra shadow correction.
+
+| Rear camera | EV | Mean ΔE00 before | Mean ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|
+| Main | 0 | 0.600888 | 0.599948 | 0.998276 | 0.998282 |
+| Main | +1 | 0.396096 | 0.396096 | 0.997998 | 0.997998 |
+| Ultra Wide | 0 | 0.565823 | 0.534772 | 0.998150 | 0.998388 |
+| Ultra Wide | +1 | 0.601353 | 0.601353 | 0.998469 | 0.998469 |
+| Telephoto | 0 | 0.442189 | 0.442184 | 0.998349 | 0.998349 |
+| Telephoto | +1 | 0.634842 | 0.634614 | 0.996970 | 0.996972 |
+
+Mean frame p95 ΔE00 fell from 1.18176 to 1.16627. All six now beat
+native Monochrome on mean, p95 and Y SSIM. Each retained the black and
+white masks and pixel count at ΔE00 ≥ 3 of the paired replay. All
+585,168,192 adjacent pairs kept their spurious, missed and reversed
+gradient classifications. Extending the adjustment to L\* 45 reduced
+mean error further but introduced one missed gradient and removed
+another on Main. We kept the more conservative cutoff. A second public
+shoot is still needed to test transfer.
+
+The Q3 check at 0 EV used seven public originals from two shoots at
+ISO 100 to 250. All seven Lightroom pairs repeated exactly within one
+run. Each covered 60,318,720 pixels. Keep these results separate from
+the five cross-run matches at +1 EV above.
+
+| Measure at 0 EV | Native Q3 Monochrome | Paired replay |
+|---|---:|---:|
+| Mean ΔE00 | 0.49797 | 0.34181 |
+| Mean frame p95 ΔE00 | 1.53426 | 1.07756 |
+| Mean Y SSIM | 0.997215 | 0.998556 |
+| Pixels at ΔE00 ≥ 3 of 422,231,040 | 2,974,940 | 178,975 |
+| Reversed Y gradients of 616,381,435 strong pairs | 3,587,172 | 2,187,165 |
+
+Each frame improved on all five measures and retained its native black
+and white masks. One photo accounted for 2,400,629 of the 2,795,965
+fewer pixels at ΔE00 ≥ 3. The seven +1 EV outputs matched the earlier
+paired replay pixel for pixel, including the two with drifting targets.
+
 ### Measure the isolated Monochrome detail response
 
 We repeated the Clarity comparison on seven more public exposures from the GR III, EOS 5D Mark IV, EOS R6 Mark III, ZR and Q3. On all nine frames, moving +8 from the profile to Develop gave identical pixels. Cancelling it in Develop matched setting both values to zero. Both EOS R6 Mark III untouched imports changed between repeats, so we excluded those import pairs. The controlled exports repeated exactly.
