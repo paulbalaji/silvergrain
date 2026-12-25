@@ -4,7 +4,9 @@
 const std = @import("std");
 const Sample = @import("import_scene.zig").DetailSample;
 const Vec = @Vector(3, f64);
-const Blur = struct { lab: Vec, delta: f64, power: f64, square: f64 };
+// Each worker retains a strip of these. Store three doubles without
+// the fourth lane of padding and use vectors for arithmetic only.
+const Blur = struct { lab: [3]f64, delta: f64, power: f64, square: f64 };
 
 fn scale(a: Vec, b: f64) Vec {
     return a * @as(Vec, @splat(b));
@@ -66,7 +68,7 @@ pub fn adjust(input: []const Sample, blurred: []const Blur, w: usize, i: usize, 
     const floor = (1 + std.math.clamp(16 * (high - low) - 1, 0, 1)) / 64;
     if (low <= floor or high >= 0.9375) return lab;
     const guard = @min(1, 192 * (low - floor)) * @min(1, 8 * (0.9375 - high));
-    const narrow = blurred[i].lab;
+    const narrow: Vec = blurred[i].lab;
     const local_delta = blurred[i].delta;
     const edge = lab - narrow;
     const band = narrow - mean;
@@ -93,6 +95,10 @@ pub fn adjust(input: []const Sample, blurred: []const Blur, w: usize, i: usize, 
         result[c] += guard * (colour + 0.125 * flat * lab[c] * light / (lab[0] + 16));
     }
     return result;
+}
+
+test "Q3 detail blur fits six doubles per pixel" {
+    try std.testing.expect(@sizeOf(Blur) <= 6 * @sizeOf(f64));
 }
 
 test "Q3 detail preserves flat colour and protects shadow and highlight neighbourhoods" {
