@@ -27,10 +27,10 @@ fn encode(light: f64, original: u16) u16 {
     return if (code == 0 or code == 65535) original else code;
 }
 
-fn combine(table: []const f64, pixel: Pixel, filtered: f32, mean: box.Pair) u16 {
+fn combine(table: []const f64, pixel: Pixel, mean: box.Pair) u16 {
     const base = pixel[0];
     const hue = table[pixel[1]];
-    const contrast = table[encode(filtered, pixel[1])];
+    const contrast = table[pixel[2]];
     // Use hue for detail but retain half the broad D50 difference.
     // Trust the darker projection more in shadows. Restore some fine
     // structure where the two projections disagree on local edges.
@@ -60,23 +60,45 @@ pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize) !void
         const y = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 65535, 461.0 / 256.0);
         l.* = scene.toLab(@splat(y))[0];
     }
-    const light = try allocator.alloc(f32, pixels.len);
-    defer allocator.free(light);
-    for (pixels, light) |p, *v| v.* = @floatCast(table[p[1]]);
-    if (detail.sg_mono_replay_detail(light.ptr, light.len, width, height) != 0) return error.MonoDetailFailed;
+    {
+        const light = try allocator.alloc(f32, pixels.len);
+        defer allocator.free(light);
+        for (pixels, light) |p, *v| v.* = @floatCast(table[p[1]]);
+        try detail.replayInto(light, width, Codes{ .pixels = pixels });
+    }
+    const blocks = (height + rows - 1) / rows;
+    const parallel = blocks >= detail.max_workers * 2;
+    const size = (width + pad) * (@min(height, rows) + pad);
+    const buffers = try allocator.alloc(box.Pair, size * (if (parallel) @as(usize, detail.max_workers) else 1));
+    defer allocator.free(buffers);
+    detail.runRows(blocks, parallel, finishRows, .{ pixels, width, table, buffers, size });
+    for (pixels) |*p| p.* = .{ p[2], p[2], p[2], p[3] };
+}
 
-    const rows = 256;
-    const pad = 2 * box.radius;
+// Use the third channel for the intermediate code. Both projections
+// remain read-only throughout the two parallel passes.
+const Codes = struct {
+    pixels: []Pixel,
+
+    pub fn put(self: Codes, i: usize, light: f32) void {
+        self.pixels[i][2] = encode(light, self.pixels[i][1]);
+    }
+};
+
+const rows = 256;
+const pad = 2 * box.radius;
+
+fn finishRows(pixels: []Pixel, width: usize, table: []const f64, buffers: []box.Pair, size: usize, worker: usize, begin: usize, end: usize) void {
+    const height = pixels.len / width;
     const stride = width + pad;
-    const scratch = try allocator.alloc(box.Pair, stride * (@min(height, rows) + pad));
-    defer allocator.free(scratch);
-    var first: usize = 0;
-    while (first < height) : (first += rows) {
+    const scratch = buffers[worker * size ..][0..size];
+    var first = begin * rows;
+    while (first < end * rows) : (first += rows) {
         const count = @min(rows, height - first);
         for (0..count + pad) |y| {
             const row = pixels[reflect(first + y, height) * width ..];
             for (scratch[y * stride ..][0..stride], 0..) |*v, x| {
-                const p = row[reflect(x, width)];
+                const p = &row[reflect(x, width)];
                 const hue = table[p[1]];
                 v.* = .{ table[p[0]] - hue, hue };
             }
@@ -84,11 +106,10 @@ pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize) !void
         box.smooth(scratch[0 .. stride * (count + pad)], stride);
         const start = first * width;
         // The next strip still reads the first two channels.
-        for (pixels[start..][0 .. count * width], light[start..][0 .. count * width], scratch[0 .. count * width]) |*p, l, mean| {
-            p[2] = combine(table, p.*, l, mean);
+        for (pixels[start..][0 .. count * width], scratch[0 .. count * width]) |*p, mean| {
+            p[2] = combine(table, p.*, mean);
         }
     }
-    for (pixels) |*p| p.* = .{ p[2], p[2], p[2], p[3] };
 }
 
 test "phone monochrome keeps flat midtones and eases bright grays" {
@@ -105,8 +126,8 @@ test "phone monochrome keeps flat midtones and eases bright grays" {
 }
 
 test "phone monochrome preserves endpoints and a rising ramp across the last partial strip" {
-    const width = 97;
-    var frame: [width * 289]Pixel = undefined;
+    const width = 67;
+    var frame: [width * (rows * detail.max_workers * 2 + 1)]Pixel = undefined;
     for (&frame, 0..) |*p, i| {
         const x = i % width;
         const code: u16 = @intCast(x * 65535 / (width - 1));

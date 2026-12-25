@@ -141,6 +141,16 @@ const Replay = struct {
         };
     }
 
+    // Prime the two rows above a worker boundary. The first activity
+    // row needs all three blurred neighbours before it can be evaluated.
+    fn start(self: Replay, src: Plane, first: usize) void {
+        for (first -| 2..first) |i| {
+            for (0..src.w) |x| self.smooth.data[i % 3 * src.w + x] = blur(src, x, i, src.height());
+        }
+        self.prepare(src, first);
+        self.prepare(src, first + 1);
+    }
+
     fn bounded(v: f32) f32 {
         return v / (1 + v * v);
     }
@@ -220,6 +230,17 @@ pub fn canon5d4(light: []f32, width: usize) !void {
 const Mode = enum { standard, replay, contrast, canon5d4 };
 
 fn apply(input: ?[*]f32, len: usize, width: usize, height: usize, comptime mode: Mode) c_int {
+    return process(input, len, width, height, mode, {});
+}
+
+// Keep the input immutable when the caller can store the result separately.
+// The usual in-place replay must read ahead before it writes each row.
+pub fn replayInto(light: []f32, width: usize, output: anytype) !void {
+    if (width == 0 or process(light.ptr, light.len, width, light.len / width, .replay, output) != 0)
+        return error.MonoDetailFailed;
+}
+
+fn process(input: ?[*]f32, len: usize, width: usize, height: usize, comptime mode: Mode, output: anytype) c_int {
     const replay = mode == .replay;
     const data = input orelse return 1;
     const count = std.math.mul(usize, width, height) catch return 1;
@@ -234,29 +255,29 @@ fn apply(input: ?[*]f32, len: usize, width: usize, height: usize, comptime mode:
     const low = coarse(alloc, quarter, @log2(@as(f32, @floatFromInt(@min(width, height))) / 32)) catch return 2;
     // Replay reads ahead in the original rows. The other modes only
     // read neighbours in the immutable, reduced planes.
-    const parallel = !replay and count >= 256 * 1024 and height >= max_workers * strip_height;
+    const parallel = (!replay or @TypeOf(output) != void) and count >= 256 * 1024 and height >= max_workers * strip_height;
     const rows: usize = @min(half.height(), strip_height / 2 + 2);
     const size = 2 * rows * half.w;
     const buffers = alloc.alloc(f32, if (parallel) size * max_workers else size) catch return 2;
     const frame = Frame{ .src = src, .half = half, .quarter = quarter, .low = low };
+    const Guide = if (replay) Replay else void;
+    var guides: [max_workers]Guide = undefined;
     if (replay) {
-        const guide = Replay.init(alloc, width) catch return 2;
-        guide.prepare(src, 0);
-        guide.prepare(src, 1);
-        frame.render(buffers, 0, height, mode, guide);
-    } else {
-        const Worker = struct {
-            fn run(f: Frame, scratch: []f32, stride: usize, index: usize, first: usize, last: usize) void {
-                f.render(scratch[index * stride ..][0..stride], first, last, mode, {});
-            }
-        };
-        runRows(height, parallel, Worker.run, .{ frame, buffers, size });
+        for (guides[0..if (parallel) max_workers else 1]) |*g| g.* = Replay.init(alloc, width) catch return 2;
     }
+    const Worker = struct {
+        fn run(f: Frame, scratch: []f32, stride: usize, contexts: *[max_workers]Guide, destination: @TypeOf(output), index: usize, first: usize, last: usize) void {
+            const guide = if (replay) contexts[index] else {};
+            if (replay) guide.start(f.src, first);
+            f.render(scratch[index * stride ..][0..stride], first, last, mode, guide, destination);
+        }
+    };
+    runRows(height, parallel, Worker.run, .{ frame, buffers, size, &guides, output });
     return 0;
 }
 
 const strip_height = 64;
-const max_workers = 8;
+pub const max_workers = 8;
 
 /// Pass the worker index and an exclusive range of rows after args.
 /// Even starts preserve the phase of the half-resolution bands.
@@ -281,7 +302,7 @@ const Frame = struct {
     quarter: Plane,
     low: Plane,
 
-    fn render(self: Frame, scratch: []f32, first: usize, last: usize, comptime mode: Mode, guide: anytype) void {
+    fn render(self: Frame, scratch: []f32, first: usize, last: usize, comptime mode: Mode, guide: anytype, output: anytype) void {
         const src = self.src;
         const w = self.half.w;
         var top = first;
@@ -311,7 +332,12 @@ const Frame = struct {
                     const weight: f32 = if (mode == .canon5d4) 2.0 / 3.0 else 1;
                     const wide = weight * broad.expand(x, local);
                     const signal = fine + correction + wide - 0.2 * @abs(wide);
-                    v.* = if (mode == .contrast) signal else adjust(v.*, signal);
+                    const result = if (mode == .contrast) signal else adjust(v.*, signal);
+                    if (@TypeOf(output) == void) {
+                        v.* = result;
+                    } else {
+                        output.put(y * src.w + x, result);
+                    }
                 }
             }
         }
@@ -358,4 +384,27 @@ test "a constant plane stays flat through fractional pyramid levels" {
         try std.testing.expectEqual(0, sg_mono_detail(&data, data.len, 67, 83));
         for (data) |out| try std.testing.expectEqual(v, out);
     }
+}
+
+test "replay into a separate plane matches in-place processing across worker boundaries" {
+    const width = 515;
+    const height = 519;
+    const allocator = std.testing.allocator;
+    const input = try allocator.alloc(f32, width * height);
+    defer allocator.free(input);
+    for (input, 0..) |*v, i| v.* = @floatFromInt((i * 17 + i / width * 11) % 101);
+    const expected = try allocator.dupe(f32, input);
+    defer allocator.free(expected);
+    const actual = try allocator.alloc(f32, input.len);
+    defer allocator.free(actual);
+    const Output = struct {
+        data: []f32,
+        pub fn put(self: @This(), i: usize, light: f32) void {
+            self.data[i] = light;
+        }
+    };
+    try replayInto(input, width, Output{ .data = actual });
+    try std.testing.expectEqualSlices(f32, expected, input);
+    try std.testing.expectEqual(0, sg_mono_replay_detail(expected.ptr, expected.len, width, height));
+    try std.testing.expectEqualSlices(f32, expected, actual);
 }
