@@ -19,12 +19,12 @@ fn lateral(table: [16]i16) radial.Polynomial {
 /// Sample the visible camera margins before cropping. The optical centre
 /// uses the full converted sensor, including the columns outside the
 /// decoder's visible area. Never sample padding or invent missing columns.
-pub fn corrected(allocator: std.mem.Allocator, input: *const arw.Input, mode: render.Mode, shading: ?*const [4]f64) ![][3]u16 {
+pub fn corrected(allocator: std.mem.Allocator, input: *const arw.Input, mode: render.Mode, shading: ?*const [4]f64, retained: ?[]u16) ![][3]u16 {
     const p = if (shading != null) try distortion.polynomial(input) else null;
     // The second, common-plane pass reads a two-pixel halo. Project the
     // extra rows and columns from real sensor samples in the first pass.
     const border: usize = if (p != null) 2 else 0;
-    const intermediate = try lateralCrop(allocator, input, mode, border);
+    const intermediate = try lateralCrop(allocator, input, mode, border, retained);
     if (p) |coeffs| {
         const geometry = input.optics();
         defer allocator.free(intermediate);
@@ -37,12 +37,12 @@ pub fn corrected(allocator: std.mem.Allocator, input: *const arw.Input, mode: re
     return intermediate;
 }
 
-fn lateralCrop(allocator: std.mem.Allocator, input: *const arw.Input, mode: render.Mode, border: usize) ![][3]u16 {
+fn lateralCrop(allocator: std.mem.Allocator, input: *const arw.Input, mode: render.Mode, border: usize, retained: ?[]u16) ![][3]u16 {
     const w = width + 2 * border;
     const h = height + 2 * border;
     const tables = try input.lateralCA();
     const planes = [3]radial.Polynomial{ lateral(tables[0]), .{ 1, 0, 0, 0 }, lateral(tables[1]) };
-    const frame = try render.cameraFrame(allocator, input, mode);
+    const frame = try render.cameraFrame(allocator, input, mode, retained);
     defer allocator.free(frame);
     const camera = try allocator.alloc([3]u16, w * h);
     errdefer allocator.free(camera);

@@ -534,7 +534,13 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
         const focal, const aperture = input.lensSettings() catch return 1;
         break :blk sony_shading.interpolate(focal, aperture, zoom, samples[0..row_count]) catch return 10;
     } else null;
-    const camera = sony.corrected(allocator, &input, mode, if (shading) |*values| values else null) catch |err| {
+    // Keep the existing decode buffer until the signed Monochrome pass
+    // finishes. The other Sony modes release it after reconstruction.
+    const stride, const rows_raw = input.rawSize();
+    const retain = mode == .signed and mono and input.layout == .lossless and input.iso == 12800;
+    const retained = if (retain) allocator.alloc(u16, stride * rows_raw) catch return 5 else null;
+    defer if (retained) |raw| allocator.free(raw);
+    const camera = sony.corrected(allocator, &input, mode, if (shading) |*values| values else null, retained) catch |err| {
         return switch (err) {
             error.ExpectedLosslessIso12800 => 9,
             error.OutOfMemory => 5,
@@ -546,7 +552,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     const ramp, const patch = sonyExposure(transform.neutral, ev, perturbed) catch return 4;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    return runProfile(.{
+    const status = runProfile(.{
         .sensor = .{ .a7iv = patch },
         .camera_chroma = if (imported and mode == .signed) 1 else 0,
         .look = look,
@@ -559,6 +565,15 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
         .ramp = ramp,
         .response = &response,
     });
+    if (status != 0) return status;
+    if (retained) |raw| {
+        // cameraFrame compacts the rows before interpolation. The green
+        // plane keeps the unwarped sensor coordinates in this crop.
+        const arw = @import("arw2_input.zig");
+        const start = arw.crop[1] * arw.active_width + arw.crop[0];
+        @import("sony_mono_detail.zig").finish(rgba[0 .. w * h], w, raw[start..], arw.active_width, perturbed);
+    }
+    return 0;
 }
 
 // Match the opt-in signed reconstruction's encoded RGB16 point curve.
@@ -1008,7 +1023,6 @@ fn runProfile(settings: Render) c_int {
     }
     defer if (job.decode) |table| allocator.destroy(table);
     job.render() catch return 7;
-    if (job.treatment == .sony_mono_noise) @import("sony_mono_detail.zig").finish(job.rgba, job.width);
     return 0;
 }
 

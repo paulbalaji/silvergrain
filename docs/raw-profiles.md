@@ -4748,8 +4748,10 @@ a general noise correction. Monochrome still omits the Look’s +8 Clarity.
 #### Recover Sony Monochrome detail at ISO 12800
 
 `--a7iv-mono-noise` now corrects fine detail after signed reconstruction
-and contrast. We compared the same public lossless ARW at two exposure
-settings against separate Lightroom Classic 16.1 Monochrome repeats.
+and contrast. The first comparison isolates the grey filter. The
+[final render](#retain-sony-sensor-detail-in-shadows) also uses the mosaic
+in shadows. We compared one public lossless ARW at two exposure settings
+against separate Lightroom Classic 16.1 Monochrome repeats.
 Each row covers 32,741,376 pixels.
 
 | Exposure | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after | Pixels at ΔE00 ≥ 3 before | Pixels at ΔE00 ≥ 3 after |
@@ -4790,12 +4792,54 @@ an intercept, adding 0.25 to the diagonal for each of red, pooled green
 and blue. Round group weights to multiples of 1/128 and divide evenly
 among taps.
 
-We compared variants on 7,957 separate 8×8 windows. Adding unscaled
-sensor differences raised 0 EV mean and p95 error. Scaling them with
-exposure improved the sampled results but required access to the original
-mosaic after projection. The grey filter uses the existing output buffer.
-Both settings informed selection on this one scene. A second
-high-ISO scene is still needed to assess generalisation.
+We compared variants on 7,957 separate 8×8 windows. Both settings
+informed selection on this one scene. A second high-ISO scene is still
+needed to assess generalisation.
+
+##### Retain Sony sensor detail in shadows
+
+The final `--a7iv-mono-noise` render also uses the original mosaic in
+shadows. The decoder keeps its lossless buffer until the Monochrome pass
+finishes. Read the crop starting at (12, 8) with a compacted row stride
+of 7028 samples. Green keeps its original coordinates. Red and blue
+undergo lateral lens correction in the colour projection, so their raw
+samples serve as predictors on the original grid.
+
+| Exposure | Mean ΔE00 grey | Mean ΔE00 final | p95 ΔE00 grey | p95 ΔE00 final | Y SSIM grey | Y SSIM final | Pixels at ΔE00 ≥ 3 grey | Pixels at ΔE00 ≥ 3 final |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 EV | 0.615432 | 0.600532 | 1.884099 | 1.860320 | 0.992178 | 0.992411 | 298,972 | 289,054 |
+| +1 EV | 0.898536 | 0.882287 | 2.497457 | 2.443327 | 0.984633 | 0.985019 | 892,774 | 826,390 |
+
+Both renders repeated exactly and aligned on all 9 required and 77 dense
+tiles. All three measures improved in each region of an 8×8 grid per setting.
+The 0 EV render passed. At +1 EV, Y SSIM still fell short. Both retained
+the previous black and white masks.
+
+All 48 full-resolution gradient checks improved again. After 2×2 and
+4×4 averaging, 88 of 96 band checks improved over grey alone. The largest
+loss was 119 extra misses among 2,999,327 strong changes at 0 EV after
+2×2 averaging. Against the original signed result before either detail
+correction, 143 of 144 checks improved across all three scales. The
+exception was 106 extra misses among 2,377,661 strong changes at +1 EV
+in the 2×2 band from Y = 1/16 up to 1/8.
+
+On a finer grid of 1,944 complete 128×128 blocks per exposure, all three
+measures worsened together in six blocks at 0 EV and two at +1 EV versus
+grey alone. The largest mean increase at both exposures was in the block
+starting at (6528, 3200). At 0 EV its mean ΔE00 rose from 0.921008 to
+0.943698 and 21 more pixels reached ΔE00 ≥ 3.
+
+For the shadow fit, repeat the +1 EV regression above with extra columns
+from the same 5×5 groups of sensor codes. In row-major order of absolute
+offsets, including the centre first, subtract the first group mean of
+the same colour from each subsequent one. Keep the green phases separate
+at green centres. Multiply these differences by eight and quantise their
+coefficients to 1/1024. Keep the grey coefficients at 1/128. At 0 EV,
+halve only the sensor contribution. Apply the same bound and range check
+to both estimates, then blend their rounded results using the original
+centre code. Use the shadow estimate through 8192 and fade linearly to
+grey alone at 24576. Extending it across the full range added 11,614
+spurious bright changes at +1 EV.
 
 #### Compare a Sony import directly from the original
 
