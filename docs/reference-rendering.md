@@ -783,6 +783,12 @@ at least 3 L*. Where the reference changes by more than 1 L* in either
 direction, count opposite signs as reversed and changes smaller than
 0.25 L* in magnitude as missed. The counts can overlap.
 
+Check `transitions` even when the totals tie. For each of `ge3`,
+`reversed` and `missed`, `repaired` counts pixels that failed only before,
+`introduced` counts pixels that failed only after and `persistent` counts
+pixels that failed in both renders. The three tests are independent.
+The exit status still follows the aggregate metrics in `worse`.
+
 For Adobe Color, `chroma` separately compares the signed changes in
 D50 a* and b*. Subtract Lightroom’s change vector from the renderer’s
 before taking the Euclidean length. Use the same thresholds in a*b*

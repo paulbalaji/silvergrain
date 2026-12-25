@@ -157,6 +157,7 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(result["before"], result["after"])
         self.assertEqual(result["neutral"]["after"]["ge3"], 1)
+        self.assertEqual(result["neutral"]["transitions"]["ge3"]["introduced"], 1)
         self.assertIn("neutral.ge3", result["worse"])
         self.assertIn("effects.response.ge3", result["worse"])
         self.assertEqual(result["effects"]["zero"]["worse"], [])
@@ -216,6 +217,8 @@ class ExposureResponseTests(unittest.TestCase):
             self.assertIn("effects.response.chroma." + key, result["worse"])
             self.assertEqual(response["chroma"]["before"][key], 0)
             self.assertGreater(response["chroma"]["after"][key], 0)
+            self.assertEqual(response["chroma"]["transitions"][key],
+                             dict(repaired=0, introduced=response["chroma"]["after"][key], persistent=0))
 
     def test_profile_greys_have_exactly_zero_chroma(self):
         grey = np.repeat(np.arange(65536, dtype=np.uint16).reshape(256, 256, 1), 3, axis=2)
@@ -243,6 +246,21 @@ class ExposureResponseTests(unittest.TestCase):
         self.write(b, np.roll(self.bright, 2, axis=0))
         reject(old, (a, b), "aligned")
 
+    def test_equal_error_counts_can_hide_changed_pixels_across_strips(self):
+        zero = np.full((129, 2, 3), 24000, dtype=np.uint16)
+        plus = zero + 8000
+        old, new = plus.copy(), plus.copy()
+        old[0, 0] = new[0, 0] = 18000
+        old[127, 1] = new[128, 1] = 18000
+        old[127, 0] = new[128, 0] = 24000
+        result = exposure_response._compare((zero, plus), (zero, old), (zero, new), True)
+        self.assertEqual(result["worse"], [])
+        self.assertEqual(result["transitions"], {
+            "ge3": dict(repaired=2, introduced=2, persistent=1),
+            "reversed": dict(repaired=1, introduced=1, persistent=1),
+            "missed": dict(repaired=1, introduced=1, persistent=0),
+        })
+
     def test_mono_uses_rgb_neutral_and_preserves_last_pixel(self):
         zero = self.base + 1000
         plus = self.bright + 1000
@@ -258,6 +276,8 @@ class ExposureResponseTests(unittest.TestCase):
             self.assertNotIn("lightness", metrics)
             self.assertEqual(metrics["after"]["rms"], 0)
             self.assertEqual(metrics["before"]["ge3"], int(name != "zero"))
+            self.assertEqual(metrics["transitions"]["ge3"],
+                             dict(repaired=int(name != "zero"), introduced=0, persistent=0))
         plus[..., 0] += 3500
         self.write(neutral[1], plus)
         result = exposure_response.measure(self.zero, self.plus, self.before, self.after,
@@ -349,6 +369,8 @@ class ExposureResponseTests(unittest.TestCase):
         chroma = report["chroma"]
         self.assertEqual(chroma["space"], "a*b*")
         self.assertEqual(chroma["after"]["ge3"], 1)
+        self.assertEqual(chroma["transitions"]["ge3"],
+                         dict(repaired=0, introduced=1, persistent=0))
         error = prophoto.lab(changed[-1, -1]) - prophoto.lab(plus[-1, -1])
         self.assertAlmostEqual(chroma["after"]["rms"], np.linalg.norm(error[1:]) / np.sqrt(report["pixels"]))
 
