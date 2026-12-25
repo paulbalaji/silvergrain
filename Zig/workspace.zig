@@ -84,6 +84,7 @@ fn send(s: *Workspace, cmd: shortcut.Command) bool {
         },
         .before => {
             s.before = !s.before;
+            s.sampling = false;
             s.compare = false;
         },
         .space, .zoom => {
@@ -206,6 +207,16 @@ test "one reducer handles button and keyboard module changes" {
     try std.testing.expect(send(&state, .{ .action = .full }));
     try std.testing.expect(!sg_mark_selection(state));
     try std.testing.expect(!send(&state, .{ .action = .paste }));
+}
+
+test "white balance samples only the edited frame" {
+    var state = sg_workspace_init();
+    try std.testing.expect(send(&state, shortcut.resolve('w', .{})));
+    try std.testing.expect(state.develop and state.sampling);
+    try std.testing.expect(send(&state, shortcut.resolve('\\', .{ .develop = true, .single = true })));
+    try std.testing.expect(state.before and !state.sampling);
+    try std.testing.expect(send(&state, shortcut.resolve('w', .{ .develop = true, .single = true })));
+    try std.testing.expect(!state.before and state.sampling);
 }
 
 test "panel visibility and photo navigation remain bounded" {
