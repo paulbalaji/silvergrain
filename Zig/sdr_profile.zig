@@ -308,7 +308,10 @@ pub const Render = struct {
         const end = @min(self.camera.len, finish + extra);
         // Both Sony layouts measured 1.33 BaselineSharpness. Its wider
         // kernel needs four rows before the seven-row scene colour halo.
-        const sharpness: f64 = if (self.sensor == .a7iv) 1.33 else 1;
+        // The converted 5D Mark IV reports 1.20. Use the wider kernel
+        // only for the second import pass, restoring pre-sharpen chroma.
+        const canon_detail = self.sensor == .canon5d4 and self.sensor.canon5d4 != null;
+        const sharpness: f64 = if (self.sensor == .a7iv) 1.33 else if (canon_detail) 1.20 else 1;
         const halo = w * @as(usize, if (sharpness > 1) 4 else 2);
         const first = start -| halo;
         const last = @min(self.camera.len, end + halo);
@@ -346,12 +349,11 @@ pub const Render = struct {
         }
         if (detail_plain) |ref| return self.importDetail(allocator, output, ref, start, begin, finish);
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
-            // The Q3, Sony and ZR controls restore the original chroma after sharpening.
-            // Ricoh and Canon keep the full RGB result at unit sharpness.
             const code = switch (self.sensor) {
                 .q3, .a7iv, .zr => sharpenLightness(table, original, sharp),
                 .iphone, .r6 => unreachable,
-                .gr3, .gr3_shoulder, .canon5d4 => sharp,
+                .canon5d4 => if (canon_detail) sharpenLightness(table, original, sharp) else sharp,
+                .gr3, .gr3_shoulder => sharp,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
         }
@@ -746,6 +748,36 @@ test "controlled Nikon ZR rejects wrong crop, missing Monochrome Look and invali
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
+// Both camera buffers are scratch space owned by the caller. Use the first
+// import as a fallback when the second pass runs out of headroom.
+fn runCanonImport(settings: Render, blend: []const Camera, floor: f64, weight: f64) c_int {
+    const allocator = std.heap.page_allocator;
+    const camera = settings.camera;
+    const cross = @import("camera_chroma.zig").cross;
+    const w = settings.width;
+    const neutral = settings.transform.neutral;
+    const filtered = allocator.alloc(Camera, camera.len) catch return 5;
+    defer allocator.free(filtered);
+    cross(camera, filtered, w, 0, neutral, true) catch return 5;
+    var job = settings;
+    job.camera = filtered;
+    const original = runProfile(job);
+    if (original != 0) return original;
+    const patch = headroom.PatchShoulder.init(neutral, job.ramp) catch return 0;
+
+    // The relative blend already carries green detail. Cross-filter
+    // chroma only, then reuse the first pass buffers for RGB16 and scratch.
+    cross(blend, camera, w, 0, neutral, false) catch return 5;
+    for (filtered, job.rgba) |*base, pixel| base.* = pixel[0..3].*;
+    job.camera = camera;
+    job.sensor = .{ .canon5d4 = patch };
+    job.canon_bias = @min(128.0 / 65535.0, 0.625 * floor);
+    const adjusted = runProfile(job);
+    if (adjusted != 0) return adjusted;
+    @import("canon_import.zig").finish(allocator, job.rgba, filtered, blend, w, weight) catch return 7;
+    return 0;
+}
+
 fn finishCanonMono(pixels: [][4]u16, width: usize, shoulder: bool, plus: bool) void {
     if (shoulder) {
         canon_mono.finish(pixels, width, .sensor_shoulder);
@@ -781,7 +813,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const upright_low = input.uprightIso100();
     var shadows = canon.Shadows{ .mono = mono };
     // The offline hue replay was calibrated on directional source images.
-    const paired = !replay_source and upright_low and !imported;
+    const paired = !replay_source and upright_low;
     const camera = canon.cameraFrame(allocator, input, imported, color_detail, if (paired) &shadows else null) catch |err| switch (err) {
         error.ExpectedHighPedestal => return 9,
         else => return 5,
@@ -813,6 +845,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         defer allocator.free(camera);
         defer allocator.free(storage);
         const floor = estimateBlack(allocator, camera, w, transform.neutral) catch return 6;
+        if (imported) return runCanonImport(job, storage[0..camera.len], floor, shadows.weight);
         // Reuse the directional buffer for fallback codes, including
         // the ordinary Monochrome finish before any endpoint checks.
         const original = runProfile(job);
@@ -1523,7 +1556,7 @@ test "imports at both sharpening radii match one continuous pass across every wo
     try std.testing.expectEqualSlices([4]u16, &expected, &actual);
     job.q3_detail_pass = false;
     const patch = job.sensor.q3;
-    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .iso500 }, .{ .gr3 = .detail }, .{ .canon5d4 = null } }) |sensor| {
+    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .iso500 }, .{ .gr3 = .detail }, .{ .canon5d4 = null }, .{ .canon5d4 = patch } }) |sensor| {
         job.sensor = sensor;
         job.ramp = if (sensor == .gr3) @exp2(-0.5) else 1;
         job.import_iso = 100;

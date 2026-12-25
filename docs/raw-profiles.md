@@ -2399,8 +2399,8 @@ still miss, including one with 18.51% white endpoint disagreement.
 The offline Monochrome replay uses `--replay-source` after the neutral
 or Monochrome arguments below to keep its directional calibration at
 both exposures. At +1 EV, put `--perturbed` last. Using the new 0 EV
-inputs for that replay increased p95 on one frame. Untouched import,
-higher ISO, Develop and JPEG keep their existing processing.
+inputs for that replay increased p95 on one frame. The controlled 0 EV change left
+untouched import, higher ISO, Develop and JPEG unchanged.
 
 ### Render a 5D Mark IV SDR comparison
 
@@ -2421,7 +2421,7 @@ All four use As Shot balance, zero user exposure, an estimated +0.35 EV
 baseline, measured optical black and the fitted SDR response. Orientation
 8 rotates the crop to 4480 × 6720. Monochrome omits +8 Clarity. Only the
 untouched import comparison uses cross chroma, green detail, ISO-based
-scene colour filtering and unit-strength RGB sharpening. The [high-ISO Monochrome comparison](#preserve-5d-mark-iv-monochrome-endpoints-at-high-iso)
+scene colour filtering and an initial pass of unit-strength RGB sharpening. The [high-ISO Monochrome comparison](#preserve-5d-mark-iv-monochrome-endpoints-at-high-iso)
 uses two reconstructions.
 
 The initial native comparison matched all 52 directional RGB16
@@ -2440,6 +2440,50 @@ For the native smoke tests, set `RENDER_PAIRS`, `CANON_CR2`,
 `CANON_CR2_DCP`, `CANON_CR2_COLOR_XMP`, `CANON_CR2_MONO_XMP` and
 `Q3_DCP` (the wrong-camera control). Run
 `"$py" -m unittest -v -k 5d4 Scripts.test_reference_render`.
+
+#### Check textured 5D Mark IV imports at ISO 100
+
+Run `--5d4-import` above against the untouched Lightroom Classic 16.1
+exports with Adobe Color, As Shot, sharpening 40 and colour noise reduction
+25. Require two matching RGB16 exports in each capture order and agreement
+between orders. Nine of twelve public upright CR2s qualified. Three varied
+between orders. Exclude two further files with only one order.
+
+At 6720 × 4480, eight of nine passed, up from five. Require registration,
+mean ΔE00 below 1, p95 below 3 and linear Y SSIM above 0.99 on each
+frame. Only these three dkamera files changed. All came from one shoot.
+
+| Frame | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 01 | 1.210 | 0.969 | 3.103 | 2.618 | 0.989997 | 0.994610 |
+| 02 | 1.395 | 0.946 | 2.850 | 2.288 | 0.990056 | 0.996317 |
+| 03 | 1.017 | 0.866 | 2.606 | 2.303 | 0.995648 | 0.997844 |
+
+Use the controlled 0 EV shadow texture test to select a second
+reconstruction. It retains green detail, filters chroma, subtracts
+five eighths of the estimated scene black up to 128 camera codes and
+compresses highlights before the Look. Use the converted DNG's 1.20
+sharpening radius factor on lightness. Blend half the chroma correction,
+falling to one quarter near white. Fade the second pass out as the
+lowest camera channel, averaged with four nearby samples of similar
+brightness, rises from half to five eighths of full scale.
+
+Across the three frames, 1,971,887 falsely clipped pixels recovered.
+Every white channel shared by the old render and Lightroom stayed white. Black masks
+were unchanged. All 144 checks for missed, reversed and false steps
+and mean gradient error improved across six brightness ranges in
+luminance and colour.
+
+There is a tradeoff in smooth areas. On adjacent pairs with linear Y
+steps below 0.00025 in two import batches and controlled Color, errors
+above 0.01 fell from 1,138 to 660 across 13,906,331 pairs. Mean absolute
+step error on these pairs rose from 234 to 237 millionths on frame 02
+and 92 to 101 millionths on frame 03. It fell from 213 to 195 on 01.
+
+Frame 05 still misses at mean ΔE00 1.117 and Y SSIM 0.987853.
+It kept its original RGB16 values. Test another shoot and intermediate
+shadow strengths before extending this recipe. Controlled profile
+comparisons, Develop and ordinary JPEG output are separate.
 
 #### Compare 5D Mark IV profiles at +1 EV
 

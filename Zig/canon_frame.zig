@@ -27,7 +27,7 @@ fn crop(active: []const Camera, stride: usize, out: []Camera, width: usize, heig
 
 const Reconstruction = enum { directional, mono_detail, color_detail };
 
-/// Optional second camera estimate for upright ISO 100 profile controls.
+/// Optional second camera estimate for upright ISO 100 imports and controls.
 /// The caller owns the active-area allocation when present.
 pub const Shadows = struct {
     mono: bool,
@@ -93,6 +93,11 @@ pub fn monoFrame(allocator: std.mem.Allocator, input: cr2.Input, mosaic: ?*detai
 pub fn cameraFrame(allocator: std.mem.Allocator, input: cr2.Input, imported: bool, color_detail: bool, shadows: ?*Shadows) ![][3]u16 {
     const upright = try uprightFrame(allocator, input, if (color_detail) .color_detail else .directional, null, shadows);
     if (!imported) return upright;
+    // Paired imports need the unfiltered crop for the scene floor.
+    // Their caller cross-filters the two estimates separately.
+    if (shadows) |pair| {
+        if (pair.storage != null) return upright;
+    }
     defer allocator.free(upright);
 
     // The camera filter replicates the edges of the upright crop. The

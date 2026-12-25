@@ -176,13 +176,13 @@ enum NativeExport {
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
         case .q3SDR where replaySource: "relative replay source"
         case .eos5d4SDR where replaySource: "directional replay source"
-        case .eos5d4SDR: "directional (adaptive on qualifying upright ISO 100 scenes)"
+        case .eos5d4SDR, .eos5d4Import: "directional (adaptive on qualifying upright ISO 100 scenes)"
         case .q3SDR, .q3Import, .q3ImportPair, .r6SDR: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
         case .gr3SDR: replaySource ? "edge-aware green replay source" : "edge-aware green"
         case .gr3Import: "Bayer"
-        case .q3Profile, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
+        case .q3Profile, .a7ivSDR, .a7ivImport: "directional"
         }
         let exposure = perturbed ? " · +1 EV" : ""
         let treatment = switch mode {
