@@ -46,20 +46,70 @@ fn lateralCrop(allocator: std.mem.Allocator, input: *const arw.Input, mode: rend
     defer allocator.free(frame);
     const camera = try allocator.alloc([3]u16, w * h);
     errdefer allocator.free(camera);
-    const g = input.optics();
-    const rows = 128;
-    const temp = try allocator.alloc([3]f32, w * rows);
+    const temp = try allocator.alloc([3]f32, w * 128);
     defer allocator.free(temp);
-    var y: usize = 0;
-    while (y < h) : (y += rows) {
-        const n = @min(rows, h - y);
-        if (warp.sg_warp_camera(frame.ptr, arw.active_width, @intFromFloat(2 * g.cy), temp.ptr, arw.crop[0] - border, arw.crop[1] - border + y, w, n, g.cx, g.cy, g.radius, &planes, true, false) != 0) return error.InvalidLensCorrection;
-        for (camera[y * w ..][0 .. n * w], temp[0 .. n * w]) |*pixel, v| {
-            inline for (0..3) |c| pixel[c] = warp.quantize(std.math.clamp(v[c], 0, 65535));
-        }
-    }
+    const job = Lateral{
+        .frame = frame,
+        .camera = camera,
+        .temp = temp,
+        .planes = planes,
+        .g = input.optics(),
+        .border = border,
+        .w = w,
+    };
+    try job.run();
     return camera;
 }
+
+const Lateral = struct {
+    frame: []const [3]u16,
+    camera: [][3]u16,
+    temp: [][3]f32,
+    planes: [3]radial.Polynomial,
+    g: arw.Optics,
+    border: usize,
+    w: usize,
+    pitch: usize = arw.active_width,
+
+    const workers = 8;
+
+    fn rows(self: *const Lateral, begin: usize, end: usize, scratch: [][3]f32) !void {
+        const w = self.w;
+        const g = self.g;
+        const step = scratch.len / w;
+        var y = begin;
+        while (y < end) : (y += step) {
+            const n = @min(step, end - y);
+            if (warp.sg_warp_camera(self.frame.ptr, self.pitch, @intFromFloat(2 * g.cy), scratch.ptr, arw.crop[0] - self.border, arw.crop[1] - self.border + y, w, n, g.cx, g.cy, g.radius, &self.planes, true, false) != 0) return error.InvalidLensCorrection;
+            for (self.camera[y * w ..][0 .. n * w], scratch[0 .. n * w]) |*pixel, v| {
+                inline for (0..3) |c| pixel[c] = warp.quantize(std.math.clamp(v[c], 0, 65535));
+            }
+        }
+    }
+
+    // Only the destinations and the original 128-row scratch are split.
+    // Every worker reads the full source with absolute crop coordinates.
+    fn part(self: *const Lateral, i: usize, ok: *bool) void {
+        const h = self.camera.len / self.w;
+        const size = self.temp.len / workers;
+        self.rows(i * h / workers, (i + 1) * h / workers, self.temp[i * size ..][0..size]) catch return;
+        ok.* = true;
+    }
+
+    fn run(self: *const Lateral) !void {
+        var ok: [workers]bool = @splat(false);
+        var threads: [workers - 1]std.Thread = undefined;
+        var started: usize = 0;
+        for (&threads, 0..) |*thread, i| {
+            thread.* = std.Thread.spawn(.{}, part, .{ self, i, &ok[i] }) catch break;
+            started += 1;
+        }
+        // The caller also completes any ranges whose threads could not start.
+        for (started..workers) |i| self.part(i, &ok[i]);
+        for (threads[0..started]) |thread| thread.join();
+        for (ok) |success| if (!success) return error.InvalidLensCorrection;
+    }
+};
 
 test "Sony projection preserves identity and recovers a signed quadratic" {
     var table: [16]i16 = @splat(0);
@@ -68,4 +118,33 @@ test "Sony projection preserves identity and recovers a signed quadratic" {
     for (1..16) |i| table[i] = -@as(i16, @intCast(64 * i * i));
     for (lateral(table), radial.Polynomial{ 1, -0.00703125, 0, 0 }) |actual, expected|
         try std.testing.expectApproxEqAbs(expected, actual, 1e-13);
+}
+
+test "Sony threaded lateral crop matches serial strips with uneven tails and import margins" {
+    var source: [64 * 164][3]u16 = undefined;
+    for (&source, 0..) |*p, i| p.* = .{ @truncate(1777 * i), @truncate(71 * i), @truncate(i * i) };
+    const g = arw.Optics{ .cx = 32, .cy = 82, .radius = @sqrt(@as(f64, 32 * 32 + 82 * 82)) };
+    inline for (.{ 0, 2 }) |border| {
+        const w = 36 + 2 * border;
+        const h = 139 + 2 * border;
+        var expected: [w * h][3]u16 = undefined;
+        var actual: [w * h][3]u16 = undefined;
+        var temp: [128 * w][3]f32 = undefined;
+        var job = Lateral{
+            .frame = &source,
+            .camera = &expected,
+            .temp = &temp,
+            .planes = .{ .{ 1.01, -0.02, 0, 0 }, .{ 1, 0, 0, 0 }, .{ 0.99, 0.002, 0, 0 } },
+            .g = g,
+            .border = border,
+            .w = w,
+            .pitch = 64,
+        };
+        try job.rows(0, h, &temp);
+        job.camera = &actual;
+        try job.run();
+        try std.testing.expectEqualSlices([3]u16, &expected, &actual);
+        job.planes[0][0] = 3;
+        try std.testing.expectError(error.InvalidLensCorrection, job.run());
+    }
 }
