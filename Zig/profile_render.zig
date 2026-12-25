@@ -11,7 +11,7 @@ const headroom = @import("profile_headroom.zig");
 const scene = @import("import_scene.zig");
 const wb = @import("dcp_neutral.zig");
 const Stage = enum(u8) { matrix, map, look, tone, colour_tone };
-const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover, early_white, canon_plus_one };
+const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover, early_white, canon_plus_one, iphone_plus_one };
 
 pub const Response = [4097]f64;
 
@@ -257,9 +257,16 @@ export fn sg_profile_render(
     var transform = probe.Transform.init(profile, std.mem.span(model), temperature, neutral.*) catch |err| {
         return if (err == error.WrongModel) 2 else 3;
     };
-    if (highlight_mode > @backingInt(Highlights.canon_plus_one)) return 7;
+    if (highlight_mode > @backingInt(Highlights.iphone_plus_one)) return 7;
     const mode: Highlights = @fromBackingInt(highlight_mode);
     const canon_plus_one = mode == .canon_plus_one;
+    const iphone_plus_one = mode == .iphone_plus_one;
+    if (iphone_plus_one) {
+        if (stage != .tone or colour_tone or import_iso != 0) return 7;
+        for (wb.iphone_models) |expected| {
+            if (std.mem.eql(u8, std.mem.span(model), expected)) break;
+        } else return 7;
+    }
     if (canon_plus_one and (stage != .tone or colour_tone or import_iso != 0 or
         !std.mem.eql(u8, std.mem.span(model), "Canon EOS 5D Mark IV"))) return 7;
     const ev = (if (canon_plus_one) baseline + 1 else baseline) + profile.exposure_offset;
@@ -292,7 +299,8 @@ export fn sg_profile_render(
     // The 5D IV patch fit describes sensor headroom at baseline. Apply the
     // extra stop to the scene and black point but leave its lookup unchanged.
     const patch_ramp = if (canon_plus_one) ramp * 0.5 else ramp;
-    const patch = if (preserve and mode != .fixed) headroom.PatchShoulder.init(transform.neutral, patch_ramp) catch return 8 else null;
+    const phone = if (iphone_plus_one) headroom.PhoneShoulder.init(transform.neutral, ramp) else null;
+    const patch = if (preserve and mode != .fixed and !iphone_plus_one) headroom.PatchShoulder.init(transform.neutral, patch_ramp) catch return 8 else null;
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)
         curves.Curve.init(allocator, profile.curve.?) catch return 3
@@ -330,7 +338,9 @@ export fn sg_profile_render(
             const spatial = headroom.recoverAt(input[0..count], width, i, camera, transform.neutral);
             camera = if (fit_patch) colour_response.patchHighlights(camera, transform.neutral, spatial, ramp) else spatial;
         }
-        var rgb = if (preserve)
+        var rgb = if (phone) |curve_phone|
+            curve_phone.render(transform, camera, ramp, profile.look) catch return 4
+        else if (preserve)
             headroom.develop(transform, camera, ramp, profile.look, patch, early) catch return 4
         else blk: {
             const mapped = (transform.stages(camera) catch return 4).mapped;

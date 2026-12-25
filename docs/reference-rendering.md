@@ -846,16 +846,18 @@ restoring the profile all matched their respective controls exactly.
 | Rear camera | EV | Normal error RMS (L\*) | Cancelled error RMS (L\*) | Clarity RMS (L\*) | Cross term (L\*²) | Reversed pixels | Reversed with reference change |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Main | 0 | 1.0904 | 1.0247 | 0.9124 | -0.6937 | 664,031 | 88,374 |
-| Main | +1 | 1.0604 | 1.3730 | 0.9893 | -1.7393 | 882,085 | 275,832 |
+| Main | +1 | 1.0270 | 1.3564 | 0.9893 | -1.7639 | 742,291 | 181,517 |
 | Ultra wide | 0 | 0.7167 | 0.6927 | 0.6568 | -0.3976 | 85,695 | 10,643 |
-| Ultra wide | +1 | 1.0162 | 1.2055 | 0.7912 | -1.0467 | 437,754 | 73,740 |
+| Ultra wide | +1 | 1.0069 | 1.2100 | 0.7912 | -1.0763 | 352,108 | 55,032 |
 | Telephoto | 0 | 0.9146 | 0.6861 | 0.6101 | -0.0063 | 112,031 | 56,110 |
-| Telephoto | +1 | 1.1230 | 0.6234 | 0.8047 | 0.2251 | 32,927 | 15,716 |
+| Telephoto | +1 | 1.1180 | 0.6450 | 0.8047 | 0.1863 | 32,680 | 15,839 |
 
-Adding the exact reference change would reduce reversals in every row.
-It would also raise RMS error on Main and Ultra wide at +1 EV. Check
-the base tone response before adding contrast. This comparison leaves
-the renderer and desktop app unchanged.
+The +1 EV rows use the [gain-dependent neutral shoulder](raw-profiles.md#check-iphone-neutral-at-1-ev)
+and unchanged Monochrome renders. Adding the exact reference change
+would reduce reversals in every row but raise RMS error on Main and
+Ultra wide at +1 EV. Compared with the old neutral, this diagnostic
+increased telephoto reversals after adding the reference change from
+15,716 to 15,839. The desktop renderer does not use this correction.
 
 ### Measure Monochrome by hue before tone
 
@@ -939,7 +941,8 @@ Lightroom’s Clarity slider.
 Use one `--neutral` per subject in capture order for Silvergrain inputs.
 For +1 EV add `--look-plus-one` and supply matching +1 EV neutrals.
 These are offline SDR comparisons on previously studied scenes. The
-iPhone rows use six Silvergrain neutrals from three public linear DNGs.
+iPhone rows use six fixed-shoulder Silvergrain neutrals from three public
+linear DNGs. See [the iPhone calibration input](#check-the-native-iphone-monochrome-baseline).
 The other nine use Lightroom neutrals from the Q3, GR III, ZR, α7 IV,
 EOS R6 Mark III and EOS 5D Mark IV. All nine registration tiles aligned
 on each comparison. Each mean weights its frames equally.
@@ -1001,6 +1004,20 @@ and a separate synthetic hue calibration. It omits the profile’s +8
 Clarity and leaves the native renderer and desktop app unchanged.
 
 #### Check the native iPhone Monochrome baseline
+
+For the +1 EV hue and detail replay, use the fixed-shoulder neutral
+that matches the Monochrome calibration. `Scripts/mono_render.py`
+selects it automatically. To supply the input to `look_replay.py`
+directly, use this command.
+
+```sh
+Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" mono-neutral.tif --mono-neutral --perturbed
+```
+
+Using the new Color control instead raised main-camera p95 ΔE00
+from 1.234 to 1.256 and the count at ΔE00 ≥ 3 from 491 to 853.
+For the [profile effect](#measure-the-change-from-neutral), keep using
+the regular +1 EV neutral. At 0 EV both experiments use the same neutral.
 
 Repeat the paired replay with `--iphone-sdr` neutral and Monochrome
 renders from three public iPhone 18 Pro linear DNGs. Each rear camera

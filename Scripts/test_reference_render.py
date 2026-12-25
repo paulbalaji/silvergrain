@@ -352,7 +352,15 @@ class SDRTests(unittest.TestCase):
 
     def test_iphone_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--iphone-sdr"
-        self.check_sdr_inputs(b"Expected a supported linear iPhone 18 Pro DNG")
+        message = b"Expected a supported linear iPhone 18 Pro DNG"
+        self.check_sdr_inputs(message)
+        raw, dcp = self.root / "invalid.dng", self.root / "invalid.dcp"
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, self.root / "mono-neutral.tif"]
+        self.assertIn(b"--mono-neutral --perturbed", self.reject(*args, "--mono-neutral"))
+        self.assertIn(b"--mono-neutral --perturbed", self.reject(*args, "look.xmp", "--mono-neutral", "--perturbed"))
+        self.assertIn(message, self.reject(*args, "--mono-neutral", "--perturbed"))
 
     @unittest.skipUnless(os.getenv("IPHONE_DNG") and os.getenv("IPHONE_DCP"),
                          "requires a rear iPhone 18 Pro linear DNG and matching local profile")

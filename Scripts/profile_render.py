@@ -253,7 +253,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
            fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False,
            zr_detail=False, monochrome_profile=None, r6_lens=False, canon_color_detail=False,
-           r6_detail=False, _r6_source=None, _r6_wide=False, perturbed=False, _canon_plus_one=False):
+           r6_detail=False, _r6_source=None, _r6_wide=False, perturbed=False, _canon_plus_one=False, _iphone_plus_one=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if stage == "colour-tone":
         if not fitted_tone and measured_tone is None:
@@ -380,6 +380,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         highlight_mode = 6
     if _canon_plus_one:
         highlight_mode = 7
+    if _iphone_plus_one:
+        highlight_mode = 8
     # Lossless ZR probes keep the full 14-bit sensor range. For this
     # path the matched DNG white is applied to camera RGB after warp
     # and shading, before the shoulder.
@@ -686,6 +688,7 @@ def render_iphone_dng(folder, profile, output, *, prophoto_reference=None, enhan
         exposure = 1.0 if perturbed else 0.0
         report = render(frame, profile, output, baseline=baseline + exposure, kelvin=float(result[0]),
                         fitted_tone=True, auto_black=True, preserve_highlights=True, prophoto_reference=prophoto_reference,
+                        _iphone_plus_one=perturbed and monochrome_profile is None,
                         enhanced_profile=enhanced_profile, monochrome_profile=monochrome_profile)
         report.update(model=meta["model"], sourceSHA256=digest(folder), profileSHA256=digest(profile),
                       baselineEV=baseline, exposureEV=exposure,

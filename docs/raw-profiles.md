@@ -4323,7 +4323,7 @@ illuminant with the two embedded colour matrices, then projects it
 through the matching DCP matrices and restores AnalogBalance. The
 estimated temperatures were 5,333 K, 5,161 K and 5,335 K in camera
 order. The renderer uses each file’s baseline exposure, automatic black
-estimate, fitted SDR response and a fixed highlight shoulder.
+estimate and fitted SDR response. At 0 EV the highlight shoulder is fixed.
 
 Each row covers 48,771,072 pixels. All 81 required and 693 additional
 registration tiles matched at zero displacement. The nine renders
@@ -4374,11 +4374,23 @@ The renderer adds one stop to the DNG baseline before the profile
 tone response. The report keeps the recorded `baselineEV` and the
 requested `exposureEV` separate. For this neutral control, omit both Adobe Looks.
 
+At +1 EV, neutral and Adobe Color use a gain-dependent shoulder after
+the DCP tables and before black adjustment. The fit uses exposure and
+the smallest normalized camera white component. Peak gains on these
+frames ranged from 3.17 to 40.37. Only the fit stops at 40. The curve
+samples inside the RGB range, extends back to the endpoints and keeps
+the middle channel's relative position. Mixing three eighths of this
+response with the fixed shoulder reduced missed edges. The full
+replacement lost luminance detail. Monochrome retains the fixed
+shoulder because the new one increased missed edges on all three
+frames. The [hue and detail replay](reference-rendering.md#check-the-native-iphone-monochrome-baseline)
+also uses a fixed-shoulder calibration input.
+
 | Rear camera | App mean ΔE00 | Offline mean ΔE00 | Offline p95 ΔE00 | Offline linear Y SSIM |
 | --- | ---: | ---: | ---: | ---: |
-| Main | 15.251559 | 0.823245 | 1.621418 | 0.997766 |
-| Ultra wide | 6.726029 | 0.585925 | 1.661265 | 0.998827 |
-| Telephoto | 6.215034 | 0.481662 | 1.215510 | 0.997954 |
+| Main | 15.251559 | 0.639532 | 1.262044 | 0.999051 |
+| Ultra wide | 6.726029 | 0.454613 | 1.178744 | 0.999479 |
+| Telephoto | 6.215034 | 0.401232 | 0.817892 | 0.999068 |
 
 The same three public frames repeated exactly in RGB16. All 27 required
 and 231 supplementary tiles aligned for the offline comparison. All
@@ -4427,18 +4439,33 @@ tiles aligned at zero displacement. Each row covers 48,771,072 pixels.
 
 | Rear camera | Profile | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
 | --- | --- | ---: | ---: | ---: |
-| Main | Adobe Color | 0.789007 | 1.478439 | 0.997937 |
+| Main | Adobe Color | 0.625188 | 1.186950 | 0.999094 |
 | Main | Adobe Monochrome | 0.787105 | 1.884777 | 0.996481 |
-| Ultra wide | Adobe Color | 0.614067 | 1.619760 | 0.998699 |
+| Ultra wide | Adobe Color | 0.487953 | 1.205116 | 0.999404 |
 | Ultra wide | Adobe Monochrome | 0.742565 | 1.761371 | 0.997706 |
-| Telephoto | Adobe Color | 0.514419 | 1.236508 | 0.997937 |
+| Telephoto | Adobe Color | 0.436317 | 0.861987 | 0.998996 |
 | Telephoto | Adobe Monochrome | 0.971907 | 2.248690 | 0.994731 |
 
 All six passed. Measuring the change from the matching +1 EV neutral
 with `Scripts/look_effect.py` also showed lower RMS error than leaving
-neutral unchanged on every pair. Main-camera Monochrome still reversed
-the direction of 882,085 of 24,076,962 Lightroom lightness changes
-larger than one L* unit. These are offline results from one public
+neutral unchanged on every pair.
+
+Compared with the fixed shoulder, mean Adobe Color ΔE00 fell from
+0.789007, 0.614067 and 0.514419 in camera order. Across the six
+neutral and Color renders, pixels at ΔE00 ≥ 3 fell from 12,562 to
+8,937. All six kept identical per-channel clipping masks. None of
+the 35 populated brightness bands gained missed, reversed or false
+luminance or colour edges.
+
+On 116,277,776 strong Lightroom Color changes from neutral, reversals
+fell from 628 to 455 and misses from four to zero. The change to neutral
+also reduced Monochrome reversals from 1,352,766 to 1,127,079 without
+changing any Monochrome pixels. Two secondary measures worsened.
+Ultra wide Monochrome gain moved from 0.998643 to 1.007851, further
+from one. Telephoto Monochrome cosine fell from 0.989417 to 0.987556.
+See the [Clarity comparison](reference-rendering.md#isolate-the-clarity-built-into-adobe-monochrome).
+
+These are offline results from one public
 scene per lens. See the [separate Apple ProRaw test](#compare-an-untouched-iphone-18-pro-import)
 for untouched imports. Desktop editing remains open.
 

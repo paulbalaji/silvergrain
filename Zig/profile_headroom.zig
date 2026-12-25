@@ -157,6 +157,70 @@ pub fn neutralizeWhite(sample: [3]u16, rgb: RGB, white: RGB) RGB {
 
 /// Use the caller's deferred LookTable and linear exposure multiplier.
 pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table, patch: ?PatchShoulder, early_shoulder: bool) !RGB {
+    const rgb = try exposed(transform, camera, ramp, look, patch, early_shoulder);
+    if (early_shoulder) return rgb;
+    if (patch) |curve| return curves.applyTone(rgb, curve, PatchShoulder.eval);
+    return curves.applyTone(rgb, @as(f64, 0.5), shoulder);
+}
+
+/// Measured +1 EV iPhone neutral and Adobe Color only. Use the same
+/// curve for the two renders so the Look sees the corrected highlights.
+pub const PhoneShoulder = struct {
+    knee: f64,
+    width: f64,
+    inset: f64,
+
+    pub fn init(neutral: RGB, ramp: f64) PhoneShoulder {
+        // The three measured peak gains range from 3.17 to 40.37.
+        // Limit the fit, leaving the actual exposure gain untouched.
+        const peak = @min(40, ramp / @min(neutral[0], neutral[1], neutral[2]));
+        const knee = 0.2 + peak / 512;
+        return .{ .knee = knee, .width = 1 - knee + 0.625 / (peak * peak), .inset = @min(0.5, 2 / peak) };
+    }
+
+    fn eval(self: PhoneShoulder, x: f64) f64 {
+        if (x <= self.knee) return x;
+        // The inverse fifth power starts at unit slope, with a slower
+        // approach to white than the exponential patch curve.
+        const t = 1 / (1 + (x - self.knee) / (5 * self.width));
+        const square = t * t;
+        const target = self.knee + self.width * (1 - square * square * t);
+        return @min(1, target);
+    }
+
+    fn apply(self: PhoneShoulder, rgb: RGB) RGB {
+        const lo = @min(rgb[0], rgb[1], rgb[2]);
+        const hi = @max(rgb[0], rgb[1], rgb[2]);
+        if (hi <= self.knee) return rgb;
+        const span = hi - lo;
+        var t: f64 = 0;
+        for (rgb) |c| {
+            if (c > lo and c < hi) t = (c - lo) / span;
+        }
+        // Sample slightly inside the channel range, then extend that
+        // secant back to the endpoints. Reduce the inset above 4x gain.
+        const weight = self.inset * t * (1 - t);
+        const left = weight * (1 - t);
+        const right = weight * t;
+        const a = self.eval(lo + left * span);
+        const b = self.eval(hi - right * span);
+        const slope = (b - a) / (1 - weight);
+        // A full replacement loses luminance edges. Retain five eighths
+        // of the fixed shoulder and the original middle-channel fraction.
+        const blend = 3.0 / 8.0;
+        const dark = (1 - blend) * shoulder(0.5, lo) + blend * @max(0, a - left * slope);
+        const light = (1 - blend) * shoulder(0.5, hi) + blend * @min(1, b + right * slope);
+        var result: RGB = undefined;
+        for (&result, rgb) |*out, c| out.* = if (c == hi) light else dark + (light - dark) * ((c - lo) / span);
+        return result;
+    }
+
+    pub fn render(self: PhoneShoulder, transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table) !RGB {
+        return self.apply(try exposed(transform, camera, ramp, look, null, false));
+    }
+};
+
+fn exposed(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table, patch: ?PatchShoulder, early_shoulder: bool) !RGB {
     if (!(ramp > 0) or !std.math.isFinite(ramp)) return error.InvalidGain;
     var rgb = try matrix.convert(transform.first, transform.second, transform.share, transform.neutral, camera);
     if (early_shoulder) {
@@ -179,9 +243,7 @@ pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Ta
         // Keep this headroom through LookTable, then bound the SDR output.
         v.* = if (early_shoulder) std.math.clamp(v.*, 0, 1) else @max(0, v.*);
     }
-    if (early_shoulder) return rgb;
-    if (patch) |curve| return curves.applyTone(rgb, curve, PatchShoulder.eval);
-    return curves.applyTone(rgb, @as(f64, 0.5), shoulder);
+    return rgb;
 }
 
 fn fixture(comptime sat: f32, comptime value: f32) dcp.Table {
@@ -371,4 +433,41 @@ test "extended shoulder is tangent to the final patch and still reaches white" {
         last = y;
     }
     try std.testing.expectEqual(1.0, last);
+}
+
+test "iPhone plus one holds the toe and rolls equal channels toward white" {
+    const curve = PhoneShoulder.init(.{ 0.75, 1, 0.875 }, 3);
+    const shadow: RGB = .{ 0, 0.15, curve.knee };
+    try std.testing.expectEqual(shadow, curve.apply(shadow));
+    const mid = curve.apply(@splat(0.7));
+    for (mid) |v| try std.testing.expectApproxEqAbs(0.6133044836177226, v, 1e-14);
+
+    const high = PhoneShoulder.init(@splat(1), 40);
+    try std.testing.expectEqual(high, PhoneShoulder.init(.{ 0.8, 1, 1 }, 36));
+    for ([_]PhoneShoulder{ curve, high }) |fit| {
+        var previous: f64 = 0;
+        for (0..4097) |i| {
+            const x = @as(f64, @floatFromInt(i)) / 64;
+            const out = fit.apply(@splat(x));
+            try std.testing.expectEqual(RGB{ out[0], out[0], out[0] }, out);
+            try std.testing.expect(out[0] >= previous and out[0] <= 1);
+            previous = out[0];
+        }
+        try std.testing.expect(previous > 0.99);
+    }
+}
+
+test "iPhone plus one preserves the middle channel fraction, ties and ordering" {
+    const curve = PhoneShoulder.init(@splat(1), 4);
+    for ([_]RGB{ .{ 0.4, 0.9, 2.4 }, .{ 0.3, 0.3, 0.85 }, .{ 0.4, 0.6, 0.6 } }) |input| {
+        const out = curve.apply(input);
+        const t = (input[1] - input[0]) / (input[2] - input[0]);
+        try std.testing.expectApproxEqAbs(t, (out[1] - out[0]) / (out[2] - out[0]), 1e-14);
+        try std.testing.expect(out[0] < out[2] and out[2] < 1);
+        try std.testing.expectEqual(RGB{ out[2], out[0], out[1] }, curve.apply(.{ input[2], input[0], input[1] }));
+        try std.testing.expectEqual(RGB{ out[1], out[0], out[2] }, curve.apply(.{ input[1], input[0], input[2] }));
+    }
+    const expected: RGB = .{ 0.4141361612842593, 0.5393810186308243, 0.9151155906705195 };
+    const sample = curve.apply(.{ 0.4, 0.9, 2.4 });
+    for (sample, expected) |v, ref| try std.testing.expectApproxEqAbs(ref, v, 1e-14);
 }

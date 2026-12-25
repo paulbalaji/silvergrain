@@ -61,7 +61,7 @@ int32_t sg_q3_import_detail(const uint8_t *bytes, size_t len, const uint8_t *pro
 int32_t sg_iphone_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                       size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                       const uint8_t *table, size_t table_len, const uint8_t *points,
-                      size_t points_len, bool monochrome, bool perturbed);
+                      size_t points_len, bool monochrome, bool perturbed, bool mono_neutral);
 
 // Untouched Apple ProRaw comparison. The linear DNG supplies the embedded
 // profile. Same upright 6048 x 8064 ProPhoto RGBA16 layout as sg_iphone_sdr.

@@ -86,6 +86,7 @@ class IPhoneTests(unittest.TestCase):
                 render.return_value = {}
                 report = profile_render.render_iphone_dng(source, profile, root / "a.tif", **options, **extra)
                 self.assertEqual(render.call_args.kwargs["baseline"], 4.125 + ev)
+                self.assertEqual(render.call_args.kwargs["_iphone_plus_one"], ev == 1 and "monochrome_profile" not in extra)
                 for key in ("enhanced_profile", "monochrome_profile"):
                     self.assertEqual(render.call_args.kwargs[key], extra.get(key))
                 self.assertEqual(report["baselineEV"], 4.125)

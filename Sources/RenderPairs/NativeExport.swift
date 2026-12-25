@@ -58,7 +58,12 @@ enum NativeExport {
         let embedded = mode == .iphoneImport
         let perturbed = sdr && !mode.isImport && arguments.last == "--perturbed"
         let arguments = arguments.dropLast(perturbed ? 1 : 0)
-        if embedded {
+        let monoNeutral = mode == .iphoneSDR && arguments.last == "--mono-neutral"
+        if monoNeutral {
+            guard perturbed && arguments.count == 4 && !arguments.contains("--perturbed") else {
+                throw Failure("Expected --iphone-sdr ORIGINAL.DNG PROFILE.dcp NEW.tif --mono-neutral --perturbed")
+            }
+        } else if embedded {
             guard arguments.count == 2 && !arguments.contains("--perturbed") else {
                 throw Failure("Expected --iphone-import ORIGINAL.DNG NEW.tif")
             }
@@ -107,7 +112,7 @@ enum NativeExport {
             (try? FileManager.default.destinationOfSymbolicLink(atPath: output.path)) != nil {
             throw Failure("Destination already exists.")
         }
-        let look = arguments.count >= 4 ? try SDRLook(read(arguments[3], limit: 1 << 20)) : nil
+        let look = arguments.count >= 4 && !monoNeutral ? try SDRLook(read(arguments[3], limit: 1 << 20)) : nil
         if mode.isImport && !embedded && look?.name != "Adobe Color" {
             throw Failure("\(mode.camera) import requires Adobe Color.")
         }
@@ -123,7 +128,7 @@ enum NativeExport {
         let lens = mode.isA7IVImport ? try read(arguments[4], limit: 1 << 20) : nil
         let profile = embedded ? nil : arguments[1]
         let (image, unfiltered) = try render(original: arguments[0], profile: profile, mode: mode, look: look,
-                                             lens: lens, perturbed: perturbed)
+                                             lens: lens, perturbed: perturbed, monoNeutral: monoNeutral)
         if pair {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
         }
@@ -152,7 +157,7 @@ enum NativeExport {
         let treatment = switch mode {
         case .iphoneImport: "embedded profile · ProPhoto RGB · Apple ProRaw"
         case .q3Profile: "fitted SDR · sRGB"
-        default: "fitted SDR · ProPhoto RGB · " + (look?.name ?? "neutral")
+        default: "fitted SDR · ProPhoto RGB · " + (look?.name ?? (monoNeutral ? "Monochrome neutral" : "neutral"))
         }
         let note = mode.isImport ? " · untouched import" : look?.monochrome == true ? " · omits +8 Clarity" : ""
         print("\(mode.camera) \(interpolation)\(exposure) · \(treatment)\(note) · \(image.width) × \(image.height)")
@@ -182,7 +187,7 @@ enum NativeExport {
     }
 
     private static func render(original: String, profile: String?, mode: Mode, look: SDRLook?,
-                               lens: Data?, perturbed: Bool) throws -> (CGImage, CGImage?) {
+                               lens: Data?, perturbed: Bool, monoNeutral: Bool) throws -> (CGImage, CGImage?) {
         let sdr = mode != .q3Profile
         let raw = try read(original, limit: 256 << 20)
         let dcp = try profile.map { try read($0, limit: 64 << 20) }
@@ -251,7 +256,7 @@ enum NativeExport {
                             }
                             if mode == .iphoneSDR {
                                 return sg_iphone_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                                     table.baseAddress, table.count, points, curve.count, mono, perturbed)
+                                                     table.baseAddress, table.count, points, curve.count, mono, perturbed, monoNeutral)
                             }
                             if mode.isGR3 {
                                 return sg_gr3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
