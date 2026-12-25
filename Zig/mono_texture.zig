@@ -1,4 +1,4 @@
-//! Controlled SDR Monochrome for lossless Nikon ZR and Sony α7 IV.
+//! Controlled SDR Monochrome for lossless Nikon ZR and compressed Sony α7 IV.
 const std = @import("std");
 const detail = @import("mono_detail.zig");
 const scene = @import("import_scene.zig");
@@ -9,16 +9,12 @@ pub const Mode = enum {
     zr,
     a7iv,
     a7iv_plus,
-    a7iv_lossless,
-    a7iv_lossless_plus,
 
     fn shadowFloor(self: Mode) f32 {
         return switch (self) {
             .zr => unreachable,
             .a7iv => 16,
             .a7iv_plus => 8,
-            .a7iv_lossless => 18,
-            .a7iv_lossless_plus => 24,
         };
     }
 };
@@ -66,24 +62,8 @@ const Source = struct {
                 const strength: f32 = if (signal <= 0) 0.005 else if (plus) 0.04 else 0.015;
                 break :blk std.math.clamp(@min(ramp, (88 - c) / 24), 0, 1) * strength;
             },
-            .a7iv_lossless, .a7iv_lossless_plus => blk: {
-                // The zoom samples need less smoothing than compressed ARW.
-                // At +1 EV leave the dark side of the broad signal alone.
-                const plus = self.mode == .a7iv_lossless_plus;
-                const ramp = (c - self.mode.shadowFloor()) / 16;
-                const strength: f32 = if (plus)
-                    (if (signal > 0) 0.01 else 0)
-                else
-                    (if (signal > 0) 0.005 else 0.01);
-                break :blk std.math.clamp(@min(ramp, (88 - c) / 24), 0, 1) * strength;
-            },
         };
-        const scale: f32 = switch (self.mode) {
-            .a7iv_lossless => 0.30,
-            .a7iv_lossless_plus => 0.40,
-            else => 1,
-        };
-        const value = c + gain * signal - scale * fine / (1 + mean_square / 64);
+        const value = c + gain * signal - fine / (1 + mean_square / 64);
         return if (value > 0 and value < 100) value else c;
     }
 };
@@ -223,21 +203,6 @@ test "compressed Sony delays broad contrast and uses less gain on the dark side"
     try std.testing.expectEqual(@as(f32, 88), src.estimate(4, 4, -10));
 }
 
-test "lossless Sony preserves the dark side at +1 EV and delays the shadow ramp" {
-    const frame: [25]Pixel = @splat(.{ 0, 0, 0, 0 });
-    var table = [_]f32{24};
-    const src = Source{ .mode = .a7iv_lossless, .pixels = &frame, .width = 5, .table = &table };
-    var plus = src;
-    plus.mode = .a7iv_lossless_plus;
-    try std.testing.expectEqual(@as(f32, 24), plus.estimate(0, 4, 10));
-    try std.testing.expect(src.estimate(0, 4, 10) > 24);
-    table[0] = 48;
-    try std.testing.expectApproxEqAbs(@as(f32, 48.05), src.estimate(2, 2, 10), 0.00001);
-    try std.testing.expectApproxEqAbs(@as(f32, 47.9), src.estimate(2, 2, -10), 0.00001);
-    try std.testing.expectApproxEqAbs(@as(f32, 48.1), plus.estimate(2, 2, 10), 0.00001);
-    try std.testing.expectEqual(@as(f32, 48), plus.estimate(2, 2, -10));
-}
-
 test "Sony keeps shadow and highlight codes around textured midtones" {
     var frame: [65 * 67]Pixel = undefined;
     const codes = [_]u16{ 0, 4000, 5200, 29000, 31500, 44000, 62000, 65535 };
@@ -246,7 +211,7 @@ test "Sony keeps shadow and highlight codes around textured midtones" {
         p.* = .{ code, code, code, @intCast(i) };
     }
     const before = frame;
-    for ([_]Mode{ .a7iv, .a7iv_plus, .a7iv_lossless, .a7iv_lossless_plus }) |mode| {
+    for ([_]Mode{ .a7iv, .a7iv_plus }) |mode| {
         frame = before;
         try finish(std.testing.allocator, &frame, 65, mode);
         var changed: usize = 0;

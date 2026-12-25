@@ -40,7 +40,7 @@ pub fn smooth(padded: []Pair, stride: usize) void {
     }
 }
 
-test "phone box means preserve a constant and pack the triangular impulse response" {
+test "monochrome box means preserve a constant and pack the triangular impulse response" {
     const width = 69;
     var pixels: [width * 67]Pair = @splat(.{ 7, 0 });
     // Scale by the four divisors so every expected weight is integral.

@@ -7641,11 +7641,11 @@ the lower gains above it fell to 0.3546 L*. Pixels with an error of
 at least 3 L* in the change fell from 10,827 to 10,795. The two
 exposures do not establish transfer to another scene.
 
-The lossless ISO 100 files need a lighter correction. Applying the
+The first lossless ISO 100 pass used a lighter correction. Applying the
 compressed settings at 0 EV missed 599 additional edges on one frame
 after 4×4 pooling. Reducing the fine correction and tapering contrast
 below 30 L* at 0 EV and 36 L* at +1 EV cut misses by 19 on that frame.
-At +1 EV the broad correction only brightens the lighter side of edges.
+At +1 EV that pass brightened only the lighter side of edges.
 
 These are averages of full-frame measurements against repeated controlled
 Lightroom exports from the same version. Each frame has 32,741,376 pixels.
@@ -7682,8 +7682,35 @@ found a second problem. Of 130,965,504 pixels, Lightroom’s Monochrome
 effect relative to neutral changed by more than 1 L* at 61,483,244.
 The experiment reduced the pooled RMS error in that change from
 0.37083 to 0.36642 L*, but reversed its direction at 72,641 pixels,
-up from 72,054. Reversals increased on two of the four pairs. We kept
-the existing projection.
+up from 72,054. Reversals increased on two of the four pairs. We rejected
+that blue-only adjustment.
+
+**Lossless ISO 100 Monochrome.** The current renderer keeps two grey
+values from one Look table lookup. One uses D50 luminance after both
+curves. The other projects hue before the curves, using the same chart
+fit as the iPhone. Two 33×33 box means separate the broad difference
+in L* from fine detail. The early projection supplies one eighth of
+the broad change. Between 16 and 44 L*, its share of fine detail rises
+from one eighth to five eighths and the local contrast gain rises from
+one eighth to one half. The same rule applies at both exposures.
+
+Against the first lossless pass on the same five public zoom files,
+all nine registered renders improved on the measures below, Y RMSE
+and the count of pixels at or above 3 ΔE00. The fifth +1 EV frame
+remains excluded.
+
+| Exposure | Frames | Mean ΔE00 before | Mean ΔE00 after | Mean p95 ΔE00 before | Mean p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 EV | 5 | 0.46427 | 0.42314 | 1.44229 | 1.31602 | 0.996668 | 0.997307 |
+| +1 EV | 4 | 0.50383 | 0.45303 | 1.43873 | 1.26419 | 0.996443 | 0.997296 |
+
+Across the four matched pairs, mean RMS error in the change from 0 to
++1 EV fell from 0.36870 to 0.31152 L*. Errors of at least 3 L* fell
+from 103,414 to 22,653 of 130,965,504 pixels. Of 432 gradient checks
+by brightness band at native size and after 4×4 pooling, 383 improved
+and 49 tied. Black and white masks stayed identical. Mean ΔE00 rose in
+58 of 576 regions on the 8×8 grids, by at most 0.04993. These files
+are a calibration set from one zoom lens.
 
 The [paired replay](reference-rendering.md#compare-the-paired-replay-on-the-sony-α7-iv)
 supplies its own contrast. To reproduce its original Monochrome input,

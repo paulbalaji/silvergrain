@@ -4,7 +4,7 @@ const dng = @import("dng_warp.zig");
 const cr2 = @import("cr2_ifd.zig");
 const canon_shadow = @import("canon_shadow.zig");
 const canon = @import("canon_frame.zig");
-const phone_mono = @import("phone_mono.zig");
+const mono_projection = @import("mono_projection.zig");
 const canon_mono = @import("canon_mono.zig");
 const gr3 = @import("gr3_dng.zig");
 const phone = @import("iphone_frame.zig");
@@ -199,7 +199,7 @@ pub const Render = struct {
     canon_early: bool = false,
     canon_mono_pass: bool = false,
     canon_projection: ?bool = null,
-    phone_projection: bool = false,
+    hue_projection: bool = false,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
     gr3_mono_pass: bool = false,
@@ -512,8 +512,8 @@ pub const Render = struct {
                 }
             } else {
                 for (self.rgba[start..end], start..) |*out, i| {
-                    if (self.phone_projection) {
-                        out.* = phone_mono.pack(self.look.?, self.response, plain.linearPixel(i) catch return);
+                    if (self.hue_projection) {
+                        out.* = mono_projection.pack(self.look.?, self.response, plain.linearPixel(i) catch return);
                         continue;
                     }
                     if (self.canon_projection) |plus| {
@@ -785,8 +785,10 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
 
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
+    const native_mono = mono and mode == .directional and !replay_source and input.supportsProfile();
     const status = runProfile(.{
         .sensor = .{ .a7iv = patch },
+        .hue_projection = native_mono and input.layout == .lossless,
         .texture = if (imported and mode == .directional and input.supportsProfile()) .a7iv else null,
         .camera_chroma = if (imported and mode == .signed) 1 else 0,
         .look = look,
@@ -801,13 +803,11 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     });
     allocator.free(camera);
     if (status != 0) return status;
-    if (mono and mode == .directional and !replay_source and input.supportsProfile()) {
-        const texture = @import("mono_texture.zig");
-        const pass: texture.Mode = switch (input.layout) {
-            .compressed => if (perturbed) .a7iv_plus else .a7iv,
-            .lossless => if (perturbed) .a7iv_lossless_plus else .a7iv_lossless,
-        };
-        texture.finish(allocator, rgba[0 .. w * h], w, pass) catch return 7;
+    if (native_mono) {
+        switch (input.layout) {
+            .lossless => mono_projection.finish(allocator, rgba[0 .. w * h], w, .a7iv) catch return 7,
+            .compressed => @import("mono_texture.zig").finish(allocator, rgba[0 .. w * h], w, if (perturbed) .a7iv_plus else .a7iv) catch return 7,
+        }
     }
     if (mode == .colour) @import("sony_color_detail.zig").finish(allocator, rgba[0 .. w * h], w) catch return 7;
     if (retained) |raw| {
@@ -1220,7 +1220,7 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     profile.sg_fitted_response(&response);
     const status = runProfile(.{
         .response = &response,
-        .phone_projection = mono and !replay_source,
+        .hue_projection = mono and !replay_source,
         .sensor = .{ .iphone = if (!mono and !mono_neutral) headroom.PhoneShoulder.init(transform.neutral, @exp2(ev), perturbed) else null },
         .look = look,
         .treatment = if (mono) .monochrome else .prophoto,
@@ -1233,7 +1233,7 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     allocator.free(frame);
     if (status != 0) return status;
     if (mono and !replay_source) {
-        phone_mono.finish(allocator, rgba[0 .. w * h], w) catch return 7;
+        mono_projection.finish(allocator, rgba[0 .. w * h], w, .iphone) catch return 7;
     }
     return 0;
 }
