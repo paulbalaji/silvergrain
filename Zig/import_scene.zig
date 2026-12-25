@@ -7,7 +7,8 @@ const d = 6.0 / 29.0;
 /// D50 Lab values at one rendered site, before the final detail pass.
 pub const DetailSample = struct {
     lab: [3]f64,
-    // Native import minus the unfiltered Look at the same site.
+    // Difference from the unfiltered Look. On the second GR III pass
+    // only L* is relative to the sharpened import instead.
     delta: [3]f64,
     y: f64,
 };

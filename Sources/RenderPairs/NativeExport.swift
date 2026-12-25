@@ -72,7 +72,7 @@ enum NativeExport {
             }
         } else if replaySource || arguments.contains("--replay-source") {
             let validCount = switch mode {
-            case .q3SDR, .gr3SDR, .a7ivSDR, .iphoneSDR: arguments.count == 4
+            case .q3SDR, .gr3SDR, .gr3Import, .a7ivSDR, .iphoneSDR: arguments.count == 4
             case .eos5d4SDR: (3...4).contains(arguments.count)
             default: false
             }
@@ -81,6 +81,7 @@ enum NativeExport {
                               "--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed] or " +
                               "--a7iv-sdr ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed] or " +
                               "--iphone-sdr ORIGINAL.DNG PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed] or " +
+                              "--gr3-import ORIGINAL.dng PROFILE.dcp NEW.tif COLOR.xmp --replay-source or " +
                               "--gr3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]")
             }
         } else if monoNeutral {
@@ -137,7 +138,7 @@ enum NativeExport {
             throw Failure("Destination already exists.")
         }
         let look = arguments.count >= 4 && !monoNeutral ? try SDRLook(Imaging.readCameraFile(URL(fileURLWithPath: arguments[3]), limit: 1 << 20)) : nil
-        if replaySource, let look, !look.monochrome {
+        if replaySource, mode != .gr3Import, let look, !look.monochrome {
             if mode != .eos5d4SDR {
                 throw Failure("\(mode.camera) --replay-source requires Adobe Monochrome.")
             }
@@ -184,7 +185,7 @@ enum NativeExport {
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
         case .gr3SDR: replaySource ? "edge-aware green replay source" : "edge-aware green"
-        case .gr3Import: "Bayer"
+        case .gr3Import: replaySource ? "Bayer replay source" : "Bayer"
         case .q3Profile, .a7ivSDR, .a7ivImport: "directional"
         }
         let exposure = perturbed ? " · +1 EV" : ""

@@ -39,6 +39,10 @@ fn sharpenLightness(table: *const [65536]f64, rgb: Camera, sharp: Camera) Camera
     if (std.mem.eql(u16, &rgb, &sharp)) return rgb;
     var lab = scene.toLab(decodePixel(table, rgb));
     lab[0] = scene.toLab(decodePixel(table, sharp))[0];
+    return protectedCodes(rgb, lab);
+}
+
+fn protectedCodes(rgb: Camera, lab: RGB) Camera {
     const values = scene.fromLab(lab);
     var result: Camera = undefined;
     for (rgb, values, &result) |original, value, *code| {
@@ -175,7 +179,7 @@ pub const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { iphone: ?headroom.PhoneShoulder, gr3_shoulder: headroom.PatchShoulder, r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, iso500, detail }, canon5d4: ?headroom.PatchShoulder },
+    sensor: union(enum) { iphone: ?headroom.PhoneShoulder, gr3_shoulder: headroom.PatchShoulder, r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, iso500, replay, detail }, canon5d4: ?headroom.PatchShoulder },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -292,6 +296,10 @@ pub const Render = struct {
         @import("zr_shadows.zig").protect(plain, light, rgb, w, (first - low) / w);
     }
 
+    fn refineRicoh(self: *const Render) bool {
+        return self.sensor == .gr3 and self.sensor.gr3 == .iso500;
+    }
+
     fn importStrip(self: *const Render, allocator: std.mem.Allocator, begin: usize, finish: usize) !void {
         const w = self.width;
         // Two response rows, one blur row and three for the wider colour comparison.
@@ -303,7 +311,8 @@ pub const Render = struct {
             .gr3 => |mode| mode != .standard,
             else => false,
         };
-        const extra = if (noise) q3_noise.halo * w else if (paired_detail) 2 * w else 0;
+        // The default ISO 500 pass needs two more rows of corrected detail.
+        const extra = if (noise) q3_noise.halo * w else if (self.refineRicoh()) 4 * w else if (paired_detail) 2 * w else 0;
         const start = begin -| extra;
         const end = @min(self.camera.len, finish + extra);
         // Both Sony layouts measured 1.33 BaselineSharpness. Its wider
@@ -359,7 +368,7 @@ pub const Render = struct {
         }
     }
 
-    fn importDetail(self: *const Render, allocator: std.mem.Allocator, sharp: []const Camera, unfiltered: []const [4]u16, first: usize, begin: usize, end: usize) !void {
+    fn importDetail(self: *const Render, allocator: std.mem.Allocator, sharp: []Camera, unfiltered: []const [4]u16, first: usize, begin: usize, end: usize) !void {
         const mode: gr3_detail.Chroma = if (self.sensor == .gr3 and self.sensor.gr3 == .detail) .adaptive else .local;
         const table = self.decode.?;
         const samples = try allocator.alloc(scene.DetailSample, sharp.len);
@@ -373,21 +382,38 @@ pub const Render = struct {
         }
         const blurred = if (self.sensor == .q3) try q3_detail.smooth(allocator, samples, self.width) else null;
         defer if (blurred) |buf| allocator.free(buf);
-        for (self.rgba[begin..end], begin - first..) |*dst, i| {
+        const refine = self.refineRicoh();
+        const from = if (refine) 0 else begin - first;
+        const to = if (refine) sharp.len else end - first;
+        for (from..to) |i| {
             const original = sharp[i];
-            dst.* = .{ original[0], original[1], original[2], 65535 };
             const channels: @Vector(3, u16) = original;
             if (@reduce(.Min, channels) == 0 or @reduce(.Max, channels) == 65535) continue;
             const lab = if (blurred) |buf|
                 q3_detail.adjust(samples, buf, self.width, i, self.width < self.camera.len / self.width)
             else
                 gr3_detail.adjust(samples, self.width, i, self.width == gr3.height, mode);
-            if (std.mem.eql(f64, &lab, &samples[i].lab)) continue;
-            const adjusted = scene.fromLab(lab);
-            const r = proPhoto(adjusted[0]);
-            const g = proPhoto(adjusted[1]);
-            const b = proPhoto(adjusted[2]);
-            if (@min(r, g, b) > 0 and @max(r, g, b) < 65535) dst.* = .{ r, g, b, 65535 };
+            if (!std.mem.eql(f64, &lab, &samples[i].lab)) sharp[i] = protectedCodes(original, lab);
+        }
+        if (refine) {
+            // Reuse the strip only after all first-pass reads finish. Keep
+            // the original luminance for the shadow and highlight guards.
+            for (sharp, samples) |pixel, *sample| {
+                const lab = scene.toLab(decodePixel(table, pixel));
+                // Isolate the recovered lightness. Colour stays relative
+                // to the unfiltered Look, including the first adjustment.
+                sample.delta[0] = lab[0] - sample.lab[0];
+                inline for (1..3) |c| sample.delta[c] += lab[c] - sample.lab[c];
+                sample.lab = lab;
+            }
+        }
+        for (self.rgba[begin..end], begin - first..) |*dst, i| {
+            var code = sharp[i];
+            if (refine) {
+                const lab = gr3_detail.refine(samples, self.width, i);
+                if (!std.mem.eql(f64, &lab, &samples[i].lab)) code = protectedCodes(code, lab);
+            }
+            dst.* = .{ code[0], code[1], code[2], 65535 };
         }
     }
 
@@ -1070,15 +1096,17 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     return renderGr3(bytes[0..len], dcp[0..dcp_len], rgba, w, h, treatment, look, detail_import, perturbed, false);
 }
 
-// The calibrated hue replay supplies its own local contrast.
-pub export fn sg_gr3_sdr_replay(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, perturbed: bool) c_int {
-    const look = (readLook(table, table_len, points, points_len, true) catch return 8) orelse return 8;
+// Both replays need the detail response used to calibrate their weights.
+pub export fn sg_gr3_sdr_replay(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, imported: bool, perturbed: bool) c_int {
+    if (imported and perturbed) return 8;
+    const look = (readLook(table, table_len, points, points_len, !imported) catch return 8) orelse return 8;
     defer look.deinit();
-    return renderGr3(bytes[0..len], dcp[0..dcp_len], rgba, w, h, .monochrome, look, false, perturbed, true);
+    const treatment: Treatment = if (imported) .imported else .monochrome;
+    return renderGr3(bytes[0..len], dcp[0..dcp_len], rgba, w, h, treatment, look, false, perturbed, true);
 }
 
 fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look, detail_import: bool, perturbed: bool, replay_only: bool) c_int {
-    std.debug.assert(!replay_only or treatment == .monochrome);
+    std.debug.assert(!replay_only or treatment == .monochrome or treatment == .imported);
     const imported = treatment == .imported;
     const input = gr3.parse(data) catch return 1;
     const width, const height = gr3.dimensions(input.orientation);
@@ -1108,7 +1136,7 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
         .sensor = if (patch) |curve|
             .{ .gr3_shoulder = curve }
         else
-            .{ .gr3 = if (detail_import) .detail else if (iso500) .iso500 else .standard },
+            .{ .gr3 = if (detail_import) .detail else if (!iso500) .standard else if (replay_only) .replay else .iso500 },
         .import_iso = iso,
         .look = look,
         .treatment = treatment,
@@ -1146,8 +1174,9 @@ test "GR III SDR rejects wrong dimensions, invalid inputs and missing Looks befo
     try std.testing.expectEqual(@as(c_int, 1), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false, false, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true, false, false, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, true, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr_replay("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true));
-    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr_replay("", 0, "", 0, &pixel, 6000, 4000, "x", 1, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr_replay("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr_replay("", 0, "", 0, &pixel, 6000, 4000, "x", 1, null, 0, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr_replay("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true, true));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
@@ -1591,7 +1620,7 @@ test "imports at both sharpening radii match one continuous pass across every wo
     try std.testing.expectEqualSlices([4]u16, &expected, &actual);
     job.q3_detail_pass = false;
     const patch = job.sensor.q3;
-    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .iso500 }, .{ .gr3 = .detail }, .{ .canon5d4 = null }, .{ .canon5d4 = patch } }) |sensor| {
+    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .iso500 }, .{ .gr3 = .replay }, .{ .gr3 = .detail }, .{ .canon5d4 = null }, .{ .canon5d4 = patch } }) |sensor| {
         job.sensor = sensor;
         job.ramp = if (sensor == .gr3) @exp2(-0.5) else 1;
         job.import_iso = 100;

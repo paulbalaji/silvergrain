@@ -228,6 +228,13 @@ class SDRTests(unittest.TestCase):
                            check=True, capture_output=True, timeout=300)
             expected = np.rot90(original, 1 if orientation == 1 else -1)
             self.assertTrue(identical(expected, prophoto.read_tiff(rotated, mmap=True)), mode)
+        replay = self.root / "import-replay.tif"
+        result = subprocess.run([self.command[0], "--gr3-import", raw, dcp, replay, color, "--replay-source"],
+                                check=True, capture_output=True, timeout=300)
+        self.assertIn(b"Bayer replay source", result.stdout)
+        source = prophoto.read_tiff(replay, mmap=True)
+        for image in images:
+            self.check_detail(image, source)
         self.check_detail(*images)
 
     def check_detail(self, before, after):
@@ -532,9 +539,15 @@ class SDRTests(unittest.TestCase):
                                  (XML, b"Invalid or unsupported fixed SDR Look")):
                 look.write_text(xml)
                 self.assertIn(message, self.reject(*args, look, *flags))
-            for mode in ("--gr3-import", "--gr3-import-detail"):
-                self.command[-1] = mode
-                self.assertIn(usage, self.reject(*args, look, *flags))
+            self.command[-1] = "--gr3-import-detail"
+            self.assertIn(usage, self.reject(*args, look, *flags))
+        self.command[-1] = "--gr3-import"
+        look.write_text(MONO)
+        self.assertIn(b"import requires Adobe Color", self.reject(*args, look, replay))
+        look.write_text(COLOR)
+        self.assertIn(b"full-size GR III DNG", self.reject(*args, look, replay))
+        for extra in ([replay], [look, replay, plus], [look, plus, replay], [look, replay, replay]):
+            self.assertIn(b"--gr3-import ORIGINAL.dng", self.reject(*args, *extra))
 
     def test_5d4_replay_source_accepts_only_neutral_or_monochrome_at_both_exposures(self):
         self.command[-1] = "--5d4-sdr"

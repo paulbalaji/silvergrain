@@ -147,8 +147,11 @@ extension Imaging {
                 }
                 (width, height) = try q3Dimensions(source, count: bytes.count)
             case .gr3:
-                if replaySource && (imported || detail || monoNeutral || look?.monochrome != true) {
-                    throw Failure("GR III replay requires controlled Adobe Monochrome.")
+                if replaySource {
+                    let valid = imported ? look?.name == "Adobe Color" && !perturbed : look?.monochrome == true
+                    guard valid, !detail, !monoNeutral else {
+                        throw Failure("GR III replay requires the default Adobe Color import or controlled Adobe Monochrome.")
+                    }
                 }
                 guard sg_gr3_dimensions(source, bytes.count, &width, &height) else {
                     throw Failure("Expected a supported full-size GR III DNG.")
@@ -195,7 +198,7 @@ extension Imaging {
                             case .gr3:
                                 if replaySource {
                                     return sg_gr3_sdr_replay(source, bytes.count, profile, input.count, rgba, width, height,
-                                                             table.baseAddress, table.count, points, curve.count, perturbed)
+                                                             table.baseAddress, table.count, points, curve.count, imported, perturbed)
                                 }
                                 return sg_gr3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                   table.baseAddress, table.count, points, curve.count, mono,

@@ -5510,7 +5510,8 @@ for missed, reversed and spurious gradients in both brightness and
 colour.
 
 Keep the [offline Q3 replay](#replay-gr-iii-imports-at-iso-400-and-500)
-separate. Feed it the default import. Using the original directional Adobe Color input, applying it to the
+separate. Use `--gr3-import` with `--replay-source` after the Adobe Color
+XMP. Using the original directional Adobe Color input, applying replay to the
 detail output raised the count of pixels at ΔE00 ≥ 3 on sample 02 by 5,361 compared
 with replay on the default import. It also worsened one colour gradient
 check per frame. Develop and JPEG export still use Apple RAW.
@@ -5524,7 +5525,7 @@ to the two level pairs above.
 Other imports keep their earlier processing.
 
 The renderer compares the sharpened import with the same Adobe Color
-Look before noise reduction and sharpening. It uses the same 5 × 5
+Look before noise reduction and sharpening. The first pass uses the same 5 × 5
 lightness correction as `--gr3-import-detail`, then blends colour
 halfway towards a 3 × 3 binomial average away from shadows and bright
 highlights. The optional ISO 500 comparison keeps its wider adaptive
@@ -5569,6 +5570,30 @@ Controlled neutral, Adobe Color and Adobe Monochrome each passed
 26/26 at 0 EV and 26/26 at +1 EV. All 156 controlled renders and
 both optional detail renders kept identical RGB16 pixels. These
 results cover native RenderPairs. Develop and JPEG export still use Apple RAW.
+
+#### Refine GR III imports at ISO 500
+
+On the two supported ISO 500 layouts, the default `--gr3-import` now
+uses a second pass. It recovers texture from the lightness change
+across two scales and smooths isolated colour noise while preserving
+weak edges. It leaves the first pass intact around deep shadows,
+in highlights and at channel endpoints.
+
+We used both scenes for tuning. Each row compares 24 million pixels
+against repeated untouched Lightroom Classic 16.1 imports.
+
+| Sample | Previous mean ΔE00 | New mean ΔE00 | Previous p95 ΔE00 | New p95 ΔE00 | Previous pixels at ΔE00 ≥ 3 | New pixels at ΔE00 ≥ 3 |
+|---|---:|---:|---:|---:|---:|---:|
+| 02 | 0.996348 | 0.996154 | 2.331670 | 2.331170 | 477,337 | 476,694 |
+| 44 | 0.992922 | 0.992399 | 2.263149 | 2.262595 | 468,992 | 468,648 |
+
+Across 95,980,000 adjacent pairs, the second pass missed 1,777 fewer
+brightness gradients and 4,888 fewer colour gradients. Of 96 gradient
+checks by brightness, 48 improved and 48 tied. Both clipping masks
+stayed identical. The other 24 imports at ISO 100 to 400 kept their
+RGB16 values. The pass count remains 26/26. Both ISO 500 scenes
+remain close to the mean ΔE00 limit of 1. Independent ISO 500
+scenes are still needed.
 
 #### Check clockwise GR III portraits
 
@@ -5703,13 +5728,17 @@ Supply the original GR III DNG with `--gr3-dng` in place of
 `--orientation`. Use the full-size native import and controlled Adobe
 Color TIFFs from that exposure. Replay reads orientation 1, 6 or 8 and
 accepts only the [measured ISO and sensor levels](#ten-gr-iii-scenes-at-iso-100-to-500)
-for ISO 400 and 500. It leaves the native pixel unchanged when
+for ISO 400 and 500. Append `--replay-source` to the import command
+to skip the second ISO 500 pass and reproduce the input used for
+calibration. ISO 400 is unchanged. Keep the ordinary controlled
+Adobe Color TIFF. The replay leaves the native pixel unchanged when
 the minimum linear Y in its 5 × 5 neighbourhood is at most 0.020.
 Above that floor the colour correction increases more slowly than
 the lightness correction.
 
 ```sh
-"$py" -m Scripts.q3_replay apply "$weights" .build/gr3-import.tif .build/gr3-color.tif \
+Scripts/zig.sh render -- --gr3-import "$raw" "$dcp" .build/gr3-import-source.tif "$color_xmp" --replay-source
+"$py" -m Scripts.q3_replay apply "$weights" .build/gr3-import-source.tif .build/gr3-color.tif \
   .build/gr3-guarded.tif --gr3-dng "$raw"
 "$py" Scripts/reference_score.py .build/gr3-guarded.tif "$imported" "$imported_repeat" --gradients
 ```

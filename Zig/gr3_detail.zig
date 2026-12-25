@@ -1,5 +1,5 @@
 //! Fine detail transfer for GR III imports at ISO 100 to 500.
-//! Work on immutable D50 Lab strips with a two-pixel halo.
+//! Each pass reads an immutable D50 Lab strip with a two-pixel halo.
 const std = @import("std");
 const Vec = @Vector(3, f64);
 
@@ -82,6 +82,61 @@ pub fn adjust(input: []const Sample, w: usize, index: usize, rotated: bool, mode
     return lab;
 }
 
+// The site correction recovers very fine texture, but misses some
+// lightness variation one scale up. Transfer only that band of the
+// correction, not the scene contrast. Use the first pass's colours to
+// distinguish weak colour boundaries from isolated speckles.
+pub fn refine(input: []const Sample, w: usize, index: usize) [3]f64 {
+    const centre = input[index];
+    if (centre.y <= 0.04 or centre.y >= 0.9375) return centre.lab;
+    const h = input.len / w;
+    const x = index % w;
+    const y = index / w;
+    const k = [5]f64{ 0, 1, 2, 1, 0 };
+    const wx = wide(x, w);
+    const wy = wide(y, h);
+    var small: Vec = @splat(0);
+    var large: Vec = @splat(0);
+    var neighbours: Vec = @splat(0);
+    var low = centre.y;
+    for (0..5) |j| {
+        const row = @min(h - 1, (y + j) -| 2) * w;
+        for (0..5) |i| {
+            const p = input[row + @min(w - 1, (x + i) -| 2)];
+            if (p.y <= 0.04) return centre.lab;
+            low = @min(low, p.y);
+            const band: Vec = .{ p.delta[0], p.lab[1], p.lab[2] };
+            small += band * @as(Vec, @splat(k[i] * k[j] / 16));
+            large += band * @as(Vec, @splat(wx[i] * wy[j] / 256));
+            // The four axial neighbours each have weight 2/16.
+            if (k[i] * k[j] == 2) {
+                const d = @as(Vec, p.lab) - @as(Vec, centre.lab);
+                const distance = 1 + (d[1] * d[1] + d[2] * d[2]) / (0.3125 * 0.3125);
+                neighbours += d / @as(Vec, @splat(distance * distance));
+            }
+        }
+    }
+    const weight = @min(1, 16 * (low - 0.04)) * @min(1, 8 * (0.9375 - centre.y));
+    var lab = centre.lab;
+    // Fade out weak detail that would otherwise amplify noise.
+    const lift = small[0] - large[0];
+    const power = lift * lift;
+    lab[0] += 0.625 * lift * weight * power / (power + 0.125 * 0.125);
+    const exposure = centre.y * 6;
+    const colour = weight / (1 + exposure * exposure);
+    // Keep a small contribution from the unfiltered Look where
+    // noise reduction has made only a small colour change.
+    _, const da, const db = centre.delta;
+    const shift = da * da + db * db;
+    const restore = shift / (96 * (0.25 + shift) * (1 + shift));
+    inline for (1..3) |c| {
+        const edge = centre.lab[c] - small[c];
+        const fine = edge - small[c] + large[c];
+        lab[c] -= colour * (fine / 4 + edge / 8 + neighbours[c] / 4 + restore * centre.delta[c]);
+    }
+    return lab;
+}
+
 test "GR III detail requires both the recorded sensitivity and a measured level pair" {
     try std.testing.expect(supported(500, 256, 15867));
     try std.testing.expect(supported(500, 512, 15355));
@@ -127,6 +182,10 @@ test "GR III detail follows sensor phase through orientation 8 including clamped
             const expected = adjust(&source, w, i, false, mode);
             const actual = adjust(&upright, h, (w - 1 - i % w) * h + i / w, true, mode);
             for (expected, actual) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-10);
+            if (mode == .local) {
+                const rotated = refine(&upright, h, (w - 1 - i % w) * h + i / w);
+                for (refine(&source, w, i), rotated) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-10);
+            }
         }
     }
 }
@@ -140,4 +199,27 @@ test "default GR III colour uses the three by three mean and shares the detail l
     try std.testing.expectEqual(adaptive[0], local[0]);
     try std.testing.expectEqual(@as(f64, 5.0), local[1]);
     try std.testing.expectEqual(@as(f64, -10.0), local[2]);
+}
+
+test "GR III second pass transfers only corrected lightness and protects shadow margins" {
+    const flat = Sample{ .lab = .{ 52, 6, -4 }, .delta = @splat(0), .y = 0.2 };
+    var samples: [25]Sample = @splat(flat);
+    samples[12].lab[0] += 2;
+    for (samples, 0..) |sample, i| try std.testing.expectEqual(sample.lab, refine(&samples, 5, i));
+
+    samples[12].delta[0] = 1;
+    try std.testing.expectEqual([3]f64{ 54 + 0.625 * (7.0 / 64.0) * (49.0 / 113.0), 6, -4 }, refine(&samples, 5, 12));
+    samples[12].delta[1] = 1;
+    try std.testing.expect(refine(&samples, 5, 12)[1] < 6);
+    samples[12].lab[1] += 2;
+    const corrected = refine(&samples, 5, 12);
+    try std.testing.expect(corrected[1] < 8 and corrected[1] > 6);
+    try std.testing.expectEqual(@as(f64, -4), corrected[2]);
+    for (0..samples.len) |i| {
+        samples[i].y = 0.04;
+        try std.testing.expectEqual(samples[12].lab, refine(&samples, 5, 12));
+        samples[i].y = flat.y;
+    }
+    samples[12].y = 0.9375;
+    try std.testing.expectEqual(samples[12].lab, refine(&samples, 5, 12));
 }

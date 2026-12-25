@@ -411,7 +411,8 @@ def main():
         apply.add_argument(name, type=Path)
     source = apply.add_mutually_exclusive_group(required=True)
     source.add_argument("--orientation", type=int, choices=(1, 8))
-    source.add_argument("--gr3-dng", type=Path, help="Guarded transfer on a measured GR III DNG at ISO 400 or 500")
+    source.add_argument("--gr3-dng", type=Path,
+                        help="GR III ISO 400 or 500. Use --gr3-import with --replay-source for the native TIFF")
     raw = commands.add_parser("raw", help="Replay a Leica Q3 DNG at ISO 100 to 500")
     for name in ("weights", "raw", "dcp", "color", "output"):
         raw.add_argument(name, type=Path)
