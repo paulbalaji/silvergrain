@@ -4439,8 +4439,9 @@ and 231 supplementary tiles aligned for the offline comparison. All
 three passed the thresholds, though the main frame still missed
 3,551 pixels where Lightroom reached white in at least one channel.
 In the app, both exposure routes produced identical pixels and missed
-the thresholds on every frame. The app cannot apply the requested
-Adobe Standard profile. This test covers one exposure change on three
+the thresholds on every frame. Develop cannot apply Adobe Standard at
++1 EV. The separate [iPhone profile export](../README.md#export-an-iphone-profile-tiff)
+uses Adobe Standard at 0 EV. This test covers one exposure change on three
 development frames. Other exposure values and Develop edits remain open.
 
 #### Compare both iPhone profiles at +1 EV
