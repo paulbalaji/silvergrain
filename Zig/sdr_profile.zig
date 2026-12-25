@@ -305,6 +305,7 @@ pub const Render = struct {
         // Two response rows, one blur row and three for the wider colour comparison.
         // Low-ISO Q3 and Ricoh detail use two rows and the plain Look.
         const noise = self.q3_detail_pass and q3_noise.supported(self.import_iso);
+        const zr_detail = self.sensor == .zr and self.import_iso == 100;
         const paired_detail = switch (self.sensor) {
             .q3 => self.q3_detail_pass and !noise,
             .gr3_shoulder => true,
@@ -312,7 +313,7 @@ pub const Render = struct {
             else => false,
         };
         // The default ISO 500 pass needs two more rows of corrected detail.
-        const extra = if (noise) q3_noise.halo * w else if (self.refineRicoh()) 4 * w else if (paired_detail) 2 * w else 0;
+        const extra = if (noise) q3_noise.halo * w else if (self.refineRicoh()) 4 * w else if (paired_detail or zr_detail) 2 * w else 0;
         const start = begin -| extra;
         const end = @min(self.camera.len, finish + extra);
         // Both Sony layouts measured 1.33 BaselineSharpness. Its wider
@@ -350,9 +351,20 @@ pub const Render = struct {
         else
             sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, top, sharpness);
         if (status != 0) return error.InvalidSample;
-        if (self.q3_detail_pass) {
+        if (self.q3_detail_pass or zr_detail) {
             for (output, rgb[start - first .. end - first]) |*sharp, original| {
                 sharp.* = sharpenLightness(table, original, sharp.*);
+            }
+            if (zr_detail) {
+                const lab = try allocator.alloc(RGB, output.len);
+                defer allocator.free(lab);
+                for (lab, output) |*sample, pixel| sample.* = scene.toLab(decodePixel(table, pixel));
+                for (self.rgba[begin..finish], begin - start..) |*dst, i| {
+                    const adjusted = @import("zr_detail.zig").adjust(lab, w, i, start / w);
+                    const code = if (std.mem.eql(f64, &lab[i], &adjusted)) output[i] else protectedCodes(output[i], adjusted);
+                    dst.* = .{ code[0], code[1], code[2], 65535 };
+                }
+                return;
             }
             if (noise) return q3_noise.filter(allocator, table, output, w, begin - start, self.rgba[begin..finish], self.import_iso, self.transform.neutral);
         }
@@ -1630,6 +1642,12 @@ test "imports at both sharpening radii match one continuous pass across every wo
         job.rgba = &actual;
         try job.render();
         try std.testing.expectEqualSlices([4]u16, &expected, &actual);
+        if (sensor == .zr) {
+            @memset(&actual, @splat(0));
+            try job.importStrip(alloc, 0, 3 * width);
+            try job.importStrip(alloc, 3 * width, count);
+            try std.testing.expectEqualSlices([4]u16, &expected, &actual);
+        }
         job.import_iso = 500;
         try job.render();
         try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&actual), std.mem.asBytes(&expected)));

@@ -4575,14 +4575,34 @@ It applies half the estimated scene black offset, filters scene colour
 and develops the plain and detailed camera data separately. After the Look,
 it blends the two RGB16 results using the darkest pixel in each 7×7 window.
 Sharpening adjusts lightness while retaining the blended chroma.
+At ISO 100 a final pass reduces one-pixel overshoot and corrects alternating
+horizontal and vertical colour differences. It fades out on flat areas and
+highlights. It skips pixels where the centre or an immediate axial neighbour
+is at or below 50 L*. A pixel keeps its original RGB16 codes if any channel
+was or would become black or saturated.
 
-All six ISO 100 imports passed against identical Lightroom repeats.
-The frame averages were 0.77354 mean ΔE00, 2.32083 p95 ΔE00 and
-0.997464 linear Y SSIM. The closest p95 was 2.99879
-against the strict limit of 3. All six RGB16 results matched the
-earlier fitted import experiment, including clipping and gradient counts.
-All 18 controlled results stayed identical. These are the same six
-public scenes, with no change to the desktop app.
+All six public ISO 100 NEFs passed before and after the final pass.
+Each frame contributes equally to the averages. The last row counts
+pixels across all six full-size exports.
+
+| Adobe Color import | Before | After |
+| --- | ---: | ---: |
+| Average mean ΔE00 | 0.77354 | 0.77131 |
+| Average p95 ΔE00 | 2.32083 | 2.31221 |
+| Highest p95 ΔE00 | 2.99879 | 2.98600 |
+| Average linear Y SSIM | 0.997464 | 0.997484 |
+| Average linear Y RMSE | 0.005567 | 0.005549 |
+| Pixels at ΔE00 ≥ 3 out of 146,313,216 | 3,440,349 | 3,394,987 |
+
+Lightroom Classic 16.1 produced matching repeats within each batch.
+Five frames also had a second repeatable result in other batches.
+All five measures improved on every frame against both sets of
+available targets. The highest alternate p95 fell from 2.99888 to
+2.98603, still close to the strict limit of 3. Of the 288 luminance
+and colour gradient checks on the primary references, 48 improved
+and 240 tied. All six scenes came from one shoot with one zoom lens
+and were used to tune the correction. This comparison only covers
+`--zr-import`. The desktop exports and controlled profiles are separate.
 
 ### Replay the projected ZR lens map
 
