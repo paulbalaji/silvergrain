@@ -87,6 +87,12 @@ Select one 48 MP iPhone 18 Pro DNG and choose **File → Export Unedited ProRAW 
 
 This command supports the [tested linear DNG layout](docs/raw-profiles.md#compare-an-untouched-iphone-18-pro-import) from the three rear cameras, with orientation 6. It requires the original and stops if the file changed, the layout is unsupported or the destination exists. It needs no external profile. Develop and JPEG export still use Apple RAW.
 
+### Export Adobe Color with import detail
+
+To approximate Lightroom Classic’s default sharpening and color noise reduction, select one supported original and choose **File → Export [camera] TIFF → Adobe Color with Import Detail…**. This option is available for Leica Q3 DNGs at ISO 100–500, Ricoh GR III DNGs with a recorded ISO, upright full-size Canon EOS 5D Mark IV CR2s at ISO 100 and upright lossless Nikon ZR NEFs at ISO 100.
+
+Like **Adobe Color…**, it uses the local Lightroom Classic profiles, As Shot white balance and 0 EV. The full-size ProPhoto RGB16 TIFF ignores edits and crops. Choose **Adobe Color…** for the [controlled comparison without import detail](docs/raw-profiles.md#export-adobe-color-with-import-detail). This choice has no effect on import, Develop or JPEG export.
+
 ### Export an iPhone profile TIFF
 
 Select one [supported 48 MP iPhone 18 Pro DNG](docs/raw-profiles.md#render-an-iphone-18-pro-sdr-comparison). Choose **File → Export iPhone TIFF → Adobe Color…** or **Adobe Monochrome…** and a new filename. Silvergrain reads the original to identify the main, ultra wide or telephoto camera. It uses the matching Adobe Standard camera profile and selected Look from a local installation of Lightroom Classic. Lightroom can stay closed.

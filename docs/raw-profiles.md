@@ -124,6 +124,21 @@ All seven tested TIFFs matched the decoded RGB16 values from the [offline fitted
 
 Set `RENDER_PAIRS` to the built executable and run `python -m unittest Scripts.test_reference_render`. Set `Q3_DNG` and `Q3_DCP` for the full-size test.
 
+### Export Adobe Color with import detail
+
+The [File menu option](../README.md#export-adobe-color-with-import-detail) uses Lightroom Classic’s local Adobe Color Look and the matching Adobe Standard camera profile. It runs the same Zig renderer as the untouched import comparisons below. The regular Adobe Color and Adobe Monochrome commands still use the controlled 0 EV paths. None of these commands apply Develop edits or change catalogue defaults.
+
+| Original | Import comparison | Desktop test input |
+| --- | --- | --- |
+| Leica Q3, 60 MP DNG, ISO 100–500, orientation 1 or 8 | `--q3-import` with Adobe Standard v2 | `Q3_DNG` |
+| Ricoh GR III DNG with valid EXIF ISO | `--gr3-import` | `GR3_DNG` |
+| Canon EOS 5D Mark IV, upright full-size CR2, ISO 100, including Dual Pixel | `--5d4-import` | `CANON_CR2` |
+| Nikon ZR, upright lossless NEF, ISO 100 | `--zr-import` | `ZR_NEF` |
+
+Set the corresponding `Q3_PROFILE_RESOURCES`, `GR3_PROFILE_RESOURCES`, `CANON_PROFILE_RESOURCES` or `ZR_PROFILE_RESOURCES` to Lightroom Classic’s Resources folder and run `Scripts/zig.sh test`. The desktop check applies a square crop and +1 EV, then verifies that all three exports stay full size, have distinct tagged RGB16 pixels and refuse to overwrite a file.
+
+The detail approximation varies by camera and scene. It does not include the optional offline replays. Sony α7 IV import comparisons require additional lens corrections. The R6 Mark III offers controlled profiles only. The iPhone’s separate unedited export uses the embedded ProRAW profile.
+
 ### Export a controlled Q3 TIFF
 
 The [Leica Q3 profile export](../README.md#export-a-leica-q3-profile-tiff) uses the same 0 EV renderer as `--q3-sdr` below. It requires the full-size 60 MP DNG layout, EXIF orientation 1 or 8, ISO 100–500 and the local **LEICA Q3 Adobe Standard v2** DCP. Silvergrain checks the camera and ISO again in the original and verifies the profile name inside the DCP. A renamed first-generation profile is rejected. The command skips Develop adjustments and crops.

@@ -11,6 +11,13 @@ package enum ProfileCamera: String, Sendable {
     case iphone = "iPhone"
     case q3 = "Leica Q3"
 
+    fileprivate var supportsImportDetail: Bool {
+        switch self {
+        case .q3, .gr3, .canon5d4, .zr: true
+        case .iphone, .r6, .a7iv: false
+        }
+    }
+
     func profileName(for raw: Data) throws -> String {
         switch self {
         case .canon5d4:
@@ -60,14 +67,19 @@ package enum ProfileCamera: String, Sendable {
     )
 }
 
-package enum ExportProfile: String, CaseIterable, Sendable {
+package enum ExportProfile: String, Sendable {
     case color = "Adobe Color"
+    case importColor = "Adobe Color with Import Detail"
     case monochrome = "Adobe Monochrome"
+
+    fileprivate static let importUnavailable = Failure("Adobe Color with Import Detail is unavailable for this camera.")
+
+    package var lookName: String { self == .importColor ? Self.color.rawValue : rawValue }
 
     func read(for camera: ProfileCamera, raw: Data, from resources: URL) throws -> (Data, SDRLook) {
         let name = try camera.profileName(for: raw)
         let standard = resources.appending(path: "CameraProfiles/Adobe Standard/\(name).dcp")
-        let xmp = resources.appending(path: "Settings/Adobe/Profiles/Adobe Raw/\(rawValue).xmp")
+        let xmp = resources.appending(path: "Settings/Adobe/Profiles/Adobe Raw/\(lookName).xmp")
         do {
             let dcp = try Imaging.readCameraFile(standard, limit: 64 << 20)
             if camera == .q3 {
@@ -77,15 +89,22 @@ package enum ExportProfile: String, CaseIterable, Sendable {
                 guard matched else { throw Failure("Mismatched Q3 profile.") }
             }
             let look = try SDRLook(Imaging.readCameraFile(xmp, limit: 1 << 20))
-            guard look.name == rawValue else { throw Failure("Mismatched Look.") }
+            guard look.name == lookName else { throw Failure("Mismatched Look.") }
             return (dcp, look)
         } catch {
-            throw Failure("Cannot read matching \(name) and \(rawValue) profiles from Lightroom Classic.")
+            throw Failure("Cannot read matching \(name) and \(lookName) profiles from Lightroom Classic.")
         }
     }
 }
 
 extension Photo {
+    package var exportProfiles: [ExportProfile] {
+        guard let camera = profileCamera else { return [] }
+        // The GR III filter reads ISO even though controlled profiles do not.
+        let validISO = camera != .gr3 || (1...65534).contains(cameraSettings.iso ?? 0)
+        return camera.supportsImportDetail && validISO ? [.color, .importColor, .monochrome] : [.color, .monochrome]
+    }
+
     // Menu hint only. Recheck the layout and ISO on the verified original.
     package var profileCamera: ProfileCamera? {
         switch (format, camera.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -105,9 +124,12 @@ extension Imaging {
     package func exportProfileTIFF(_ photo: Photo, profile: ExportProfile, resources: URL, to destination: URL) throws {
         try Task.checkCancellation()
         guard let camera = photo.profileCamera else { throw Failure("Select one original that supports profile TIFF export.") }
+        guard photo.exportProfiles.contains(profile) else {
+            throw ExportProfile.importUnavailable
+        }
         try exportOriginalTIFF(photo, to: destination) { raw in
             let (dcp, look) = try profile.read(for: camera, raw: raw, from: resources)
-            return try Self.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look)
+            return try Self.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look, imported: profile == .importColor)
         }
     }
 
@@ -119,13 +141,16 @@ extension Imaging {
         return (Int(geometry[0]), Int(geometry[1]))
     }
 
-    // The app supplies a Look at 0 EV. RenderPairs also measures neutral,
-    // import and a one-stop adjustment with these decoders.
+    // The app supplies a Look at 0 EV. RenderPairs also measures neutral
+    // and a one-stop adjustment with these decoders.
     package static func renderProfileTIFF(_ raw: Data, camera: ProfileCamera, dcp: Data, look: SDRLook?,
                                           imported: Bool = false, detail: Bool = false,
                                           perturbed: Bool = false, monoNeutral: Bool = false,
                                           replaySource: Bool = false) throws -> CGImage {
-        try raw.withUnsafeBytes { bytes in
+        if imported && !camera.supportsImportDetail {
+            throw ExportProfile.importUnavailable
+        }
+        return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
             var width = 0, height = 0
             switch camera {
@@ -134,7 +159,7 @@ extension Imaging {
                     throw Failure("Expected a supported full-size 5D Mark IV CR2.")
                 }
             case .r6:
-                guard !imported, !detail, !monoNeutral else {
+                guard !detail, !monoNeutral else {
                     throw Failure("R6 Mark III export supports controlled profiles only.")
                 }
                 if replaySource && look?.monochrome != true {

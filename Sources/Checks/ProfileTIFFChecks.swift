@@ -9,11 +9,15 @@ extension Checks {
         try await expectError("profile export rejects ordinary images") {
             try await engine.exportProfileTIFF(jpeg, profile: .color, resources: root, to: output)
         }
+        let controlled: [ExportProfile] = [.color, .monochrome]
+        let withDetail: [ExportProfile] = [.color, .importColor, .monochrome]
+        try expect(jpeg.exportProfiles.isEmpty, "ordinary images have no profile menu")
         let input = root.appending(path: "ricoh.dng")
         try FileManager.default.copyItem(at: jpeg.url, to: input)
         var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(jpeg)) as? [String: Any] ?? [:]
         record["url"] = input.absoluteString
         record["camera"] = "RICOH GR III       "
+        record["exif"] = [String: Double]()
         let fake = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
         try expect(fake.profileCamera == .gr3, "GR III export accepts a space-padded camera name")
         do {
@@ -21,6 +25,16 @@ extension Checks {
             throw Failure("Accepted missing profiles")
         } catch {
             try expect(error.localizedDescription.contains("Adobe Monochrome profiles"), "GR III requires the selected profile")
+        }
+        try expect(fake.exportProfiles == controlled, "GR III needs ISO for import detail only")
+        record["exif"] = ["iso": 500]
+        let ricoh = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        try expect(ricoh.exportProfiles == withDetail, "GR III offers import detail with ISO")
+        do {
+            try await engine.exportProfileTIFF(ricoh, profile: .importColor, resources: root, to: output)
+            throw Failure("Accepted missing profiles")
+        } catch {
+            try expect(error.localizedDescription.contains("Adobe Color profiles"), "import detail uses the Adobe Color look")
         }
         try Data([0]).write(to: input)
         do {
@@ -38,7 +52,7 @@ extension Checks {
         record["camera"] = "NIKON ZR"
         record["exif"] = ["iso": 100]
         let nikon = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
-        try expect(nikon.profileCamera == .zr, "ZR menu recognises an ISO 100 NEF")
+        try expect(nikon.profileCamera == .zr && nikon.exportProfiles == withDetail, "ZR menu recognises an ISO 100 NEF")
         do {
             try await engine.exportProfileTIFF(nikon, profile: .color, resources: root, to: output)
             throw Failure("Accepted mislabeled NEF")
@@ -56,7 +70,7 @@ extension Checks {
         record["width"] = 9520
         record["height"] = 6336
         let leica = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
-        try expect(leica.profileCamera == .q3, "Leica Q3 menu recognises an ISO 100 DNG")
+        try expect(leica.profileCamera == .q3 && leica.exportProfiles == withDetail, "Leica Q3 menu recognises an ISO 100 DNG")
         do {
             try await engine.exportProfileTIFF(leica, profile: .color, resources: root, to: output)
             throw Failure("Accepted mislabeled DNG")
@@ -74,7 +88,7 @@ extension Checks {
         record["width"] = 6720
         record["height"] = 4480
         let canon = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
-        try expect(canon.profileCamera == .canon5d4, "5D Mark IV menu recognises an ISO 100 CR2")
+        try expect(canon.profileCamera == .canon5d4 && canon.exportProfiles == withDetail, "5D Mark IV menu recognises an ISO 100 CR2")
         do {
             try await engine.exportProfileTIFF(canon, profile: .color, resources: root, to: output)
             throw Failure("Accepted mislabeled CR2")
@@ -92,7 +106,7 @@ extension Checks {
         record["width"] = 7008
         record["height"] = 4672
         let sony = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
-        try expect(sony.profileCamera == .a7iv, "Sony α7 IV menu recognises an ISO 100 ARW")
+        try expect(sony.profileCamera == .a7iv && sony.exportProfiles == controlled, "Sony α7 IV menu recognises an ISO 100 ARW")
         do {
             try await engine.exportProfileTIFF(sony, profile: .color, resources: root, to: output)
             throw Failure("Accepted a mislabeled Sony original")
@@ -110,7 +124,7 @@ extension Checks {
         record["width"] = 6960
         record["height"] = 4640
         let r6 = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
-        try expect(r6.profileCamera == .r6, "R6 Mark III menu recognises an ISO 100 DNG")
+        try expect(r6.profileCamera == .r6 && r6.exportProfiles == controlled, "R6 Mark III menu recognises an ISO 100 DNG")
         do {
             try await engine.exportProfileTIFF(r6, profile: .color, resources: root, to: output)
             throw Failure("Accepted mislabeled DNG")
@@ -119,6 +133,16 @@ extension Checks {
         }
         try FileManager.default.removeItem(at: converted)
         try expect(!FileManager.default.fileExists(atPath: output.path), "failed R6 Mark III export leaves no TIFF")
+
+        for photo in [fake, sony, r6] {
+            do {
+                try await engine.exportProfileTIFF(photo, profile: .importColor, resources: root, to: output)
+                throw Failure("Accepted unsupported import detail")
+            } catch {
+                try expect(error.localizedDescription.contains("Import Detail is unavailable"),
+                           "unsupported detail requests fail before reading the original")
+            }
+        }
 
         let env = ProcessInfo.processInfo.environment
         if let resources = env["R6_PROFILE_RESOURCES"] {
@@ -182,7 +206,7 @@ extension Checks {
             try expect(!FileManager.default.fileExists(atPath: output.path), "cancelled \(camera.rawValue) export leaves no TIFF")
         }
         var renders = Set<Data>()
-        for profile in ExportProfile.allCases {
+        for profile in photo.exportProfiles {
             try await engine.exportProfileTIFF(photo, profile: profile, resources: profiles, to: output)
             let digest = try autoreleasepool {
                 guard let file = CGImageSourceCreateWithURL(output as CFURL, nil),
@@ -208,6 +232,6 @@ extension Checks {
             }
             try FileManager.default.removeItem(at: output)
         }
-        try expect(renders.count == 2, "\(camera.rawValue) Color and Monochrome produce distinct pixels")
+        try expect(renders.count == photo.exportProfiles.count, "\(camera.rawValue) profile choices produce distinct pixels")
     }
 }

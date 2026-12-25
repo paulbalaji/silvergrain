@@ -746,7 +746,7 @@ final class Library {
 
     func exportProfileTIFF(_ profile: ExportProfile) {
         guard job == nil, !presenting, draft == nil, let photo = profileSelection,
-              let title = profileExportTitle else { return }
+              let title = profileExportTitle, photo.exportProfiles.contains(profile) else { return }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.adobe.LightroomClassicCC7"),
               let resources = Bundle(url: app)?.resourceURL else {
             error = "Profile TIFF export requires a local installation of Lightroom Classic."
@@ -754,14 +754,15 @@ final class Library {
         }
         let panel = NSSavePanel()
         panel.title = title
-        let clarity = switch photo.profileCamera {
-        case .q3, .zr, .r6, .a7iv, .iphone: "Monochrome approximates +8 Clarity. "
-        case .gr3: "Monochrome approximates +8 Clarity at ISO 320–500 and omits it otherwise. "
-        default: "Monochrome omits +8 Clarity. "
+        let detail = switch (profile, photo.profileCamera) {
+        case (.importColor, _): "This approximates Lightroom Classic’s default sharpening and color noise reduction. "
+        case (.monochrome, .gr3): "Monochrome approximates +8 Clarity at ISO 320–500 and omits it otherwise. "
+        case (.monochrome, .canon5d4): "Monochrome omits +8 Clarity. "
+        case (.monochrome, _): "Monochrome approximates +8 Clarity. "
+        case (.color, _): ""
         }
-        panel.message = "Use Lightroom Classic’s local \(profile.rawValue) profile at 0 EV with As Shot white balance. " +
-            "The full-size 16-bit ProPhoto RGB TIFF skips edits and crops. " +
-            (profile == .monochrome ? clarity : "") + "Choose a new filename."
+        panel.message = "Use Lightroom Classic’s local \(profile.lookName) profile at 0 EV with As Shot white balance. " +
+            "The full-size 16-bit ProPhoto RGB TIFF skips edits and crops. " + detail + "Choose a new filename."
         panel.allowedContentTypes = [.tiff]
         panel.nameFieldStringValue = photo.url.deletingPathExtension().lastPathComponent + "-\(profile.rawValue).tif"
         guard panel.runModal() == .OK, let url = panel.url else { return }
