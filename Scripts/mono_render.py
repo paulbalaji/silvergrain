@@ -1,4 +1,4 @@
-"""Render one SDR Monochrome TIFF from a Q3 or iPhone 18 Pro DNG and synthetic controls."""
+"""Render one SDR Monochrome TIFF from a Q3, GR III or iPhone 18 Pro DNG and synthetic controls."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -25,9 +25,13 @@ def render(raw, dcp, profile, output, *, renderer, measured_tone, hue_chart, per
         raise ValueError("Expected a regular DNG file")
     with tifffile.TiffFile(raw) as dng:
         model = dng.pages[0].tags.valueof(272) if dng.pages else None
-    mode = {"LEICA Q3": "--q3-sdr", "iPhone 18 Pro": "--iphone-sdr"}.get(model)
+    mode = {
+        "LEICA Q3": "--q3-sdr",
+        "RICOH GR III": "--gr3-sdr",
+        "iPhone 18 Pro": "--iphone-sdr",
+    }.get(model)
     if mode is None:
-        raise ValueError("Expected a Q3 or iPhone 18 Pro DNG")
+        raise ValueError("Expected a Q3, GR III or iPhone 18 Pro DNG")
 
     if not profile.is_file():
         raise ValueError("Expected a regular Monochrome profile")

@@ -39,7 +39,7 @@ class MonoRenderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "regular"):
             self.render()
         self.raw.unlink()
-        self.source("Other")
+        self.source("RICOH GR IIIx")
         with self.assertRaisesRegex(ValueError, "DNG"):
             self.render()
         self.out.write_bytes(b"original")
@@ -69,7 +69,11 @@ class MonoRenderTests(unittest.TestCase):
              patch.object(mono_render.subprocess, "run") as run, \
              patch.object(mono_render.look_replay, "replay") as replay, \
              patch.object(mono_render.mono_detail, "render") as detail:
-            for model, mode in (("LEICA Q3", "--q3-sdr"), ("iPhone 18 Pro", "--iphone-sdr")):
+            for model, mode in (
+                ("LEICA Q3", "--q3-sdr"),
+                ("RICOH GR III".ljust(19), "--gr3-sdr"),  # Padded TIFF Model tag.
+                ("iPhone 18 Pro", "--iphone-sdr"),
+            ):
                 self.source(model)
                 for ev in (False, True):
                     run.reset_mock()

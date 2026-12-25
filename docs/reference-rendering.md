@@ -1005,10 +1005,12 @@ We rejected the shadow change. Keep the replay experimental.
 Use this offline SDR experiment with the [hue chart](#measure-monochrome-by-hue-before-tone)
 and measured tone ramp from the same Lightroom release, process and build.
 The subject needs no Lightroom export. Supply a matching local Adobe
-Standard DCP for the iPhone rear module or Adobe Standard v2 for the Q3,
-the same Adobe Monochrome XMP used for calibration and a new TIFF path.
+Standard DCP for the GR III or iPhone rear module, or Adobe Standard v2
+for the Q3. Use the same Adobe Monochrome XMP as the calibration and
+choose a new TIFF path.
 To build RenderPairs, run the neutral command for the
-[Q3](raw-profiles.md#render-a-q3-sdr-comparison) or the
+[Q3](raw-profiles.md#render-a-q3-sdr-comparison),
+[GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison) or
 [iPhone](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison).
 Choose a fresh destination for that neutral TIFF. The script below
 renders its own inputs and needs a separate output path.
@@ -1020,9 +1022,10 @@ renders its own inputs and needs a separate output path.
 
 Add `--perturbed` for +1 EV. Both native renders use that exposure.
 The script keeps intermediate TIFFs in a temporary directory and writes
-a grayscale ProPhoto RGB16 TIFF. The Q3 uses the paired replay above.
-The iPhone 18 Pro linear DNG path also adjusts smooth shadows. Both
-approximate the profile’s +8 Clarity. The app and import paths are unchanged.
+a grayscale ProPhoto RGB16 TIFF. The Q3 and GR III use the paired replay
+above. The iPhone 18 Pro linear DNG path also adjusts smooth shadows.
+All three approximate the profile’s +8 Clarity. The app and import
+paths are unchanged.
 
 On iPhone, the extra correction applies where the smoothed hue projection
 exceeds native Monochrome by more than 0.5 L\*. Move halfway toward the
@@ -1071,6 +1074,37 @@ Each frame improved on all five measures and retained its native black
 and white masks. One photo accounted for 2,400,629 of the 2,795,965
 fewer pixels at ΔE00 ≥ 3. The seven +1 EV outputs matched the earlier
 paired replay pixel for pixel, including the two with drifting targets.
+
+#### Compare the paired replay on the Ricoh GR III
+
+We used the [34 public GR III files](raw-profiles.md#check-clockwise-gr-iii-portraits)
+at ISO 100 to 500, including development files and similar scenes. The
+replay used the Q3 method without fitting any new parameters. Both inputs
+came from `--gr3-sdr`. Each comparison used 24 million pixels against
+normal Adobe Monochrome in Lightroom Classic 16.1, process 15.4.
+We compared the profile change from neutral at the same exposure.
+
+| Measure across 34 files | Native 0 EV | Replay 0 EV | Native +1 EV | Replay +1 EV |
+|---|---:|---:|---:|---:|
+| Mean ΔE00 | 0.42698 | 0.31633 | 0.53170 | 0.39756 |
+| Mean frame p95 ΔE00 | 1.40662 | 1.01976 | 1.59423 | 1.14043 |
+| Mean Y SSIM | 0.996614 | 0.998103 | 0.995178 | 0.997182 |
+| Pixels at ΔE00 ≥ 3 of 816,000,000 | 3,114,179 | 968,010 | 4,697,703 | 1,439,995 |
+| Mean profile change error, RMS L\* | 0.77072 | 0.53645 | 0.87746 | 0.60029 |
+
+All 68 comparisons improved on all five measures, with fewer missed,
+spurious and reversed Y gradients and identical black and white masks.
+At each exposure, five files had more pixels where the replay missed
+a strong profile change. We counted a miss when Lightroom changed
+lightness by more than 1 L\* and the replay changed it by less than
+0.25 L\*. Keep this an offline option.
+
+We required matching repeats for each Lightroom target and neutral.
+All nine registration tiles aligned on every comparison. Where Lightroom
+produced different Monochrome exports across runs, the table counts
+one repeated version per file and exposure. Three additional Monochrome
+versions also showed lower mean and p95 ΔE00 and higher Y SSIM. We
+excluded them from the table so each file has equal weight.
 
 ### Measure the isolated Monochrome detail response
 
