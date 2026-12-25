@@ -51,7 +51,7 @@ int32_t sg_q3_import_pair(const uint8_t *bytes, size_t len, const uint8_t *profi
                           size_t width, size_t height, const uint8_t *table,
                           size_t table_len, const uint8_t *points, size_t points_len);
 
-// Q3 untouched Adobe Color import detail, ISO 100 to 500.
+// Q3 untouched Adobe Color import detail, ISO 100 to 500 or 3200 to 12500.
 int32_t sg_q3_import_detail(const uint8_t *bytes, size_t len, const uint8_t *profile,
                             size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                             const uint8_t *table, size_t table_len, const uint8_t *points,

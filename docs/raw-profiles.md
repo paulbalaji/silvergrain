@@ -6587,9 +6587,9 @@ would introduce new clipping.
 We compared 14 public untouched imports with Lightroom Classic 16.1
 build 202612111216, process 15.4. All used Adobe Color, As Shot white
 balance, sharpening 40 and colour noise reduction 25. A through G,
-Q1 through Q5, Q7 and Q8 all informed development. Q6 at ISO 8000
-is outside the tested range. Each reference repeated exactly within
-its batch. The first four rows average 14 full-frame measurements.
+Q1 through Q5, Q7 and Q8 all informed development. We tested Q6 at
+ISO 8000 in the [high-ISO comparison](#compare-high-iso-q3-import-detail).
+Each reference repeated exactly within its batch. The first four rows average 14 full-frame measurements.
 
 | Measure | Regular import | Detail |
 |---|---:|---:|
@@ -6994,3 +6994,66 @@ channel at zero or 65,535. Keep all 60,318,720 pixels per frame in
 the denominator. The mean would still be 1.18583 on H2 and 1.70502
 on H3. Earlier clipping in the camera pipeline can also change
 nearby pixels that never reach an output endpoint.
+
+### Compare high ISO Q3 import detail
+
+Use the same full-size Q3 DNG, local Adobe Standard v2 DCP and Adobe
+Color XMP as [the import comparison](#compare-a-q3-untouched-import).
+Choose a new TIFF.
+
+```sh
+Scripts/zig.sh render -- --q3-import-detail "$raw" "$dcp" "$out" "$color_xmp"
+```
+
+At ISO 3200 to 12500 this diagnostic starts with the camera-space
+filter above and the usual import sharpening. The [low-ISO
+pass](#compare-native-q3-import-detail) still covers ISO 100 to 500.
+The command rejects the gap between those ranges. The paired export
+and the calibrated replay remain limited to the lower range.
+
+We measured the difference from Lightroom in D50 Lab. A local
+correction combines axial and diagonal differences with differences
+two pixels away. Its shadow adjustment uses lightness variance, ISO
+and the blue white balance gain. The first version introduced colour
+on a synthetic grey step and missed more 4×4 colour transitions on
+H2, H3 and H5. The revised filter leaves pixels alone if colour is
+constant along the horizontal or vertical axis. Diagonal coloured
+edges can still shift. It restores weak colour differences between adjacent
+pixels and between smoothed samples three pixels apart. It retains the
+original pixel if a channel starts or finishes at either endpoint.
+
+Each comparison below uses all 60,318,720 pixels of an untouched
+Lightroom Classic 16.1 import, build 202612111216, process 15.4.
+All six used As Shot white balance, sharpening 40 and colour noise
+reduction 25. Every reference repeated exactly, including across
+a second capture of H1 through H5. All 54 required tiles and 461 of
+462 additional tiles aligned at zero shift. The same H5 tile remained
+ambiguous. All six public exposures from one shoot informed the work.
+
+| Frame | ISO | Import mean ΔE00 | Detail mean ΔE00 | Import p95 ΔE00 | Detail p95 ΔE00 | Import Y SSIM | Detail Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Q6 | 8000 | 2.56363 | 1.99061 | 6.03836 | 4.93560 | 0.991242 | 0.993180 |
+| H1 | 8000 | 2.57254 | 2.27511 | 5.64066 | 5.06534 | 0.987231 | 0.990410 |
+| H2 | 3200 | 1.21745 | 1.14760 | 2.89775 | 2.78647 | 0.993411 | 0.995261 |
+| H3 | 6400 | 1.76542 | 1.58828 | 4.06822 | 3.75592 | 0.992816 | 0.994774 |
+| H4 | 12500 | 3.27841 | 2.72056 | 7.88854 | 6.62682 | 0.988756 | 0.990850 |
+| H5 | 5000 | 1.93450 | 1.77359 | 4.23026 | 3.93489 | 0.987282 | 0.990259 |
+
+All six now pass Y SSIM. Only H2 passes p95 and all six still miss
+mean ΔE00. Across 361,912,320 pixels the count at ΔE00 ≥ 3 dropped
+from 79,475,409 to 58,267,168. Each exposure improved in linear Y
+RMSE and in all eight whole-frame gradient checks. Missed coherent
+colour changes fell from 1,047,559 to 613,614 at pixel scale and
+from 23,086 to 21,428 at 4×4 scale. Both counts improved on every
+exposure. Fewer changes reversed or appeared on flat areas.
+
+The correction weakens colour contrast. Mean projected gain across
+the six exposures fell from 0.840 to 0.734 at pixel scale and from
+0.906 to 0.883 at 4×4 scale. Splitting the gradient checks into six
+brightness ranges revealed 16 regressions in 288 comparisons. On Q6,
+the range from linear Y 1/64 up to 1/32 gained 35,246 spurious colour
+transitions. H2 colour gradient MAE rose in every range at linear
+Y of 0.01 and above. H4 missed 8,417 more luminance changes below
+0.01. The black endpoint mismatch above remains. Keep this
+comparison separate from the default import, controlled profile tests
+and desktop renderer.

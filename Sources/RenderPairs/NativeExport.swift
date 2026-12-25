@@ -127,7 +127,7 @@ enum NativeExport {
         }
         let interpolation = switch mode {
         case .iphoneSDR: "linear DNG"
-        case .q3ImportDetail: "relative + low-ISO detail"
+        case .q3ImportDetail: "relative + import detail"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
         case .q3SDR, .q3Import, .q3ImportPair: "relative"
@@ -266,7 +266,7 @@ enum NativeExport {
                     throw Failure("GR III detail requires a supported ISO 500 DNG.")
                 }
                 if status == 9 && mode == .q3ImportDetail {
-                    throw Failure("Q3 import detail requires ISO 100 to 500.")
+                    throw Failure("Q3 import detail requires ISO 100 to 500 or 3200 to 12500.")
                 }
                 if status == 9 && mode == .q3ImportPair {
                     throw Failure("Q3 import pair requires ISO 100–500.")

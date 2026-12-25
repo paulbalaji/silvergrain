@@ -8,6 +8,7 @@ const gr3 = @import("gr3_dng.zig");
 const phone = @import("iphone_frame.zig");
 const ricoh = @import("gr3_frame.zig");
 const q3_detail = @import("q3_detail.zig");
+const q3_noise = @import("q3_import_noise.zig");
 const gr3_detail = @import("gr3_detail.zig");
 const bayer = @import("bayer.zig");
 const q3 = @import("q3_render.zig");
@@ -290,15 +291,18 @@ pub const Render = struct {
 
     fn importStrip(self: *const Render, allocator: std.mem.Allocator, begin: usize, finish: usize) !void {
         const w = self.width;
-        // Retain two sharpened rows on either side of the detail strip.
-        const use_detail = switch (self.sensor) {
-            .q3 => self.q3_detail_pass,
+        // Two response rows, one blur row and three for the wider colour comparison.
+        // Low-ISO Q3 and Ricoh detail use two rows and the plain Look.
+        const noise = self.q3_detail_pass and q3_noise.supported(self.import_iso);
+        const paired_detail = switch (self.sensor) {
+            .q3 => self.q3_detail_pass and !noise,
             .gr3_shoulder => true,
             .gr3 => |mode| mode != .standard,
             else => false,
         };
-        const start = if (use_detail) begin -| 2 * w else begin;
-        const end = if (use_detail) @min(self.camera.len, finish + 2 * w) else finish;
+        const extra = if (noise) q3_noise.halo * w else if (paired_detail) 2 * w else 0;
+        const start = begin -| extra;
+        const end = @min(self.camera.len, finish + extra);
         // Both Sony layouts measured 1.33 BaselineSharpness. Its wider
         // kernel needs four rows before the seven-row scene colour halo.
         const sharpness: f64 = if (self.sensor == .a7iv) 1.33 else 1;
@@ -310,7 +314,7 @@ pub const Render = struct {
         defer allocator.free(rgb);
         // Keep the unfiltered Look for the entire detail neighbourhood.
         // The Q3 paired output only owns this worker's non-overlapping rows.
-        const detail_plain = if (use_detail) try allocator.alloc([4]u16, end - start) else null;
+        const detail_plain = if (paired_detail) try allocator.alloc([4]u16, end - start) else null;
         defer if (detail_plain) |ref| allocator.free(ref);
         const plain = detail_plain orelse if (self.plain) |out| out[start..end] else null;
         if (self.sensor == .zr)
@@ -331,15 +335,13 @@ pub const Render = struct {
         else
             sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, top, sharpness);
         if (status != 0) return error.InvalidSample;
-        if (detail_plain) |ref| {
-            if (self.sensor == .q3) {
-                // Match the native half of --q3-import-pair, including the halo.
-                for (output, rgb[start - first .. end - first]) |*sharp, original| {
-                    sharp.* = sharpenLightness(table, original, sharp.*);
-                }
+        if (self.q3_detail_pass) {
+            for (output, rgb[start - first .. end - first]) |*sharp, original| {
+                sharp.* = sharpenLightness(table, original, sharp.*);
             }
-            return self.importDetail(allocator, output, ref, start, begin, finish);
+            if (noise) return q3_noise.filter(allocator, table, output, w, begin - start, self.rgba[begin..finish], self.import_iso, self.transform.neutral);
         }
+        if (detail_plain) |ref| return self.importDetail(allocator, output, ref, start, begin, finish);
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
             // The Q3, Sony and ZR controls restore the original chroma after sharpening.
             // Ricoh and Canon keep the full RGB result at unit sharpness.
@@ -1018,7 +1020,9 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     if (w != @as(usize, @intFromFloat(geometry[0])) or h != @as(usize, @intFromFloat(geometry[1]))) return 2;
     const calibration = dng.q3Calibration(data) catch return 3;
     const iso = if (treatment == .imported) dng.q3ImportIso(data) catch return 9 else 0;
-    if (output != .standard and (iso < 100 or iso > 500)) return 9;
+    const low_iso = iso >= 100 and iso <= 500;
+    if (output == .pair and !low_iso) return 9;
+    if (output == .detail and !low_iso and !q3_noise.supported(iso)) return 9;
     // The fitted SDR response requires default black treatment, no
     // profile tone curve and a non-negative exposure offset for the early shoulder.
     const p = profiles.parse(dcp) catch return 4;
@@ -1390,6 +1394,18 @@ test "imports at both sharpening radii match one continuous pass across every wo
     for (&native, expected) |*pixel, rgba| pixel.* = rgba[0..3].*;
     job.rgba = &expected;
     try job.importDetail(alloc, &native, &plain, 0, 0, count);
+    try std.testing.expectEqualSlices([4]u16, &expected, &actual);
+    // Feed the high-ISO filter a complete, independently sharpened
+    // render. Compare every worker seam and the final short strip.
+    job.q3_detail_pass = false;
+    job.import_iso = 8000;
+    try job.importStrip(alloc, 0, count);
+    for (&native, expected) |*pixel, rgba| pixel.* = rgba[0..3].*;
+    job.rgba = &actual;
+    job.q3_detail_pass = true;
+    try job.render();
+    try std.testing.expect(!std.mem.eql([4]u16, &expected, &actual));
+    try q3_noise.filter(alloc, table, &native, width, 0, &expected, job.import_iso, transform.neutral);
     try std.testing.expectEqualSlices([4]u16, &expected, &actual);
     job.q3_detail_pass = false;
     const patch = job.sensor.q3;
