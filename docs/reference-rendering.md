@@ -783,15 +783,28 @@ at least 3 L*. Where the reference changes by more than 1 L* in either
 direction, count opposite signs as reversed and changes smaller than
 0.25 L* in magnitude as missed. The counts can overlap.
 
-When the native neutral renders are unchanged between versions, append
-`--neutral "$neutral_zero" "$neutral_plus"`. Supply two additional
-standalone ProPhoto RGB16 files from the same RAW. Match the Look’s
-white balance and camera profile, including Adobe Standard v2 on the Q3.
-Check the exposure order. The test requires
-a brighter +1 EV neutral and checks registration against Lightroom and
-both versions of the Look. Omit this option if the underlying neutral
-render changed. In that case compare each version with its own neutral
-using the [profile comparison](#measure-the-change-from-neutral).
+Append `--neutral "$neutral_zero" "$neutral_plus"` to compare both
+Looks with one unchanged pair of native neutral renders. If the renderer
+also changes neutral, pass the old pair to `--neutral` and the new pair to
+`--after-neutral`.
+
+```sh
+"$py" Scripts/exposure_response.py --color \
+  --zero "$pair" 4 --plus "$plus" 5 \
+  --before "$old_zero" "$old_plus" --after "$new_zero" "$new_plus" \
+  --neutral "$old_neutral_zero" "$old_neutral_plus" \
+  --after-neutral "$new_neutral_zero" "$new_neutral_plus"
+```
+
+Use separate ProPhoto RGB16 files for every argument, even when the two
+versions give identical pixels at 0 EV. Match the RAW, white balance and
+camera profile, including Adobe Standard v2 on the Q3. Each neutral pair
+must brighten at +1 EV and align with Lightroom and its corresponding
+Look. With two pairs, `neutral` reports the change in L* from 0 to +1 EV
+against Lightroom’s neutral change. A regression such as `neutral.reversed`
+fails the comparison even if the Look improves. Repeat with `--monochrome`
+and the two Monochrome pairs. A changed neutral can affect both profile
+scores even when only one Look changed.
 
 The ordinary exposure score still measures L*. With `--neutral`,
 `effects.zero` and `effects.plus` also compare the Look minus neutral

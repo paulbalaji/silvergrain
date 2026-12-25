@@ -111,7 +111,7 @@ def _report(totals, pixels, strong, space):
     return dict(space=space, pixels=pixels, strong=int(strong), before=old, after=new, worse=worse)
 
 
-def _profile(looks, anchors, native, monochrome):
+def _profile(looks, neutrals, monochrome):
     """Compare signed Look changes with the same native neutral for both trials."""
     height, width = looks[0][0].shape[:2]
     totals = np.zeros((3, 2, 5))
@@ -125,7 +125,7 @@ def _profile(looks, anchors, native, monochrome):
     for top in range(0, height, 128):
         rows = slice(top, top + 128)
         effects = []
-        for look, neutral in zip(looks, (anchors, native, native)):
+        for look, neutral in zip(looks, neutrals):
             zero, plus = (look_effect._change(n[rows], image[rows], monochrome)
                           for n, image in zip(neutral, look))
             effects.append((zero, plus, plus - zero))
@@ -144,14 +144,16 @@ def _profile(looks, anchors, native, monochrome):
             for name, total, count in zip(("zero", "plus", "response"), totals, strong)}
 
 
-def measure(zero, plus, before, after, *, monochrome=False, neutral=None):
+def measure(zero, plus, before, after, *, monochrome=False, neutral=None, after_neutral=None):
+    if after_neutral is not None and neutral is None:
+        raise ValueError("--after-neutral requires --neutral for the before renders")
     low, settings, source = _target(*zero, plus=False, monochrome=monochrome)
     high, adjusted, other = _target(*plus, plus=True, monochrome=monochrome)
     if settings != adjusted:
         raise ValueError("Lightroom build, process or camera profile changed")
     if source != other:
         raise ValueError("Expected the same RAW, Look profile and white balance")
-    _separate((zero[0], plus[0]), (*before, *after, *(neutral or ())))
+    _separate((zero[0], plus[0]), (*before, *after, *(neutral or ()), *(after_neutral or ())))
 
     primary = {}
 
@@ -188,17 +190,28 @@ def measure(zero, plus, before, after, *, monochrome=False, neutral=None):
                   look="Adobe Monochrome" if monochrome else "Adobe Color",
                   **_compare(reference, old, new, monochrome))
     if neutral is not None:
-        native = pair(neutral)
         align("reference_neutral", *controls)
-        align("native_neutral", *native)
-        if not reference_run.brightened(*native):
-            raise ValueError("Expected a brighter native neutral at +1 EV")
+
+        def checked_neutral(files, name):
+            images = pair(files)
+            align(name + "_neutral", *images)
+            if not reference_run.brightened(*images):
+                raise ValueError("Expected a brighter native neutral at +1 EV")
+            return images
+
+        previous = checked_neutral(neutral, "native")
+        current = previous if after_neutral is None else checked_neutral(after_neutral, "after")
         for i, step in enumerate(("zero", "plus")):
-            align("neutral_" + step, native[i], controls[i])
+            align("neutral_" + step, previous[i], controls[i])
+            if after_neutral is not None:
+                align("after_neutral_" + step, current[i], controls[i])
             align("reference_effect_" + step, reference[i], controls[i])
-            align("before_effect_" + step, old[i], native[i])
-            align("after_effect_" + step, new[i], native[i])
-        result["effects"] = _profile((reference, old, new), controls, native, monochrome)
+            align("before_effect_" + step, old[i], previous[i])
+            align("after_effect_" + step, new[i], current[i])
+        if after_neutral is not None:
+            result["neutral"] = _compare(controls, previous, current, monochrome=False)
+            result["worse"].extend("neutral." + key for key in result["neutral"]["worse"])
+        result["effects"] = _profile((reference, old, new), (controls, previous, current), monochrome)
         for name, scores in result["effects"].items():
             result["worse"].extend(f"effects.{name}.{key}" for key in scores["worse"])
     return result
@@ -214,7 +227,9 @@ def main(argv=None):
     for name in ("before", "after"):
         parser.add_argument("--" + name, nargs=2, required=True, type=Path, metavar=("EV0", "EV1"))
     parser.add_argument("--neutral", nargs=2, type=Path, metavar=("EV0", "EV1"),
-                        help="Also check profile effects against an unchanged native neutral pair")
+                        help="Native neutral pair for both versions, or for before with --after-neutral")
+    parser.add_argument("--after-neutral", nargs=2, type=Path, metavar=("EV0", "EV1"),
+                        help="With --neutral, check a changed neutral pair and each Look against its own neutral")
     args = parser.parse_args(argv)
     try:
         zero, plus = ((Path(root), int(index)) for root, index in (args.zero, args.plus))
@@ -222,7 +237,7 @@ def main(argv=None):
         parser.error("Expected integer frame numbers")
     try:
         result = measure(zero, plus, args.before, args.after, monochrome=args.monochrome,
-                         neutral=args.neutral)
+                         neutral=args.neutral, after_neutral=args.after_neutral)
     except ValueError as exc:
         parser.error(str(exc))
     except (OSError, TypeError, KeyError, IndexError, AttributeError):

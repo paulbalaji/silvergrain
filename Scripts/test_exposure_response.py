@@ -144,6 +144,63 @@ class ExposureResponseTests(unittest.TestCase):
             self.assertAlmostEqual(response[key]["rms"], np.sqrt(np.mean(delta**2)))
             self.assertEqual(response[key]["ge3"], np.count_nonzero(delta >= 3))
 
+    def test_changed_neutral_can_regress_under_an_unchanged_mono_look(self):
+        zero, plus = self.base + 1000, self.bright + 1000
+        before = self.neutrals(zero, plus)
+        after = self.root / "new_n0.tif", self.root / "new_n1.tif"
+        self.write(after[0], zero)
+        changed = plus.copy()
+        changed[-1, -1, 1] = 0
+        self.write(after[1], changed)
+        status, result = self.cli("--monochrome", "--neutral", *map(str, before),
+                                  "--after-neutral", *map(str, after))
+        self.assertEqual(status, 1)
+        self.assertEqual(result["before"], result["after"])
+        self.assertEqual(result["neutral"]["after"]["ge3"], 1)
+        self.assertIn("neutral.ge3", result["worse"])
+        self.assertIn("effects.response.ge3", result["worse"])
+        self.assertEqual(result["effects"]["zero"]["worse"], [])
+        self.assertEqual(result["effects"]["response"]["before"]["rms"], 0)
+
+    def test_color_uses_each_versions_reset_and_plus_neutrals(self):
+        low, high = self.base.copy(), self.bright.copy()
+        low[..., 1] += 500
+        high[..., 1] += 3000
+        neutral = self.neutrals(self.base + 1000, self.bright + 1000)
+        next_pair = self.root / "new_n0.tif", self.root / "new_n1.tif"
+        for i, rgb in enumerate((low, high)):
+            self.write(self.before[i], rgb)
+            self.write(self.after[i], rgb)
+            offset = (self.base if i == 0 else self.bright) + 1000
+            offset[..., 2] += 5000 if i == 0 else 1000
+            self.write(next_pair[i], offset)
+        result = exposure_response.measure(self.zero, self.plus, self.before, self.after,
+                                           neutral=neutral, after_neutral=next_pair)
+        a, b = (prophoto.lab(prophoto.read_tiff(path)) for path in next_pair)
+        error = (b - prophoto.lab(self.bright + 1000)) - (a - prophoto.lab(self.base + 1000))
+        score = result["effects"]["response"]
+        self.assertEqual(score["before"]["rms"], 0)
+        self.assertAlmostEqual(score["after"]["rms"], np.sqrt((error**2).sum(axis=-1).mean()))
+        self.assertIn("effects.response.rms", result["worse"])
+
+    def test_after_neutral_requires_an_independent_aligned_pair(self):
+        old = self.neutrals(self.base, self.bright)
+        a, b = self.root / "n0.tif", self.root / "n1.tif"
+        self.write(a, self.base)
+        self.write(b, self.bright)
+
+        def reject(before, after, message):
+            with self.assertRaisesRegex(ValueError, message):
+                exposure_response.measure(self.zero, self.plus, self.before, self.after,
+                                          monochrome=True, neutral=before, after_neutral=after)
+
+        reject(None, (a, b), "requires")
+        reject(old, (a, old[1]), "separate")
+        reject(old, (a, self.after[1]), "separate")
+        reject(old, (b, a), "brighter")
+        self.write(b, np.roll(self.bright, 2, axis=0))
+        reject(old, (a, b), "aligned")
+
     def test_mono_uses_rgb_neutral_and_preserves_last_pixel(self):
         zero = self.base + 1000
         plus = self.bright + 1000
@@ -171,7 +228,7 @@ class ExposureResponseTests(unittest.TestCase):
         changed = np.concatenate((neutral[:, :1] + 2000, a[:, 1:2], b[:, 2:]), axis=1)
         pair = neutral, neutral
         for mono in (True, False):
-            effects = exposure_response._profile(((a, b), (a, b), (a, changed)), pair, pair, mono)
+            effects = exposure_response._profile(((a, b), (a, b), (a, changed)), (pair, pair, pair), mono)
             self.assertEqual(effects["plus"]["after"]["reversed"], 0)
             self.assertEqual(effects["response"]["strong"], 3)
             self.assertEqual(effects["response"]["after"]["reversed"], 1)
