@@ -1080,7 +1080,7 @@ For the [EOS R6 Mark III](#compare-monochrome-on-r6-mark-iii-files),
 use a supported upright ISO 100 RAW CR3 or its lossless DNG conversion.
 
 To build RenderPairs, run the neutral command for the
-[EOS R6 Mark III](raw-profiles.md#compare-an-original-r6-mark-iii-cr3),
+[EOS R6 Mark III](raw-profiles.md#export-a-controlled-r6-mark-iii-tiff),
 [Q3](raw-profiles.md#render-a-q3-sdr-comparison),
 [GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison),
 [EOS 5D Mark IV](raw-profiles.md#render-a-5d-mark-iv-sdr-comparison),
