@@ -755,8 +755,7 @@ final class Library {
         let panel = NSSavePanel()
         panel.title = title
         let clarity = switch photo.profileCamera {
-        case .q3, .zr, .r6: "Monochrome approximates +8 Clarity. "
-        case .a7iv: "Monochrome approximates +8 Clarity on compressed ISO 250 and omits it on lossless ISO 100. "
+        case .q3, .zr, .r6, .a7iv: "Monochrome approximates +8 Clarity. "
         case .gr3: "Monochrome approximates +8 Clarity at ISO 320–500 and omits it otherwise. "
         default: "Monochrome omits +8 Clarity. "
         }

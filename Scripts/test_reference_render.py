@@ -871,7 +871,7 @@ class SDRTests(unittest.TestCase):
             with tifffile.TiffFile(raw) as original:
                 exif = original.pages[0].tags.valueof(34665)
                 if camera == "A7IV":
-                    compressed = original.pages[0].pages[0].compression == 32767
+                    compression = original.pages[0].pages[0].compression
             iso = exif.get("ISOSpeedRatings") if isinstance(exif, dict) else None
         minimum_iso = 320 if camera == "GR3" else 100
         levels = []
@@ -880,7 +880,8 @@ class SDRTests(unittest.TestCase):
             replay = render(path, mono, "--replay-source", *exposure)
             self.check_replay_pixels(native, replay)
             if camera == "A7IV":
-                self.assertEqual(identical(native, replay), not (compressed and iso == 250))
+                measured = (compression, iso) in ((32767, 250), (7, 100))
+                self.assertEqual(identical(native, replay), not measured)
             elif isinstance(iso, int) and not minimum_iso <= iso <= 500:
                 self.assertTrue(identical(native, replay))
             levels.append(np.mean(prophoto.y(replay[::32, ::32])))

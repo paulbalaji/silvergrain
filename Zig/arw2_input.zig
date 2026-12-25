@@ -28,7 +28,7 @@ pub const Input = struct {
     neutral: [3]f64,
     iso: u16,
 
-    fn supportsProfile(self: *const Input) bool {
+    pub fn supportsProfile(self: *const Input) bool {
         const measured = switch (self.layout) {
             .compressed => self.iso == 250,
             .lossless => self.iso == 100,

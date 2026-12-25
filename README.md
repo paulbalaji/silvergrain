@@ -127,7 +127,7 @@ The 6048 × 4032 ProPhoto RGB16 TIFF uses As Shot white balance at 0 EV and the 
 
 Select one upright, full-size Sony α7 IV ARW with embedded lateral correction data. Use compressed at ISO 250 or lossless at ISO 100. Choose **File → Export Sony α7 IV TIFF → Adobe Color…** or **Adobe Monochrome…** and a new filename. Silvergrain reads Adobe Standard and the selected Look from the local Lightroom Classic installation.
 
-The [7008 × 4672 ProPhoto RGB16 TIFF](docs/raw-profiles.md#render-a-sony-sdr-comparison) uses As Shot white balance at 0 EV and the original’s lateral chromatic aberration correction. It skips edits, crops, distortion correction and lens shading. Monochrome approximates +8 Clarity on compressed ISO 250 and omits it on lossless ISO 100. Develop and JPEG export still use Apple RAW.
+The [7008 × 4672 ProPhoto RGB16 TIFF](docs/raw-profiles.md#render-a-sony-sdr-comparison) uses As Shot white balance at 0 EV and the original’s lateral chromatic aberration correction. It skips edits, crops, distortion correction and lens shading. Monochrome approximates +8 Clarity on compressed ISO 250 and lossless ISO 100. Develop and JPEG export still use Apple RAW.
 
 ### Name, size and post-process exports
 

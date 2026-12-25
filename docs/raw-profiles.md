@@ -6001,8 +6001,8 @@ uses the same controlled Adobe Color and Adobe Monochrome renderer at
 0 EV. It checks the original for the ILCE-7M4 model, upright orientation,
 the full-size mosaic and active lateral correction tables. The measured
 combinations are compressed ISO 250 and lossless ISO 100. Monochrome
-approximates +8 Clarity on compressed ISO 250 and omits it on lossless
-ISO 100. Both skip optional import distortion and shading, import detail
+approximates +8 Clarity on both. Both profiles skip optional import
+distortion and shading, import detail
 and Develop adjustments. Neutral, +1 EV and high ISO remain offline.
 
 Before the contrast pass, desktop exports matched the offline renderer exactly on six public ARWs
@@ -6019,8 +6019,7 @@ shows the worst value of each metric across the six frames.
 On the single compressed ISO 250 original, a local lightness pass now
 reduces fine peaks and adds broader contrast in the midtones. It leaves
 deep shadows and highlights alone. At +1 EV the correction reaches
-further into the shadows. We kept the lossless path unchanged after
-trials introduced false edges or missed more strong profile changes.
+further into the shadows.
 
 Each row covers 32,741,376 pixels from the same ARW against repeated
 Lightroom Classic 16.1 exports (build 202612111216, process 15.4).
@@ -6043,6 +6042,36 @@ but raised the RMS error in the change from 0.3750 to 0.3918 L*. With
 the lower gains above it fell to 0.3546 L*. Pixels with an error of
 at least 3 L* in the change fell from 10,827 to 10,795. The two
 exposures do not establish transfer to another scene.
+
+The lossless ISO 100 files need a lighter correction. Applying the
+compressed settings at 0 EV missed 599 additional edges on one frame
+after 4×4 pooling. Reducing the fine correction and tapering contrast
+below 30 L* at 0 EV and 36 L* at +1 EV cut misses by 19 on that frame.
+At +1 EV the broad correction only brightens the lighter side of edges.
+
+These are averages of full-frame measurements against repeated controlled
+Lightroom exports from the same version. Each frame has 32,741,376 pixels.
+All nine required tiles aligned. At +1 EV one frame aligned on 76 of 77
+additional tiles. We excluded a fifth +1 EV frame with only eight required
+tiles aligned.
+
+| Exposure | Frames | Mean ΔE00 before | Mean ΔE00 after | Mean p95 ΔE00 before | Mean p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 EV | 5 | 0.47516 | 0.46427 | 1.49499 | 1.44229 | 0.996506 | 0.996668 |
+| +1 EV | 4 | 0.51243 | 0.50383 | 1.46667 | 1.43873 | 0.996291 | 0.996443 |
+
+Every frame improved on the three measures above, Y RMSE, the change
+in L* from neutral and the count of pixels at or above 3 ΔE00. On the
+four matched pairs, mean RMS error in the change from 0 to +1 EV fell
+from 0.37672 to 0.36870 L*. Pixels with at least 3 L* of error in that
+change fell from 105,192 to 103,414 across 130,965,504 pixels.
+
+Whole-frame gradient error and missed, reversed and spurious edge counts
+fell at both scales. Across brightness bands, 250 of 432 checks improved,
+164 tied and 18 worsened, including up to 25 more misses in a pooled band.
+Mean ΔE00 rose in 45 of 576 regions across the 8×8 grids, by at most
+0.03260. Black and white masks stayed unchanged. These are calibration
+results on five public files from one zoom lens.
 
 The [paired replay](reference-rendering.md#compare-the-paired-replay-on-the-sony-α7-iv)
 supplies its own contrast. To reproduce its original Monochrome input,
@@ -6157,7 +6186,7 @@ Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$color_plus" "$color" --pertu
 Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$mono_plus" "$mono" --perturbed
 ```
 
-The following comparison predates local contrast on compressed ISO 250.
+The following comparison predates local contrast on both measured layouts.
 Lightroom Classic 16.1 reproduced all nine exports per frame across two
 runs on seven public ARWs. We compared the +1 EV Looks to their own repeats
 and the neutral render to the two independent +1 EV neutral exports. Each
