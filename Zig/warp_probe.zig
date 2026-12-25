@@ -33,6 +33,13 @@ fn cubic(t: f64) [4]f64 {
     return .{ outer(1 - t), inner(t), inner(1 - t), outer(t) };
 }
 
+// Rotated camera rows round up and can reach phase 32.
+const phases = blk: {
+    var weights: [33][4]f64 = undefined;
+    for (&weights, 0..) |*row, i| row.* = cubic(@as(f64, @floatFromInt(i)) / 32);
+    break :blk weights;
+};
+
 pub fn sampleCubic(input: [*]const Camera, width: usize, height: usize, c: usize, i: usize, j: usize, u: f64, v: f64) ?f64 {
     return sample4x4(input, width, height, c, i, j, cubic(u), cubic(v));
 }
@@ -183,9 +190,9 @@ fn warp(
                 if (Pixel == Camera and bicubic) {
                     // Quantise in sensor coordinates. Orientation 8 reverses
                     // upright y, so flooring the sensor phase rounds y up.
-                    const tx = @floor(u * 32) / 32;
-                    const ty = (if (rotated) @ceil(v * 32) else @floor(v * 32)) / 32;
-                    dst[c] = @floatCast(sample4x4Strided(input, width, height, stride, c, i, j, cubic(tx), cubic(ty)) orelse return 2);
+                    const tx: usize = @intFromFloat(@floor(u * 32));
+                    const ty: usize = @intFromFloat(if (rotated) @ceil(v * 32) else @floor(v * 32));
+                    dst[c] = @floatCast(sample4x4Strided(input, width, height, stride, c, i, j, phases[tx], phases[ty]) orelse return 2);
                     continue;
                 }
                 const right = i + @as(usize, @intFromBool(u != 0));
@@ -209,6 +216,35 @@ fn warp(
 
 const testing = std.testing;
 const identity: Radial = @splat(.{ 1, 0, 0, 0 });
+
+test "camera phase table matches the cubic polynomial bit for bit" {
+    for (phases, 0..) |weights, i| {
+        const expected = cubic(@as(f64, @floatFromInt(i)) / 32);
+        try testing.expectEqualSlices(u8, std.mem.asBytes(&expected), std.mem.asBytes(&weights));
+    }
+}
+
+test "upright and rotated camera phases match direct cubic samples" {
+    var input: [6 * 6]Camera = undefined;
+    for (&input, 0..) |*p, i| p.* = @splat(@intCast(i * i * 137 % 65536));
+    const planes: Radial = .{ .{ 1.5, 0, 0, 0 }, identity[1], identity[2] };
+    // Moving the centre by twice the requested fraction places (2,2)
+    // at exactly (2+u,2+v). Visit boundaries and midpoints of all bins.
+    for (0..64) |x| {
+        const u = @as(f64, @floatFromInt(x)) / 64;
+        for (0..64) |y| {
+            const v = @as(f64, @floatFromInt(y)) / 64;
+            for ([_]bool{ false, true }) |rotated| {
+                var out: [1]RGB = undefined;
+                try testing.expectEqual(0, sg_warp_camera(&input, 6, 6, &out, 2, 2, 1, 1, 2 - 2 * u, 2 - 2 * v, 4, &planes, true, rotated));
+                const tx = @floor(u * 32) / 32;
+                const ty = (if (rotated) @ceil(v * 32) else @floor(v * 32)) / 32;
+                const expected: f32 = @floatCast(sampleCubic(&input, 6, 6, 0, 2, 2, tx, ty).?);
+                try testing.expectEqual(expected, out[0][0]);
+            }
+        }
+    }
+}
 
 test "camera warp uses active margins and rejects unsupported footprints" {
     var input: [8 * 6]Camera = undefined;
