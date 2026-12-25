@@ -200,6 +200,7 @@ pub const Render = struct {
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
     gr3_mono_pass: bool = false,
+    gr3_whites: ?headroom.PatchShoulder = null,
 
     // The R6 strip still holds the original filtered samples here.
     // Measure the change in peak code with the longer shoulder.
@@ -1279,6 +1280,10 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
             .{ .gr3 = if (detail_import) .detail else if (!iso500) .standard else if (replay_only) .replay else .iso500 },
         .import_iso = iso,
         .gr3_mono_pass = mono_pass,
+        .gr3_whites = if (mono_iso == 200 and !perturbed and look != null and ramp > 1 and input.black == 64 and input.white == 16312)
+            gr3Shoulder(transform.neutral, ramp, .prophoto, 0, false) catch return 4
+        else
+            null,
         .look = look,
         .treatment = treatment,
         .camera = frame[0 .. w * h],
@@ -1428,6 +1433,22 @@ fn runProfile(settings: Render) c_int {
     }
     defer if (job.decode) |table| allocator.destroy(table);
     job.render() catch return 7;
+    if (job.gr3_whites) |curve| {
+        const strength = gr3_mono.whiteStrength(job.rgba);
+        if (strength == 0) return 0;
+        const table = allocator.create([65536]f64) catch return 7;
+        defer allocator.destroy(table);
+        decodeTable(table);
+        // Reuse the same camera samples, black estimate and Look. Keep
+        // the original grey in alpha until the rolling pass has finished.
+        job.sensor = .{ .gr3_shoulder = curve };
+        for (job.rgba, job.camera, 0..) |*p, rgb, i| {
+            const grey = p[0];
+            const alternate = if (table[grey] > 0.75) proPhoto(scene.luminance(job.develop(i) catch return 7)) else grey;
+            p.* = .{ alternate, grey, @min(rgb[0], rgb[1], rgb[2]), grey };
+        }
+        gr3_mono.finishWhites(job.rgba, job.width, table, strength);
+    }
     return 0;
 }
 

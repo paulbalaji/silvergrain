@@ -1,4 +1,4 @@
-// Controlled GR III Adobe Monochrome at ISO 100.
+// Controlled GR III Adobe Monochrome at ISO 100 and 200.
 const std = @import("std");
 const scene = @import("import_scene.zig");
 const dng = @import("gr3_dng.zig");
@@ -80,10 +80,41 @@ fn span(position: usize, size: usize) usize {
     return @min(position + radius + 1, size) - (position -| radius);
 }
 
+// Tiny speculars do not give reliable evidence of a clipped scene.
+// Ease in across half a percentage point around 1% white coverage.
+pub fn whiteStrength(pixels: []const Pixel) f64 {
+    var clipped: usize = 0;
+    for (pixels) |p| clipped += @intFromBool(p[0] == 65535);
+    const fraction = @as(f64, @floatFromInt(clipped)) / @as(f64, @floatFromInt(pixels.len));
+    return std.math.clamp((fraction - 0.0075) / 0.005, 0, 1);
+}
+
+// At ISO 200 the 0 EV projection can clip before the +1 EV shoulder.
+// Only borrow darker detail from the shoulder where a sensor channel
+// still has headroom. Preserve the ordinary projection below 3/4 Y.
+fn white(p: Pixel, count: usize, samples: usize, decode: *const [65536]f64, strength: f64) u16 {
+    if (count * 8 <= samples or p[0] >= p[3] or p[2] == 65535) return p[3];
+    const y = decode[p[3]];
+    if (y <= 0.75) return p[3];
+    const support = @as(f64, @floatFromInt(count)) / @as(f64, @floatFromInt(samples));
+    const t = @min(1, (support - 0.125) * 4);
+    const headroom = 1 - @as(f64, @floatFromInt(p[2])) / 65535;
+    const drop = @min((y - 0.75) / 4, y - decode[p[0]]) * headroom / 4;
+    return scene.proPhoto(y - strength * t * t * (3 - 2 * t) * drop);
+}
+
+pub fn finishWhites(pixels: []Pixel, width: usize, decode: *const [65536]f64, strength: f64) void {
+    filter(.whites, pixels, width, decode, strength);
+}
+
+pub fn finish(comptime plus: bool, pixels: []Pixel, width: usize, decode: *const [65536]f64) void {
+    filter(if (plus) .red else .blue, pixels, width, decode, 1);
+}
+
 // Count only in-frame samples, including at the corners.
 // Only green is overwritten, after saving its membership.
 // Red and the original grey code stay immutable through the last row.
-pub fn finish(comptime plus: bool, pixels: []Pixel, width: usize, decode: *const [65536]f64) void {
+fn filter(comptime mode: enum { red, blue, whites }, pixels: []Pixel, width: usize, decode: *const [65536]f64, strength: f64) void {
     const height = pixels.len / width;
     std.debug.assert(width <= dng.width and width >= side and height >= side);
     var ring: [side][dng.width]u8 = undefined;
@@ -94,7 +125,11 @@ pub fn finish(comptime plus: bool, pixels: []Pixel, width: usize, decode: *const
             if (row >= side) col.* -= slot[x];
             if (row < height) {
                 const pixel = pixels[row * width + x];
-                slot[x] = if (plus) @intFromBool(pixel[0] != 0) else blue(pixel);
+                slot[x] = switch (mode) {
+                    .red => @intFromBool(pixel[0] != 0),
+                    .blue => blue(pixel),
+                    .whites => @intFromBool(decode[pixel[3]] > 0.75),
+                };
                 col.* += slot[x];
             }
         }
@@ -106,7 +141,8 @@ pub fn finish(comptime plus: bool, pixels: []Pixel, width: usize, decode: *const
         for (start..start + width, 0..) |i, x| {
             if (x > radius) count -= columns[x - radius - 1];
             if (x + radius < width) count += columns[x + radius];
-            pixels[i][1] = project(plus, pixels, i, width, count, rows * span(x, width), decode);
+            const samples = rows * span(x, width);
+            pixels[i][1] = if (mode == .whites) white(pixels[i], count, samples, decode, strength) else project(mode == .red, pixels, i, width, count, samples, decode);
         }
     }
     for (pixels) |*p| p.* = .{ p[1], p[1], p[1], 65535 };
@@ -209,4 +245,40 @@ test "GR III plus one red support respects luminance, coverage and endpoints" {
     pixels[i] = red;
     finish(true, &pixels, side, table);
     for (pixels) |pixel| try std.testing.expectEqual(Pixel{ full, full, full, 65535 }, pixel);
+}
+
+test "GR III broad whites need both scene coverage and local recoverable detail" {
+    const table = try std.testing.allocator.create([65536]f64);
+    defer std.testing.allocator.destroy(table);
+    @import("sdr_profile.zig").decodeTable(table);
+    var pixels: [40 * 40]Pixel = @splat(@splat(0));
+    @memset(pixels[0..12], @splat(65535));
+    try std.testing.expectEqual(0, whiteStrength(&pixels));
+    @memset(pixels[12..16], @splat(65535));
+    try std.testing.expectApproxEqAbs(0.5, whiteStrength(&pixels), 1e-12);
+    @memset(pixels[16..21], @splat(65535));
+    try std.testing.expectEqual(1, whiteStrength(&pixels));
+
+    const sample: Pixel = .{ 48000, 0, 0, 65535 };
+    const full = white(sample, 3, 8, table, 1);
+    const partial = white(sample, 2, 8, table, 1);
+    try std.testing.expectEqual(scene.proPhoto(1 - 1.0 / 64.0), full);
+    try std.testing.expect(full < partial and partial < 65535);
+    try std.testing.expectEqual(65535, white(sample, 1, 8, table, 1));
+    for ([_]Pixel{ .{ 0, 0, 0, 55000 }, .{ 65535, 0, 0, 60000 }, .{ 0, 0, 65535, 65535 } }) |p| {
+        try std.testing.expectEqual(p[3], white(p, 8, 8, table, 1));
+    }
+    @memset(&pixels, sample);
+    finishWhites(&pixels, 40, table, 1);
+    for (pixels) |p| try std.testing.expectEqual(Pixel{ full, full, full, 65535 }, p);
+
+    // Enter local support at the same luminance where the recovery
+    // starts. A later threshold can reverse a flat, rising ramp.
+    var previous: u16 = 0;
+    for (55850..56010) |code| {
+        @memset(&pixels, .{ 55000, 0, 16000, @intCast(code) });
+        finishWhites(&pixels, 40, table, 1);
+        try std.testing.expect(pixels[0][0] >= previous);
+        previous = pixels[0][0];
+    }
 }

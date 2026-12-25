@@ -5669,6 +5669,45 @@ RGB16 hashes after sharing the SDR renderer. Changing only the GR III
 EXIF ISO to 3200 on a test copy gave the same import as the offline
 pipeline. This checks the ISO input and noise filter on the same data.
 
+#### GR III clipped highlights in Adobe Monochrome at ISO 200
+
+At 0 EV, clipping in camera space could leave a highlight brighter
+than its +1 EV counterpart. The native SDR renderer now makes a second
+estimate for bright pixels using the same camera samples, black level
+and Look with the [GR III highlight shoulder](#recover-gr-iii-highlights-at-0-ev).
+It uses the darker estimate only where the sensor retains headroom.
+Even with full support the change cannot exceed 1/64 in linear Y.
+
+This applies to controlled 0 EV Adobe Monochrome at ISO 200 with black
+64, white 16312 and gain above one. The weight rises from zero to full
+as the fraction of pure white output goes from 0.75% to 1.25%. Inside
+a 29 × 29 window it also requires more than one eighth of the pixels
+above 0.75 linear Y and reaches full local weight at three eighths.
+Small speculars alone were unreliable. Adobe Color, untouched import,
+neutral, replay and the separate reduced preview skip this step.
+
+Three of 34 Photography Blog originals triggered recovery. All three
+informed the fit, and 10 and 11 are similar. Each row compares
+24,000,000 pixels with the repeated Lightroom Classic 16.1 export at
+0 EV. A white disagreement means exactly one image reached code 65535.
+
+| Sample | Mean ΔE00 before | Mean ΔE00 after | White disagreements before (pixels) | White disagreements after (pixels) | Y SSIM before | Y SSIM after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 65 | 0.560020 | 0.552856 | 299,898 | 10,182 | 0.994338 | 0.994808 |
+| 10 | 0.622982 | 0.614956 | 738,384 | 284,973 | 0.994220 | 0.994720 |
+| 11 | 0.503813 | 0.499911 | 363,702 | 113,472 | 0.996017 | 0.996311 |
+
+The change introduced 22 new white disagreements. Each frame improved
+overall on that count, p95 ΔE00 and linear Y RMSE. All 27 registration
+tiles stayed aligned. All 360 gradient checks across the five scales
+and six bands below improved or tied.
+
+Only 65 and 10 had matching neutral controls for the 0 to +1 EV
+comparison. Of 46,922,830 pixels where Lightroom changed by more
+than 1 L* in either direction, 458,630 moved the opposite way before
+recovery and 2,225 after. Sample 11 counts only at 0 EV. Transfer to
+other shoots remains unverified.
+
 #### GR III warm highlights in Adobe Monochrome at ISO 100
 
 At +1 EV the brightest red areas in two public GR III originals were
