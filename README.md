@@ -91,7 +91,7 @@ This command supports the [tested linear DNG layout](docs/raw-profiles.md#compar
 
 Select one [supported 48 MP iPhone 18 Pro DNG](docs/raw-profiles.md#render-an-iphone-18-pro-sdr-comparison). Choose **File → Export iPhone TIFF → Adobe Color…** or **Adobe Monochrome…** and a new filename. Silvergrain reads the original to identify the main, ultra wide or telephoto camera. It uses the matching Adobe Standard camera profile and selected Look from a local installation of Lightroom Classic. Lightroom can stay closed.
 
-The full-size 16-bit ProPhoto RGB TIFF uses As Shot white balance at 0 EV and skips Develop edits and crops. Monochrome omits +8 Clarity. For the original’s embedded look, use [Export Unedited ProRAW TIFF](#export-an-unedited-proraw-tiff). Develop previews and JPEG exports still use Apple RAW.
+The full-size 16-bit ProPhoto RGB TIFF uses As Shot white balance at 0 EV and skips Develop edits and crops. Monochrome [approximates +8 Clarity](docs/raw-profiles.md#check-iphone-monochrome-contrast). For the original’s embedded look, use [Export Unedited ProRAW TIFF](#export-an-unedited-proraw-tiff). Develop previews and JPEG exports still use Apple RAW.
 
 ### Export a 5D Mark IV profile TIFF
 

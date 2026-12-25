@@ -1038,6 +1038,16 @@ from 1.234 to 1.256 and the count at ΔE00 ≥ 3 from 491 to 853.
 For the [profile effect](#measure-the-change-from-neutral), keep using
 the regular neutral at the matching exposure.
 
+The [native iPhone Monochrome export](raw-profiles.md#check-iphone-monochrome-contrast)
+now includes local contrast. For the calibrated replay, use the earlier
+Monochrome projection below. Omit `--perturbed` at 0 EV.
+`Scripts/mono_render.py` requests this input automatically and applies
+its own detail pass once.
+
+```sh
+Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" mono-source.tif "$mono_xmp" --replay-source --perturbed
+```
+
 Repeat the paired replay with `--iphone-sdr` neutral and Monochrome
 renders from three public iPhone 18 Pro linear DNGs. Each rear camera
 contributed one photo at 0 and +1 EV. All three photos came from the

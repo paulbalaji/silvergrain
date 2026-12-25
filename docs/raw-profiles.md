@@ -4727,10 +4727,12 @@ Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" mono.tif "$mono_xmp"
 
 The Zig decoder handles the measured big-endian DNG 1.6 layout with
 48 interleaved lossless JPEG tiles, predictor 7 and orientation 6.
-It skips the preview and mask. All 18 native renders at 0 and +1 EV
-matched the Python comparisons below exactly in upright 16-bit
-ProPhoto RGB.
-Both paths omit the Monochrome Look’s +8 Clarity.
+It skips the preview and mask. Native Monochrome now
+[approximates +8 Clarity](#check-iphone-monochrome-contrast) at 0 and +1 EV.
+For the Python comparisons below, append `--replay-source` to the
+Monochrome command before any `--perturbed` flag. This omits local
+contrast and retains the earlier matching projection. Leave neutral
+and Adobe Color unchanged.
 
 To cross-check using the comparison environment, install a lossless
 JPEG decoder and supply the matching reference TIFF.
@@ -4827,6 +4829,50 @@ light sources and exposure levels before changing the desktop renderer.
 The comparison covers controlled SDR only. The default Apple ProRaw
 import, mosaic files and Develop edits remain separate.
 
+#### Check iPhone Monochrome contrast
+
+The iPhone profile TIFF command now approximates Adobe Monochrome’s
++8 Clarity. It applies local contrast in lightness after turning the
+linear DNG upright. A correction using the four adjacent pixels
+preserves weak edges. The File menu command uses As Shot at 0 EV.
+RenderPairs applies the same correction at 0 and +1 EV. The
+[offline replay](reference-rendering.md#check-the-native-iphone-monochrome-baseline)
+still uses its calibrated inputs.
+
+We used one public 48 MP DNG from each rear camera at both exposures.
+All six Lightroom Classic 16.1 Monochrome references at process 15.4
+repeated exactly. All 54 required tiles and 462 extra tiles aligned at
+zero displacement. These three photographs came from the same shoot
+and informed the adjustment. Each comparison covers 48,771,072 pixels.
+
+| Adobe Monochrome at 0 and +1 EV | Before | After |
+|---|---:|---:|
+| Average frame mean ΔE00 | 0.78315 | 0.68283 |
+| Average frame p95 ΔE00 | 1.75901 | 1.60494 |
+| Average linear Y SSIM | 0.996759 | 0.997453 |
+| Average linear Y RMSE | 0.012057 | 0.011733 |
+| Pixels with ΔE00 ≥ 3 of 292,626,432 | 634,956 | 87,207 |
+| Mean absolute Y gradient error across 585,168,192 adjacent pairs | 0.000876 | 0.000855 |
+| Missed gradients | 805,921 | 604,267 |
+| Reversed gradients | 261,365 | 230,187 |
+| Spurious gradients | 4,344,348 | 3,829,916 |
+
+All six passed before and after. Each improved on the first four
+measures and all four whole-frame gradient measures. The black and
+white masks stayed identical. The change resolved 548,657 severe
+errors and introduced 908. Some brightness bands lost detail. The
+largest increases in a single band were 17 missed, 150 reversed and
+311 spurious gradients.
+
+Against 218,129,801 strong Lightroom changes from neutral, reversals
+fell from 1,933,532 to 1,640,487 and misses from 3,224,713 to 2,817,250.
+Pooled RMS error in the L* change from 0 to +1 EV fell from 0.99561 to
+0.96135. All three cameras improved on this measure. The Ultra Wide
+added nine pixels with exposure response error of at least three L*
+units, while the Main removed 149. Repeat on an independent shoot
+before extending this result to other scenes. Untouched import,
+Develop and unedited ProRAW exports are separate.
+
 #### Check iPhone neutral at +1 EV
 
 The reference capture already exports a neutral frame with
@@ -4906,6 +4952,7 @@ scoring commands to check RenderPairs directly.
   "$plus/mono/$frame.tif" "$plus/mono_repeat/$frame.tif" --gradients
 ```
 
+The table uses the earlier Monochrome projection before local contrast.
 All 15 control exports matched the earlier capture in RGB16. All six
 profile pairs repeated exactly, with 54 required and 462 additional
 tiles aligned at zero displacement. Each row covers 48,771,072 pixels.
