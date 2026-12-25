@@ -5235,6 +5235,49 @@ RGB16 hashes after sharing the SDR renderer. Changing only the GR III
 EXIF ISO to 3200 on a test copy gave the same import as the offline
 pipeline. This checks the ISO input and noise filter on the same data.
 
+#### GR III blue tones in Adobe Monochrome at ISO 100
+
+At 0 EV, projecting the Monochrome Look directly to D50 luminance
+made some saturated blues too light. That understated the change in
+lightness at +1 EV. The renderer now retains the linear ProPhoto Look
+channels alongside the original grey code until it can measure blue
+coverage in a 29 × 29 neighbourhood. The adjustment starts above one
+eighth coverage and fades near the boundaries of the blue region.
+Averaging red over the four adjacent Bayer sites and limiting the
+correction at weak edges preserves more local contrast than subtracting
+blue excess directly.
+
+This applies only to controlled 0 EV Adobe Monochrome at ISO 100.
+The +1 EV projection, calibrated replay source, neutral, Adobe Color
+and import paths are unchanged. The [seven-camera baseline](reference-rendering.md#seven-camera-sdr-exposure-response)
+predates this adjustment.
+
+Both affected originals are from the same Photography Blog shoot.
+Both informed the fit. Each has 24,000,000 pixels. The two Lightroom
+batches agreed on the neutral exports at both exposures for each file.
+The last two rows measure the error in the lightness change from
+0 to +1 EV. The other rows compare 0 EV alone.
+
+| Measure | 41 before | 41 after | 43 before | 43 after |
+|---|---:|---:|---:|---:|
+| Mean ΔE00 | 0.25828 | 0.24396 | 0.29601 | 0.29187 |
+| p95 ΔE00 | 1.20573 | 1.10763 | 1.43699 | 1.38837 |
+| Linear Y SSIM | 0.998387 | 0.998514 | 0.998140 | 0.998176 |
+| Pixels at ΔE00 ≥ 3 | 11,111 | 8,383 | 248,701 | 246,001 |
+| Response RMS (L*) | 0.62027 | 0.53582 | 0.84665 | 0.83582 |
+| Response error ≥ 3 L* in magnitude (pixels) | 324,077 | 74,818 | 488,304 | 429,739 |
+
+Neither frame changed its black or white mask. We checked mean absolute
+gradient error and counts of missed, reversed and spurious gradients
+in six reference brightness bands. All four measures improved or tied
+in every band at full resolution and after averaging linear Y in 2 × 2,
+4 × 4, 8 × 8 and 16 × 16 blocks. An earlier correction reduced the
+response error further on 41 but introduced extra coarse edges.
+
+The other ten ISO 100 originals retained identical RGB16 pixels.
+None had a comparable area of saturated blue. This leaves transfer to
+an independent shoot with similar blues unverified.
+
 #### Ten GR III scenes at ISO 100 to 500
 
 We added nine public DNGs from the [Photography Blog GR III review](https://www.photographyblog.com/reviews/ricoh_gr_iii_review)
