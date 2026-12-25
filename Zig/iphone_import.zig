@@ -1,4 +1,4 @@
-//! Offline SDR comparison for the embedded Apple ProRaw import.
+//! SDR rendering with the embedded Apple ProRaw profile.
 //! Adobe Standard, Adobe Color and Monochrome use the separate SDR path.
 const std = @import("std");
 const phone = @import("iphone_dng.zig");
@@ -206,11 +206,10 @@ const Render = struct {
     }
 
     fn write(self: *const Render, scratch: *const Scratch, y: usize) void {
-        const encode = @import("sdr_profile.zig").proPhotoCodes;
         var neighbors: [3][]const Sample = undefined;
         for (&neighbors, 0..) |*line, i| line.* = &scratch.detailed[@min((y + i) -| 1, height - 1) % 3];
         for (self.output[y * width ..][0..width], 0..) |*out, x| {
-            const codes = encode(smooth(neighbors, x));
+            const codes = scene.proPhotoCodes(smooth(neighbors, x));
             out.* = .{ codes[0], codes[1], codes[2], 65535 };
         }
     }
@@ -230,21 +229,43 @@ const Render = struct {
     }
 };
 
-pub fn render(bytes: []const u8, rgba: [*][4]u16, w: usize, h: usize) c_int {
+// Validate the layout and colour processing without decoding tiles or
+// allocating either full-resolution frame. Tile decoding can still fail.
+pub export fn sg_iphone_import_check(raw: [*]const u8, len: usize) c_int {
+    return render(raw[0..len], null);
+}
+
+pub export fn sg_iphone_import(raw: [*]const u8, len: usize, rgba: [*][4]u16, w: usize, h: usize) c_int {
     if (w != width or h != height) return 2;
+    return render(raw[0..len], rgba);
+}
+
+fn render(bytes: []const u8, output: ?[*][4]u16) c_int {
     const allocator = std.heap.page_allocator;
     const input = phone.parse(bytes) catch return 1;
     const profile = Profile.init(allocator, bytes, &input) catch return 3;
     defer profile.deinit(allocator);
     const m = transform(&input) catch return 3;
+    const rgba = output orelse return 0;
     const camera = frame.cameraFrame(allocator, &input) catch |err| return switch (err) {
         error.OutOfMemory => 3,
         else => 1,
     };
     defer allocator.free(camera);
-    const job = Render{ .profile = profile, .m = m, .exposure = @exp2(input.baseline), .camera = camera, .output = rgba[0 .. w * h] };
+    const job = Render{ .profile = profile, .m = m, .exposure = @exp2(input.baseline), .camera = camera, .output = rgba[0 .. width * height] };
     job.run(allocator) catch return 3;
     return 0;
+}
+
+test "embedded import rejects invalid DNGs and output sizes before writing" {
+    var pixel: [1][4]u16 = @splat(@splat(11));
+    try std.testing.expectEqual(@as(c_int, 1), sg_iphone_import_check("", 0));
+    const truncated = "MM\x00*\x00\x00\x00\x08";
+    try std.testing.expectEqual(@as(c_int, 1), sg_iphone_import_check(truncated, truncated.len));
+    try std.testing.expectEqual(@as(c_int, 2), sg_iphone_import("", 0, &pixel, 8064, 6048));
+    try std.testing.expectEqual(@as(c_int, 1), sg_iphone_import("", 0, &pixel, 6048, 8064));
+    try std.testing.expectEqual(@as(c_int, 2), sg_iphone_import("", 0, &pixel, 6048, 8063));
+    try std.testing.expectEqual([4]u16{ 11, 11, 11, 11 }, pixel[0]);
 }
 
 test "embedded matrix undoes analog balance once and keeps headroom for gain" {

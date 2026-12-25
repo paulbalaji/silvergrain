@@ -33,6 +33,8 @@ import SwiftUI
         print("PASS packaged Zig workspace, macOS shortcuts and temporary SQLite catalogue")
         try checkBasicReset(root)
         print("PASS Basic group resets, Auto Sync, Undo and Redo")
+        try checkProRAWSelection(root)
+        print("PASS single-photo ProRAW TIFF selection")
         try checkDetailReset(root)
         print("PASS explicit RAW detail resets, Auto Sync, Undo and Redo")
         try checkMixers(root)
@@ -56,10 +58,10 @@ import SwiftUI
     }
 }
 
-func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Photo {
+func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1, height: Int = 1) throws -> Photo {
     let record: [String: Any] = [
         "url": url.absoluteString, "digest": SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
-        "width": 1, "height": 1, "camera": camera, "lens": "", "capture": "2026:04:20 05:12:09", "settings": "",
+        "width": width, "height": height, "camera": camera, "lens": "", "capture": "2026:04:20 05:12:09", "settings": "",
         "tags": [], "focus": 0, "correctable": false, "flag": "none", "rating": 0, "photographer": "",
         "albums": ["Set"], "edits": try JSONSerialization.jsonObject(with: JSONEncoder().encode(Edits()))
     ]
@@ -216,6 +218,27 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
         guard try catalogue.load().map(\.edits) == expected else { throw Failure("Exposure match Redo") }
         undo.undo()
     }
+}
+
+@MainActor private func checkProRAWSelection(_ root: URL) throws {
+    let camera = "iPhone 18 Pro"
+    let dng = try workspacePhoto(root.appending(path: "phone.DNG"), bytes: Data([4]), camera: camera)
+    var first = try workspacePhoto(dng.url, bytes: Data([4]), camera: camera, width: 8064, height: 6048)
+    first.edits.exposure = 1
+    let jpeg = try workspacePhoto(root.appending(path: "phone.jpg"), bytes: Data([5]), camera: camera, width: 6048, height: 8064)
+    guard first.proRAWCandidate, !dng.proRAWCandidate,
+          !jpeg.proRAWCandidate else {
+        throw Failure("ProRAW camera, dimensions or extension")
+    }
+    let catalogue = try Catalogue(at: root.appending(path: "ProRAW"))
+    try catalogue.save([first, jpeg])
+    let lib = try Library(catalogue: catalogue)
+    lib.select(first)
+    guard lib.proRAWSelection?.id == first.id else { throw Failure("Selected ProRAW missing") }
+    lib.selected.insert(jpeg.id)
+    guard lib.proRAWSelection == nil else { throw Failure("Multiple ProRAW selection") }
+    lib.select(jpeg)
+    guard lib.proRAWSelection == nil else { throw Failure("JPEG selected for ProRAW export") }
 }
 
 @MainActor private func checkDetailReset(_ root: URL) throws {

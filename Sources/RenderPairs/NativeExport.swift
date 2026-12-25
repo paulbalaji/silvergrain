@@ -112,7 +112,7 @@ enum NativeExport {
             (try? FileManager.default.destinationOfSymbolicLink(atPath: output.path)) != nil {
             throw Failure("Destination already exists.")
         }
-        let look = arguments.count >= 4 && !monoNeutral ? try SDRLook(read(arguments[3], limit: 1 << 20)) : nil
+        let look = arguments.count >= 4 && !monoNeutral ? try SDRLook(Imaging.readCameraFile(URL(fileURLWithPath: arguments[3]), limit: 1 << 20)) : nil
         if mode.isImport && !embedded && look?.name != "Adobe Color" {
             throw Failure("\(mode.camera) import requires Adobe Color.")
         }
@@ -125,7 +125,7 @@ enum NativeExport {
         if mode == .a7ivMonoNoise && look?.monochrome != true {
             throw Failure("\(mode.rawValue) requires Adobe Monochrome.")
         }
-        let lens = mode.isA7IVImport ? try read(arguments[4], limit: 1 << 20) : nil
+        let lens = mode.isA7IVImport ? try Imaging.readCameraFile(URL(fileURLWithPath: arguments[4]), limit: 1 << 20) : nil
         let profile = embedded ? nil : arguments[1]
         let (image, unfiltered) = try render(original: arguments[0], profile: profile, mode: mode, look: look,
                                              lens: lens, perturbed: perturbed, monoNeutral: monoNeutral)
@@ -163,34 +163,12 @@ enum NativeExport {
         print("\(mode.camera) \(interpolation)\(exposure) · \(treatment)\(note) · \(image.width) × \(image.height)")
     }
 
-    private static func read(_ path: String, limit: Int) throws -> Data {
-        let url = URL(fileURLWithPath: path)
-        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-            throw Failure("Expected a regular file.")
-        }
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        guard let data = try file.read(upToCount: limit + 1), !data.isEmpty, data.count <= limit else {
-            throw Failure("Empty or oversized input.")
-        }
-        return data
-    }
-
-    // The standard ROMM colour space has a linear toe. The measured
-    // reference uses a single gamma of 461/256 over the full interval.
-    private static func proPhoto() -> CGColorSpace? {
-        CGColorSpace(calibratedRGBWhitePoint: [0.9642, 1, 0.8249], blackPoint: nil,
-                     gamma: Array(repeating: 461.0 / 256, count: 3),
-                     matrix: [0.797666111, 0.288037048, 0,
-                              0.135192313, 0.711877319, 0,
-                              0.031341576, 0.000085633, 0.8249])
-    }
-
     private static func render(original: String, profile: String?, mode: Mode, look: SDRLook?,
                                lens: Data?, perturbed: Bool, monoNeutral: Bool) throws -> (CGImage, CGImage?) {
         let sdr = mode != .q3Profile
-        let raw = try read(original, limit: 256 << 20)
-        let dcp = try profile.map { try read($0, limit: 64 << 20) }
+        let raw = try Imaging.readCameraFile(URL(fileURLWithPath: original), limit: 256 << 20)
+        guard let profile else { return (try Imaging.renderProRAW(raw), nil) }
+        let dcp = try Imaging.readCameraFile(URL(fileURLWithPath: profile), limit: 64 << 20)
         let shading = try lens.map(SonyShading.init)
         return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
@@ -221,9 +199,6 @@ enum NativeExport {
             try Task.checkCancellation()
             let status = pixels.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) -> Int32 in
                 let rgba = output.bindMemory(to: UInt16.self).baseAddress
-                guard let dcp else {
-                    return sg_iphone_import(source, bytes.count, rgba, width, height)
-                }
                 return dcp.withUnsafeBytes { input in
                     let profile = input.bindMemory(to: UInt8.self).baseAddress
                     guard sdr else {
@@ -301,23 +276,12 @@ enum NativeExport {
                 if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
                 if status == 4 { throw Failure("Unsupported or mismatched \(mode.camera) camera profile.") }
                 if status == 1 && mode.isPhone { throw Failure("Expected a supported linear iPhone 18 Pro DNG.") }
-                if status == 2 && mode == .iphoneImport { throw Failure("Invalid iPhone 18 Pro output dimensions.") }
-                if status == 3 && mode == .iphoneImport { throw Failure("Invalid embedded profile or iPhone 18 Pro processing failure.") }
                 if status == 1 && mode.isZR { throw Failure("Expected a supported upright lossless Nikon ZR NEF.") }
                 if status == 1 && mode.isA7IV { throw Failure("Expected a supported upright full-size α7 IV ARW.") }
                 throw Failure("Unsupported \(mode.camera) input or rendering failure (\(status)).")
             }
-            // The buffer is already encoded. A second Core Image render
-            // would introduce another colour transform and lose 16-bit precision.
-            let layout = CGBitmapInfo.byteOrder16Little.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
             func wrap(_ pixels: Data) throws -> CGImage {
-                guard let provider = CGDataProvider(data: pixels as CFData),
-                      let space = sdr ? proPhoto() : CGColorSpace(name: CGColorSpace.sRGB),
-                      let image = CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64,
-                                          bytesPerRow: width * 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: layout),
-                                          provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-                else { throw Failure("Cannot wrap rendered \(mode.camera) pixels.") }
-                return image
+                try Imaging.wrapCameraRGB16(pixels, width: width, height: height, proPhoto: sdr)
             }
             return try (wrap(pixels), plain.isEmpty ? nil : wrap(plain))
         }

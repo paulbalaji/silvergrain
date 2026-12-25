@@ -781,7 +781,7 @@ supplementary tiles per exposure aligned. We also exported all seven
 as sRGB16 with the fitted response and no reference TIFF. All channels
 were equal at every pixel in both formats. On the GR III and both CR2s
 the sRGB pixels repeated exactly. The ICC creation timestamps changed.
-The sRGB checks verify delivery only. The public set has no iPhone
+The sRGB checks verify delivery only. This comparison has no iPhone
 18 Pro Lightroom pair.
 
 ## Test sensor levels and highlight compression
@@ -4215,7 +4215,13 @@ python3 Scripts/reference_score.py "$out" "$pair/imported/$frame.tif" \
 This test targets the Apple Embedded Color Profile and Apple ProRaw Look
 that Lightroom Classic 16.1 selected at import, with sharpening 50 and
 colour noise reduction 25. Use `--iphone-sdr` below for the controlled
-Adobe profiles and +1 EV. The desktop app still uses Apple RAW.
+Adobe profiles and +1 EV.
+
+In the app, select one supported original and choose **File → Export
+Unedited ProRAW TIFF…**. This runs the same embedded-profile renderer.
+It ignores all Develop settings and requires a new TIFF path. The app
+verifies the selected original against its catalogue digest. Develop
+and JPEG export continue to use Apple RAW.
 
 The Zig path accepts the measured 48 MP rear-camera layout with
 orientation 6. It recovers the as-shot white from AnalogBalance and
@@ -4231,20 +4237,21 @@ neighbours. In midtones it smooths changes in hue more than changes in
 saturation. It skips the preview and semantic mask.
 Unsupported tables or curves fail without a fallback.
 
-We tested one development scene per lens. The desktop app passed
-none of the three imports. The offline renderer passed all three.
+We tested one development scene per lens. The default Apple RAW path
+missed all three import targets. Unedited ProRAW TIFF export passed all
+three and matched RenderPairs exactly, including on edited photos.
 Each 6048 × 8064 ProPhoto RGB16 render repeated exactly. All 27
 required tiles and 231 additional tiles aligned at zero displacement.
 
-| Rear camera | App mean ΔE00 | Offline mean ΔE00 | App p95 ΔE00 | Offline p95 ΔE00 | App Y SSIM | Offline Y SSIM |
+| Rear camera | Apple RAW mean ΔE00 | ProRAW TIFF mean ΔE00 | Apple RAW p95 ΔE00 | ProRAW TIFF p95 ΔE00 | Apple RAW Y SSIM | ProRAW TIFF Y SSIM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Main | 1.74554 | 0.69010 | 3.30584 | 2.15385 | 0.98709 | 0.99708 |
 | Ultra wide | 1.91247 | 0.42489 | 3.00712 | 1.19686 | 0.99151 | 0.99792 |
 | Telephoto | 1.03140 | 0.50739 | 2.56512 | 1.35291 | 0.98942 | 0.99812 |
 
 Pixels with ΔE00 ≥ 3 fell from 6,806,933 to 1,448,525 of 146,313,216.
-Of 292,584,096 adjacent pixel pairs, the app produced 287,882 false
-colour edges. The offline renderer produced 284,427, down from 319,526
+Of 292,584,096 adjacent pixel pairs, Apple RAW produced 287,882 false
+colour edges. The embedded renderer produced 284,427, down from 319,526
 with its previous detail filter. All three frames improved on mean and
 p95 ΔE00, Y SSIM, Y RMSE and the count of pixels with ΔE00 ≥ 3 against
 that filter. The new filter also reduced missed, reversed and false
@@ -4255,7 +4262,7 @@ Compared with the previous filter, eight of 144 gradient checks across
 six brightness bands got worse. Fine colour edges were slightly weaker
 on all three frames. Telephoto missed 102 of 1,048,568 strong colour
 edges between 4 × 4 blocks, up from 98. It still had 3,061 more false
-colour edges and 1,866 more reversed colour edges than the app. White clipping
+colour edges and 1,866 more reversed colour edges than Apple RAW. White clipping
 disagreements fell from 35,210 to 6,467 pixels on ultra wide but rose
 from 3,419 to 4,158 on main and from zero to 139 on telephoto.
 
@@ -5100,7 +5107,7 @@ This comparison starts with the same 48 eligible pairs and the [earlier sensor p
 | Adobe Color | 7/14 | 10/14 | 1.023 | 0.914 | 2.999 | 2.665 | 0.99812 | 0.99842 |
 | Untouched import | 5/16 | 7/16 | 1.103 | 1.057 | 3.037 | 2.882 | 0.99288 | 0.99310 |
 
-The [fitted response](#render-without-a-lightroom-capture) reproduced all 31 passes and 17 misses with the updated pipeline. Several treatments use the same exposure. The 48 comparisons cover 18 scenes, with one each for the GR III, α7 IV and 5D Mark IV. There is no iPhone 18 Pro reference. Untouched R6 Mark III exports remain unstable. This comparison excludes the app and Develop edits.
+The [fitted response](#render-without-a-lightroom-capture) reproduced all 31 passes and 17 misses with the updated pipeline. Several treatments use the same exposure. The 48 comparisons cover 18 scenes, with one each for the GR III, α7 IV and 5D Mark IV. This set excludes the iPhone 18 Pro. Untouched R6 Mark III exports remain unstable. This comparison excludes the app and Develop edits.
 
 ### Directional interpolation on Sony α7 IV ARW2
 
@@ -5133,7 +5140,7 @@ Directional interpolation with Keys alone missed at 1.150 mean and 3.458 p95. Ch
 
 Untouched import remains open. With directional interpolation and distortion enabled, replacing Keys with the same cubic sampler lowered Y SSIM from 0.98418 to 0.98272 and raised mean ΔE00 from 1.372 to 1.377. Keep that change out of the distortion path. Check another scene and lens before generalising.
 
-With this neutral result, the [six-camera offline comparison](#six-camera-offline-comparison) moves from 14/18 to 15/18 neutral passes. Adobe Color stays at 10/14 and untouched import at 7/16. There is still no iPhone 18 Pro comparison or Develop sign-off.
+With this neutral result, the [six-camera offline comparison](#six-camera-offline-comparison) moves from 14/18 to 15/18 neutral passes. Adobe Color stays at 10/14 and untouched import at 7/16. This six-camera comparison excludes the iPhone 18 Pro and Develop edits.
 
 #### Decode the compressed Sony mosaic in Zig
 

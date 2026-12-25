@@ -13,6 +13,11 @@ const wb = @import("dcp_neutral.zig");
 const Stage = enum(u8) { matrix, map, look, tone, colour_tone };
 const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover, early_white, canon_plus_one, iphone_plus_one };
 
+// Only the offline renderer accepts a standalone iPhone DCP.
+comptime {
+    @export(&wb.sg_iphone_neutral, .{ .name = "sg_iphone_neutral" });
+}
+
 pub const Response = [4097]f64;
 
 // Cubic Hermite fit to paired synthetic identity and default neutral ramps.

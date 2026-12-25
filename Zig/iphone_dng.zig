@@ -188,6 +188,8 @@ test "iPhone rear modules preserve signed calibration and all 48 sensor-order ti
     for (models) |name| {
         const data = fixture(name);
         const input = try parse(&data);
+        // A valid linear image alone lacks the embedded gain map and tone curve.
+        try std.testing.expectEqual(@as(c_int, 3), @import("iphone_import.zig").sg_iphone_import_check(&data, data.len));
         try std.testing.expectEqualStrings(name, input.model);
         try std.testing.expectEqual(-1, input.first[1]);
         try std.testing.expectEqual(2, input.second[8]);

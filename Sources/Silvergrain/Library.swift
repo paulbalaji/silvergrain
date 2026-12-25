@@ -735,6 +735,28 @@ final class Library {
         }
     }
 
+    var proRAWSelection: Photo? {
+        guard selected.count == 1, let photo = active, selected.contains(photo.id),
+              photo.proRAWCandidate else { return nil }
+        return photo
+    }
+
+    func exportUneditedProRAW() {
+        guard job == nil, !presenting, draft == nil, let photo = proRAWSelection else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export Unedited ProRAW TIFF"
+        panel.message = "Render the original iPhone 18 Pro DNG as a 16-bit ProPhoto RGB TIFF. " +
+            "Develop edits and crops are skipped. Choose a new filename."
+        panel.allowedContentTypes = [.tiff]
+        panel.nameFieldStringValue = photo.url.deletingPathExtension().lastPathComponent + "-ProRAW.tif"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        run { [self] in
+            status = "Rendering ProRAW TIFF…"
+            try await worker.exportUneditedProRAW(photo, to: url)
+            status = "Exported " + url.lastPathComponent
+        }
+    }
+
     func export(to folder: URL, options: ExportOptions, openInJPEGmini: Bool = false) {
         let items = selection
         run { [self] in

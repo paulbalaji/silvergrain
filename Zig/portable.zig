@@ -2,6 +2,7 @@ comptime {
     _ = @import("histogram.zig");
     _ = @import("render.zig");
     _ = @import("dng_warp.zig");
+    _ = @import("iphone_import.zig");
     _ = @import("warp_probe.zig");
     _ = @import("nikon_warp.zig");
     _ = @import("sony_ca.zig");

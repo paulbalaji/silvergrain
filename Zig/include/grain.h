@@ -30,6 +30,15 @@ bool sg_dng_requires_warp(const uint8_t *bytes, size_t len);
 bool sg_q3_geometry(const uint8_t *bytes, size_t len, double values[17]);
 bool sg_zr_rectilinear(const uint8_t *bytes, size_t len, double values[17]);
 
+// iPhone 18 Pro linear DNG, orientation 6. Preflight checks the layout and
+// embedded Apple profile without decoding the compressed tiles.
+// Both return 0 on success, 1 for unsupported input, 3 for a bad profile
+// or processing failure. Rendering also returns 2 for incorrect dimensions.
+int32_t sg_iphone_import_check(const uint8_t *raw, size_t len);
+// Upright 6048 x 8064 opaque native-endian ProPhoto RGBA16. Discard on error.
+int32_t sg_iphone_import(const uint8_t *raw, size_t len, uint16_t *rgba,
+                         size_t width, size_t height);
+
 // RenderPairs only. Opaque native-endian RGBA16 sRGB, one upright crop.
 // The caller supplies width * height * 4 disjoint output words. Discard on error.
 int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
@@ -62,11 +71,6 @@ int32_t sg_iphone_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                       size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                       const uint8_t *table, size_t table_len, const uint8_t *points,
                       size_t points_len, bool monochrome, bool perturbed, bool mono_neutral);
-
-// Untouched Apple ProRaw comparison. The linear DNG supplies the embedded
-// profile. Same upright 6048 x 8064 ProPhoto RGBA16 layout as sg_iphone_sdr.
-int32_t sg_iphone_import(const uint8_t *bytes, size_t len, uint16_t *rgba,
-                         size_t width, size_t height);
 
 // Same SDR layout and Look inputs. Query the oriented GR III crop first.
 bool sg_gr3_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);

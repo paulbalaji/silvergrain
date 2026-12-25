@@ -55,6 +55,8 @@ struct Silvergrain: App {
                     .disabled(library?.job != nil || library?.presenting == true)
                 Button("Export…") { library?.sheet = .export }.keyboardShortcut("e")
                     .disabled(library?.job != nil || library?.presenting == true || library?.current == nil)
+                Button("Export Unedited ProRAW TIFF…") { library?.exportUneditedProRAW() }
+                    .disabled(projects.busy || library?.proRAWSelection == nil)
             }
             CommandMenu("Settings") {
                 Button("Copy Settings…") { library?.beginSettings(.copySettings) }

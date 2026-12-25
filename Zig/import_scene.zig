@@ -1,4 +1,4 @@
-//! Untouched-import experiment in linear ProPhoto, before the SDR Look.
+//! Shared linear ProPhoto processing and RGB16 output for import renders.
 const std = @import("std");
 const chroma = @import("import_chroma.zig");
 const RGB = [3]f64;
@@ -11,6 +11,17 @@ pub const DetailSample = struct {
     delta: [3]f64,
     y: f64,
 };
+
+pub fn proPhoto(x: f64) u16 {
+    const quantize = @import("warp_probe.zig").quantize;
+    return quantize(std.math.pow(f64, std.math.clamp(x, 0, 1), 256.0 / 461.0) * 65535.0);
+}
+
+pub fn proPhotoCodes(linear: RGB) [3]u16 {
+    var codes: [3]u16 = undefined;
+    for (linear, &codes) |value, *code| code.* = proPhoto(@as(f32, @floatCast(value)));
+    return codes;
+}
 
 fn transfer(x: f64) f64 {
     return if (x > d * d * d) std.math.cbrt(x) else x / (3 * d * d) + 4.0 / 29.0;

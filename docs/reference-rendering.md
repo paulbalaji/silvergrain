@@ -75,8 +75,10 @@ The separate [offline iPhone comparison](raw-profiles.md#render-an-iphone-18-pro
 passed all nine controlled tests from the original DNGs. It uses a
 local Adobe Standard profile for each rear camera. A separate
 [embedded profile comparison](raw-profiles.md#compare-an-untouched-iphone-18-pro-import) passed
-all three untouched Apple ProRaw imports offline. Desktop rendering
-and Develop edits remain open.
+all three untouched Apple ProRaw imports. The desktop [unedited TIFF
+export](../README.md#export-an-unedited-proraw-tiff) matched those RGB16
+pixels on each original, including after a crop, +2 EV and Monochrome.
+The ordinary Develop and JPEG paths still use Apple RAW.
 
 ### Explicit zero sharpening in the app
 
@@ -204,7 +206,7 @@ uses a different pipeline.
 All 12 additional Monochrome frames repeated exactly in both renderers.
 All 108 required tiles aligned. Of 924 supplementary tiles, 922 aligned.
 One on Q3 E was ambiguous and one on Q3 F was weak. None of the 18
-frames met the absolute gate. The public set has no iPhone 18 Pro reference.
+frames met the absolute gate. These 18 frames exclude the iPhone 18 Pro.
 
 We tested the best possible error for **one shared curve applied after
 export**. This test allows any output gray for every distinct gray RGB16

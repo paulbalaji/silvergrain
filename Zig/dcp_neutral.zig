@@ -211,7 +211,7 @@ pub fn iphoneNeutral(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, 
 
 /// DNG tags 50721 and 50722 are row-major 3x3 matrices, 50727 is AnalogBalance.
 /// Returns kelvin and the DCP camera neutral relative to green on success.
-export fn sg_iphone_neutral(
+pub fn sg_iphone_neutral(
     profile_bytes: [*]const u8,
     length: usize,
     model: [*:0]const u8,
@@ -219,7 +219,7 @@ export fn sg_iphone_neutral(
     d65: [*]const f64,
     analog: *const [3]f64,
     result: *[4]f64,
-) c_int {
+) callconv(.c) c_int {
     const p = dcp.parse(profile_bytes[0..length]) catch return 1;
     result.* = iphoneNeutral(p, std.mem.span(model), a[0..9].*, d65[0..9].*, analog.*) catch |err|
         return if (err == error.WrongModel) 2 else 3;

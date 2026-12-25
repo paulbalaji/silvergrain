@@ -325,16 +325,12 @@ package actor Imaging {
     }
 
     func jpeg(_ image: CGImage, quality: Double) throws -> Data {
-        try encode(image, type: .jpeg, properties: [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-    }
-
-    private func encode(_ image: CGImage, type: UTType, properties: CFDictionary?) throws -> Data {
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw Failure("Cannot create image destination.")
         }
         // Encode rendered pixels only. Never pass through source EXIF or Develop XMP.
-        CGImageDestinationAddImage(destination, image, properties)
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw Failure("Cannot encode image.") }
         return data as Data
     }
@@ -519,9 +515,13 @@ package actor Imaging {
     }
 
     package func writeRenderedTIFF(_ image: CGImage, to destination: URL) throws {
-        try Task.checkCancellation()
-        let data = try encode(image, type: .tiff, properties: nil)
-        try Self.publish(to: destination) { try data.write(to: $0, options: .withoutOverwriting) }
+        try Self.publish(to: destination) { temporary in
+            guard let writer = CGImageDestinationCreateWithURL(temporary as CFURL, UTType.tiff.identifier as CFString, 1, nil) else {
+                throw Failure("Cannot create image destination.")
+            }
+            CGImageDestinationAddImage(writer, image, nil)
+            guard CGImageDestinationFinalize(writer) else { throw Failure("Cannot encode image.") }
+        }
     }
 
     package func writeRenderedJPEG(_ image: CGImage, to destination: URL, options: ExportOptions) throws {
