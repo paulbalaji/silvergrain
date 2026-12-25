@@ -190,6 +190,7 @@ pub const Render = struct {
     decode: ?*const [65536]f64 = null,
 
     plain: ?[][4]u16 = null,
+    q3_detail_output: ?[][4]u16 = null,
     q3_detail_pass: bool = false,
     texture: ?import_texture.Mode = null,
     import_iso: u16 = 0,
@@ -371,7 +372,17 @@ pub const Render = struct {
             }
             if (noise) return q3_noise.filter(allocator, table, output, w, begin - start, self.rgba[begin..finish], self.import_iso, self.transform.neutral);
         }
-        if (detail_plain) |ref| return self.importDetail(allocator, output, ref, start, begin, finish);
+        if (detail_plain) |ref| {
+            // Save the replay inputs before importDetail mutates the sharp strip.
+            // Neighbouring workers compute the same halo but never publish it.
+            if (self.plain) |dst| {
+                @memcpy(dst[begin..finish], ref[begin - start .. finish - start]);
+                for (self.rgba[begin..finish], output[begin - start .. finish - start]) |*pixel, code| {
+                    pixel.* = .{ code[0], code[1], code[2], 65535 };
+                }
+            }
+            return self.importDetail(allocator, output, ref, start, begin, finish);
+        }
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
             const code = switch (self.sensor) {
                 .q3, .a7iv, .zr => sharpenLightness(table, original, sharp),
@@ -425,7 +436,8 @@ pub const Render = struct {
                 sample.lab = lab;
             }
         }
-        for (self.rgba[begin..end], begin - first..) |*dst, i| {
+        const destination = self.q3_detail_output orelse self.rgba;
+        for (destination[begin..end], begin - first..) |*dst, i| {
             var code = sharp[i];
             if (refine) {
                 const lab = gr3_detail.refine(samples, self.width, i);
@@ -572,10 +584,10 @@ pub export fn sg_q3_sdr_replay(bytes: [*]const u8, len: usize, dcp: [*]const u8,
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .mono_replay, w, h, .monochrome, look, perturbed);
 }
 
-pub export fn sg_q3_import_pair(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, plain: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
+pub export fn sg_q3_import_pair(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, plain: [*][4]u16, detail_output: ?[*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
     const look = (readLook(table, table_len, points, points_len, false) catch return 8) orelse return 8;
     defer look.deinit();
-    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .{ .pair = plain }, w, h, .imported, look, false);
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .{ .pair = .{ .plain = plain, .detail = detail_output } }, w, h, .imported, look, false);
 }
 
 pub export fn sg_q3_import_detail(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
@@ -1321,7 +1333,7 @@ test "Q3 Monochrome sensor response fades in and leaves white fixed" {
     try std.testing.expectEqual(1, monoLuminance(1, 1));
 }
 
-const Q3Output = union(enum) { standard, mono_replay, pair: [*][4]u16, detail };
+const Q3Output = union(enum) { standard, mono_replay, pair: struct { plain: [*][4]u16, detail: ?[*][4]u16 }, detail };
 
 fn q3MonoContrast(output: Q3Output, treatment: Treatment, iso: u16) bool {
     return output == .standard and treatment == .monochrome and iso >= 100 and iso <= 500;
@@ -1334,12 +1346,14 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     const calibration = dng.q3Calibration(data) catch return 3;
     const iso = if (treatment == .imported) dng.q3ImportIso(data) catch return 9 else 0;
     const low_iso = iso >= 100 and iso <= 500;
+    const detail_output = if (output == .pair) output.pair.detail else null;
     if (output == .pair and !low_iso) return 9;
     if (output == .detail and !low_iso and !q3_noise.supported(iso)) return 9;
     // The fitted SDR response requires default black treatment, no
     // profile tone curve and a non-negative exposure offset for the early shoulder.
     const p = profiles.parse(dcp) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
+    if (detail_output != null and !q3ProfileV2(p)) return 4;
     if (p.curve != null or p.disable_black or !(p.exposure_offset >= 0 and p.exposure_offset <= 32)) return 4;
     const transform = Transform.init(p, "LEICA Q3", 0, calibration.neutral) catch return 4;
     const ramp, const patch = controlledExposure(transform.neutral, p.exposure_offset, perturbed) catch return 4;
@@ -1354,9 +1368,9 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     profile.sg_fitted_response(&response);
     const result = runProfile(.{
         .sensor = .{ .q3 = patch },
-        .plain = if (output == .pair) output.pair[0 .. w * h] else null,
-        // The offline replay needs both original inputs before detail.
-        .q3_detail_pass = output == .detail or (output == .standard and low_iso and q3ProfileV2(p)),
+        .plain = if (output == .pair) output.pair.plain[0 .. w * h] else null,
+        .q3_detail_output = if (detail_output) |dst| dst[0 .. w * h] else null,
+        .q3_detail_pass = detail_output != null or output == .detail or (output == .standard and low_iso and q3ProfileV2(p)),
         .mono_noise = bayer.isoStrength(noise.iso),
         .camera_chroma = bayer.isoStrength(iso),
         .import_iso = iso,
@@ -1714,6 +1728,19 @@ test "imports at both sharpening radii match one continuous pass across every wo
     job.rgba = &actual;
     try job.render();
     try std.testing.expect(!std.mem.eql([4]u16, &expected, &actual));
+    // Request all three together. Compare every seam and the final three rows
+    // with the separate pair and ordinary import detail renders above.
+    var combined = job;
+    var combined_native: [count][4]u16 = undefined;
+    var combined_plain: [count][4]u16 = undefined;
+    var combined_detail: [count][4]u16 = undefined;
+    combined.rgba = &combined_native;
+    combined.plain = &combined_plain;
+    combined.q3_detail_output = &combined_detail;
+    try combined.render();
+    try std.testing.expectEqualSlices([4]u16, &expected, &combined_native);
+    try std.testing.expectEqualSlices([4]u16, &plain, &combined_plain);
+    try std.testing.expectEqualSlices([4]u16, &actual, &combined_detail);
     // Filter the original pair in one pass, independently of the
     // sharpening and plain-image halos used by the worker strips.
     var native: [count]Camera = undefined;

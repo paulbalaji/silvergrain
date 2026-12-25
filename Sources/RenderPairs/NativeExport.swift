@@ -56,10 +56,12 @@ enum NativeExport {
     }
 
     static func run(_ arguments: [String], mode: Mode) async throws {
+        let pair = mode == .q3ImportPair
+        let withDetail = pair && arguments.last == "--with-detail"
         let sdr = mode != .q3Profile
         let embedded = mode == .iphoneImport
         let perturbed = sdr && !mode.isImport && arguments.last == "--perturbed"
-        let inputs = arguments.dropLast(perturbed ? 1 : 0)
+        let inputs = arguments.dropLast(perturbed || withDetail ? 1 : 0)
         let replaySource = inputs.last == "--replay-source"
         let arguments = inputs.dropLast(replaySource ? 1 : 0)
         let monoNeutral = mode == .iphoneSDR && arguments.last == "--mono-neutral"
@@ -109,9 +111,9 @@ enum NativeExport {
                 throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp [--perturbed]")
             }
         } else if mode.isImport {
-            guard arguments.count == 4 && !arguments.contains("--perturbed") else {
-                let output = mode == .q3ImportPair ? "NEW_FOLDER" : "NEW.tif"
-                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp \(output) COLOR.xmp")
+            guard arguments.count == 4, !arguments.contains("--perturbed"), !(pair && arguments.contains("--with-detail")) else {
+                let output = pair ? "NEW_FOLDER COLOR.xmp [--with-detail]" : "NEW.tif COLOR.xmp"
+                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp \(output)")
             }
         } else if sdr {
             guard (3...4).contains(arguments.count) && !arguments.contains("--perturbed") else {
@@ -121,7 +123,6 @@ enum NativeExport {
             throw Failure("Expected --q3-profile ORIGINAL.dng PROFILE.dcp NEW.tif|NEW.jpg")
         }
         let output = URL(fileURLWithPath: arguments[embedded ? 1 : 2])
-        let pair = mode == .q3ImportPair
         let destination = pair ? output.appending(path: "native.tif") : output
         let jpeg: Bool
         switch destination.pathExtension.lowercased() {
@@ -158,9 +159,10 @@ enum NativeExport {
         }
         let lens = mode.isA7IVImport ? try Imaging.readCameraFile(URL(fileURLWithPath: arguments[4]), limit: 1 << 20) : nil
         let profile = embedded ? nil : arguments[1]
-        let (image, unfiltered) = try render(original: arguments[0], profile: profile, mode: mode, look: look,
-                                             lens: lens, perturbed: perturbed, monoNeutral: monoNeutral,
-                                             replaySource: replaySource)
+        let (image, unfiltered, detail) = try render(
+            original: arguments[0], profile: profile, mode: mode, look: look,
+            lens: lens, perturbed: perturbed, monoNeutral: monoNeutral,
+            replaySource: replaySource, withDetail: withDetail)
         if pair {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
         }
@@ -172,6 +174,9 @@ enum NativeExport {
             if let unfiltered {
                 try await engine.writeRenderedTIFF(unfiltered, to: output.appending(path: "plain.tif"))
             }
+            if let detail {
+                try await engine.writeRenderedTIFF(detail, to: output.appending(path: "detail.tif"))
+            }
         }
         let interpolation = switch mode {
         case .iphoneSDR, .iphoneImport: replaySource ? "linear DNG replay source" : "linear DNG"
@@ -182,7 +187,7 @@ enum NativeExport {
         case .eos5d4SDR where replaySource, .a7ivSDR where replaySource: "directional replay source"
         case .eos5d4SDR, .eos5d4Import: "directional (adaptive on qualifying upright ISO 100 scenes)"
         case .q3Import: "relative (import detail with Adobe Standard v2 at ISO 100–500)"
-        case .q3ImportPair: "relative replay pair"
+        case .q3ImportPair: withDetail ? "relative replay pair + import detail" : "relative replay pair"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
         case .gr3SDR: replaySource ? "edge-aware green replay source" : "edge-aware green"
@@ -218,10 +223,10 @@ enum NativeExport {
 
     private static func render(original: String, profile: String?, mode: Mode, look: SDRLook?,
                                lens: Data?, perturbed: Bool, monoNeutral: Bool,
-                               replaySource: Bool) throws -> (CGImage, CGImage?) {
+                               replaySource: Bool, withDetail: Bool) throws -> (CGImage, CGImage?, CGImage?) {
         let sdr = mode != .q3Profile
         let raw = try Imaging.readCameraFile(URL(fileURLWithPath: original), limit: 256 << 20)
-        guard let profile else { return (try Imaging.renderProRAW(raw), nil) }
+        guard let profile else { return (try Imaging.renderProRAW(raw), nil, nil) }
         let dcp = try Imaging.readCameraFile(URL(fileURLWithPath: profile), limit: 64 << 20)
         let camera: ProfileCamera? = switch mode {
         case .eos5d4SDR, .eos5d4Import, .eos5d4ColorDetail: .canon5d4
@@ -239,7 +244,7 @@ enum NativeExport {
                                                   detail: mode == .gr3ImportDetail || mode == .eos5d4ColorDetail,
                                                   perturbed: perturbed,
                                                   monoNeutral: monoNeutral, replaySource: replaySource,
-                                                  sonyShading: shading), nil)
+                                                  sonyShading: shading), nil, nil)
         }
         return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
@@ -251,6 +256,7 @@ enum NativeExport {
             }
             var pixels = Data(count: width * height * 8)
             var plain = Data(count: mode == .q3ImportPair ? pixels.count : 0)
+            var detail = Data(count: withDetail ? pixels.count : 0)
             try Task.checkCancellation()
             let status = pixels.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) -> Int32 in
                 let rgba = output.bindMemory(to: UInt16.self).baseAddress
@@ -269,9 +275,12 @@ enum NativeExport {
                             }
                             if mode == .q3ImportPair {
                                 return plain.withUnsafeMutableBytes { buffer in
-                                    sg_q3_import_pair(source, bytes.count, profile, input.count, rgba,
-                                                      buffer.bindMemory(to: UInt16.self).baseAddress, width, height,
-                                                      table.baseAddress, table.count, points, curve.count)
+                                    detail.withUnsafeMutableBytes { extra in
+                                        sg_q3_import_pair(source, bytes.count, profile, input.count, rgba,
+                                                          buffer.bindMemory(to: UInt16.self).baseAddress,
+                                                          withDetail ? extra.bindMemory(to: UInt16.self).baseAddress : nil,
+                                                          width, height, table.baseAddress, table.count, points, curve.count)
+                                    }
                                 }
                             }
                             if mode == .a7ivSDRNoise {
@@ -306,7 +315,7 @@ enum NativeExport {
             func wrap(_ pixels: Data) throws -> CGImage {
                 try Imaging.wrapCameraRGB16(pixels, width: width, height: height, proPhoto: sdr)
             }
-            return try (wrap(pixels), plain.isEmpty ? nil : wrap(plain))
+            return try (wrap(pixels), plain.isEmpty ? nil : wrap(plain), withDetail ? wrap(detail) : nil)
         }
     }
 }

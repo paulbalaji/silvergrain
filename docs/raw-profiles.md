@@ -7986,6 +7986,61 @@ On D, missed colour transitions rose from 267,320 to 267,341 and
 spurious ones from 168,474 to 168,518. Black and white clipping
 counts stayed fixed. Treat these as development scenes.
 
+### Replay Q3 detail residuals
+
+This offline experiment keeps the normal low-ISO correction as a starting
+point. For a full-size Leica Q3 DNG at ISO 100 to 500, add `--with-detail`
+to the pair command. A single decode produces three ProPhoto RGB16 TIFFs.
+The usual `native.tif` and `plain.tif` are unchanged. The additional
+`detail.tif` matches `--q3-import` with Adobe Standard v2 and Adobe Color.
+Use a new folder for each exposure. The desktop export stays unchanged.
+
+```sh
+Scripts/zig.sh render -- --q3-import-pair "$raw" "$dcp" "$dir" "$color_xmp" --with-detail
+```
+
+Use the [local MLX environment](#calibrate-an-offline-q3-import-replay).
+For training, repeat `--example` for each distinct original with its own
+folder and two matching untouched Lightroom exports. Keep originals,
+renders, profiles and weights local. Use different shoots for evaluation.
+
+```sh
+"$py" -m Scripts.q3_residual train "$weights" \
+  --example "$first" "$first_import" "$first_repeat" \
+  --example "$second" "$second_import" "$second_repeat"
+"$py" -m Scripts.q3_residual apply "$weights" "$dir" "$output"
+```
+
+The model estimates a D50 Lab correction using all three renders and
+the two pixel phases. A local high-pass filter turns the correction off
+in flat fields. Four alternating sweeps over adjacent pixels limit
+contrast loss. Each sweep can change earlier pairs, so test edge counts
+as well as average colour.
+
+We compared 17 public originals with exact repeat pairs from Lightroom
+Classic 16.1, process 15.4. A model fitted to A, B, C, E, G, Q1, Q2, Q3,
+Q5 and Q8 brought both earlier misses under the full-frame thresholds.
+Those two validation scenes influenced model selection. Neither is a
+new shoot. Each image has 60,318,720 pixels and 120,621,584 adjacent pairs.
+
+| Scene | Mean ΔE00 before | Mean after | p95 before | p95 after | Y SSIM after | Extra spurious Y transitions |
+|---|---:|---:|---:|---:|---:|---:|
+| D | 1.017803 | 0.908786 | 3.280510 | 2.863481 | 0.998415 | 3,881 |
+| Q4 | 1.135950 | 0.973926 | 2.921332 | 2.450579 | 0.997810 | 7,278 |
+
+The alternate Q4 batch passed separately. At 4× and 8× reduction by
+linear RGB block means, D, Q7 and X1 all had lower mean and p95 ΔE00,
+but more missed and spurious luminance transitions. On D at 8×,
+Y SSIM fell from 0.999846 to 0.999650.
+
+We also refitted on each shoot and evaluated only the other shoot.
+The two groups contained 12 and five originals. This diagnostic used
+4,096 sampled 8×8 patches per frame for both fitting and evaluation,
+twice the usual training sample count. The patches can overlap.
+Across the 17 held-out frame comparisons, mean ΔE00 fell on 16,
+averaging 0.711789 before and 0.663455 after. D regressed from
+1.00436 to 1.03451. Keep this replay separate from ordinary import.
+
 ### Calibrate an offline Q3 import replay
 
 This local experiment estimates how much detail the two Silvergrain

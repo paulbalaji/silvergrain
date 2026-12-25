@@ -73,12 +73,13 @@ int32_t sg_q3_sdr_replay(const uint8_t *bytes, size_t len, const uint8_t *profil
                          const uint8_t *table, size_t table_len, const uint8_t *points,
                          size_t points_len, bool perturbed);
 
-// Two disjoint, equally sized ProPhoto RGBA16 outputs before local detail.
-// The plain image shares the camera processing but skips noise reduction
-// and sharpening.
+// Disjoint, equally sized ProPhoto RGBA16 outputs at ISO 100 to 500.
+// rgba and plain are the replay inputs before local detail. The plain image
+// skips noise reduction and sharpening. Non-null detail also receives the
+// ordinary import with local detail and requires Adobe Standard v2.
 int32_t sg_q3_import_pair(const uint8_t *bytes, size_t len, const uint8_t *profile,
                           size_t profile_len, uint16_t *rgba, uint16_t *plain,
-                          size_t width, size_t height, const uint8_t *table,
+                          uint16_t *detail, size_t width, size_t height, const uint8_t *table,
                           size_t table_len, const uint8_t *points, size_t points_len);
 
 // Q3 untouched Adobe Color import detail, ISO 100 to 500 or 3200 to 12500.

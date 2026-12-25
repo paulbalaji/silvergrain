@@ -141,10 +141,13 @@ class SDRTests(unittest.TestCase):
         raw.write_bytes(b"invalid")
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, folder]
-        usage = b"--q3-import-pair ORIGINAL.dng PROFILE.dcp NEW_FOLDER COLOR.xmp"
+        usage = b"--q3-import-pair ORIGINAL.dng PROFILE.dcp NEW_FOLDER COLOR.xmp [--with-detail]"
         self.assertIn(usage, self.reject(*args))
         self.assertIn(usage, self.reject(*args, "--perturbed"))
         self.assertIn(usage, self.reject(*args, look, "--perturbed"))
+        self.assertIn(usage, self.reject(*args, "--with-detail"))
+        self.assertIn(usage, self.reject(*args, "--with-detail", look))
+        self.assertIn(usage, self.reject(*args, look, "--with-detail", "--with-detail"))
         self.assertIn(usage, self.reject(*args, self.output, look))
         look.write_text(MONO)
         self.assertIn(b"requires Adobe Color", self.reject(*args, look))
@@ -152,6 +155,7 @@ class SDRTests(unittest.TestCase):
         self.assertIn(b"Look", self.reject(*args, look))
         look.write_text(COLOR)
         self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look))
+        self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look, "--with-detail"))
         alias = self.root / "alias"
         alias.symlink_to(folder, target_is_directory=True)
         self.assertIn(b"already exists", self.reject(raw, dcp, alias, look))
@@ -164,9 +168,10 @@ class SDRTests(unittest.TestCase):
         self.assertIn(b"already exists", self.reject(raw, dcp, raw, look))
         self.assertEqual(raw.read_bytes(), b"invalid")
 
-    def q3_import(self, raw, mode):
-        output = self.root / ("pair" if mode == "--q3-import-pair" else mode + ".tif")
-        result = subprocess.run([self.command[0], mode, raw, os.environ["Q3_V2_DCP"], output, os.environ["Q3_COLOR_XMP"]],
+    def q3_import(self, raw, mode, *options):
+        folder = "with-detail" if options else "pair"
+        output = self.root / (folder if mode == "--q3-import-pair" else mode + ".tif")
+        result = subprocess.run([self.command[0], mode, raw, os.environ["Q3_V2_DCP"], output, os.environ["Q3_COLOR_XMP"], *options],
                                 check=True, capture_output=True, timeout=300)
         self.assertIn(b"untouched import", result.stdout)
         if mode == "--q3-import-pair":
@@ -181,6 +186,13 @@ class SDRTests(unittest.TestCase):
         self.assertTrue(identical(image, self.q3_import(raw, "--q3-import-detail")))
         baseline = self.q3_import(raw, "--q3-import-pair")
         self.check_detail(baseline, image)
+        pair = self.root / "pair"
+        self.assertFalse((pair / "detail.tif").exists())
+        self.assertTrue(identical(baseline, self.q3_import(raw, "--q3-import-pair", "--with-detail")))
+        extra = self.root / "with-detail"
+        self.assertTrue(identical(prophoto.read_tiff(pair / "plain.tif", mmap=True),
+                                  prophoto.read_tiff(extra / "plain.tif", mmap=True)))
+        self.assertTrue(identical(image, prophoto.read_tiff(extra / "detail.tif", mmap=True)))
 
     @unittest.skipUnless(all(os.getenv(key) for key in ("Q3_HIGH_ISO_DNG", "Q3_V2_DCP", "Q3_COLOR_XMP")),
                          "requires a Q3 at ISO 3200 to 12500 and Adobe Standard v2 with Adobe Color")
