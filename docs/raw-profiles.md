@@ -4083,6 +4083,57 @@ The previous arm uses DHT/DCB with cross chroma and green detail. The directiona
 
 With the filters retained, directional interpolation also passed neutral using the fitted response at 0.866 mean and 2.603 p95. With the filters off, both tone choices repeated exactly in RGB16 for each treatment. Black endpoint disagreements increased by 1,092 pixels on neutral and 1,215 on import with the measured response. White disagreements stayed at one and two respectively. Test independent scenes, especially deep shadows, before drawing camera-wide conclusions.
 
+### Compare an untouched iPhone 18 Pro import
+
+For a [public linear DNG](reference-rendering.md#compare-iphone-18-pro-linear-dngs)
+set `pair` to the completed capture and choose a fresh TIFF path. The
+renderer needs only the original DNG. The two untouched Lightroom TIFFs
+are inputs to the scorer.
+
+```sh
+frame=Frame001
+out="$frame-import.tif"
+Scripts/zig.sh render -- --iphone-import "$pair/inputs/$frame.DNG" "$out"
+python3 Scripts/reference_score.py "$out" "$pair/imported/$frame.tif" \
+  "$pair/imported_repeat/$frame.tif" --gradients
+```
+
+This test targets the Apple Embedded Color Profile and Apple ProRaw Look
+that Lightroom Classic 16.1 selected at import, with sharpening 50 and
+colour noise reduction 25. Use `--iphone-sdr` below for the controlled
+Adobe profiles and +1 EV. The desktop app still uses Apple RAW.
+
+The Zig path accepts the measured 48 MP rear-camera layout with
+orientation 6. It recovers the as-shot white from AnalogBalance and
+the two embedded colour matrices. After baseline exposure, it samples
+the [DNG 1.6 ProfileGainTableMap](https://www.paulbourke.net/dataformats/dng/dng_spec_1_6_0_0.pdf#page=70)
+in sensor coordinates using linear ProPhoto RGB. The map has 12 rows,
+16 columns and 257 gains per site. RGB can exceed one until after gain.
+The renderer subtracts 0.005, divides by 0.995 and compresses the last
+4% of the range by up to 0.002 before applying the embedded 257-point
+tone curve. It then sharpens lightness and smooths colour
+according to local contrast. It skips the preview and semantic mask.
+Unsupported tables or curves fail without a fallback.
+
+We tested one development scene per lens. The desktop app passed
+none of the three imports. The offline renderer passed all three.
+Each 6048 × 8064 ProPhoto RGB16 render repeated exactly. All 27
+required tiles and 231 additional tiles aligned at zero displacement.
+
+| Rear camera | App mean ΔE00 | Offline mean ΔE00 | App p95 ΔE00 | Offline p95 ΔE00 | App Y SSIM | Offline Y SSIM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Main | 1.74554 | 0.69830 | 3.30584 | 2.19511 | 0.98709 | 0.99699 |
+| Ultra wide | 1.91247 | 0.42810 | 3.00712 | 1.21304 | 0.99151 | 0.99788 |
+| Telephoto | 1.03140 | 0.50975 | 2.56512 | 1.36419 | 0.98942 | 0.99809 |
+
+Pixels with ΔE00 ≥ 3 fell from 6,806,933 to 1,558,649 of 146,313,216.
+The fitted offsets and detail filter still need independent scenes.
+Of 292,584,096 adjacent pixel pairs, false colour edges increased from
+287,882 to 319,526, with losses on the main and telephoto cameras.
+Telephoto also reversed 2,653 more colour edges. White clipping
+disagreements fell from 35,210 to 6,467 pixels on ultra wide but rose
+from 3,419 to 4,158 on main and from zero to 139 on telephoto.
+
 ### Render an iPhone 18 Pro SDR comparison
 
 Use the three [public rear-camera controls](reference-rendering.md#compare-iphone-18-pro-linear-dngs)
@@ -4263,7 +4314,8 @@ with `Scripts/look_effect.py` also showed lower RMS error than leaving
 neutral unchanged on every pair. Main-camera Monochrome still reversed
 the direction of 882,085 of 24,076,962 Lightroom lightness changes
 larger than one L* unit. These are offline results from one public
-scene per lens. Untouched Apple ProRaw and desktop editing remain open.
+scene per lens. See the [separate Apple ProRaw test](#compare-an-untouched-iphone-18-pro-import)
+for untouched imports. Desktop editing remains open.
 
 ### Render a GR III SDR comparison
 

@@ -12,6 +12,7 @@ enum NativeExport {
         case q3ImportDetail = "--q3-import-detail"
         case q3ImportPair = "--q3-import-pair"
         case iphoneSDR = "--iphone-sdr"
+        case iphoneImport = "--iphone-import"
         case gr3SDR = "--gr3-sdr"
         case gr3Import = "--gr3-import"
         case gr3ImportDetail = "--gr3-import-detail"
@@ -26,6 +27,7 @@ enum NativeExport {
         case a7ivSDRNoise = "--a7iv-sdr-noise"
         case a7ivMonoNoise = "--a7iv-mono-noise"
 
+        var isPhone: Bool { self == .iphoneSDR || self == .iphoneImport }
         var isZR: Bool { self == .zrSDR || self == .zrImport }
         var isGR3Import: Bool { self == .gr3Import || self == .gr3ImportDetail }
         var isGR3: Bool { self == .gr3SDR || isGR3Import }
@@ -33,9 +35,12 @@ enum NativeExport {
         var isA7IVImport: Bool { self == .a7ivImport || self == .a7ivImportNoise }
         var signedSony: Bool { self == .a7ivSDRNoise || self == .a7ivMonoNoise || self == .a7ivImportNoise }
         var isA7IV: Bool { self == .a7ivSDR || self == .a7ivImport || signedSony }
-        var isImport: Bool { self == .q3Import || self == .q3ImportDetail || self == .q3ImportPair || isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport }
+        var isImport: Bool {
+            self == .iphoneImport || self == .q3Import || self == .q3ImportDetail || self == .q3ImportPair ||
+                isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport
+        }
         var camera: String {
-            if self == .iphoneSDR { return "iPhone 18 Pro" }
+            if isPhone { return "iPhone 18 Pro" }
             if isZR { return "Nikon ZR" }
             if is5D4 { return "5D Mark IV" }
             if isA7IV { return "α7 IV" }
@@ -50,9 +55,14 @@ enum NativeExport {
 
     static func run(_ arguments: [String], mode: Mode) async throws {
         let sdr = mode != .q3Profile
+        let embedded = mode == .iphoneImport
         let perturbed = sdr && !mode.isImport && arguments.last == "--perturbed"
         let arguments = arguments.dropLast(perturbed ? 1 : 0)
-        if mode.isA7IVImport {
+        if embedded {
+            guard arguments.count == 2 && !arguments.contains("--perturbed") else {
+                throw Failure("Expected --iphone-import ORIGINAL.DNG NEW.tif")
+            }
+        } else if mode.isA7IVImport {
             guard arguments.count == 5 && !arguments.contains("--perturbed") else {
                 throw Failure("Expected \(mode.rawValue) ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp")
             }
@@ -80,7 +90,7 @@ enum NativeExport {
         } else if arguments.count != 3 {
             throw Failure("Expected --q3-profile ORIGINAL.dng PROFILE.dcp NEW.tif|NEW.jpg")
         }
-        let output = URL(fileURLWithPath: arguments[2])
+        let output = URL(fileURLWithPath: arguments[embedded ? 1 : 2])
         let pair = mode == .q3ImportPair
         let destination = pair ? output.appending(path: "native.tif") : output
         let jpeg: Bool
@@ -98,7 +108,7 @@ enum NativeExport {
             throw Failure("Destination already exists.")
         }
         let look = arguments.count >= 4 ? try SDRLook(read(arguments[3], limit: 1 << 20)) : nil
-        if mode.isImport && look?.name != "Adobe Color" {
+        if mode.isImport && !embedded && look?.name != "Adobe Color" {
             throw Failure("\(mode.camera) import requires Adobe Color.")
         }
         if mode == .eos5d4ColorDetail && look?.name != "Adobe Color" {
@@ -111,7 +121,8 @@ enum NativeExport {
             throw Failure("\(mode.rawValue) requires Adobe Monochrome.")
         }
         let lens = mode.isA7IVImport ? try read(arguments[4], limit: 1 << 20) : nil
-        let (image, unfiltered) = try render(original: arguments[0], profile: arguments[1], mode: mode, look: look,
+        let profile = embedded ? nil : arguments[1]
+        let (image, unfiltered) = try render(original: arguments[0], profile: profile, mode: mode, look: look,
                                              lens: lens, perturbed: perturbed)
         if pair {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
@@ -126,7 +137,7 @@ enum NativeExport {
             }
         }
         let interpolation = switch mode {
-        case .iphoneSDR: "linear DNG"
+        case .iphoneSDR, .iphoneImport: "linear DNG"
         case .q3ImportDetail: "relative + import detail"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
@@ -138,9 +149,13 @@ enum NativeExport {
         case .q3Profile, .eos5d4SDR, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
         }
         let exposure = perturbed ? " · +1 EV" : ""
-        let treatment = sdr ? "ProPhoto RGB · " + (look?.name ?? "neutral") : "sRGB"
+        let treatment = switch mode {
+        case .iphoneImport: "embedded profile · ProPhoto RGB · Apple ProRaw"
+        case .q3Profile: "fitted SDR · sRGB"
+        default: "fitted SDR · ProPhoto RGB · " + (look?.name ?? "neutral")
+        }
         let note = mode.isImport ? " · untouched import" : look?.monochrome == true ? " · omits +8 Clarity" : ""
-        print("\(mode.camera) \(interpolation)\(exposure) · fitted SDR · \(treatment)\(note) · \(image.width) × \(image.height)")
+        print("\(mode.camera) \(interpolation)\(exposure) · \(treatment)\(note) · \(image.width) × \(image.height)")
     }
 
     private static func read(_ path: String, limit: Int) throws -> Data {
@@ -166,11 +181,11 @@ enum NativeExport {
                               0.031341576, 0.000085633, 0.8249])
     }
 
-    private static func render(original: String, profile: String, mode: Mode, look: SDRLook?,
+    private static func render(original: String, profile: String?, mode: Mode, look: SDRLook?,
                                lens: Data?, perturbed: Bool) throws -> (CGImage, CGImage?) {
         let sdr = mode != .q3Profile
         let raw = try read(original, limit: 256 << 20)
-        let dcp = try read(profile, limit: 64 << 20)
+        let dcp = try profile.map { try read($0, limit: 64 << 20) }
         let shading = try lens.map(SonyShading.init)
         return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
@@ -183,7 +198,7 @@ enum NativeExport {
                 (width, height) = (7008, 4672)
             } else if mode.isZR {
                 (width, height) = (6048, 4032)
-            } else if mode == .iphoneSDR {
+            } else if mode.isPhone {
                 (width, height) = (6048, 8064)
             } else if mode.isGR3 {
                 guard sg_gr3_dimensions(source, bytes.count, &width, &height) else {
@@ -199,10 +214,13 @@ enum NativeExport {
             var pixels = Data(count: width * height * 8)
             var plain = Data(count: mode == .q3ImportPair ? pixels.count : 0)
             try Task.checkCancellation()
-            let status = pixels.withUnsafeMutableBytes { output in
-                dcp.withUnsafeBytes { input in
+            let status = pixels.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) -> Int32 in
+                let rgba = output.bindMemory(to: UInt16.self).baseAddress
+                guard let dcp else {
+                    return sg_iphone_import(source, bytes.count, rgba, width, height)
+                }
+                return dcp.withUnsafeBytes { input in
                     let profile = input.bindMemory(to: UInt8.self).baseAddress
-                    let rgba = output.bindMemory(to: UInt16.self).baseAddress
                     guard sdr else {
                         return sg_q3_profile(source, bytes.count, profile, input.count, rgba, width, height)
                     }
@@ -277,7 +295,9 @@ enum NativeExport {
                 if status == 9 { throw Failure("\(mode.camera) import requires a valid EXIF ISO.") }
                 if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
                 if status == 4 { throw Failure("Unsupported or mismatched \(mode.camera) camera profile.") }
-                if status == 1 && mode == .iphoneSDR { throw Failure("Expected a supported linear iPhone 18 Pro DNG.") }
+                if status == 1 && mode.isPhone { throw Failure("Expected a supported linear iPhone 18 Pro DNG.") }
+                if status == 2 && mode == .iphoneImport { throw Failure("Invalid iPhone 18 Pro output dimensions.") }
+                if status == 3 && mode == .iphoneImport { throw Failure("Invalid embedded profile or iPhone 18 Pro processing failure.") }
                 if status == 1 && mode.isZR { throw Failure("Expected a supported upright lossless Nikon ZR NEF.") }
                 if status == 1 && mode.isA7IV { throw Failure("Expected a supported upright full-size α7 IV ARW.") }
                 throw Failure("Unsupported \(mode.camera) input or rendering failure (\(status)).")

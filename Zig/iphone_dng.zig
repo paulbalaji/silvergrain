@@ -40,7 +40,7 @@ fn rationals(root: Ifd, tag: u16, comptime T: type, comptime count: u32) ![count
     return values;
 }
 
-fn linearImage(root: Ifd) !Ifd {
+pub fn linearImage(root: Ifd) !Ifd {
     // The full-size primary image is a preview. The second SubIFD is a
     // semantic mask, unused by the controlled Adobe Standard rendering.
     const children = try root.read(330, 4, 2);

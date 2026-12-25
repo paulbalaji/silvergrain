@@ -208,7 +208,7 @@ pub const Ifd = struct {
         const size = count * @as(usize, switch (kind) {
             1, 2, 7 => 1,
             3, 8 => 2,
-            4 => 4,
+            4, 11 => 4,
             5, 10 => 8,
             else => unreachable,
         });

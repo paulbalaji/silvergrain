@@ -21,7 +21,7 @@ For full verification, record firmware, macOS, capture mode, lens and orientatio
 
 ### Camera checks on macOS 27.3
 
-All seven bodies passed the delivery check on at least one sample. The iPhone 18 Pro passed with both mosaic and linear RGB DNGs. Its full-size RGB16 diagnostic TIFFs also responded to exposure. The [three linear DNG comparisons](#compare-iphone-18-pro-linear-dngs) below missed the Lightroom targets. Mosaic colour and tone remain unverified.
+All seven bodies passed the delivery check on at least one sample. The iPhone 18 Pro passed with both mosaic and linear RGB DNGs. Its full-size RGB16 diagnostic TIFFs also responded to exposure. The [three desktop linear DNG comparisons](#compare-iphone-18-pro-linear-dngs) below missed the Lightroom targets. Mosaic colour and tone remain unverified.
 
 In a separate exposure test, RenderPairs exported full-size 16-bit sRGB TIFFs at 0, −1, +1 and 0 EV in that order. Sixteen originals covering all seven bodies and two [rescue DNGs](raw-profiles.md#recover-an-unsupported-mosaic) passed. This includes Dual Pixel, mRAW and sRAW on the 5D Mark IV. For each input, mean encoded luma sampled every 31 pixels on both axes increased from −1 through 0 to +1 EV. All 18 repeats at 0 EV matched pixel for pixel. On the initial 11 inputs, applying a 0 EV preset also matched untouched Silvergrain output pixel for pixel in both JPEG and TIFF. Every input retained its original bytes. This checks the direction and repeatability of the edit. Comparing the amount of the change to Lightroom requires separate Develop exports.
 
@@ -73,8 +73,10 @@ no direct Adobe Color treatment.
 
 The separate [offline iPhone comparison](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison)
 passed all nine controlled tests from the original DNGs. It uses a
-local Adobe Standard profile for each rear camera. Untouched Apple
-ProRaw and Develop edits remain open.
+local Adobe Standard profile for each rear camera. A separate
+[embedded profile comparison](raw-profiles.md#compare-an-untouched-iphone-18-pro-import) passed
+all three untouched Apple ProRaw imports offline. Desktop rendering
+and Develop edits remain open.
 
 ### Explicit zero sharpening in the app
 
