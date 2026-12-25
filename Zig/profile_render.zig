@@ -110,7 +110,7 @@ fn inverse(samples: *const Response, x: f64) f64 {
 }
 
 pub fn applyLook(look: enhanced.Look, samples: *const Response, linear: RGB) RGB {
-    const mapped = maps.apply(look.table, linear);
+    const mapped = look.map(linear);
     return look.finish(curves.applyTone(mapped, samples, lookup));
 }
 
@@ -295,7 +295,9 @@ export fn sg_profile_render(
         const base = std.mem.span(base_name.?);
         if (!std.mem.eql(u8, profile.name, base) and
             !(std.mem.eql(u8, base, "Adobe Standard") and std.mem.eql(u8, profile.name, "Adobe Standard v2"))) return 6;
-        break :blk enhanced.init(bytes_look[0..blob_len], points.?[0..size]) catch return 6;
+        var result = enhanced.init(bytes_look[0..blob_len], points.?[0..size]) catch return 6;
+        result.phone_color = mode == .iphone;
+        break :blk result;
     } else null;
     defer if (look) |l| l.deinit();
     if (import_iso != 0 and (look == null or import_iso == 65535)) return 9;
@@ -359,7 +361,7 @@ export fn sg_profile_render(
             dst.* = rgb;
             continue;
         }
-        if (look) |l| rgb = maps.apply(l.table, rgb);
+        if (look) |l| rgb = l.map(rgb);
         if (stage == .tone) {
             if (curve != null or (ev < 0 and !linear_gain)) rgb = curves.applyTone(rgb, tone, Tone.evaluate);
             if (response) |samples| {

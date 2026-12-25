@@ -45,6 +45,11 @@ pub fn parse(bytes: []const u8) !dcp.Table {
 pub const Look = struct {
     table: dcp.Table,
     curve: curves.Curve,
+    phone_color: bool = false,
+
+    pub fn map(self: Look, rgb: RGB) RGB {
+        return if (self.phone_color) maps.applyPhoneColor(self.table, rgb) else maps.apply(self.table, rgb);
+    }
 
     pub fn deinit(self: Look) void {
         self.curve.deinit(std.heap.page_allocator);

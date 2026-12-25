@@ -710,12 +710,15 @@ changes below 0.25 units as missed. These counts can overlap.
 
 | Rear camera | Color unchanged RMS | Color rendered RMS | Mono unchanged RMS | Mono rendered RMS |
 | --- | ---: | ---: | ---: | ---: |
-| Main | 1.8155 | 0.2016 | 3.3206 | 1.0586 |
-| Ultra wide | 1.8025 | 0.3511 | 4.2759 | 0.7124 |
-| Telephoto | 1.6809 | 0.2285 | 4.3386 | 0.9142 |
+| Main | 1.8155 | 0.1789 | 3.3206 | 1.0586 |
+| Ultra wide | 1.8025 | 0.2280 | 4.2759 | 0.7124 |
+| Telephoto | 1.6809 | 0.1905 | 4.3386 | 0.9142 |
 
 These are the [offline linear DNG renders](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison)
 at zero exposure adjustment. Each comparison used 48,771,072 pixels.
+With the neutral fixed, the dark-colour adjustment removed all 4,231
+reversals across 109,198,859 strong Adobe Color changes. Neither
+version missed a strong change. These are the three calibration frames.
 On Main, 609,171 of 38,367,485 strong Monochrome changes reversed
 direction. The renderer omits the profile's +8 Clarity. Adding local
 contrast with a 33 × 33 mean lowered RMS on all three frames, but

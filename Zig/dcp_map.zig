@@ -85,6 +85,20 @@ pub fn apply(table: anytype, rgb: [3]f64) [3]f64 {
 }
 
 pub fn applyDual(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f64) [3]f64 {
+    return applyMap(first, second, weightFirst, rgb, false);
+}
+
+/// Only for the controlled iPhone Adobe Color Look at 0 EV.
+pub fn applyPhoneColor(table: anytype, rgb: [3]f64) [3]f64 {
+    return applyMap(table, table, 1, rgb, true);
+}
+
+fn fade(x: f64) f64 {
+    const t = unit(x);
+    return t * t * (3 - 2 * t);
+}
+
+fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f64, comptime phone_color: bool) [3]f64 {
     const r = unit(rgb[0]);
     const g = unit(rgb[1]);
     const b = unit(rgb[2]);
@@ -101,12 +115,33 @@ pub fn applyDual(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: 
         .s = Axis.index(sat, first.sats, false),
         .v = Axis.index(value, first.vals, false),
     };
-    const adjustment = if (weightFirst >= 1)
+    var adjustment = if (weightFirst >= 1)
         lookup.sample(first)
     else if (weightFirst <= 0)
         lookup.sample(second)
     else
         mix(lookup.sample(second), lookup.sample(first), weightFirst);
+
+    if (phone_color and value > 0.01 and value < 1.0 / 15.0 and sat < 2.0 / 15.0) {
+        // Near black, the hue and saturation of the first node influence
+        // a wider range than the linear grid predicts. Blend its weight
+        // toward the saturation measured in gamma 1.8 ProPhoto. Preserve
+        // the value scale and the ordinary trilinear result elsewhere.
+        const encoded_sat = 1 - std.math.pow(f64, 1 - sat, 1.0 / 1.8);
+        const extra = @max(0, 1 - 15 * encoded_sat) - @max(0, 1 - 15 * sat);
+        if (extra > 0) {
+            const h = lookup.h;
+            const axis = mix(first.at(h.lo, 0, 0), first.at(h.hi, 0, 0), h.t);
+            const adjacent = mix(first.at(h.lo, 1, 0), first.at(h.hi, 1, 0), h.t);
+            // Attenuate both corrections near black. The Adobe Color
+            // axis switches from -180 to +170 degrees between 180 and
+            // 190. Fade the extra rotation across that steep transition.
+            const weight = (11.0 / 16.0) * fade((value - 0.01) / 0.015) * (1 - 15 * value) * extra;
+            const rotation = fade(@abs(hue * 60 - 185) / 12.5);
+            adjustment[0] += weight * rotation * (axis[0] - adjacent[0]);
+            adjustment[1] += weight * (axis[1] - adjacent[1]);
+        }
+    }
 
     // Hue is in sixths of a turn, profile offsets are degrees.
     const shifted = hue + adjustment[0] / 60;
@@ -137,6 +172,29 @@ const identity = [3]f64{ 0, 1, 1 };
 
 fn expectRGB(expected: [3]f64, actual: [3]f64) !void {
     for (expected, actual) |x, y| try std.testing.expectApproxEqAbs(x, y, 1e-12);
+}
+
+test "iPhone Color extends only the dark neutral node of the linear Look" {
+    var entries: [16 * 16][3]f64 = @splat(identity);
+    entries[0] = .{ 120, 0, 1 };
+    const table = Table{ .sats = 16, .vals = 16, .entries = &entries };
+    const pixel = [3]f64{ 0.04, 0.0368, 0.0368 };
+    try expectRGB(pixel, apply(table, pixel));
+    const weight = (11.0 / 16.0) * 0.4 * (1 - 15 * (1 - std.math.pow(f64, 0.92, 1.0 / 1.8)));
+    const span = 0.0032 * (1 - weight);
+    try expectRGB(.{ 0.04, 0.04 - span * (1 - 2 * weight), 0.04 - span }, applyPhoneColor(table, pixel));
+    // The extra hue shift vanishes at the centre of the axis wrap.
+    const cyan = [3]f64{ 0.0368, 0.04 - 0.0032 / 12.0, 0.04 };
+    try expectRGB(.{ 0.04 - span, 0.04 - span / 12.0, 0.04 }, applyPhoneColor(table, cyan));
+    // Just below the first saturation knot, subtract the weight that
+    // ordinary interpolation already gives this node.
+    const dim = [3]f64{ 0.04, 0.038, 0.039 };
+    const delta = (11.0 / 16.0) * 0.4 * 15 * (std.math.pow(f64, 0.95, 1.0 / 1.8) - 0.95);
+    const share = 0.1 + delta;
+    const rise = 0.002 * (1 - share);
+    try expectRGB(.{ 0.04, 0.04 - rise, 0.04 - rise * (0.5 + 2 * share) }, applyPhoneColor(table, dim));
+    for ([_][3]f64{ @splat(0), @splat(0.02), .{ 0.01, 0.0095, 0.0095 }, .{ 0.1, 0.095, 0.095 }, .{ 0.02, 0.04, 0.02 }, .{ 0.04, 0.035, 0.035 } }) |rgb|
+        try expectRGB(apply(table, rgb), applyPhoneColor(table, rgb));
 }
 
 test "identity preserves all hue sectors and neutral pixels" {

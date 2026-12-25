@@ -4344,21 +4344,37 @@ repeated exactly in RGB16.
 | Rear camera | Controlled profile | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
 | --- | --- | ---: | ---: | ---: |
 | Main | Neutral | 0.423400 | 0.821620 | 0.999502 |
-| Main | Adobe Color | 0.457499 | 0.900667 | 0.999436 |
+| Main | Adobe Color | 0.452338 | 0.888457 | 0.999437 |
 | Main | Adobe Monochrome | 0.817107 | 1.857274 | 0.997108 |
 | Ultra wide | Neutral | 0.494413 | 0.840273 | 0.999417 |
-| Ultra wide | Adobe Color | 0.576842 | 0.873024 | 0.999311 |
+| Ultra wide | Adobe Color | 0.531992 | 0.856743 | 0.999315 |
 | Ultra wide | Adobe Monochrome | 0.627086 | 1.357853 | 0.998255 |
 | Telephoto | Neutral | 0.336224 | 0.730314 | 0.999593 |
-| Telephoto | Adobe Color | 0.396887 | 0.873695 | 0.999566 |
+| Telephoto | Adobe Color | 0.384984 | 0.844628 | 0.999568 |
 | Telephoto | Adobe Monochrome | 0.753159 | 1.444075 | 0.996272 |
 
-Against the fixed shoulder, all six neutral and Color frames improved
-mean and p95 ΔE00, linear Y SSIM and Y RMSE. Pixels at ΔE00 ≥ 3 fell
-from 31,602 to 31,145. All six kept their black and white masks.
-No frame gained missed, false or reversed luminance or colour edges.
-Two Ultra wide brightness bands had slightly higher Y gradient MAE
-(the same 1/16 to 1/8 band in both renders, less than 4 × 10⁻¹¹ each).
+At 0 EV, Adobe Color also extends the influence of the zero-saturation
+node near black. The linear Look table gives this node too little
+weight on these three files. Estimate its additional weight from
+saturation in gamma 1.8 ProPhoto, then apply 11/16 of the difference
+to hue and saturation only. Fade in between linear peaks 0.01 and
+0.025. Reduce the extra hue rotation within 12.5° of the steep
+transition centred at 185°. The correction vanishes at a linear peak
+of 1/15. At +1 EV it added false edges on Main, so that comparison
+retains ordinary interpolation.
+
+Against the fixed shoulder and original Look, all six neutral and
+Color frames improved mean and p95 ΔE00, linear Y SSIM and Y RMSE.
+Pixels at ΔE00 ≥ 3 fell from 31,602 to 39, all in neutral. All six
+kept their black and white masks. Of 288 brightness-band gradient
+checks, 140 improved and 147 tied. Ultra wide neutral Y gradient MAE
+rose by less than 3 × 10⁻¹¹ in the 1/16 to 1/8 band.
+
+With the highlight curve held fixed, the Color adjustment alone cut
+pixels at ΔE00 ≥ 3 from 31,106 to zero. No band gained missed, false
+or reversed edges. Telephoto Y gradient MAE rose by 9.15 × 10⁻⁹ in
+the brightest band. All three files informed the fit. Check a new
+shoot before drawing conclusions about other scenes.
 
 The first neutral prototype disagreed with Lightroom about white
 clipping on 945,770 main-camera pixels. Highlight compression reduced
