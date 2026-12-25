@@ -2042,6 +2042,71 @@ rose from 1.29909 to 1.30026 and neutral p95 rose from 0.85617 to
 to 0.86583. Flat patches do not test spatial detail or the transition
 into sensor clipping.
 
+#### Trace R6 shadow colour through the Adobe Color profile
+
+**Keep the current renderer.** Changing how Adobe Color interpolates
+near grey reduced the number of pixels at ΔE00 ≥ 3 from 470,141 to
+427,725 across three CR3s. On sample 04 it also erased more strong
+colour edges than it recovered.
+
+Use the historical ISO 100, As Shot, 0 EV controls in Lightroom
+Classic 16.1, process 15.4. Turn off optional lens corrections,
+chromatic aberration removal, sharpening and noise reduction. Keep
+mandatory geometry. Compare the controlled Adobe Color export with
+a repeat and check registration against its neutral counterpart.
+These measurements exclude untouched imports, Monochrome and +1 EV.
+
+**Isolate the profile.** Use Photography Blog 02, 03, 04, 05, 06, 16,
+24, 32, 33, 37, 39, 40 and the A and B examples above. Start at (6, 6)
+and step by 13 in both axes. Exclude 2,271 samples with a channel at
+either RGB16 endpoint in either export. All 126 registration tiles
+aligned at zero shift. Starting with Lightroom neutral, the existing
+Look replay missed by at least 3 ΔE00 on 2,034 of 2,671,659 samples.
+
+Invert the [inset tone interpolation](../Zig/colour_tone.zig) on
+neutral, apply the Look, then restore the tone and apply the point
+curve with inset interpolation in sRGB-encoded coordinates, retaining
+ProPhoto primaries. This left 1,995 such errors. Changing the first
+Look table weight as well brought the count to zero, with maximum
+ΔE00 of 1.021 rounded up. Mean and p95 improved on all 14 scenes
+relative to the original replay. This test starts with Lightroom
+pixels, so it cannot measure independent RAW rendering.
+
+**Test the weight alone on original CR3s.** Keep the native tone,
+point curve and spatial processing. In the [Look table](../Zig/dcp_map.zig)
+use linear saturation S and value V from the input HSV. For V < 1/15
+and S < 2/15 set u = 1 − (1 − S)^(1/1.8). Transfer the following
+weight from saturation index 1 to index 0 at value index 0, after
+hue interpolation. Apply it only to the hue shift and saturation
+scale. Leave all other weights unchanged.
+
+```text
+(1 − 15 V) × (max(0, 1 − 15 u) − max(0, 1 − 15 S))
+```
+
+All 27 registration tiles aligned and the RGB16 endpoint masks
+were unchanged. Each row covers 32,294,400 pixels.
+
+| Sample | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Pixels ≥ 3 before | Pixels ≥ 3 after |
+|---|---:|---:|---:|---:|---:|---:|
+| 04 | 0.407954 | 0.374639 | 0.984634 | 0.797659 | 20,926 | 1,384 |
+| 24 | 0.460871 | 0.460870 | 0.768260 | 0.768259 | 0 | 0 |
+| 40 | 0.506670 | 0.475318 | 1.770546 | 1.619010 | 449,215 | 426,341 |
+
+Check all 64,577,200 horizontal and vertical neighbour pairs per
+frame. Count a missed colour edge when the D50 Lab a*b* distance
+exceeds 1 in Lightroom and falls below 0.25 in the render. On 04
+the trial lost 4,932 and recovered 4,651. On 40 it lost 5,245 and
+recovered 5,362. Sample 24 gained one false brightness edge.
+
+Group those 20,190 changed pairs by the mean of the two original
+rendered C* values. Below 1, net misses rose by 612 on 04 and 780
+on 40. Above 3, they fell by 1,206 and 872 respectively. These are
+changes on pairs selected by the outcome. They cannot estimate an
+overall miss rate. Replaying the weight change from Lightroom
+neutral missed none of these edges. Test the response near grey
+before and after spatial filtering before changing the profile.
+
 ### Read embedded R6 Mark III lens corrections
 
 The Python renderer in `Scripts/profile_render.py` can apply distortion and shading from the matching
