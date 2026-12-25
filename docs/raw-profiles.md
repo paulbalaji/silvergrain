@@ -5590,13 +5590,15 @@ import, mosaic files and Develop edits remain separate.
 
 #### Check iPhone Monochrome contrast
 
-The iPhone profile TIFF command now approximates Adobe Monochrome’s
-+8 Clarity. It applies local contrast in lightness after turning the
-linear DNG upright. A correction using the four adjacent pixels
-preserves weak edges. The File menu command uses As Shot at 0 EV.
-RenderPairs applies the same correction at 0 and +1 EV. The
+The iPhone profile TIFF export converts linear colour to gray using
+the measured hue response before both tone curves. It approximates
++8 Clarity on the upright frame. The File menu uses As Shot at 0 EV.
+RenderPairs uses the same conversion at 0 and +1 EV. The
 [offline replay](reference-rendering.md#check-the-native-iphone-monochrome-baseline)
-still uses its calibrated inputs.
+keeps its calibrated inputs.
+
+The first contrast pass used the four adjacent pixels to preserve
+weak edges. The measurements below trace its development.
 
 We used one public 48 MP DNG from each rear camera at both exposures.
 All six Lightroom Classic 16.1 Monochrome references at process 15.4
@@ -5689,6 +5691,44 @@ neutral, six normal and six Clarity controls. Across the three pairs,
 the subtraction removed all 5,488 final errors and 3,388 profile effect
 errors of at least 3 L* in magnitude. Test grayscale conversion and
 the ordinary neutral response together before changing either default.
+
+#### Compare the two grayscale projections
+
+Use the same six controls and repeats as above. The earlier export
+computed D50 luminance after tone mapping. The current export applies
+the hue fit from the synthetic chart before tone mapping and uses
+that result for local contrast. It retains half the broad difference
+toward D50, increasing the weight in shadows when D50 is darker.
+One eighth of the fine difference restores edges that hue alone loses.
+The broad component uses two reflected 33-pixel box means per axis.
+
+An initial trial improved all six final images but increased reversed
+one-stop profile changes on Main from 1,983 to 2,374. A smooth
+highlight adjustment of up to 1/16 L* from L* 70 to 95 reduced that
+count to 1,335. Both exposures use the same curve. The correction
+fades over 2,048 codes at each end of the ProPhoto RGB16 range.
+
+| Three iPhone rear cameras | Earlier export | Current export |
+|---|---:|---:|
+| Mean ΔE00 | 0.680516 | 0.505005 |
+| Mean frame p95 ΔE00 | 1.604932 | 1.084325 |
+| Mean linear Y SSIM | 0.997536 | 0.998248 |
+| Pixels at ΔE00 ≥ 3 | 87,207 | 680 |
+| Missed gradients | 597,770 | 133,056 |
+| Reversed gradients | 230,062 | 2,622 |
+| Spurious gradients | 3,815,398 | 46,490 |
+| One-stop RMS error (L*) | 0.951896 | 0.645729 |
+| One-stop errors ≥ 3 L* | 5,488 | 0 |
+| One-stop profile effect RMS error (L*) | 0.564211 | 0.363812 |
+| One-stop profile effect errors ≥ 3 L* | 3,388 | 0 |
+| Reversed one-stop profile changes | 9,566 | 2,346 |
+
+The six exports cover 292,626,432 pixels and 585,168,192 adjacent
+pairs. Each one-stop measure covers 146,313,216 matched pixels. The
+profile effect uses ordinary neutral at each exposure. All six exports
+improved mean and p95 ΔE00 and Y SSIM and retained the same black and
+white masks. These results cover one shoot and do not establish parity
+on other scenes or in Develop.
 
 #### Check iPhone neutral at +1 EV
 

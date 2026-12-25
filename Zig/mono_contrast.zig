@@ -9,7 +9,7 @@ fn smooth(t: f32) f32 {
     return x * x * (3 - 2 * x);
 }
 
-pub const Mode = enum { q3, q3_plus, gr3, gr3_plus, r6, r6_plus, iphone, canon5d4 };
+pub const Mode = enum { q3, q3_plus, gr3, gr3_plus, r6, r6_plus, canon5d4 };
 
 fn r6Weight(light: f32, mode: Mode) f32 {
     // The same midtones sit closer to white at +1 EV.
@@ -78,13 +78,6 @@ fn ridgeLift(light: []const f32, adjacent: [4]usize, c: f32, original: f32) f32 
     return gain * smooth((original - 56) / 10) * smooth(relief / 16) * smooth((drop - 8) / 8);
 }
 
-// The linear phone DNGs run slightly bright just below white at both
-// exposures. Leave headroom on either side of this narrow shoulder.
-fn phoneTone(light: f32) f32 {
-    const shoulder = smooth((light - 91) / 3) * smooth((98 - light) / 3);
-    return light - 0.1 * shoulder;
-}
-
 // The local contrast pass can amplify noise and obscure faint edges.
 // Smooth small variations, but maintain the weakest differences in
 // textured areas. Neither term crosses a strong luminance edge.
@@ -109,21 +102,6 @@ fn refine(light: []const f32, i: usize, width: usize, original: f32, mode: Mode)
         correction += (light[j] - c) * (0.20 * weight(square, 0.00125) - 0.75 * weight(square, 0.00036));
     }
     const strength = energy / (energy + 4 * 0.0007 * 0.0007);
-    if (mode == .iphone) {
-        const base = c + 0.5 * strength * correction;
-        if (base <= 89) return base;
-        // Reinforce weak steps around the shoulder. Keep each pixel on
-        // its own side of the midpoint between distinct highlights.
-        const texture = smooth((base - 89) / 3) * smooth((100 - base) / 2);
-        var adjusted = base + texture * 0.5 * correction;
-        for (adjacent) |j| {
-            const v = light[j];
-            const midpoint = (c + v) * 0.5;
-            if (v < c) adjusted = @max(adjusted, midpoint);
-            if (v > c) adjusted = @min(adjusted, midpoint);
-        }
-        return phoneTone(adjusted);
-    }
     if (mode == .r6 or mode == .r6_plus) {
         const base = c + 0.5 * r6Weight(original, mode) * strength * correction;
         return if (mode == .r6) base + ridgeLift(light, adjacent, c, original) else base;
@@ -158,8 +136,6 @@ fn finishFrame(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode
     for (pixels, light) |p, *v| v.* = table[p[0]];
     if (mode == .canon5d4) {
         try detail.canon5d4(light, width);
-    } else if (mode == .iphone) {
-        try detail.standard(light, width);
     } else {
         try detail.contrast(light, width);
         for (pixels, light) |p, *v| v.* = contrast(table[p[0]], v.*, mode);
@@ -173,7 +149,7 @@ fn encode(pixels: []Pixel, light: []const f32, table: []const f32, width: usize,
         const original = table[p[0]];
         if (p[0] == 0 or p[0] == 65535) continue;
         switch (mode) {
-            .iphone, .canon5d4 => {},
+            .canon5d4 => {},
             .r6, .r6_plus => if (original <= 12 or (mode == .r6 and original >= 98)) continue,
             else => if (original <= 46) continue,
         }
@@ -236,7 +212,7 @@ test "Monochrome strip encoding matches serial refinement across uneven rows in 
         };
         p.* = .{ code, code, code, @intCast(i) };
     }
-    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus, .iphone, .canon5d4 }) |mode| {
+    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus, .canon5d4 }) |mode| {
         var expected = original;
         var actual = original;
         try finishFrame(std.testing.allocator, &expected, width, mode, false);
@@ -282,59 +258,27 @@ test "Monochrome refinement ignores row wraps and separates weak and medium step
     try std.testing.expectEqual(@as(f32, 59), refine(&light, 3, 3, 59, .q3));
 }
 
-test "iPhone highlight response is monotone and tapers before white" {
-    var last: f32 = 0;
-    for (1..10001) |i| {
-        const l = @as(f32, @floatFromInt(i)) / 100;
-        const adjusted = phoneTone(l);
-        try std.testing.expect(adjusted > last);
-        try std.testing.expect(adjusted <= l and l - adjusted <= 0.10001);
-        if (l <= 91 or l >= 98) try std.testing.expectEqual(l, adjusted);
-        last = adjusted;
-    }
-    try std.testing.expectEqual(@as(f32, 94.4), phoneTone(94.5));
-}
-
-test "iPhone highlight refinement preserves the direction of a one-code step" {
-    var light: [4]f32 = undefined;
-    for (&light, [_]u16{ 59994, 60000, 60001, 60007 }) |*v, code| {
-        const y = std.math.pow(f64, @as(f64, @floatFromInt(code)) / 65535, 461.0 / 256.0);
-        v.* = @floatCast(scene.toLab(@splat(y))[0]);
-    }
-    const left = refine(&light, 1, 4, light[1], .iphone);
-    const right = refine(&light, 2, 4, light[2], .iphone);
-    try std.testing.expect(left <= right);
-    std.mem.reverse(f32, &light);
-    try std.testing.expect(refine(&light, 1, 4, light[1], .iphone) >= refine(&light, 2, 4, light[2], .iphone));
-}
-
-test "Q3 and iPhone Monochrome apply only the tone response to constant fields" {
+test "Q3 Monochrome preserves constant fields" {
     for ([_]u16{ 12000, 35000, 56000, 60000, 65534 }) |code| {
         const pixel: Pixel = .{ code, code, code, 212 };
-        for ([_]Mode{ .q3, .iphone }) |mode| {
-            var frame: [65 * 67]Pixel = @splat(pixel);
-            try finish(std.testing.allocator, &frame, 65, mode);
-            // 60000 is on the flat 0.1 L* portion of the phone shoulder.
-            const expected: Pixel = if (mode == .iphone and code == 60000) .{ 59909, 59909, 59909, pixel[3] } else pixel;
-            for (frame) |p| try std.testing.expectEqual(expected, p);
-        }
+        var frame: [65 * 67]Pixel = @splat(pixel);
+        try finish(std.testing.allocator, &frame, 65, .q3);
+        for (frame) |p| try std.testing.expectEqual(pixel, p);
     }
 }
 
-test "Q3 and iPhone Monochrome exports preserve a rising ramp from black to white" {
+test "Q3 Monochrome exports preserve a rising ramp from black to white" {
     const width = 257;
-    for ([_]Mode{ .q3, .iphone }) |mode| {
-        var frame: [width * 65]Pixel = undefined;
-        for (&frame, 0..) |*p, i| {
-            const code: u16 = @intCast((i % width) * 65535 / (width - 1));
-            p.* = .{ code, code, code, 65535 };
-        }
-        try finish(std.testing.allocator, &frame, width, mode);
-        for (frame, 0..) |p, i| {
-            const x = i % width;
-            if (x == 0) try std.testing.expectEqual(0, p[0]) else try std.testing.expect(p[0] > frame[i - 1][0]);
-            if (x == width - 1) try std.testing.expectEqual(65535, p[0]);
-        }
+    var frame: [width * 65]Pixel = undefined;
+    for (&frame, 0..) |*p, i| {
+        const code: u16 = @intCast((i % width) * 65535 / (width - 1));
+        p.* = .{ code, code, code, 65535 };
+    }
+    try finish(std.testing.allocator, &frame, width, .q3);
+    for (frame, 0..) |p, i| {
+        const x = i % width;
+        if (x == 0) try std.testing.expectEqual(0, p[0]) else try std.testing.expect(p[0] > frame[i - 1][0]);
+        if (x == width - 1) try std.testing.expectEqual(65535, p[0]);
     }
 }
 
@@ -353,7 +297,7 @@ test "Monochrome adds edge contrast while preserving channels, alpha and endpoin
         p.* = .{ code, code, code, @intCast(i) };
     }
     const before = frame;
-    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus, .iphone, .canon5d4 }) |mode| {
+    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus, .canon5d4 }) |mode| {
         frame = before;
         try finish(std.testing.allocator, &frame, width, mode);
         for (frame, before) |p, q| {
@@ -363,7 +307,7 @@ test "Monochrome adds edge contrast while preserving channels, alpha and endpoin
             try std.testing.expectEqual(q[0] == 65535, p[0] == 65535);
         }
         const edge = 32 * width + 32;
-        if (mode != .q3 and mode != .iphone and mode != .canon5d4) {
+        if (mode != .q3 and mode != .canon5d4) {
             try std.testing.expectEqual(32000, frame[edge - 1][0]);
         } else {
             try std.testing.expect(frame[edge - 1][0] < 32000);

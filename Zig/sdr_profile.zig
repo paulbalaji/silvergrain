@@ -4,6 +4,7 @@ const dng = @import("dng_warp.zig");
 const cr2 = @import("cr2_ifd.zig");
 const canon_shadow = @import("canon_shadow.zig");
 const canon = @import("canon_frame.zig");
+const phone_mono = @import("phone_mono.zig");
 const canon_mono = @import("canon_mono.zig");
 const gr3 = @import("gr3_dng.zig");
 const phone = @import("iphone_frame.zig");
@@ -198,6 +199,7 @@ pub const Render = struct {
     canon_early: bool = false,
     canon_mono_pass: bool = false,
     canon_projection: ?bool = null,
+    phone_projection: bool = false,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
     gr3_mono_pass: bool = false,
@@ -510,6 +512,10 @@ pub const Render = struct {
                 }
             } else {
                 for (self.rgba[start..end], start..) |*out, i| {
+                    if (self.phone_projection) {
+                        out.* = phone_mono.pack(self.look.?, self.response, plain.linearPixel(i) catch return);
+                        continue;
+                    }
                     if (self.canon_projection) |plus| {
                         const source = plain.linearPixel(i) catch return;
                         out.* = canon_mono.pack(self.look.?, self.response, source, plus);
@@ -1163,6 +1169,7 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     profile.sg_fitted_response(&response);
     const status = runProfile(.{
         .response = &response,
+        .phone_projection = mono and !replay_source,
         .sensor = .{ .iphone = if (!mono and !mono_neutral) headroom.PhoneShoulder.init(transform.neutral, @exp2(ev), perturbed) else null },
         .look = look,
         .treatment = if (mono) .monochrome else .prophoto,
@@ -1175,7 +1182,7 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     allocator.free(frame);
     if (status != 0) return status;
     if (mono and !replay_source) {
-        @import("mono_contrast.zig").finish(allocator, rgba[0 .. w * h], w, .iphone) catch return 7;
+        phone_mono.finish(allocator, rgba[0 .. w * h], w) catch return 7;
     }
     return 0;
 }

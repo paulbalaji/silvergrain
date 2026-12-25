@@ -69,6 +69,33 @@ pub fn grayByHue(rgb: [3]f64, weights: *const [72]f64) f64 {
     return low + chroma * w;
 }
 
+// Fit to a synthetic 72-hue Lightroom sweep. Interpolate the position
+// between the minimum and maximum channel before either tone curve.
+pub fn chartGray(rgb: [3]f64) f64 {
+    const low = @min(rgb[0], rgb[1], rgb[2]);
+    const span = @max(rgb[0], rgb[1], rgb[2]) - low;
+    if (span == 0) return low;
+    const r = (rgb[0] - low) / span;
+    const g = (rgb[1] - low) / span;
+    const b = (rgb[2] - low) / span;
+
+    // One normalized channel is zero and another is one. Only the
+    // middle channel has a nonzero curvature term. Each hue sector
+    // is monotone and all six boundary values lie in (0,1).
+    const base = 12 + 25 * r + 87 * g - b * (7 * r + 27 * g);
+    const red = r * (1 - r) * (11 - 34 * r + 8 * (b - g));
+    const green = g * (1 - g) * (14 * g - 13 + 15 * (r - b));
+    const blue = b * (1 - b) * (16 + 10 * (g - r));
+    return low + span * ((base + red + green + blue) / 128);
+}
+
+test "Monochrome chart projection preserves grays and hue sector boundaries" {
+    try std.testing.expectEqual(0.25, chartGray(@splat(0.25)));
+    const colors = [_][3]f64{ .{ 1, 0, 0 }, .{ 1, 1, 0 }, .{ 0, 1, 0 }, .{ 0, 1, 1 }, .{ 0, 0, 1 }, .{ 1, 0, 1 } };
+    for (colors, [_]f64{ 37, 124, 99, 72, 12, 30 }) |rgb, factor|
+        try std.testing.expectEqual(factor / 128, chartGray(rgb));
+}
+
 test "hue projection preserves neutrals, spans channel extrema and wraps red" {
     var w: [72]f64 = @splat(0);
     w[0] = 1;
