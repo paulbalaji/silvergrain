@@ -33,11 +33,21 @@ pub const Table = struct {
     pub fn at(self: Table, h: usize, s: usize, v: usize) [3]f64 {
         std.debug.assert(h < self.hues and s < self.sats and v < self.vals);
         const offset = ((v * self.hues + h) * self.sats + s) * 12;
-        return .{
-            float(self.bytes[offset..], self.endian),
-            float(self.bytes[offset + 4 ..], self.endian),
-            float(self.bytes[offset + 8 ..], self.endian),
-        };
+        return triple(self.bytes[offset..][0..12], self.endian);
+    }
+
+    inline fn triple(data: *const [12]u8, endian: Endian) [3]f64 {
+        return .{ float(data, endian), float(data[4..], endian), float(data[8..], endian) };
+    }
+
+    // Saturation is the fastest varying axis. Read its two knots together,
+    // repeating the final knot at full saturation without crossing a hue row.
+    pub inline fn saturationPair(self: Table, h: usize, s: usize, v: usize) [2][3]f64 {
+        std.debug.assert(h < self.hues and s < self.sats and v < self.vals);
+        if (s == self.sats - 1) return @splat(self.at(h, s, v));
+        const offset = ((v * self.hues + h) * self.sats + s) * 12;
+        const data = self.bytes[offset..][0..24];
+        return .{ triple(data[0..12], self.endian), triple(data[12..24], self.endian) };
     }
 };
 
@@ -315,6 +325,16 @@ test "DCP reads both byte orders, signed matrices, independent encodings and sat
         try std.testing.expectEqual([3]f64{ 2, 0.75, 1 }, p.map2.?.at(1, 0, 0));
         try std.testing.expectEqual([3]f64{ 7, 0.75, 1 }, p.look.?.at(1, 1, 1));
         try std.testing.expect(p.look.?.bytes.ptr == bytes[300..].ptr);
+        const look = p.look.?;
+        for (0..look.vals) |v| {
+            for (0..look.hues) |h| {
+                for (0..look.sats) |s| {
+                    const pair = look.saturationPair(h, s, v);
+                    try std.testing.expectEqual(look.at(h, s, v), pair[0]);
+                    try std.testing.expectEqual(look.at(h, @min(s + 1, look.sats - 1), v), pair[1]);
+                }
+            }
+        }
     }
 }
 

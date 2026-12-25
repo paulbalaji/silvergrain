@@ -41,8 +41,10 @@ const Lookup = struct {
     fn slice(self: Lookup, table: anytype, v: usize) [3]f64 {
         const h = self.h;
         const s = self.s;
-        const a = mix(table.at(h.lo, s.lo, v), table.at(h.lo, s.hi, v), s.t);
-        const b = mix(table.at(h.hi, s.lo, v), table.at(h.hi, s.hi, v), s.t);
+        const left = table.saturationPair(h.lo, s.lo, v);
+        const right = table.saturationPair(h.hi, s.lo, v);
+        const a = mix(left[0], left[1], s.t);
+        const b = mix(right[0], right[1], s.t);
         return mix(a, b, h.t);
     }
 
@@ -215,6 +217,10 @@ const Table = struct {
 
     fn at(self: Table, h: usize, s: usize, v: usize) [3]f64 {
         return self.entries[(v * self.hues + h) * self.sats + s];
+    }
+
+    fn saturationPair(self: Table, h: usize, s: usize, v: usize) [2][3]f64 {
+        return .{ self.at(h, s, v), self.at(h, @min(s + 1, self.sats - 1), v) };
     }
 };
 
