@@ -1,4 +1,4 @@
-//! Camera-space correction for upright, lossless ZR controls.
+//! Camera-space correction for upright ZR controls.
 const std = @import("std");
 const dng = @import("dng_warp.zig");
 const ratio = dng.zrRatio;
@@ -90,10 +90,16 @@ pub fn cameraFrame(allocator: std.mem.Allocator, input: Metadata) ![]Camera {
     if (!std.mem.startsWith(u8, compression, "0100")) return error.UnsupportedNef;
     const full = try frame.cameraFrame(allocator, payload, compression[4..50], input.neutral);
     defer allocator.free(full);
-    return corrected(allocator, full, input.lens, input.vignette);
+    return corrected(allocator, full, input.lens, input.vignette, .lossless);
 }
 
-fn corrected(allocator: std.mem.Allocator, camera: []const Camera, lens: Lens, vignette: [5]f64) ![]Camera {
+pub fn heCameraFrame(allocator: std.mem.Allocator, raw: []const u16, neutral: [3]f64, lens: Lens, vignette: [5]f64) ![]Camera {
+    const full = try frame.fromMosaic(allocator, raw, neutral);
+    defer allocator.free(full);
+    return corrected(allocator, full, lens, vignette, .he_star);
+}
+
+fn corrected(allocator: std.mem.Allocator, camera: []const Camera, lens: Lens, vignette: [5]f64, compression: warp.Compression) ![]Camera {
     if (camera.len != frame.width * frame.height) return error.InvalidDimensions;
     const left, const top, const width, const height = frame.crop;
     const crop = try allocator.alloc(Camera, width * height);
@@ -104,7 +110,7 @@ fn corrected(allocator: std.mem.Allocator, camera: []const Camera, lens: Lens, v
     var y: usize = 0;
     while (y < height) : (y += rows) {
         const n = @min(rows, height - y);
-        if (warp.sg_nikon_warp(camera.ptr, frame.width, frame.height, left, top, temp.ptr, y, n, &lens, &vignette) != 0)
+        if (warp.warpRows(camera.ptr, frame.width, frame.height, left, top, temp.ptr, y, n, &lens, &vignette, compression) != 0)
             return error.InvalidLensCorrection;
         for (crop[y * width ..][0 .. n * width], temp[0 .. n * width]) |*pixel, value| {
             inline for (0..3) |c| pixel[c] = scaleWhite(value[c]);
@@ -143,7 +149,7 @@ test "ZR controls require matched levels, gains and active even-power shading" {
     const input = try metadata(layout);
     try std.testing.expectEqual([3]f64{ 0.5, 1, 0.625 }, input.neutral);
     try std.testing.expectEqual([5]f64{ 1.0 / 16.0, 2.0 / 16.0, -3.0 / 16.0, 4.0 / 16.0, 3.0 / 8.0 }, input.vignette);
-    try std.testing.expectError(error.InvalidDimensions, corrected(std.testing.allocator, &.{}, input.lens, input.vignette));
+    try std.testing.expectError(error.InvalidDimensions, corrected(std.testing.allocator, &.{}, input.lens, input.vignette, .lossless));
 
     // Disabled shading, unsupported order, odd powers, normalization and
     // mismatched green or black levels must all reject the capture.

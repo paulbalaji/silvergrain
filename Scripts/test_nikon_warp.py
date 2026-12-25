@@ -48,11 +48,7 @@ class NikonWarpTests(unittest.TestCase):
         base = nikon_warp.validate_info(self.info(), self.meta)
         with self.assertRaises(ValueError):
             nikon_warp.validate_info(self.info(), self.meta, shading=True)
-        v = self.records[6] = bytearray(116)
-        struct.pack_into("<4sBB2xiiI", v, 0, b"0100", 1, 1, 88474, 4096, 8)
-        for i, n in enumerate([4, 0, -3, 0, 2, 0, 1, 0, 16]):
-            struct.pack_into("<ii", v, 20 + i * 8, n, 16)
-        struct.pack_into("<ii", v, 96, 3, 8)
+        v = self.vignette()
         result = nikon_warp.validate_info(self.info(), self.meta, shading=True)
         np.testing.assert_array_equal(result, [*base, 1/16, 2/16, -3/16, 4/16, 3/8])
         for offset, value in [(0, 0), (4, 0), (5, 2), (8, 0), (16, 6), (24, 0), (28, 1),
@@ -67,6 +63,63 @@ class NikonWarpTests(unittest.TestCase):
         self.records[13][4], self.records[5][4] = 14, 1
         with self.assertRaises(ValueError):
             nikon_warp.validate_info(self.info(), self.meta, he_star=True, shading=True)
+
+    def vignette(self):
+        v = self.records[6] = bytearray(116)
+        struct.pack_into("<4sBB2xiiI", v, 0, b"0100", 1, 1, 88474, 4096, 8)
+        for i, n in enumerate([4, 0, -3, 0, 2, 0, 1, 0, 16]):
+            struct.pack_into("<ii", v, 20 + i * 8, n, 16)
+        struct.pack_into("<ii", v, 96, 3, 8)
+        return v
+
+    def he_lens(self, *, imported=False, model="NIKKOR Z 28-135mm f/4 PZ", iso=100, **changes):
+        meta = dict(width=6064, height=4040, active=[0, 0, 6064, 4040], crop=self.meta["crop"],
+                    black=self.meta["black"], white=16383, cameraWB=[2, 1, 1.6])
+        meta.update(changes)
+        main = Mock()
+        main.tags.valueof.side_effect = {34665: dict(ISOSpeedRatings=iso, LensModel=model)}.get
+        with patch.object(nikon_warp.tifffile, "TiffFile") as tif, \
+                patch.object(nikon_warp, "_info", return_value=self.info()):
+            tif.return_value.__enter__.return_value.pages = [main]
+            return nikon_warp.he_lens(Path("x.nef"), meta, imported=imported)
+
+    def test_mandatory_he_star(self):
+        self.vignette()
+        expected = nikon_warp.validate_info(self.info(), self.meta, shading=True)
+        self.records[13][4] = 14
+        for imported in (True, False):
+            result = self.he_lens(imported=imported)
+            np.testing.assert_array_equal(result, expected)
+            self.assertEqual(result.dtype, np.float64)
+        for change in (dict(width=6048), dict(active=[8, 4, 6048, 4032]), dict(crop=[0, 0, 6048, 4032]),
+                       dict(black=[0] * 4), dict(white=1), dict(cameraWB=[2, 1, 1.5]),
+                       dict(cameraWB=[2, 1]), dict(cameraWB=[2, 0, 1.6]), dict(cameraWB=[np.nan, 1, 1.6]),
+                       dict(iso=200), dict(model="other"), dict(model="NIKKOR Z 24-70mm f/2.8 S")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.he_lens(**change)
+        for rescue in (True, False):
+            with self.assertRaises(ValueError):
+                nikon_warp.validate_info(self.info(), self.meta, he_star=rescue)
+        for tag, offset, value in [(5, 4, 1), (13, 4, 3), (6, 4, 0), (6, 28, 1), (6, 100, 0)]:
+            old = self.records[tag][offset]
+            self.records[tag][offset] = value
+            with self.subTest(tag=tag, offset=offset), self.assertRaises(ValueError):
+                self.he_lens()
+            self.records[tag][offset] = old
+
+    def test_optional_he_star_controlled_only(self):
+        model = "NIKKOR Z 24-70mm f/2.8 S"
+        self.records[13][4], self.records[5][4] = 14, 1
+        expected = nikon_warp.validate_info(self.info(), self.meta, he_star=True)
+        np.testing.assert_array_equal(self.he_lens(model=model),
+                                      [*expected[:2], 1, 0, 0, 0, *expected[6:], 0, 0, 0, 0, 1])
+        with self.assertRaisesRegex(ValueError, "registration"):
+            self.he_lens(model=model, imported=True)
+        with self.assertRaises(ValueError):
+            self.he_lens(model=model, iso=200)
+        self.records[13][4] = 3
+        with self.assertRaises(ValueError):
+            self.he_lens(model=model)
 
     def test_bad_records_and_optional_or_he_inputs(self):
         for tag, offset, value in [(5, 4, 1), (13, 4, 14), (8, 8, 0), (7, 52, 4), (5, 0, 0), (9, 0, 1)]:

@@ -2906,6 +2906,61 @@ LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/zr-probe.sh Sample.NEF .build/Probe.tif
 
 Two public NEFs produced 6048 × 4032 frames from 6064 × 4040 mosaics. The HE★ crop aligned with the lens-disabled Lightroom reference in all 25 checked tiles. The lossless file still showed position-dependent shifts. Colour differed on both files. The app continues to use Core Image. See [#108](https://github.com/paulbalaji/silvergrain/issues/108) for sample links and outstanding checks.
 
+## Render Nikon ZR High Efficiency★ comparisons
+
+[The offline HE★ renderer](../Scripts/zr_he.py) reads an upright ISO 100
+NEF and writes a new 6048 × 4032 ProPhoto RGB16 TIFF. It uses the
+[pinned LibRaw build](#run-the-camera-space-probe) for the unprocessed
+6064 × 4040 mosaic. Keep the original, local profiles and output on the
+development machine. The desktop export still requires a lossless NEF.
+
+Use the ZR Adobe Standard DCP and Adobe Color or Adobe Monochrome XMP
+from the same installation as the reference. Supply a matching upright
+uncompressed ProPhoto RGB16 TIFF for its ICC profile. No reference
+pixels enter the renderer. The destination must support hard links.
+
+```sh
+export LIBRAW_ROOT="$PWD/.build/LibRaw"
+py=.build/metrics-env/bin/python
+"$py" Scripts/zr_he.py "$nef" "$dcp" "$color" "$ref" import.tif --mode import
+"$py" Scripts/zr_he.py "$nef" "$dcp" "$color" "$ref" color.tif --mode color
+"$py" Scripts/zr_he.py "$nef" "$dcp" "$mono" "$ref" mono.tif --mode monochrome
+```
+
+Use `import` only for the NIKKOR Z 28-135mm f/4 PZ. All three treatments
+apply its mandatory distortion, lateral chromatic aberration and shading
+corrections. The shading calculation uses the projected green source
+position and the distance from the optical centre to the farthest sensor
+corner. One measured lens polynomial dips to 0.999943 near the centre.
+The lossless path keeps its existing gain bounds and sampling coordinates.
+
+For the NIKKOR Z 24-70mm f/2.8 S, use `color` or `monochrome` with optional
+lens corrections off. Both retain the optical shift and lateral colour
+correction. The import command rejects this lens. Lightroom enabled
+optional corrections on import and the initial reconstruction missed
+registration on both development frames. The
+[recovery command](#recover-an-unsupported-mosaic) still rejects any
+original that requires a warp.
+
+We measured 13 [public originals](https://www.photographyblog.com/reviews/nikon_zr_review)
+against matching Lightroom Classic 16.1 process 15.4 repeat exports.
+Six used the 28-135mm and seven used the 24-70mm. Five additional
+24-70mm frames entered the controlled comparison after the initial
+eight. Each row includes every pixel of the supported frames. The
+import row excludes all seven 24-70mm frames.
+
+| As Shot, 0 EV | Passes | Average mean ΔE00 | Highest p95 ΔE00 | Lowest linear Y SSIM |
+| --- | ---: | ---: | ---: | ---: |
+| Untouched Adobe Color import | 6/6 | 0.535304 | 1.698581 | 0.997337 |
+| Controlled Adobe Color | 13/13 | 0.519066 | 1.972977 | 0.994108 |
+| Controlled Adobe Monochrome | 13/13 | 0.398475 | 1.526647 | 0.997625 |
+
+All 288 standard and 2,464 additional dense tiles aligned. On the eight
+initial conversions, the projected lens maps matched all 96 RGB radial
+coefficients at float32 precision. Six separate lossless import renders
+retained identical RGB16 pixels. These checks cover one HE★ shoot and
+do not establish Develop parity or other ISO settings.
+
 ## Recover an unsupported mosaic
 
 Two original files failed in the macOS 27.3 decoder. For those specific modes, the offline converter writes an uncompressed mosaic DNG that Silvergrain can open. Use the [pinned LibRaw build](#run-the-camera-space-probe) and the [comparison environment](../README.md#compare-with-lightroom-locally). Use a new destination on a local volume that supports hard links.

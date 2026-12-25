@@ -1,4 +1,4 @@
-"""Nikon ZR NEF metadata validation and offline lossless NEF lens diagnostic."""
+"""Nikon ZR NEF metadata validation and offline lens diagnostics."""
 import ctypes as ct
 import struct
 
@@ -34,6 +34,11 @@ def _records(info, shading):
 
 
 def validate_info(info, meta, *, he_star=False, shading=False):
+    # Rescue emits an unwarped mosaic, so HE★ must have optional correction.
+    return _validate_info(info, meta, compression=14 if he_star else 3, mandatory=not he_star, shading=shading)
+
+
+def _validate_info(info, meta, *, compression, mandatory, shading):
     records = _records(info, shading)
 
     def ratio(tag, offset):
@@ -44,9 +49,7 @@ def validate_info(info, meta, *, he_star=False, shading=False):
 
     # NEFInfo stores descending powers. The linear terms and the
     # distortion constant must be zero for this lens model.
-    # The mosaic DNG carries no warp, so only the optional HE★ variant
-    # qualifies. The lossless renderer specifically needs a mandatory warp.
-    expected = b"\x01\x01" if he_star else b"\x03\x01"
+    expected = b"\x03\x01" if mandatory else b"\x01\x01"
     if (records[5][4:6] != expected or records[7][4:6] != b"\x01\x02"
             or records[5][16] != 4 or records[7][16] != 3 or records[7][52] != 3
             or ratio(5, 8) != 88474 / 4096 or ratio(7, 8) != ratio(5, 8)
@@ -54,7 +57,7 @@ def validate_info(info, meta, *, he_star=False, shading=False):
             or ratio(5, 64) <= -1):
         raise ValueError("Unsupported ZR distortion or lateral CA records")
     gains = [ratio(9, off) for off in (0, 16, 8)]
-    if (struct.unpack_from("<H", records[13], 4)[0] != (14 if he_star else 3)
+    if (struct.unpack_from("<H", records[13], 4)[0] != compression
             or list(struct.unpack_from("<4H", records[11], 4)) != meta["crop"]
             or list(struct.unpack_from("<4H", records[10], 4)) != meta["black"]
             or min(gains) <= 0 or ratio(9, 24) != gains[1]
@@ -66,9 +69,9 @@ def validate_info(info, meta, *, he_star=False, shading=False):
             ratio(7, 80), ratio(7, 64), ratio(7, 56)]
     if shading:
         # NEFInfo VignetteInfo stores descending powers from r^8 to 1.
-        # Only the observed active, lossless record is supported.
+        # Only the observed active record is supported.
         strength = ratio(6, 96)
-        if (he_star or records[6][4:6] != b"\x01\x01" or records[6][16] != 8
+        if (not mandatory or records[6][4:6] != b"\x01\x01" or records[6][16] != 8
                 or ratio(6, 8) != ratio(5, 8) or ratio(6, 84) != 1
                 or any(ratio(6, off) for off in (28, 44, 60, 76)) or not 0 < strength <= 1):
             raise ValueError("Unsupported ZR vignette record")
@@ -76,18 +79,49 @@ def validate_info(info, meta, *, he_star=False, shading=False):
     return np.array(lens, np.float64)
 
 
-def read_info(source):
+def he_lens(source, meta, *, imported):
+    """Validate a ZR HE★ mosaic probe and select the tested lens corrections."""
+    wb = np.asarray(meta.get("cameraWB"), dtype=np.float64)
+    if ((meta.get("width"), meta.get("height")) != (6064, 4040)
+            or meta.get("active") != [0, 0, 6064, 4040] or meta.get("crop") != [8, 4, 6048, 4032]
+            or meta.get("black") != [1008] * 4 or meta.get("white") != 16383
+            or wb.shape != (3,) or not np.isfinite(wb).all() or min(wb) <= 0 or wb[1] != 1):
+        raise ValueError("Expected a full-frame Nikon ZR HE★ mosaic probe")
     with tifffile.TiffFile(source) as tif:
         main = tif.pages[0]
-        raw, = (p for p in (main.pages or ()) if p.photometric == 32803 and not p.is_reduced)
-        tag = raw.tags.get(0xc7d5)
-        if (main.tags.valueof(272) != "NIKON ZR" or main.tags.valueof(274) != 1
-                or raw.shape != (4040, 6064) or raw.bitspersample != 14
-                or raw.tags.valueof(33421) != (2, 2) or raw.tags.valueof(274, 1) != 1
-                or raw.compression != 34713 or raw.tags.valueof(33422) != b"\x00\x01\x01\x02"
-                or tag is None or tag.dtype != 7 or tag.count < 20):
-            raise ValueError("Expected ZR mosaic with NEFInfo")
-        return tag.value
+        info = _info(main)
+        exif = main.tags.valueof(34665)
+    if not isinstance(exif, dict) or exif.get("ISOSpeedRatings") != 100:
+        raise ValueError("Expected ISO 100 ZR HE★")
+    probe = dict(meta, neutral=1 / wb)
+    model = exif.get("LensModel")
+    if model == "NIKKOR Z 28-135mm f/4 PZ":
+        return _validate_info(info, probe, compression=14, mandatory=True, shading=True)
+    if model != "NIKKOR Z 24-70mm f/2.8 S":
+        raise ValueError("Unsupported ZR HE★ lens")
+    if imported:
+        raise ValueError("ZR HE★ 24-70mm import failed registration")
+    # Controlled exports retain optical shift and lateral CA alone.
+    lens = validate_info(info, probe, he_star=True)
+    lens[2:6] = [1, 0, 0, 0]
+    return np.append(lens, [0, 0, 0, 0, 1])
+
+
+def read_info(source):
+    with tifffile.TiffFile(source) as tif:
+        return _info(tif.pages[0])
+
+
+def _info(main):
+    raw, = (p for p in (main.pages or ()) if p.photometric == 32803 and not p.is_reduced)
+    tag = raw.tags.get(0xc7d5)
+    if (main.tags.valueof(272) != "NIKON ZR" or main.tags.valueof(274) != 1
+            or raw.shape != (4040, 6064) or raw.bitspersample != 14
+            or raw.tags.valueof(33421) != (2, 2) or raw.tags.valueof(274, 1) != 1
+            or raw.compression != 34713 or raw.tags.valueof(33422) != b"\x00\x01\x01\x02"
+            or tag is None or tag.dtype != 7 or tag.count < 20):
+        raise ValueError("Expected ZR mosaic with NEFInfo")
+    return tag.value
 
 
 def reader(folder, source, meta, library, shading=False):

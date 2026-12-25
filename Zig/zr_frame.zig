@@ -1,4 +1,4 @@
-//! Upright Nikon ZR lossless NEF. Keep the whole RGGB sensor for lens correction.
+//! Upright Nikon ZR reconstruction and lossless NEF decoding. Keep the whole RGGB sensor for lens correction.
 const std = @import("std");
 const bayer = @import("bayer.zig");
 const Camera = [3]u16;
@@ -101,6 +101,11 @@ pub fn cameraFrame(allocator: std.mem.Allocator, payload: []const u8, compressio
     const raw = try allocator.alloc(u16, width * height);
     defer allocator.free(raw);
     try decode(payload, compression, raw);
+    return fromMosaic(allocator, raw, neutral);
+}
+
+pub fn fromMosaic(allocator: std.mem.Allocator, raw: []const u16, neutral: [3]f64) ![]Camera {
+    if (raw.len != width * height) return error.InvalidDimensions;
     const pixels = try allocator.alloc(Camera, raw.len);
     errdefer allocator.free(pixels);
     try reconstruct(allocator, raw, width, pixels, neutral);

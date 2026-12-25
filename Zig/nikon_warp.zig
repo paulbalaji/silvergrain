@@ -17,6 +17,24 @@ pub export fn sg_nikon_warp(
     lens: *const Lens,
     vignette: ?*const [5]f64, // quadratic through eighth power, then applied strength
 ) c_int {
+    return warpRows(camera, width, height, left, top, out, start, rows, lens, vignette, .lossless);
+}
+
+pub const Compression = enum { lossless, he_star };
+
+pub fn warpRows(
+    camera: [*]const [3]u16,
+    width: usize,
+    height: usize,
+    left: usize,
+    top: usize,
+    out: [*][3]f32,
+    start: usize,
+    rows: usize,
+    lens: *const Lens,
+    vignette: ?*const [5]f64, // quadratic through eighth power, then applied strength
+    compression: Compression,
+) c_int {
     if (width > std.math.maxInt(u32) or height > std.math.maxInt(u32) or
         left >= width / 2 or top >= height / 2 or width > std.math.maxInt(usize) / 6 / height) return 1;
     if (vignette) |v| {
@@ -42,20 +60,29 @@ pub export fn sg_nikon_warp(
     const status = warp.sg_warp_camera(camera, width, height, out, left, top + start, w, rows, map.cx, map.cy, map.radius, &map.planes, true, false);
     if (status != 0) return status;
 
-    // Keep the independent shading experiment in native NEF coordinates.
-    // Changing the sampling map must not also change the gain field.
+    // HE★ conversions normalize FixVignetteRadial and WarpRectilinear
+    // at the same shifted full-sensor corner. Evaluate the gain at the
+    // projected green source. Keep lossless on its native NEF coordinates.
     const v = vignette orelse return 0;
-    const cx = fw / 2 + lens.shift[0];
-    const cy = fh / 2 + lens.shift[1];
+    // The HE★ shading polynomial dips slightly below unity near the centre.
+    const minimum: f64 = if (compression == .he_star) 0.9999 else 1;
+    const cx = if (compression == .he_star) map.cx else fw / 2 + lens.shift[0];
+    const cy = if (compression == .he_star) map.cy else fh / 2 + lens.shift[1];
     for (start..start + rows) |y| {
         const dy = @as(f64, @floatFromInt(top + y)) - cy;
         for (0..w) |x| {
             const dx = @as(f64, @floatFromInt(left + x)) - cx;
-            const r = @sqrt(dx * dx + dy * dy) / radius;
-            const scale = k[0] * (1 + r * r * (k[1] + r * (k[2] + r * k[3])));
-            const u = (r * scale) * (r * scale);
+            const u = if (compression == .he_star) projected: {
+                const q = (dx * dx + dy * dy) / (map.radius * map.radius);
+                const scale = zr.scale(map.planes[1], q);
+                break :projected q * scale * scale;
+            } else native: {
+                const r = @sqrt(dx * dx + dy * dy) / radius;
+                const scale = k[0] * (1 + r * r * (k[1] + r * (k[2] + r * k[3])));
+                break :native (r * scale) * (r * scale);
+            };
             const gain = 1 + v[4] * u * (v[0] + u * (v[1] + u * (v[2] + u * v[3])));
-            if (!(gain >= 1 and gain <= 8)) return 3;
+            if (!(gain >= minimum and gain <= 8)) return 3;
             for (&out[(y - start) * w + x]) |*channel| {
                 // Preserve the reader's uint16 quantisation before gain.
                 const sample = nearestEven(std.math.clamp(channel.*, 0, 65535));
@@ -125,4 +152,17 @@ test "ZR vignette uses green source radius, recorded strength and clipped camera
     try std.testing.expectEqual([3]f32{ 100, 102, 60000 }, output[4]);
     v[0] = -1;
     try std.testing.expectEqual(3, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 0, 1, &lens, &v));
+}
+
+test "only ZR HE star allows slight attenuation from native shading" {
+    const input: [14 * 14][3]u16 = @splat(@splat(40000));
+    var output: [8][3]f32 = undefined;
+    const lens = Lens{ .shift = @splat(0), .radial = .{ 1, 0, 0, 0 }, .red = @splat(0), .blue = @splat(0) };
+    // The first sample is at squared radius 32/98 in the full sensor.
+    var v = [5]f64{ -0.0003, 0, 0, 0, 1 };
+    try std.testing.expectEqual(3, sg_nikon_warp(&input, 14, 14, 3, 3, &output, 0, 1, &lens, &v));
+    try std.testing.expectEqual(0, warpRows(&input, 14, 14, 3, 3, &output, 0, 1, &lens, &v, .he_star));
+    try std.testing.expectEqual([3]f32{ 39996, 39996, 39996 }, output[0]);
+    v[0] = -0.00031;
+    try std.testing.expectEqual(3, warpRows(&input, 14, 14, 3, 3, &output, 0, 1, &lens, &v, .he_star));
 }

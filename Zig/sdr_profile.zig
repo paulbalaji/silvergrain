@@ -883,26 +883,61 @@ test "controlled +1 EV doubles scene gain even beyond the last shoulder knot" {
 pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, perturbed: bool) c_int {
     if (w != nef.crop[2] or h != nef.crop[3]) return 2;
     if (imported and (perturbed or mono or table_len == 0 or points_len == 0)) return 8;
-    var look = readLook(table, table_len, points, points_len, mono) catch return 8;
+    const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const input = zr.parse(bytes[0..len]) catch return 1;
+    const iso = dng.importIso(input.root) catch 0;
+    if (imported and iso == 0) return 9;
+    return finishZr(.{ .lossless = input }, iso, dcp[0..dcp_len], rgba[0 .. w * h], look, mono, imported, perturbed);
+}
+
+const ZrLens = @import("zr_lens.zig").Lens;
+const ZrSource = union(enum) {
+    lossless: zr.Metadata,
+    he_star: struct { raw: []const u16, neutral: RGB, lens: ZrLens, vignette: [5]f64 },
+};
+
+// Offline only. The caller verifies an upright ISO 100 ZR HE★ original,
+// supplies its NEFInfo corrections and unprocessed full RGGB sensor plane.
+// Modes 0, 1 and 2 select import, controlled Color and controlled Monochrome.
+pub export fn sg_zr_he_sdr(raw: [*]const u16, count: usize, neutral: *const RGB, lens: *const ZrLens, vignette: *const [5]f64, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: [*]const u8, table_len: usize, points: [*]const u8, points_len: usize, mode: u8) c_int {
+    if (count != nef.width * nef.height or w != nef.crop[2] or h != nef.crop[3]) return 2;
+    if (mode > 2) return 9;
+    if (table_len == 0 or points_len == 0) return 8;
+    const mono = mode == 2;
+    const look = readLook(table, table_len, points, points_len, mono) catch return 8;
+    defer if (look) |l| l.deinit();
+    const source = ZrSource{ .he_star = .{ .raw = raw[0..count], .neutral = neutral.*, .lens = lens.*, .vignette = vignette.* } };
+    return finishZr(source, 100, dcp[0..dcp_len], rgba[0 .. w * h], look, mono, mode == 0, false);
+}
+
+fn finishZr(source: ZrSource, source_iso: u16, dcp: []const u8, rgba: [][4]u16, source_look: ?enhanced.Look, mono: bool, imported: bool, perturbed: bool) c_int {
+    var look = source_look;
     if (look) |*l| {
-        if (!mono and !imported and (dng.importIso(input.root) catch 0) == 100)
+        if (!mono and !imported and source_iso == 100)
             l.mode = if (perturbed) .zr_plus_one else .zr;
     }
-    const iso = if (imported) dng.importIso(input.root) catch return 9 else 0;
-    const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
+    const p = profiles.parse(dcp) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
     // The six matched lossless conversions have identity calibration
     // and +0.25 EV baseline exposure. Use the original NEF white balance.
     const ev = 0.25 + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
-    const transform = Transform.init(p, "Nikon ZR", 0, input.neutral) catch return 4;
+    const neutral = switch (source) {
+        .lossless => |input| input.neutral,
+        .he_star => |input| input.neutral,
+    };
+    const transform = Transform.init(p, "Nikon ZR", 0, neutral) catch return 4;
     const ramp, const patch = controlledExposure(transform.neutral, ev, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
-    const camera = zr.cameraFrame(allocator, input) catch |err| return if (err == error.OutOfMemory) 5 else 1;
+    const camera = (switch (source) {
+        .lossless => |input| zr.cameraFrame(allocator, input),
+        .he_star => |input| zr.heCameraFrame(allocator, input.raw, input.neutral, input.lens, input.vignette),
+    }) catch |err| return if (err == error.OutOfMemory) 5 else 1;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
+    const iso = if (imported) source_iso else 0;
+    const w = nef.crop[2];
     const status = runProfile(.{
         .sensor = .{ .zr = patch },
         .texture = if (iso == 100) .zr else null,
@@ -910,7 +945,7 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
         .import_iso = iso,
         .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
         .camera = camera,
-        .rgba = rgba[0 .. w * h],
+        .rgba = rgba,
         .width = w,
         .transform = transform,
         .ramp = ramp,
@@ -918,9 +953,25 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     });
     allocator.free(camera);
     if (status != 0 or !mono) return status;
-    if ((dng.importIso(input.root) catch 0) == 100)
-        @import("mono_texture.zig").finish(allocator, rgba[0 .. w * h], w, .zr) catch return 7;
+    if (source_iso == 100)
+        @import("mono_texture.zig").finish(allocator, rgba, w, .zr) catch return 7;
     return 0;
+}
+
+test "ZR HE star requires the entire sensor, exact crop, known mode and complete Look" {
+    const raw = [_]u16{1008};
+    const neutral = RGB{ 0.5, 1, 0.75 };
+    const lens = ZrLens{ .shift = @splat(0), .radial = .{ 1, 0, 0, 0 }, .red = @splat(0), .blue = @splat(0) };
+    const v = [5]f64{ 0, 0, 0, 0, 1 };
+    var pixel = [_][4]u16{.{ 1, 2, 3, 4 }};
+    const count = nef.width * nef.height;
+    try std.testing.expectEqual(2, sg_zr_he_sdr(&raw, 1, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 0));
+    try std.testing.expectEqual(2, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6064, 4040, "", 0, "", 0, 0));
+    try std.testing.expectEqual(9, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 3));
+    for ([_]u8{ 0, 1, 2 }) |mode| {
+        try std.testing.expectEqual(8, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "x", 1, "", 0, mode));
+    }
+    try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
 test "controlled Nikon ZR rejects wrong crop, missing Monochrome Look and invalid input before writing" {
