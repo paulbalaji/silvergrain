@@ -956,6 +956,48 @@ in the next band, from 1/32 to below 1/16. Test on an independent
 shoot before generalizing. This comparison excludes untouched import,
 Develop edits and the separate offline replay.
 
+The change in L* from neutral to Monochrome also tracked Lightroom
+more closely on all 14 frames. Its pooled RMS error fell from 0.69161
+to 0.62907. Of 343,447,921 reference changes larger than one L* unit,
+3,868,471 went in the opposite direction before and 2,308,466 after.
+Changes below 0.25 L* in magnitude fell from 3,740,237 to 2,640,781
+on those same pixels.
+
+#### R6 Monochrome at +1 EV
+
+Applying contrast at 0 EV alone increased the pooled error in the
+one-stop change. At +1 EV, RenderPairs now waits for a stronger
+negative signal and tapers the adjustment closer to white. The desktop
+command remains at 0 EV. We used the eleven eligible +1 EV comparisons
+above plus 04 and 39. We checked exact repeats within each exposure
+batch. All 117 required tiles and 998 of 1,001 additional tiles aligned
+at zero displacement. Three additional tiles were ambiguous.
+
+| Adobe Monochrome at +1 EV | Before | After |
+|---|---:|---:|
+| Average frame mean ΔE00 | 0.50018 | 0.46870 |
+| Average frame p95 ΔE00 | 1.41741 | 1.34087 |
+| Average Y SSIM | 0.996603 | 0.996893 |
+| Average linear Y RMSE | 0.009944 | 0.008883 |
+| Pixels with ΔE00 ≥ 3 of 419,827,200 | 1,442,138 | 985,517 |
+| Mean absolute Y gradient error across 839,503,600 adjacent pairs | 0.001555 | 0.001512 |
+| Missed gradients | 11,420,036 | 9,493,554 |
+| Reversed gradients | 8,160,493 | 7,756,128 |
+| Spurious gradients | 9,447,845 | 8,991,015 |
+
+All 13 passed before and after. Each improved on the first four
+measures. Endpoint masks stayed identical. Sample 04 gained 678 large
+errors, from 261,422 to 262,100. Gradient error rose 0.61% on sample
+02 and 0.18% across the set in the 1/64 to 1/32 shadow band.
+
+For the same 13 scenes, pooled RMS error in the L* change from 0 to
++1 EV went from 0.54064 to 0.55670 with the 0 EV change alone and to
+0.53876 with both. Six scenes still had higher RMS error than before.
+The number of pixels with at least three L* units of response error
+fell from 212,323 to 203,604. Neither version reversed or missed any
+of the 410,991,675 strong exposure changes. Treat this as a comparison
+across batches on development frames.
+
 ### Render a converted R6 Mark III DNG
 
 The offline renderer can take both sensor samples and calibration from one
