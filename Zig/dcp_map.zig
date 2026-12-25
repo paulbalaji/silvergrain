@@ -88,7 +88,7 @@ pub fn applyDual(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: 
     return applyMap(first, second, weightFirst, rgb, .standard);
 }
 
-pub const LookMode = enum { standard, iphone, iphone_plus_one };
+pub const LookMode = enum { standard, iphone, iphone_plus_one, zr };
 
 pub fn applyLook(table: anytype, rgb: [3]f64, mode: LookMode) [3]f64 {
     return applyMap(table, table, 1, rgb, mode);
@@ -126,8 +126,8 @@ fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f6
     if (mode != .standard and value > 0.01 and value < 1.0 / 15.0 and sat < 2.0 / 15.0) {
         // Near black, the hue and saturation of the first node influence
         // a wider range than the linear grid predicts. Blend its weight
-        // toward the saturation measured in gamma 1.8 ProPhoto. Preserve
-        // the value scale and the ordinary trilinear result elsewhere.
+        // toward the saturation measured in gamma 1.8 ProPhoto. Keep the
+        // ordinary trilinear result outside the shadow intervals.
         const encoded_sat = 1 - std.math.pow(f64, 1 - sat, 1.0 / 1.8);
         const extra = @max(0, 1 - 15 * encoded_sat) - @max(0, 1 - 15 * sat);
         if (extra > 0) {
@@ -138,6 +138,9 @@ fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f6
             // axis switches from -180 to +170 degrees between 180 and
             // 190. Fade the extra rotation across that steep transition.
             var weight = (11.0 / 16.0) * fade((value - 0.01) / 0.015) * (1 - 15 * value) * extra;
+            // The ZR controls lose weak colour edges close to black and
+            // gray. Ramp up over one saturation cell and half a value cell.
+            if (mode == .zr) weight *= @min(1, 15 * sat) * @min(1, 30 * value);
             const delta = @abs(hue * 60 - 185);
             var distance = @min(delta, 360 - delta) / 12.5;
             if (mode == .iphone_plus_one) {
@@ -149,7 +152,13 @@ fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f6
                 distance *= 15 * sat * signal;
             }
             adjustment[0] += weight * fade(distance) * (axis[0] - adjacent[0]);
+            const before = unit(sat * adjustment[1]);
             adjustment[1] += weight * (axis[1] - adjacent[1]);
+            if (mode == .zr) {
+                // Reducing saturation at fixed peak brightens these shadows.
+                // Preserve the midpoint of the RGB range, V * (2 - S) / 2.
+                adjustment[2] *= (2 - before) / (2 - unit(sat * adjustment[1]));
+            }
         }
     }
 
@@ -204,7 +213,7 @@ test "iPhone Color extends only the dark neutral node of the linear Look" {
     const rise = 0.002 * (1 - share);
     try expectRGB(.{ 0.04, 0.04 - rise, 0.04 - rise * (0.5 + 2 * share) }, applyLook(table, dim, .iphone));
     for ([_][3]f64{ @splat(0), @splat(0.02), .{ 0.01, 0.0095, 0.0095 }, .{ 0.1, 0.095, 0.095 }, .{ 0.02, 0.04, 0.02 }, .{ 0.04, 0.035, 0.035 } }) |rgb|
-        for ([_]LookMode{ .iphone, .iphone_plus_one }) |mode| try expectRGB(apply(table, rgb), applyLook(table, rgb, mode));
+        for ([_]LookMode{ .iphone, .iphone_plus_one, .zr }) |mode| try expectRGB(apply(table, rgb), applyLook(table, rgb, mode));
 }
 
 test "iPhone Color at +1 EV limits the extra rotation in dim weak chroma" {
@@ -305,5 +314,29 @@ test "dual sRGB map agrees with SDK reference at the hue seam and gamut limits" 
     for (cases) |pair| {
         const actual = applyDual(first, second, 0.375, pair[0]);
         for (pair[1], actual) |expected, channel| try std.testing.expectApproxEqAbs(expected, channel, 1e-6);
+    }
+}
+
+test "ZR weak colour correction preserves the RGB midpoint through the first shadow interval" {
+    var entries: [16 * 16][3]f64 = @splat(identity);
+    entries[0] = .{ 120, 0, 1 };
+    const table = Table{ .sats = 16, .vals = 16, .entries = &entries };
+    // At V=0.02 and S=0.03 both ramps apply. The extra weight is
+    // 0.01908722 on top of the ordinary neutral-node weight of 0.385.
+    try expectRGB(.{ 0.019994222187064186, 0.01992565522184778, 0.019636777812935814 }, applyLook(table, .{ 0.02, 0.0194, 0.0194 }, .zr));
+    for ([_]f64{ 0.02, 0.04 }) |value| {
+        for ([_]f64{ 0.03, 0.08 }) |sat| {
+            const rgb = [3]f64{ value, value * (1 - sat), value * (1 - sat) };
+            const plain = apply(table, rgb);
+            const corrected = applyLook(table, rgb, .zr);
+            const a: @Vector(3, f64) = plain;
+            const b: @Vector(3, f64) = corrected;
+            try std.testing.expect(@reduce(.Max, b) < @reduce(.Max, a));
+            try std.testing.expectApproxEqAbs(@reduce(.Max, a) + @reduce(.Min, a), @reduce(.Max, b) + @reduce(.Min, b), 1e-12);
+        }
+    }
+    for ([_]f64{ 0.01, 1.0 / 15.0 }) |v| {
+        const rgb = [3]f64{ v, v * 0.92, v * 0.92 };
+        try expectRGB(apply(table, rgb), applyLook(table, rgb, .zr));
     }
 }

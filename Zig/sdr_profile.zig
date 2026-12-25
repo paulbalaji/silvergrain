@@ -422,7 +422,12 @@ pub const Render = struct {
                     }
                     if (i >= start and i < end) self.rgba[i] = .{ codes[0], codes[1], codes[2], 65535 };
                 }
-                const mode: detail.Mode = if (self.sensor == .gr3_shoulder) .gr3 else .standard;
+                const mode: detail.Mode = if (self.sensor == .gr3_shoulder)
+                    .gr3
+                else if (self.look != null and self.look.?.mode == .zr)
+                    .zr
+                else
+                    .standard;
                 if (detail.render(input, output, self.width, (start - first) / self.width, mode) != 0) return;
                 for (self.rgba[start..end], output) |*dst, rgb| {
                     const code = Camera{ proPhoto(rgb[0]), proPhoto(rgb[1]), proPhoto(rgb[2]) };
@@ -680,9 +685,13 @@ test "controlled +1 EV doubles scene gain even beyond the last shoulder knot" {
 pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, perturbed: bool) c_int {
     if (w != nef.crop[2] or h != nef.crop[3]) return 2;
     if (imported and (perturbed or mono or table_len == 0 or points_len == 0)) return 8;
-    const look = readLook(table, table_len, points, points_len, mono) catch return 8;
+    var look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const input = zr.parse(bytes[0..len]) catch return 1;
+    if (look) |*l| {
+        // Only the controlled 0 EV Color pairs support the ZR shadow pass.
+        if (!mono and !imported and !perturbed and (dng.importIso(input.root) catch 0) == 100) l.mode = .zr;
+    }
     const iso = if (imported) dng.importIso(input.root) catch return 9 else 0;
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;

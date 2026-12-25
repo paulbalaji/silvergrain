@@ -4036,7 +4036,8 @@ active embedded shading and the supported lens map. It excludes HE and
 HE★ and other orientations. [Untouched imports](#compare-an-untouched-zr-import-from-the-original)
 use a separate command.
 
-Before the [ISO 100 Monochrome correction](#check-local-contrast-on-zr-monochrome),
+Before the [ISO 100 Color](#check-zr-shadow-colour-at-iso-100) and
+[Monochrome corrections](#check-local-contrast-on-zr-monochrome),
 all six public frames passed the three gates in each treatment against
 repeat-matched Lightroom Classic 16.1 exports (process 15.4). Each row
 averages six frames of 24,385,536 pixels. The p95 column averages
@@ -4054,6 +4055,52 @@ To exercise the optional CLI tests in `Scripts/test_reference_render.py`,
 set `RENDER_PAIRS`, `ZR_NEF`, `ZR_DCP`, `ZR_COLOR_XMP` and `ZR_MONO_XMP`.
 `ZR_SAMPLES` selects the directory containing `ZR-HEstar.NEF` for rejection
 testing. `Q3_DCP` enables the mismatched-profile check.
+
+#### Check ZR shadow colour at ISO 100
+
+At 0 EV the desktop TIFF export and RenderPairs apply the same Adobe
+Color correction. Near black, extend the influence of the first
+neutral node using the saturation in gamma 1.8 ProPhoto. Fade the
+extra weight over the first saturation interval and half the first
+value interval as the signal approaches zero. When saturation changes,
+preserve the midpoint of the RGB range before tone mapping. Keeping the
+peak fixed made some already bright shadows lighter.
+
+The 3 × 3 colour detail pass restores weak differences between axial
+neighbours. Larger chroma differences receive a bounded pull towards
+the local mean. The extra detail fades from L* 32 to 42. Extending
+it through the midtones added 28 missed profile changes and recovered
+only nine. A neutral centre keeps its original colour.
+
+Compare the same six ISO 100 lossless NEFs against repeat-matched
+Lightroom Classic 16.1 exports, process 15.4. Each frame has 24,385,536
+pixels. The rows average the six frame scores, including the per-frame
+percentiles. All six frames improved on each measure and passed before
+and after. All 54 required and 462 supplementary tiles aligned at
+zero displacement. Endpoint disagreement counts stayed fixed.
+
+| Adobe Color | Mean ΔE00 | Average p95 ΔE00 | Linear Y SSIM | Linear Y RMSE |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 0.862578 | 2.481040 | 0.997655 | 0.003855 |
+| After | 0.844227 | 2.414750 | 0.997664 | 0.003851 |
+
+Across 292,565,952 adjacent pixel pairs, missed colour transitions
+fell from 352,161 to 346,081, reversed transitions from 1,058,361
+to 1,042,936 and spurious transitions from 425,548 to 401,600.
+[Change from neutral](reference-rendering.md#measure-the-change-from-neutral)
+improved from 0.472951 to 0.434437 Lab RMS. Of 106,469,232 strong
+profile changes, reversals fell from 5,405 to 1,529. The same 274
+changes were missed. Of the reversals, 3,893 were corrected and 17
+were new.
+
+Some local errors increased. Across six brightness bands per frame,
+251 of 288 gradient measurements improved, 16 tied and 21 worsened.
+The largest count increase was 91 reversed colour transitions in
+one band.
+
+All six scenes informed the tuning. They share a shoot and zoom lens.
+Keep independent shoots, other ISOs and other lenses open. Untouched
+import, neutral, Adobe Monochrome and +1 EV use the previous paths.
 
 #### Compare Nikon ZR at +1 EV
 
