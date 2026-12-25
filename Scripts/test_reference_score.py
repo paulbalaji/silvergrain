@@ -57,12 +57,58 @@ class ReferenceScoreTests(unittest.TestCase):
         plain = self.run_cli(0)
         report = self.run_cli(0, "--gradients")
         bands = report.pop("gradients")
+        pooled = report.pop("gradients_4x4")
+        self.assertEqual(sum(b["pairs"] for b in pooled), 53 * 58 + 54 * 57)
+        self.assertTrue(all(b["mae"] == b["colour"]["mae"] == 0 for b in pooled if b["pairs"]))
         self.assertEqual(plain, report)
         self.assertEqual(sum(b["pairs"] for b in bands), 218 * 235 + 219 * 234)
         self.assertTrue(all(b["mae"] == 0 for b in bands if b["pairs"]))
         self.assertTrue(all(b["colour"]["mae"] == 0 for b in bands if b["pairs"]))
         self.write(0, np.roll(self.frame, 2, axis=0))
-        self.assertNotIn("gradients", self.run_cli(2, "--gradients"))
+        failed = self.run_cli(2, "--gradients")
+        self.assertNotIn("gradients", failed)
+        self.assertNotIn("gradients_4x4", failed)
+
+    def test_block_edges_cross_strips_and_ignore_partial_blocks(self):
+        rng = np.random.default_rng(53)
+        ref = rng.integers(0, 65535, (67, 3, 3), dtype=np.uint16)
+        src = np.roll(ref, 1, axis=0)
+
+        def expand(rgb):
+            pixels = rgb.repeat(4, axis=0).repeat(4, axis=1)
+            return np.pad(pixels, ((0, 3), (0, 2), (0, 0)), constant_values=65535)
+
+        for axis in (0, 1):
+            a, b = (x.swapaxes(0, axis) for x in (src, ref))
+            expected = scorer._gradients(a, b)
+            actual = scorer._gradients(expand(a), expand(b), block=4)
+            for row, other in zip(expected, actual):
+                for x, y in ((row, other), (row["colour"], other["colour"])):
+                    if row["pairs"]:
+                        self.assertAlmostEqual(x.pop("mae"), y.pop("mae"))
+                self.assertEqual(row, other)
+
+    def test_block_edges_average_linear_rgb_before_lab(self):
+        # One white pixel has linear Y = 1/16 after pooling. Averaging codes
+        # or Lab first would put the pair in a much darker band.
+        ref = np.zeros((4, 8, 3), dtype=np.uint16)
+        ref[0, 0] = 65535
+        src = np.zeros_like(ref)
+        src[1, 4, 0] = 65535
+        bands = scorer._gradients(src, ref, block=4)
+        row = bands[4]
+        self.assertEqual((row["pairs"], row["reversed"]), (1, 1))
+        self.assertEqual((row["colour"]["flat"], row["colour"]["spurious"]), (1, 1))
+        self.assertAlmostEqual(row["mae"], (1 + scorer.prophoto.y(src[1, 4])) / 16, places=14)
+        self.assertFalse(any(b["pairs"] for b in scorer._gradients(src[:3], ref[:3], block=4)))
+
+        # Red and cyan average to grey in linear RGB. Averaging a* and b*
+        # instead would introduce a false colour edge.
+        src[:, 4:6] = (65535, 0, 0)
+        src[:, 6:] = (0, 65535, 65535)
+        colour = scorer._gradients(src, ref, block=4)[4]["colour"]
+        self.assertEqual(colour["spurious"], 0)
+        self.assertAlmostEqual(colour["mae"], 0)
 
     def test_gradient_direction_and_strip_boundary(self):
         # All three changes straddle a strip boundary or lie in the last strip.

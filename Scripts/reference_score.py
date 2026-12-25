@@ -86,7 +86,7 @@ def _passes(row):
     return row["delta_e_00_mean"] < 1 and row["delta_e_00_p95"] < 3 and row["ssim_y"] > .99
 
 
-def _gradients(candidate, reference):
+def _gradients(candidate, reference, block=1):
     """Compare linear Y changes and Lab (a*, b*) vectors on the same pairs."""
     edges = GRADIENT_EDGES
     size = len(edges) + 1
@@ -94,12 +94,16 @@ def _gradients(candidate, reference):
     errors = np.zeros(size)
     colour_counts = np.zeros((size, 5), dtype=np.int64)
     colour_errors = np.zeros(size)
-    for y in range(0, len(reference), 128):
-        # The extra row supplies the lower neighbour across the strip boundary.
-        a, b = (prophoto.y(rgb[y:y+129]) for rgb in (candidate, reference))
-        ab, target = (prophoto.lab(rgb[y:y+129])[..., 1:] for rgb in (candidate, reference))
+    # Include one lower neighbour across strips. Only vertical pairs use
+    # the extra block row, so horizontal edges are counted exactly once.
+    rows = 128 // block
+    for y in range(0, len(reference) // block, rows):
+        strip = slice(y * block, (y + rows + 1) * block)
+        a, lab = prophoto.block_y_lab(candidate[strip], block)
+        b, target = prophoto.block_y_lab(reference[strip], block)
+        ab, target = lab[..., 1:], target[..., 1:]
         for src, ref, ca, cb in ((a.T, b.T, ab.swapaxes(0, 1), target.swapaxes(0, 1)),
-                                 (a[:128], b[:128], ab[:128], target[:128])):
+                                 (a[:rows], b[:rows], ab[:rows], target[:rows])):
             left, right = ref[:, :-1], ref[:, 1:]
             band = np.searchsorted(edges, np.maximum(left, right).ravel(), side="right")
             actual = np.diff(src, axis=1).ravel()
@@ -172,6 +176,7 @@ def score(candidate, reference, repeat, *, gradients=False):
     report.update(metrics=row, passed=_passes(row), endpoint_channels=endpoints)
     if gradients:
         report["gradients"] = _gradients(a, b)
+        report["gradients_4x4"] = _gradients(a, b, block=4)
     return report
 
 
@@ -180,7 +185,7 @@ def main(argv=None):
     for name in ("candidate", "reference", "repeat"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--gradients", action="store_true",
-                        help="Report luminance and colour edge errors by reference luminance")
+                        help="Report luminance and colour edge errors at pixel and 4x4 scales")
     args = parser.parse_args(argv)
     try:
         report = score(args.candidate, args.reference, args.repeat, gradients=args.gradients)

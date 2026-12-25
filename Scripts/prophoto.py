@@ -106,7 +106,21 @@ def y(rgb):
 
 def lab(rgb):
     """D50 CIELAB for an array of ProPhoto RGB16 values, retaining the input shape."""
-    xyz = np.einsum("...c,dc->...d", _linear(rgb), _XYZ) / _WHITE
+    return _lab(np.einsum("...c,dc->...d", _linear(rgb), _XYZ))
+
+
+def block_y_lab(rgb, size):
+    """Linear Y and D50 Lab of complete square blocks, averaged in linear RGB."""
+    rows, cols = rgb.shape[0] // size, rgb.shape[1] // size
+    linear = _linear(rgb[:rows * size, :cols * size])
+    if size > 1:
+        linear = linear.reshape(rows, size, cols, size, 3).mean(axis=(1, 3))
+    xyz = np.einsum("...c,dc->...d", linear, _XYZ)
+    return xyz[..., 1].copy(), _lab(xyz)
+
+
+def _lab(xyz):
+    xyz = xyz / _WHITE
     d = 6 / 29
     x, light, z = np.moveaxis(np.where(xyz > d**3, np.cbrt(xyz), xyz / (3*d*d) + 4/29), -1, 0)
     return np.stack((116 * light - 16, 500 * (x - light), 200 * (light - z)), axis=-1)

@@ -2465,6 +2465,12 @@ These bounds apply only when a* and b* stay fixed. A change earlier in the RGB p
 
 Add `--gradients` to the [reference score](../Scripts/reference_score.py) command for both the unchanged render and the experiment. The option adds a diagnostic after repeat and registration checks. It leaves the pass criteria unchanged.
 
+Compare `gradients` at native resolution and `gradients_4x4` at quarter
+width and height. For the second report, average linear ProPhoto RGB
+over non-overlapping 4×4 blocks from the top left, then compute Y and
+D50 Lab without rounding back to 16 bits. Drop incomplete blocks on
+the right and bottom. The same thresholds apply at both scales.
+
 Each horizontal and vertical neighbour pair counts once. The brighter reference pixel sets the band in linear ProPhoto Y. Each `min_y` is inclusive and the next band's lower limit is exclusive. Check the bands above the shadows too. A curve can preserve the darkest edges while reducing contrast where the correction starts.
 
 - Divide `missed` and `reversed` by `strong`. A strong change exceeds 0.001 in magnitude. A miss is flat in the render. A reversal is strong in both images with opposite signs.
@@ -7813,6 +7819,21 @@ by brightness band at native size and after 4×4 pooling, 383 improved
 and 49 tied. Black and white masks stayed identical. Mean ΔE00 rose in
 58 of 576 regions on the 8×8 grids, by at most 0.04993. These files
 are a calibration set from one zoom lens.
+
+We rejected a further change to the shared reconstruction on these
+lossless ISO 100 files. In blue areas the trial lifted interpolated
+green toward the lowest of four brighter measured green neighbours,
+with less correction across high-contrast edges. On frame 3 it removed
+1,285 Adobe Color and 1,288 Adobe Monochrome one-stop errors of at least
+3 L* each across 32,741,376 pixels. At 0 EV, fewer native Y edges
+reversed direction but more reversed at [quarter size](#check-shadow-detail).
+
+| Frame and treatment | Scale | Strong reference Y pairs | Reversed before | Reversed in trial |
+|---|---|---:|---:|---:|
+| 1 Adobe Color | Native | 48,783,710 | 760,944 | 760,931 |
+| 1 Adobe Color | 4×4 | 3,123,175 | 1,776 | 1,777 |
+| 3 Neutral | Native | 45,873,608 | 544,602 | 544,202 |
+| 3 Neutral | 4×4 | 2,930,888 | 1,453 | 1,459 |
 
 The [paired replay](reference-rendering.md#compare-the-paired-replay-on-the-sony-α7-iv)
 supplies its own contrast. To reproduce its original Monochrome input,
