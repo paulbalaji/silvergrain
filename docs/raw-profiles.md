@@ -3013,7 +3013,7 @@ NEF and writes a new 6048 × 4032 ProPhoto RGB16 TIFF. It uses the
 development machine. The desktop export still requires a lossless NEF.
 
 These are experimental comparison modes. The ranges describe inputs
-the command accepts. Only the ISO 100 set below passed all three treatments.
+the command accepts. Measurements cover specific photos within each range.
 
 | Lens | Untouched import ISO | Controlled Color and Monochrome ISO |
 | --- | --- | --- |
@@ -3073,9 +3073,12 @@ The same shoot provided 13 further frames inside the comparison ranges.
 The 28-135mm frames cover ISO 110, 140, 160, 400, 450, 560, 640, 2500 and
 2800. The single ISO 5600 frame used the 24-70mm at 70mm. Do not infer
 results for intermediate sensitivities, other focal lengths or other shoots.
-The 28-135mm ISO 4500 comparison had an ambiguous registration tile. The ISO
-8000 import and controlled Color missed the thresholds. The ISO 28800
-mosaic failed reconstruction. Those three inputs remain outside the range.
+A separate experiment applied the same corrections beyond the range.
+On the 28-135mm ISO 4500 frame, one standard alignment tile remained
+ambiguous and controlled Color missed at mean ΔE00 1.0153. At ISO 8000
+both import and controlled Color missed, with mean ΔE00 1.1828 and
+1.6571 respectively. The ISO 28800 mosaic failed reconstruction.
+Those three inputs remain outside the range.
 
 For imports from ISO 400, a separate chroma pass compares nearby colours
 and lightness after sharpening. Its 5 × 5 samples span 29 pixels. It limits
@@ -3085,9 +3088,16 @@ with blue-yellow noise. Below ISO 2500 it preserves L*.
 The low ISO import experiment softened fine colour texture, so imports
 between ISO 100 and 400 remain disabled.
 
-Controlled Color uses a shadow adjustment above ISO 100. It reduces
-the correction when the frame already contains deep blacks. Monochrome
-retains the ISO 100 processing model. Seventeen Lightroom DNG conversions
+For higher ISO imports and controlled Color, a separate shadow pass
+subtracts a common offset in linear RGB. This keeps the differences
+between channels intact until the correction would push a weak channel
+too close to black or increase relative chroma by more than 15%.
+At L* 20 the maximum adjustment is 0.08 EV on import and 0.24 EV on
+controlled Color. It decreases when the image already has deep blacks.
+Imports also suppress weak colour noise near black. Only the ISO 5600
+frame had extensive coverage in that region.
+
+Monochrome retains the ISO 100 processing model. Seventeen Lightroom DNG conversions
 across ISO 100–28800 shared black 1008, white 15892 and baseline exposure
 +0.25 EV. Those levels alone do not establish a match. Measure all three
 treatments separately and check registration before scoring. Develop
@@ -3100,16 +3110,21 @@ include the frames used to design and check the corrections.
 
 | Higher ISO treatment | Baseline passes | Current passes | Baseline mean ΔE00 | Current mean ΔE00 |
 | --- | ---: | ---: | ---: | ---: |
-| Untouched Adobe Color import | 4/9 | 7/9 | 1.3373 | 0.7690 |
-| Controlled Adobe Color | 9/13 | 12/13 | 0.8936 | 0.7356 |
+| Untouched Adobe Color import | 4/9 | 9/9 | 1.3373 | 0.6903 |
+| Controlled Adobe Color | 9/13 | 13/13 | 0.8936 | 0.5478 |
 | Controlled Adobe Monochrome | 13/13 | 13/13 | 0.6118 | 0.6118 |
 
-Import still missed on ISO 560 and 5600. Controlled Color missed on
-ISO 560. All 315 standard tiles aligned. Of 2,695 supplementary tiles,
-2,689 aligned, three were ambiguous, two weak and one shifted one pixel
-on an ISO 400 Monochrome comparison. The nine imports had 1,989,179
+All 315 standard tiles aligned. Of 2,695 supplementary tiles, 2,689
+aligned, three were ambiguous, two were weak and one shifted one pixel
+on an ISO 400 Monochrome comparison. The nine imports had 1,556,598
 pixels at ΔE00 ≥3, down from 18,054,123 across 219,469,824 pixels.
-These comparisons do not extend the desktop lossless NEF export.
+
+The ISO 560 import was closest to the mean ΔE00 limit at 0.9866.
+The shadow adjustment reduced mean error on the ISO 110 controlled
+Color frame, but its p95 rose from 1.8693 to 1.9133 compared with
+the earlier multiplicative correction. Check other shoots, especially
+dark colours and nearly black scenes, before extending these results
+to desktop export.
 
 ## Recover an unsupported mosaic
 

@@ -989,17 +989,39 @@ pub export fn sg_zr_he_sdr(raw: [*]const u16, count: usize, neutral: *const RGB,
     // The tested HE★ modes share the ISO 100 processing calibration.
     // This selects the Look and detail passes, independent of capture ISO.
     const status = finishZr(source, 100, dcp[0..dcp_len], rgba[0 .. w * h], look, mono, mode == 0, false);
-    if (status == 0 and mode == 1 and iso > 100)
-        heColor(std.heap.page_allocator, rgba[0 .. w * h], w) catch return 7;
-    if (status == 0 and mode == 0 and iso >= 400)
-        @import("zr_import_noise.zig").finish(std.heap.page_allocator, rgba[0 .. w * h], w, iso) catch return 7;
-    return status;
+    if (status != 0 or iso == 100 or mono) return status;
+    const frame = rgba[0 .. w * h];
+    const allocator = std.heap.page_allocator;
+    if (mode == 0)
+        @import("zr_import_noise.zig").finish(allocator, frame, w, iso) catch return 7;
+    heShadows(allocator, frame, w, if (mode == 0) iso else null) catch return 7;
+    return 0;
 }
 
-// The controlled HE★ Color pairs above base ISO have a raised shadow
-// response when the scene has no deep blacks. Measure the lower tail
-// on the same grid as estimateFloor, in rendered L* rather than raw codes.
-fn heColor(allocator: std.mem.Allocator, frame: [][4]u16, width: usize) !void {
+// Match the measured lift without scaling away the difference between
+// channels. Subtract a common offset until the boost relative to grey
+// reaches 15% or the darkest channel would lose over half its value.
+fn heShadowPixel(rgb: RGB, lab: RGB, stops: f64, noise: f64) RGB {
+    const y = scene.luminance(rgb);
+    if (y <= 0) return rgb;
+    const gain = @exp2(-stops * @exp2((20 - lab[0]) / 10));
+    const low = @min(rgb[0], rgb[1], rgb[2]);
+    var scale = @min(1, gain * (1 + @min(0.15, 0.5 * low / y)));
+    // In nearly black imports, the remaining colour noise can exceed
+    // the signal. Fade weak chroma towards grey without changing Y.
+    if (lab[0] < noise and noise > 0) {
+        const t = 1 - lab[0] / noise;
+        const power = lab[1] * lab[1] + lab[2] * lab[2];
+        scale *= 1 - t * t / (1 + power / 4);
+    }
+    var out: RGB = undefined;
+    for (&out, rgb) |*v, channel| v.* = gain * y + scale * (channel - y);
+    return out;
+}
+
+// Measure the lower tail on the same grid as estimateFloor, in rendered
+// L* rather than raw codes. Controlled Color has no import noise pass.
+fn heShadows(allocator: std.mem.Allocator, frame: [][4]u16, width: usize, import_iso: ?u16) !void {
     const height = frame.len / width;
     if (width <= 8 or height <= 8) return;
     const cols = 1 + (width - 9) / 17;
@@ -1018,21 +1040,50 @@ fn heColor(allocator: std.mem.Allocator, frame: [][4]u16, width: usize) !void {
     }
     std.mem.sortUnstable(f64, samples, {}, std.sort.asc(f64));
     const strength = @min(1, percentile(samples, 0.0005) / 2);
-    if (strength <= 0) return;
-    // A 0.24 EV reduction at L*=20 halves every ten units. Apply a
-    // common gain to all three encoded channels to preserve chromaticity.
-    const k = -0.24 * strength * (256.0 / 461.0);
+    if (strength <= 0 and import_iso == null) return;
+    const stops = strength * @as(f64, if (import_iso == null) 0.24 else 0.08);
+    const noise = if (import_iso) |iso| @as(f64, @floatFromInt(iso)) / 2000 else 0;
     pixels: for (frame) |*pixel| {
         for (pixel[0..3]) |v| if (v == 0 or v == 65535) continue :pixels;
-        const light = scene.toLab(decodePixel(table, pixel[0..3].*))[0];
-        const gain = @exp2(k * @exp2((20 - light) / 10));
-        var out: Camera = undefined;
-        for (&out, pixel[0..3]) |*v, code| {
-            v.* = @intFromFloat(@round(gain * @as(f64, @floatFromInt(code))));
-            if (v.* == 0) continue :pixels;
-        }
-        pixel[0..3].* = out;
+        const rgb = decodePixel(table, pixel[0..3].*);
+        const lab = scene.toLab(rgb);
+        if (stops == 0 and lab[0] >= noise) continue;
+        var out = heShadowPixel(rgb, lab, stops, noise);
+        // One channel rounding down to zero must not undo the shadow
+        // correction in the other two. Preserve the interior code range.
+        for (&out) |*v| v.* = @max(table[1], v.*);
+        pixel[0..3].* = scene.proPhotoCodes(out);
     }
+}
+
+test "HE star a one-code blue step does not switch off the shadow correction" {
+    const w = 30;
+    var frame: [w * w][4]u16 = @splat(.{ 12000, 12000, 12000, 65535 });
+    frame[0] = .{ 1600, 1600, 1, 65535 };
+    frame[1] = .{ 1600, 1600, 2, 65535 };
+    try heShadows(std.testing.allocator, &frame, w, null);
+    try std.testing.expectEqual(1, frame[0][2]);
+    try std.testing.expect(frame[0][0] < 1600);
+    try std.testing.expectEqualSlices(u16, frame[0][0..2], frame[1][0..2]);
+}
+
+test "HE star shadow pedestal keeps channel differences and bounds saturated colours" {
+    const rgb = RGB{ 0.055, 0.05, 0.04 };
+    const out = heShadowPixel(rgb, scene.toLab(rgb), 0.24, 0);
+    try std.testing.expectApproxEqAbs(rgb[0] - rgb[2], out[0] - out[2], 1e-12);
+    try std.testing.expect(out[2] < rgb[2]);
+    const red = RGB{ 0.03, 0.0001, 0.0001 };
+    const dark = heShadowPixel(red, scene.toLab(red), 0.24, 0);
+    try std.testing.expect(dark[1] > 0 and dark[0] > dark[1] and dark[1] == dark[2]);
+}
+
+test "HE star near-black import noise fades without darkening" {
+    const rgb = RGB{ 0.0004, 0.0002, 0.0006 };
+    const lab = scene.toLab(rgb);
+    const out = heShadowPixel(rgb, lab, 0, 2.8);
+    try std.testing.expectApproxEqAbs(scene.luminance(rgb), scene.luminance(out), 1e-12);
+    try std.testing.expect(out[2] - out[1] < rgb[2] - rgb[1]);
+    try std.testing.expectApproxEqAbs(rgb[2], heShadowPixel(rgb, lab, 0, 0.2)[2], 1e-12);
 }
 
 test "HE star controlled Color shadows taper with a black floor and retain endpoints" {
@@ -1042,14 +1093,14 @@ test "HE star controlled Color shadows taper with a black floor and retain endpo
     frame[0] = .{ 0, 1000, 12000, 65535 };
     frame[1] = .{ 12000, 65535, 12000, 65535 };
     const original = frame;
-    try heColor(std.testing.allocator, &frame, w);
+    try heShadows(std.testing.allocator, &frame, w, null);
     try std.testing.expectEqualSlices([4]u16, original[0..2], frame[0..2]);
     try std.testing.expect(frame[2][0] < grey[0] and frame[2][0] == frame[2][1]);
     frame = original;
     for ([_]usize{ 8, 25 }) |y| {
         for ([_]usize{ 8, 25 }) |x| frame[y * w + x] = .{ 0, 0, 0, 65535 };
     }
-    try heColor(std.testing.allocator, &frame, w);
+    try heShadows(std.testing.allocator, &frame, w, null);
     try std.testing.expectEqual(grey, frame[2]);
 }
 
