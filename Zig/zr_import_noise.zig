@@ -3,9 +3,10 @@
 const std = @import("std");
 const scene = @import("import_scene.zig");
 const sdr = @import("sdr_profile.zig");
+const detail = @import("mono_detail.zig");
 const Pixel = [4]u16;
 const Lab = @Vector(3, f64);
-const Sample = struct { lab: Lab, valid: bool };
+const Sample = struct { lab: [3]f64, valid: bool };
 const step = 7;
 const radius = 2 * step;
 const span = 2 * radius + 1;
@@ -35,7 +36,7 @@ fn filter(rows: [5][]const Sample, x: usize, sensitivity: f64, floor: f64, coupl
     for (pixel[0..3]) |v| if (v == 0 or v == 65535) return;
     const centre = rows[2][x];
     if (!centre.valid) return;
-    const p = centre.lab;
+    const p: Lab = centre.lab;
     const noise = spread(p[0], sensitivity);
     var texture: f64 = 0;
     const yl = 0.5 / sq(3 + noise);
@@ -48,7 +49,7 @@ fn filter(rows: [5][]const Sample, x: usize, sensitivity: f64, floor: f64, coupl
         for (0..5) |i| {
             const dx = @as(f64, @floatFromInt(i)) - 2;
             const q = row[@min(row.len - 1, (x + i * step) -| radius)];
-            const d = q.lab - p;
+            const d = @as(Lab, q.lab) - p;
             if ((i == 2 and (j == 1 or j == 3)) or (j == 2 and (i == 1 or i == 3)))
                 texture += chroma(d) * 0.25;
             if (!q.valid) continue;
@@ -74,44 +75,118 @@ fn filter(rows: [5][]const Sample, x: usize, sensitivity: f64, floor: f64, coupl
     pixel.* = .{ out[0], out[1], out[2], pixel[3] };
 }
 
+// The 14-pixel guide radius includes an extra diagonal sample on each
+// side. Delay writing those columns until adjacent strips have joined.
+const halo = radius + 1;
+const Region = struct { first: usize = 0, last: usize = 0 };
+
 pub fn finish(allocator: std.mem.Allocator, frame: []Pixel, width: usize, iso: u16) !void {
     if (width == 0 or width > 65535 or frame.len == 0 or frame.len % width != 0) return error.InvalidDimensions;
-    const height = frame.len / width;
-    const sensitivity = std.math.pow(f64, @as(f64, @floatFromInt(iso)) / 100, 0.42);
-    // At high sensitivity the colour variance increasingly comes from noise.
-    const coupling: f64 = if (iso >= 2500) 0.21 else 0;
-    const floor = std.math.clamp(@as(f64, @floatFromInt(iso)) / 2000, 0.35, 0.9);
+    const parallel = !@import("builtin").single_threaded and width >= 2 * halo * detail.max_workers;
+    process(allocator, frame, width, iso, parallel) catch |err| {
+        if (!parallel) return err;
+        // All allocations precede filtering, so a single strip can retry.
+        return process(allocator, frame, width, iso, false);
+    };
+}
+
+fn process(allocator: std.mem.Allocator, frame: []Pixel, width: usize, iso: u16, parallel: bool) !void {
     const table = try allocator.create([65536]f64);
     defer allocator.destroy(table);
     sdr.decodeTable(table);
-    const guide = try allocator.alloc(Sample, span * width);
-    defer allocator.free(guide);
-    // Read each guide row before any of its three source rows is overwritten.
-    for (0..height + radius) |r| {
-        if (r < height) {
-            const row = guide[(r % span) * width ..][0..width];
-            for (row, 0..) |*dst, x| {
-                const l = x -| 1;
-                const h = @min(width - 1, x + 1);
-                const t = (r -| 1) * width;
-                const u = @min(height - 1, r + 1) * width;
-                const p = scale(read(table, frame[t + l]) + read(table, frame[t + h]) + read(table, frame[u + l]) + read(table, frame[u + h]), 0.25);
-                // A thin feature can fall between all four guide samples.
-                // Exclude it both as a destination and as a neighbour.
-                const base = read(table, frame[r * width + x]);
-                dst.* = .{ .lab = p, .valid = chroma(base - p) < sq(4 + spread(p[0], sensitivity)) };
+    const height = frame.len / width;
+    const extra: usize = if (parallel) 2 * halo * detail.max_workers else 0;
+    const guides = try allocator.alloc(Sample, span * (width + extra));
+    defer allocator.free(guides);
+    const decoded = try allocator.alloc([3]f64, 3 * (width + extra + 2));
+    defer allocator.free(decoded);
+    const saved = try allocator.alloc(Pixel, height * extra);
+    defer allocator.free(saved);
+    var job = Job{
+        .frame = frame,
+        .width = width,
+        .table = table,
+        .guides = guides,
+        .decoded = decoded,
+        .saved = saved,
+        .sensitivity = std.math.pow(f64, @as(f64, @floatFromInt(iso)) / 100, 0.42),
+        .floor = std.math.clamp(@as(f64, @floatFromInt(iso)) / 2000, 0.35, 0.9),
+        .coupling = if (iso >= 2500) 0.21 else 0,
+    };
+    // Partition columns to keep the combined width of the guide rings
+    // close to one scanline, even on a full-size parallel render.
+    detail.runRows(width, parallel, Job.run, .{&job});
+    if (parallel) for (job.regions, 0..) |region, worker| {
+        if (region.last == 0) break;
+        for (0..height) |y| {
+            const row = frame[y * width ..][0..width];
+            const border = saved[(worker * height + y) * 2 * halo ..][0 .. 2 * halo];
+            @memcpy(row[region.first..][0..halo], border[0..halo]);
+            @memcpy(row[region.last - halo .. region.last], border[halo..]);
+        }
+    };
+}
+
+const Job = struct {
+    frame: []Pixel,
+    width: usize,
+    table: *const [65536]f64,
+    guides: []Sample,
+    decoded: [][3]f64,
+    saved: []Pixel,
+    sensitivity: f64,
+    floor: f64,
+    coupling: f64,
+    regions: [detail.max_workers]Region = @splat(.{}),
+
+    fn decode(self: *const Job, row: [][3]f64, y: usize, left: usize) void {
+        const line = self.frame[y * self.width ..][0..self.width];
+        for (row, left..) |*p, x| p.* = read(self.table, line[@min(line.len - 1, x -| 1)]);
+    }
+
+    fn run(self: *Job, worker: usize, first: usize, last: usize) void {
+        self.regions[worker] = .{ .first = first, .last = last };
+        const height = self.frame.len / self.width;
+        const left = first -| radius;
+        const cols = @min(last + radius, self.width) - left;
+        const stride = cols + 2;
+        const offset = first + worker * 2 * halo;
+        const guide = self.guides[offset * span ..][0 .. cols * span];
+        const rgb = self.decoded[offset * 3 ..][0 .. stride * 3];
+        self.decode(rgb[0..stride], 0, left);
+        @memcpy(rgb[stride..][0..stride], rgb[0..stride]);
+        for (0..height + radius) |r| {
+            if (r < height) {
+                const t = rgb[(r % 3) * stride ..][0..stride];
+                const mid = rgb[((r + 1) % 3) * stride ..][0..stride];
+                const b = rgb[((r + 2) % 3) * stride ..][0..stride];
+                self.decode(b, @min(r + 1, height - 1), left);
+                const row = guide[(r % span) * cols ..][0..cols];
+                for (row, 0..) |*dst, x| {
+                    const p = scale(@as(Lab, t[x]) + t[x + 2] + b[x] + b[x + 2], 0.25);
+                    // Reject thin features missed by the diagonal samples.
+                    dst.* = .{ .lab = p, .valid = chroma(@as(Lab, mid[x + 1]) - p) < sq(4 + spread(p[0], self.sensitivity)) };
+                }
+            }
+            if (r < radius) continue;
+            const y = r - radius;
+            var rows: [5][]const Sample = undefined;
+            for (&rows, 0..) |*row, i| {
+                const index = @min(height - 1, (y + i * step) -| radius);
+                row.* = guide[(index % span) * cols ..][0..cols];
+            }
+            const line = self.frame[y * self.width ..][first..last];
+            for (line, first..) |*pixel, x| {
+                var result = pixel.*;
+                filter(rows, x - left, self.sensitivity, self.floor, self.coupling, &result, self.table);
+                if (self.saved.len != 0 and (x < first + halo or x >= last - halo)) {
+                    const i = if (x < first + halo) x - first else x + 2 * halo - last;
+                    self.saved[(worker * height + y) * 2 * halo + i] = result;
+                } else pixel.* = result;
             }
         }
-        if (r < radius) continue;
-        const y = r - radius;
-        var rows: [5][]const Sample = undefined;
-        for (&rows, 0..) |*row, i| {
-            const index = @min(height - 1, (y + i * step) -| radius);
-            row.* = guide[(index % span) * width ..][0..width];
-        }
-        for (frame[y * width ..][0..width], 0..) |*pixel, x| filter(rows, x, sensitivity, floor, coupling, pixel, table);
     }
-}
+};
 
 test "HE star colour noise preserves a thin feature and the neutral pixels around it" {
     const grey = Pixel{ 24000, 24000, 24000, 65535 };
@@ -167,5 +242,25 @@ test "HE star lightness tracks blue-yellow residuals only at high sensitivity" {
             const delta = if (iso == 640) 0 else 0.21 * (after[2] - 2 * before[2]);
             try std.testing.expectApproxEqAbs(before[0] + delta, after[0], 0.005);
         }
+    }
+}
+
+test "HE star parallel strips match the serial ring across uneven seams" {
+    const w = 2 * span * detail.max_workers + 5;
+    const h = 35;
+    var serial: [w * h]Pixel = undefined;
+    for (&serial, 0..) |*px, i| {
+        const variation: u16 = @intCast(i * 139 % 1000);
+        px.* = .{ 31000 + variation, 30000, 31000 - variation, @intCast(i) };
+        if (i % 101 == 0) px[2] = 65535;
+    }
+    const original = serial;
+    for ([_]u16{ 400, 2800 }) |iso| {
+        serial = original;
+        var parallel = original;
+        try process(std.testing.allocator, &serial, w, iso, false);
+        try process(std.testing.allocator, &parallel, w, iso, true);
+        try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&original), std.mem.asBytes(&serial)));
+        try std.testing.expectEqualSlices(Pixel, &serial, &parallel);
     }
 }
