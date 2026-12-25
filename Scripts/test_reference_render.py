@@ -397,6 +397,23 @@ class SDRTests(unittest.TestCase):
         self.assertIn(b"--mono-neutral [--perturbed]", self.reject(*args, "look.xmp", "--mono-neutral", "--perturbed"))
         self.assertIn(message, self.reject(*args, "--mono-neutral", "--perturbed"))
 
+    def test_iphone_replay_requires_monochrome_and_excludes_mono_neutral(self):
+        raw, dcp, look = (self.root / name for name in ("bad.dng", "bad.dcp", "look.xmp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, self.output]
+        replay, neutral, plus = "--replay-source", "--mono-neutral", "--perturbed"
+        usage = b"--iphone-sdr ORIGINAL.DNG PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]"
+        for flags in ([replay], [replay, plus]):
+            self.command[-1] = "--iphone-sdr"
+            for extra in ([], [neutral], [look, neutral], [look, replay], [look, plus]):
+                self.assertIn(usage, self.reject(*args, *extra, *flags))
+            for xml, message in ((MONO, b"linear iPhone 18 Pro DNG"), (COLOR, b"requires Adobe Monochrome")):
+                look.write_text(xml)
+                self.assertIn(message, self.reject(*args, look, *flags))
+            self.command[-1] = "--iphone-import"
+            self.assertIn(usage, self.reject(raw, self.output, *flags))
+
     @unittest.skipUnless(os.getenv("R6_CR3") and os.getenv("R6_DCP"),
                          "requires an upright ISO 100 R6 Mark III original and matching local profile")
     def test_r6_cr3_sdr_prophoto_and_optional_looks(self):
@@ -867,7 +884,7 @@ class SDRTests(unittest.TestCase):
 
     def check_replay_exposures(self, camera, render, raw, mono, normal, brighter):
         iso = None
-        if camera != "R6":
+        if camera in ("Q3", "A7IV"):
             with tifffile.TiffFile(raw) as original:
                 exif = original.pages[0].tags.valueof(34665)
                 if camera == "A7IV":
@@ -900,7 +917,7 @@ class SDRTests(unittest.TestCase):
             self.assertEqual(b"+1 EV" in result.stdout, "--perturbed" in look)
             if camera in ("Q3", "R6"):
                 self.assertEqual(b"relative replay source" in result.stdout, "--replay-source" in look)
-            if camera in ("GR3", "R6") and b"Adobe Monochrome" in result.stdout:
+            if camera in ("GR3", "R6", "IPHONE") and b"Adobe Monochrome" in result.stdout:
                 clarity = b"omits +8 Clarity" if "--replay-source" in look else b"approximates +8 Clarity"
                 self.assertIn(clarity, result.stdout)
             rgb = prophoto.read_tiff(output, mmap=True)
@@ -920,6 +937,7 @@ class SDRTests(unittest.TestCase):
                 self.assertEqual(rgb.shape, (4640, 6960, 3))
             elif camera == "IPHONE":
                 self.assertIn(b"iPhone 18 Pro linear DNG", result.stdout)
+                self.assertEqual(b"linear DNG replay source" in result.stdout, "--replay-source" in look)
                 self.assertEqual(rgb.shape, (8064, 6048, 3))
             elif camera == "ZR":
                 self.assertIn(b"Nikon ZR directional + relative", result.stdout)
@@ -959,7 +977,7 @@ class SDRTests(unittest.TestCase):
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
                 gray = variable == f"{camera}_MONO_XMP"
-                brighter = check_exposure(rgb, os.environ[variable], replay=camera in ("Q3", "GR3", "A7IV", "R6") and gray)
+                brighter = check_exposure(rgb, os.environ[variable], replay=camera in ("Q3", "GR3", "A7IV", "R6", "IPHONE") and gray)
                 self.assertFalse(identical(brighter, plus))
                 self.assertEqual(identical(brighter[..., 0], brighter[..., 1]), gray)
                 if gray:

@@ -161,6 +161,9 @@ extension Imaging {
             case .zr:
                 (width, height) = (6048, 4032)
             case .iphone:
+                if replaySource && (imported || detail || monoNeutral || look?.monochrome != true) {
+                    throw Failure("iPhone replay requires controlled Adobe Monochrome.")
+                }
                 (width, height) = (6048, 8064)
             }
             try Task.checkCancellation()
@@ -200,7 +203,7 @@ extension Imaging {
                             case .iphone:
                                 return sg_iphone_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                      table.baseAddress, table.count, points, curve.count, mono,
-                                                     perturbed, monoNeutral)
+                                                     perturbed, monoNeutral, replaySource)
                             case .a7iv:
                                 if replaySource {
                                     return sg_a7iv_sdr_replay(source, bytes.count, profile, input.count, rgba, width, height,

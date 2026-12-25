@@ -88,10 +88,12 @@ int32_t sg_q3_import_detail(const uint8_t *bytes, size_t len, const uint8_t *pro
 // Controlled linear iPhone 18 Pro DNG, orientation 6, 6048 x 8064 upright.
 // Static NUL-terminated rear camera model, or NULL for unsupported input.
 const char *sg_iphone_profile_model(const uint8_t *bytes, size_t len);
+// mono_neutral selects the calibration shoulder without a Look.
+// replay_source skips local contrast and requires a Monochrome Look.
 int32_t sg_iphone_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                       size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                       const uint8_t *table, size_t table_len, const uint8_t *points,
-                      size_t points_len, bool monochrome, bool perturbed, bool mono_neutral);
+                      size_t points_len, bool monochrome, bool perturbed, bool mono_neutral, bool replay_source);
 
 // The desktop GR III TIFF export and RenderPairs share these two calls.
 // Same SDR layout and Look inputs. Query the oriented GR III crop first.

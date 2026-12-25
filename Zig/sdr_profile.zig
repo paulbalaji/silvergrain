@@ -959,8 +959,9 @@ test "5D IV invalid source or import treatment leaves dimensions and pixels alon
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 
-pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool, mono_neutral: bool) c_int {
+pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool, mono_neutral: bool, replay_source: bool) c_int {
     if (w != phone.width or h != phone.height) return 2;
+    if (replay_source and !mono) return 8;
     if (mono_neutral and (mono or table_len != 0 or points_len != 0)) return 8;
     var look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
@@ -978,10 +979,9 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     const transform = Transform.init(p, input.model, white[0], white[1..4].*) catch return 4;
     const allocator = std.heap.page_allocator;
     const frame = phone.cameraFrame(allocator, &input) catch return 5;
-    defer allocator.free(frame);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    return runProfile(.{
+    const status = runProfile(.{
         .response = &response,
         .sensor = .{ .iphone = if (!mono and !mono_neutral) headroom.PhoneShoulder.init(transform.neutral, @exp2(ev), perturbed) else null },
         .look = look,
@@ -992,15 +992,26 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
         .transform = transform,
         .ramp = @exp2(ev),
     });
+    allocator.free(frame);
+    if (status != 0) return status;
+    if (mono and !replay_source) {
+        @import("mono_contrast.zig").finish(allocator, rgba[0 .. w * h], w, .iphone) catch return 7;
+    }
+    return 0;
 }
 
 test "iPhone SDR rejects unsupported dimensions, missing Look and invalid DNG before writing" {
     var pixel: [1][4]u16 = @splat(@splat(11));
-    try std.testing.expectEqual(@as(c_int, 2), sg_iphone_sdr("", 0, "", 0, &pixel, 8064, 6048, null, 0, null, 0, false, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, true, true, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, true, false, true));
-    try std.testing.expectEqual(@as(c_int, 8), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, "x", 1, null, 0, false, true, true));
-    try std.testing.expectEqual(@as(c_int, 1), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 2), sg_iphone_sdr("", 0, "", 0, &pixel, 8064, 6048, null, 0, null, 0, false, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, true, true, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, true, false, true, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, "x", 1, null, 0, false, true, true, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, false, false, false, false));
+    for ([_]bool{ false, true }) |perturbed| {
+        try std.testing.expectEqual(@as(c_int, 8), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, false, perturbed, false, true));
+        try std.testing.expectEqual(@as(c_int, 8), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, false, perturbed, true, true));
+        try std.testing.expectEqual(@as(c_int, 1), sg_iphone_sdr("", 0, "", 0, &pixel, 6048, 8064, null, 0, null, 0, false, perturbed, true, false));
+    }
     try std.testing.expectEqual([4]u16{ 11, 11, 11, 11 }, pixel[0]);
 }
 

@@ -72,7 +72,7 @@ enum NativeExport {
             }
         } else if replaySource || arguments.contains("--replay-source") {
             let validCount = switch mode {
-            case .q3SDR, .gr3SDR, .a7ivSDR: arguments.count == 4
+            case .q3SDR, .gr3SDR, .a7ivSDR, .iphoneSDR: arguments.count == 4
             case .eos5d4SDR: (3...4).contains(arguments.count)
             default: false
             }
@@ -80,6 +80,7 @@ enum NativeExport {
                 throw Failure("Expected --5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source [--perturbed] or " +
                               "--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed] or " +
                               "--a7iv-sdr ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed] or " +
+                              "--iphone-sdr ORIGINAL.DNG PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed] or " +
                               "--gr3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]")
             }
         } else if monoNeutral {
@@ -137,7 +138,7 @@ enum NativeExport {
         }
         let look = arguments.count >= 4 && !monoNeutral ? try SDRLook(Imaging.readCameraFile(URL(fileURLWithPath: arguments[3]), limit: 1 << 20)) : nil
         if replaySource, let look, !look.monochrome {
-            if mode == .q3SDR || mode == .gr3SDR || mode == .a7ivSDR || mode == .r6SDR {
+            if mode != .eos5d4SDR {
                 throw Failure("\(mode.camera) --replay-source requires Adobe Monochrome.")
             }
             throw Failure("--replay-source accepts only neutral or Adobe Monochrome.")
@@ -172,7 +173,7 @@ enum NativeExport {
             }
         }
         let interpolation = switch mode {
-        case .iphoneSDR, .iphoneImport: "linear DNG"
+        case .iphoneSDR, .iphoneImport: replaySource ? "linear DNG replay source" : "linear DNG"
         case .q3ImportDetail: "relative + import detail"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
@@ -197,6 +198,8 @@ enum NativeExport {
             note = " · untouched import"
         } else if look?.monochrome != true {
             note = ""
+        } else if mode == .iphoneSDR && !replaySource {
+            note = " · approximates +8 Clarity"
         } else if mode == .q3SDR && !replaySource {
             note = " · approximates +8 Clarity at ISO 100–500"
         } else if mode == .a7ivSDR && !replaySource {

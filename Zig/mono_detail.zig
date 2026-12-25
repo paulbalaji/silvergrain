@@ -197,6 +197,12 @@ pub export fn sg_mono_replay_detail(input: ?[*]f32, len: usize, width: usize, he
     return apply(input, len, width, height, .replay);
 }
 
+// Apply the built-in lightness weighting in the same pass as the pyramid.
+pub fn standard(light: []f32, width: usize) !void {
+    if (width == 0 or apply(light.ptr, light.len, width, light.len / width, .standard) != 0)
+        return error.MonoDetailFailed;
+}
+
 // Return the signed local contrast signal before the lightness weighting.
 // The ZR renderer combines it with detail estimated from the original codes.
 pub fn contrast(light: []f32, width: usize) !void {

@@ -1,4 +1,4 @@
-//! Local contrast for controlled Q3, GR III and R6 Mark III Adobe Monochrome exports.
+//! Local contrast for controlled Q3, GR III, R6 Mark III and iPhone 18 Pro Adobe Monochrome exports.
 const std = @import("std");
 const scene = @import("import_scene.zig");
 const detail = @import("mono_detail.zig");
@@ -9,7 +9,7 @@ fn smooth(t: f32) f32 {
     return x * x * (3 - 2 * x);
 }
 
-pub const Mode = enum { q3, q3_plus, gr3, gr3_plus, r6, r6_plus };
+pub const Mode = enum { q3, q3_plus, gr3, gr3_plus, r6, r6_plus, iphone };
 
 fn r6Weight(light: f32, mode: Mode) f32 {
     // The same midtones sit closer to white at +1 EV.
@@ -81,6 +81,9 @@ fn refine(light: []const f32, i: usize, width: usize, original: f32, mode: Mode)
         correction += (light[j] - c) * (0.20 * weight(square, 0.00125) - 0.75 * weight(square, 0.00036));
     }
     const strength = energy / (energy + 4 * 0.0007 * 0.0007);
+    // The linear phone DNG already contains fine detail. Correct weak
+    // gradients without increasing the gain at stronger edges.
+    if (mode == .iphone) return c + 0.5 * strength * correction;
     if (mode == .r6 or mode == .r6_plus) return c + 0.5 * r6Weight(original, mode) * strength * correction;
     const low: f32 = if (mode == .gr3_plus) 50 else 46;
     const adjusted = c + smooth((original - low) / 12) * strength * correction;
@@ -106,13 +109,20 @@ pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode:
     const light = try allocator.alloc(f32, pixels.len);
     defer allocator.free(light);
     for (pixels, light) |p, *v| v.* = table[p[0]];
-    try detail.contrast(light, width);
-    for (pixels, light) |p, *v| v.* = contrast(table[p[0]], v.*, mode);
+    if (mode == .iphone) {
+        try detail.standard(light, width);
+    } else {
+        try detail.contrast(light, width);
+        for (pixels, light) |p, *v| v.* = contrast(table[p[0]], v.*, mode);
+    }
     for (pixels, 0..) |*p, i| {
         const original = table[p[0]];
-        if (mode == .r6 or mode == .r6_plus) {
-            if (original <= 12 or (mode == .r6 and original >= 98) or p[0] == 65535) continue;
-        } else if (original <= 46 or p[0] == 65535) continue;
+        if (p[0] == 0 or p[0] == 65535) continue;
+        switch (mode) {
+            .iphone => {},
+            .r6, .r6_plus => if (original <= 12 or (mode == .r6 and original >= 98)) continue,
+            else => if (original <= 46) continue,
+        }
         const value = refine(light, i, width, original, mode);
         if (value == original or value >= 100 or value <= 0) continue;
         const code = scene.proPhoto(scene.fromLab(.{ value, 0, 0 })[0]);
@@ -151,27 +161,31 @@ test "Monochrome refinement ignores row wraps and separates weak and medium step
     try std.testing.expectEqual(@as(f32, 59), refine(&light, 3, 3, 59, .q3));
 }
 
-test "Q3 Monochrome leaves constant fields unchanged" {
+test "Q3 and iPhone Monochrome exports leave constant fields unchanged" {
     for ([_]u16{ 12000, 35000, 60000 }) |code| {
         const pixel: Pixel = .{ code, code, code, 212 };
-        var frame: [65 * 67]Pixel = @splat(pixel);
-        try finish(std.testing.allocator, &frame, 65, .q3);
-        for (frame) |p| try std.testing.expectEqual(pixel, p);
+        for ([_]Mode{ .q3, .iphone }) |mode| {
+            var frame: [65 * 67]Pixel = @splat(pixel);
+            try finish(std.testing.allocator, &frame, 65, mode);
+            for (frame) |p| try std.testing.expectEqual(pixel, p);
+        }
     }
 }
 
-test "Q3 Monochrome preserves a rising ramp from black to white" {
+test "Q3 and iPhone Monochrome exports preserve a rising ramp from black to white" {
     const width = 257;
-    var frame: [width * 65]Pixel = undefined;
-    for (&frame, 0..) |*p, i| {
-        const code: u16 = @intCast((i % width) * 65535 / (width - 1));
-        p.* = .{ code, code, code, 65535 };
-    }
-    try finish(std.testing.allocator, &frame, width, .q3);
-    for (frame, 0..) |p, i| {
-        const x = i % width;
-        if (x == 0) try std.testing.expectEqual(0, p[0]) else try std.testing.expect(p[0] > frame[i - 1][0]);
-        if (x == width - 1) try std.testing.expectEqual(65535, p[0]);
+    for ([_]Mode{ .q3, .iphone }) |mode| {
+        var frame: [width * 65]Pixel = undefined;
+        for (&frame, 0..) |*p, i| {
+            const code: u16 = @intCast((i % width) * 65535 / (width - 1));
+            p.* = .{ code, code, code, 65535 };
+        }
+        try finish(std.testing.allocator, &frame, width, mode);
+        for (frame, 0..) |p, i| {
+            const x = i % width;
+            if (x == 0) try std.testing.expectEqual(0, p[0]) else try std.testing.expect(p[0] > frame[i - 1][0]);
+            if (x == width - 1) try std.testing.expectEqual(65535, p[0]);
+        }
     }
 }
 
@@ -190,7 +204,7 @@ test "Monochrome adds edge contrast while preserving channels, alpha and endpoin
         p.* = .{ code, code, code, @intCast(i) };
     }
     const before = frame;
-    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus }) |mode| {
+    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus, .iphone }) |mode| {
         frame = before;
         try finish(std.testing.allocator, &frame, width, mode);
         for (frame, before) |p, q| {
@@ -200,8 +214,7 @@ test "Monochrome adds edge contrast while preserving channels, alpha and endpoin
             try std.testing.expectEqual(q[0] == 65535, p[0] == 65535);
         }
         const edge = 32 * width + 32;
-        // Only the original Q3 mode darkens the weaker side of this step.
-        if (mode != .q3) {
+        if (mode != .q3 and mode != .iphone) {
             try std.testing.expectEqual(32000, frame[edge - 1][0]);
         } else {
             try std.testing.expect(frame[edge - 1][0] < 32000);

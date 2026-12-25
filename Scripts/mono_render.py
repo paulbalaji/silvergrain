@@ -106,7 +106,7 @@ def render(raw, dcp, profile, output, *, renderer, measured_tone, hue_chart, per
         control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
         subprocess.run([*command, neutral, *control, *flags], check=True)
         # The calibrated replay supplies its own local contrast at both exposures.
-        if mode in ("--q3-sdr", "--gr3-sdr", "--a7iv-sdr", "--r6-sdr"):
+        if mode in ("--q3-sdr", "--gr3-sdr", "--a7iv-sdr", "--r6-sdr", "--iphone-sdr"):
             flags.insert(0, "--replay-source")
         subprocess.run([*command, native, profile, *flags], check=True)
         neutrals = None
