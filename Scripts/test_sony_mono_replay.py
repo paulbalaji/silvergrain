@@ -210,6 +210,25 @@ class SonyReplayCommands(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sr._target(self.root, "raw", "look", False)
 
+    def test_training_combines_plus_then_zero(self):
+        version = ("16.1", "10", "15.4")
+        refs = [((self.root / name, None), version) for name in ("zero.tif", "plus.tif")]
+
+        def render(renderer, raw, dcp, mono, output, perturbed):
+            output.touch()
+
+        groups = [mx.array([[2], [3]]), mx.array([[0], [1]])]
+        with patch.object(sr, "_crop"), patch.object(sr.reference_run, "digest"), \
+                patch.object(sr, "_target", side_effect=refs), patch.object(sr.prophoto, "read_tiff"), \
+                patch.object(sr.reference_run, "brightened", return_value=True), \
+                patch.object(sr, "_render", side_effect=render), \
+                patch.object(sr, "_samples", side_effect=groups) as samples, \
+                patch.object(sr, "_fit") as fit, patch.object(sr, "_save"):
+            sr.train(*self.args, self.root, self.root, self.renderer)
+        self.assertEqual([c.args[2:] for c in samples.call_args_list],
+                         [(refs[1][0], True), (refs[0][0], False)])
+        np.testing.assert_array_equal(np.asarray(fit.call_args.args[1]), [[2], [3], [0], [1]])
+
     def test_refuse_mixed_processes_before_rendering(self):
         refs = [((None, None), ("16.1", "10", v)) for v in ("15.4", "15.5")]
         with patch.object(sr, "_target", side_effect=refs), patch.object(sr, "_crop"), \

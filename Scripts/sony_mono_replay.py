@@ -143,11 +143,7 @@ def _samples(native, mosaic, pair, perturbed):
     return mx.array(np.concatenate([samples, truth], axis=-1))
 
 
-def train(weights, raw, dcp, mono, zero, plus, renderer):
-    if weights.suffix != ".safetensors":
-        raise ValueError("Expected a .safetensors destination")
-    if weights.exists():
-        raise FileExistsError(weights)
+def _training_samples(raw, dcp, mono, zero, plus, renderer):
     mosaic = _crop(raw)
     checksum, look = map(reference_run.digest, (raw, mono))
     low, first = _target(zero, checksum, look, False)
@@ -164,9 +160,18 @@ def train(weights, raw, dcp, mono, zero, plus, renderer):
             _render(renderer, raw, dcp, mono, native, perturbed)
             groups.append(_samples(native, mosaic, pair, perturbed))
             native.unlink()
+    return mx.concatenate(groups)
+
+
+def train(weights, raw, dcp, mono, zero, plus, renderer):
+    if weights.suffix != ".safetensors":
+        raise ValueError("Expected a .safetensors destination")
+    if weights.exists():
+        raise FileExistsError(weights)
+    samples = _training_samples(raw, dcp, mono, zero, plus, renderer)
     mx.random.seed(99)
     model = Detail()
-    _fit(model, mx.concatenate(groups, axis=0), _loss, 99, 48, .001, .0002)
+    _fit(model, samples, _loss, 99, 48, .001, .0002)
     _save(model, weights)
 
 

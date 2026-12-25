@@ -86,11 +86,7 @@ def _targets(raw, color, zero, plus):
     return pairs
 
 
-def train(weights, raw, dcp, color, zero, plus, renderer):
-    if weights.exists() or weights.is_symlink():
-        raise FileExistsError(weights)
-    if weights.suffix != ".safetensors":
-        raise ValueError("Expected a .safetensors destination")
+def _training_samples(raw, dcp, color, zero, plus, renderer):
     mosaic = sony._crop(raw)
     low, high = _targets(raw, color, zero, plus)
     groups = []
@@ -103,7 +99,15 @@ def train(weights, raw, dcp, color, zero, plus, renderer):
                     or reference_score.identical(source, target)):
                 raise ValueError("Expected distinct registered full-size Adobe Color controls")
             groups.append(_samples(source, target, mosaic, perturbed))
-    samples = mx.concatenate(groups)
+    return mx.concatenate(groups)
+
+
+def train(weights, raw, dcp, color, zero, plus, renderer):
+    if weights.exists() or weights.is_symlink():
+        raise FileExistsError(weights)
+    if weights.suffix != ".safetensors":
+        raise ValueError("Expected a .safetensors destination")
+    samples = _training_samples(raw, dcp, color, zero, plus, renderer)
     mx.random.seed(38)
     model = Detail()
     detail._fit(model, samples, detail._perceptual, 38, 48, .001, .00015, reflect=True)

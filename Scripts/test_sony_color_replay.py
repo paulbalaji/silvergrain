@@ -92,6 +92,32 @@ class SonyColorReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Nonfinite"):
             next(replay._strips(model, native, raw, False))
 
+    def test_training_combines_plus_then_zero_for_both_fits(self):
+        raw = np.zeros((192, 192), np.uint16)
+        native = np.full((*raw.shape, 3), 12000, np.uint16)
+        plus, zero = native + 8000, native + 1000
+
+        def register(path, target):
+            return native, target, dict(eligible=True)
+
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(replay.sony, "SHAPE", raw.shape), \
+                patch.object(replay.sony, "_crop", return_value=raw), \
+                patch.object(replay, "_targets", return_value=[(zero,), (plus,)]), \
+                patch.object(replay, "_render"), \
+                patch.object(replay.reference_score, "registered_pair", side_effect=register), \
+                patch.object(replay.detail, "_fit") as fit, patch.object(replay.detail, "_save"):
+            root = Path(folder)
+            replay.train(root / "local.safetensors", root / "raw", root / "dcp", root / "color",
+                         root / "zero", root / "plus", root / "renderer")
+        first, second = fit.call_args_list
+        self.assertIs(first.args[1], second.args[1])
+        samples = np.asarray(first.args[1])
+        self.assertEqual(samples.shape, (6, 57, 57, 9))
+        count = len(samples) // 2
+        np.testing.assert_array_equal(samples[:, 0, 0, 4], [1] * count + [0] * count)
+        self.assertTrue(np.all(samples[:count, ..., 6] > samples[count:, ..., 6]))
+
     def test_targets_match_the_arw_across_frame_numbers_and_require_brighter_plus_one(self):
         zero, plus = Path("zero"), Path("plus")
         frame = dict(profile="Adobe Standard", sha256="source", file="Frame006.ARW")
