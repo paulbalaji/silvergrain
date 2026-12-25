@@ -13,8 +13,8 @@ package enum ProfileCamera: String, Sendable {
 
     fileprivate var supportsImportDetail: Bool {
         switch self {
-        case .q3, .gr3, .canon5d4, .zr: true
-        case .iphone, .r6, .a7iv: false
+        case .q3, .gr3, .canon5d4, .zr, .a7iv: true
+        case .iphone, .r6: false
         }
     }
 
@@ -100,9 +100,12 @@ package enum ExportProfile: String, Sendable {
 extension Photo {
     package var exportProfiles: [ExportProfile] {
         guard let camera = profileCamera else { return [] }
-        // The GR III filter reads ISO even though controlled profiles do not.
-        let validISO = camera != .gr3 || (1...65534).contains(cameraSettings.iso ?? 0)
-        return camera.supportsImportDetail && validISO ? [.color, .importColor, .monochrome] : [.color, .monochrome]
+        let offerImport = switch camera {
+        case .gr3: (1...65534).contains(cameraSettings.iso ?? 0)
+        case .a7iv: SonyShading.supports(self)
+        default: camera.supportsImportDetail
+        }
+        return offerImport ? [.color, .importColor, .monochrome] : [.color, .monochrome]
     }
 
     // Menu hint only. Recheck the layout and ISO on the verified original.
@@ -129,7 +132,10 @@ extension Imaging {
         }
         try exportOriginalTIFF(photo, to: destination) { raw in
             let (dcp, look) = try profile.read(for: camera, raw: raw, from: resources)
-            return try Self.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look, imported: profile == .importColor)
+            let imported = profile == .importColor
+            let shading = camera == .a7iv && imported ? try SonyShading.read(for: raw, from: resources) : nil
+            return try Self.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look,
+                                              imported: imported, sonyShading: shading)
         }
     }
 
@@ -146,9 +152,12 @@ extension Imaging {
     package static func renderProfileTIFF(_ raw: Data, camera: ProfileCamera, dcp: Data, look: SDRLook?,
                                           imported: Bool = false, detail: Bool = false,
                                           perturbed: Bool = false, monoNeutral: Bool = false,
-                                          replaySource: Bool = false) throws -> CGImage {
+                                          replaySource: Bool = false, sonyShading: SonyShading? = nil) throws -> CGImage {
         if imported && !camera.supportsImportDetail {
             throw ExportProfile.importUnavailable
+        }
+        guard (camera == .a7iv && imported) == (sonyShading != nil) else {
+            throw Failure("Sony α7 IV import detail requires a matching RAW lens profile.")
         }
         return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
@@ -239,7 +248,8 @@ extension Imaging {
                                 }
                                 return sg_a7iv_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                    table.baseAddress, table.count, points, curve.count, mono,
-                                                   false, nil, 0, false, perturbed)
+                                                   false, sonyShading?.samples,
+                                                   (sonyShading?.samples.count ?? 0) / 5, sonyShading?.zoom ?? false, perturbed)
                             case .zr:
                                 return sg_zr_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                  table.baseAddress, table.count, points, curve.count, mono,
@@ -263,6 +273,7 @@ extension Imaging {
                 throw Failure("5D Mark IV color detail requires ISO 2500–8000 and high optical black levels.")
             case 9 where detail: throw Failure("GR III detail requires a supported ISO 500 DNG.")
             case 9: throw Failure("\(camera.rawValue) import requires a valid EXIF ISO.")
+            case 10 where camera == .a7iv: throw Failure("Invalid or mismatched Sony RAW lens profile.")
             default: throw Failure("Unsupported \(camera.rawValue) input or rendering failure (\(status)).")
             }
             try Task.checkCancellation()

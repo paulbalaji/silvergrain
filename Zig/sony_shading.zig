@@ -37,9 +37,14 @@ const Bracket = struct {
     }
 };
 
+pub fn inRange(focal: f64, aperture: f64, zoom: bool) bool {
+    const min_aperture: f64 = if (zoom) 4 else 2.5;
+    if (!(aperture >= min_aperture and aperture <= 22)) return false;
+    return if (zoom) focal >= 24 and focal <= 105 else focal == 50;
+}
+
 pub fn interpolate(focal: f64, aperture: f64, zoom: bool, rows: []const Row) ![4]f64 {
-    if (!(aperture >= (if (zoom) @as(f64, 4) else 2.5) and aperture <= 22)) return error.Uncalibrated;
-    if (if (zoom) !(focal >= 24 and focal <= 105) else focal != 50) return error.Uncalibrated;
+    if (!inRange(focal, aperture, zoom)) return error.Uncalibrated;
     const av = 2 * @log2(aperture);
     var lengths = Bracket{ .target = focal };
     var i: usize = 0;

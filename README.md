@@ -89,7 +89,7 @@ This command supports the [tested linear DNG layout](docs/raw-profiles.md#compar
 
 ### Export Adobe Color with import detail
 
-To approximate Lightroom Classic’s default sharpening and color noise reduction, select one supported original and choose **File → Export [camera] TIFF → Adobe Color with Import Detail…**. This option is available for Leica Q3 DNGs at ISO 100–500, Ricoh GR III DNGs with a recorded ISO, upright full-size Canon EOS 5D Mark IV CR2s at ISO 100 and upright lossless Nikon ZR NEFs at ISO 100.
+To approximate Lightroom Classic’s default sharpening and color noise reduction, select one supported original and choose **File → Export [camera] TIFF → Adobe Color with Import Detail…**. This option is available for Leica Q3 DNGs at ISO 100–500, Ricoh GR III DNGs with a recorded ISO, upright full-size Canon EOS 5D Mark IV CR2s at ISO 100, upright lossless Nikon ZR NEFs at ISO 100 and [Sony α7 IV ARWs with a matching lens profile](#export-a-sony-α7-iv-profile-tiff).
 
 Like **Adobe Color…**, it uses the local Lightroom Classic profiles, As Shot white balance and 0 EV. The full-size ProPhoto RGB16 TIFF ignores edits and crops. Choose **Adobe Color…** for the [controlled comparison without import detail](docs/raw-profiles.md#export-adobe-color-with-import-detail). This choice has no effect on import, Develop or JPEG export.
 
@@ -133,7 +133,9 @@ The 6048 × 4032 ProPhoto RGB16 TIFF uses As Shot white balance at 0 EV and the 
 
 Select one upright, full-size Sony α7 IV ARW with embedded lateral correction data. Use compressed at ISO 250 or lossless at ISO 100. Choose **File → Export Sony α7 IV TIFF → Adobe Color…** or **Adobe Monochrome…** and a new filename. Silvergrain reads Adobe Standard and the selected Look from the local Lightroom Classic installation.
 
-The [7008 × 4672 ProPhoto RGB16 TIFF](docs/raw-profiles.md#render-a-sony-sdr-comparison) uses As Shot white balance at 0 EV and the original’s lateral chromatic aberration correction. It skips edits, crops, distortion correction and lens shading. Monochrome approximates +8 Clarity on compressed ISO 250 and lossless ISO 100. Develop and JPEG export still use Apple RAW.
+The [7008 × 4672 ProPhoto RGB16 TIFF](docs/raw-profiles.md#render-a-sony-sdr-comparison) uses As Shot white balance at 0 EV and the original’s lateral chromatic aberration correction. Both choices skip edits, crops, distortion correction and lens shading. Monochrome approximates +8 Clarity on compressed ISO 250 and lossless ISO 100. Develop and JPEG export still use Apple RAW.
+
+For [Adobe Color with Import Detail](#export-adobe-color-with-import-detail), use a compressed ISO 250 ARW with the FE 50mm F2.5 G or a lossless ISO 100 ARW with the FE 24–105mm F4 G OSS. Silvergrain checks the lens and ISO in the catalogue, then verifies the original before export. It uses the ARW’s distortion data and the matching local Lightroom Classic RAW lens profile for shading. If the lens calibration is missing, the export stops. You can still choose Adobe Color or Adobe Monochrome.
 
 ### Name, size and post-process exports
 

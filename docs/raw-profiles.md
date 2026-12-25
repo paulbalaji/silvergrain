@@ -134,10 +134,12 @@ The [File menu option](../README.md#export-adobe-color-with-import-detail) uses 
 | Ricoh GR III DNG with valid EXIF ISO | `--gr3-import` | `GR3_DNG` |
 | Canon EOS 5D Mark IV, upright full-size CR2, ISO 100, including Dual Pixel | `--5d4-import` | `CANON_CR2` |
 | Nikon ZR, upright lossless NEF, ISO 100 | `--zr-import` | `ZR_NEF` |
+| Sony α7 IV, upright compressed ISO 250 ARW with FE 50mm F2.5 G | [`--a7iv-import`](#compare-a-sony-import-directly-from-the-original) | `A7IV_COMPRESSED_ARW` |
+| Sony α7 IV, upright lossless ISO 100 ARW with FE 24–105mm F4 G OSS | `--a7iv-import` | `A7IV_ZOOM_ARW` |
 
-Set the corresponding `Q3_PROFILE_RESOURCES`, `GR3_PROFILE_RESOURCES`, `CANON_PROFILE_RESOURCES` or `ZR_PROFILE_RESOURCES` to Lightroom Classic’s Resources folder and run `Scripts/zig.sh test`. The desktop check applies a square crop and +1 EV, then verifies that all three exports stay full size, have distinct tagged RGB16 pixels and refuse to overwrite a file.
+Set the corresponding `Q3_PROFILE_RESOURCES`, `GR3_PROFILE_RESOURCES`, `CANON_PROFILE_RESOURCES`, `ZR_PROFILE_RESOURCES` or `A7IV_PROFILE_RESOURCES` to Lightroom Classic’s Resources folder and run `Scripts/zig.sh test`. The desktop check applies a square crop and +1 EV, then verifies that all three exports stay full size, have distinct tagged RGB16 pixels and refuse to overwrite a file.
 
-The detail approximation varies by camera and scene. It does not include the optional offline replays. Sony α7 IV import comparisons require additional lens corrections. The R6 Mark III offers controlled profiles only. The iPhone’s separate unedited export uses the embedded ProRAW profile.
+The detail approximation varies by camera and scene. It does not include the optional offline replays. Sony α7 IV import detail requires an installed RAW lens profile matching the original lens, focal length and aperture. The R6 Mark III offers controlled profiles only. The iPhone’s separate unedited export uses the embedded ProRAW profile.
 
 ### Export a controlled Q3 TIFF
 
@@ -6769,8 +6771,14 @@ All three worsened in one square at 0 EV and none at +1 EV.
 Use the offline RenderPairs command with the upright, full-size α7 IV
 ARW, Sony ILCE-7M4 Adobe Standard DCP, Adobe Color XMP and matching RAW
 lens profile. Supply a new destination for the 7008 × 4672 ProPhoto RGB16
-TIFF. All three profiles are local inputs. This comparison leaves the
-desktop renderer and the controlled SDR commands unchanged.
+TIFF. All three profiles are local inputs. The [desktop import detail
+command](#export-adobe-color-with-import-detail) uses the same renderer
+at ISO 250 on the prime and ISO 100 on the zoom. It reads the lens name
+and ISO from the catalogue for the menu and rechecks the original’s layout,
+lens and correction data before rendering. [SonyShading](../Sources/Grain/SonyShading.swift)
+reads the corresponding RAW lens profile from Lightroom Classic’s
+`LensProfiles/1.0/Sony` directory. Missing or incompatible calibration
+stops the export. The controlled choices need no lens profile.
 
 ```sh
 Scripts/zig.sh render -- --a7iv-import "$raw" "$dcp" "$out" "$color" "$lcp"

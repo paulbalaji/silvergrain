@@ -227,19 +227,20 @@ enum NativeExport {
         case .eos5d4SDR, .eos5d4Import, .eos5d4ColorDetail: .canon5d4
         case .r6SDR: .r6
         case .gr3SDR, .gr3Import, .gr3ImportDetail: .gr3
-        case .a7ivSDR: .a7iv
+        case .a7ivSDR, .a7ivImport: .a7iv
         case .zrSDR, .zrImport: .zr
         case .iphoneSDR: .iphone
         case .q3SDR, .q3Import: .q3
         default: nil
         }
+        let shading = try lens.map(SonyShading.init)
         if let camera {
             return (try Imaging.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look, imported: mode.isImport,
                                                   detail: mode == .gr3ImportDetail || mode == .eos5d4ColorDetail,
                                                   perturbed: perturbed,
-                                                  monoNeutral: monoNeutral, replaySource: replaySource), nil)
+                                                  monoNeutral: monoNeutral, replaySource: replaySource,
+                                                  sonyShading: shading), nil)
         }
-        let shading = try lens.map(SonyShading.init)
         return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
             var width = 0, height = 0

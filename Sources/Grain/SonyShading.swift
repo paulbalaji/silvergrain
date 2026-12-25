@@ -1,17 +1,47 @@
 import Foundation
-import Grain
+import GrainZig
 
-// The caller supplies the local RAW lens profile. Only its centred shading
-// models cross into Zig. The ARW supplies the distortion correction.
-struct SonyShading {
-    let samples: [Double]
-    let zoom: Bool
+// The ARW supplies distortion. Only the centred shading models from
+// the local RAW lens profile cross into Zig.
+package struct SonyShading {
+    package let samples: [Double]
+    package let zoom: Bool
+
+    private static let primeLens = "FE 50mm F2.5 G"
+    private static let zoomLens = "FE 24-105mm F4 G OSS"
+
+    static func supports(_ photo: Photo) -> Bool {
+        let lens = photo.lens.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch photo.cameraSettings.iso {
+        case 250: return lens == primeLens
+        case 100: return lens == zoomLens
+        default: return false
+        }
+    }
+
+    static func read(for raw: Data, from resources: URL) throws -> SonyShading {
+        let id = raw.withUnsafeBytes { bytes in
+            sg_a7iv_import_lens(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        }
+        let lens: String
+        switch id {
+        case 1: lens = primeLens
+        case 2: lens = zoomLens
+        default: throw Failure("Unsupported Sony α7 IV lens or capture settings for import detail.")
+        }
+        let profile = resources.appending(path: "LensProfiles/1.0/Sony/SONY (Sony \(lens)) - RAW.lcp")
+        guard let data = try? Imaging.readCameraFile(profile, limit: 1 << 20),
+              let shading = try? SonyShading(data), shading.zoom == (id == 2) else {
+            throw Failure("Cannot read the matching \(lens) RAW lens profile from Lightroom Classic.")
+        }
+        return shading
+    }
 
     private static let camera = "http://ns.adobe.com/photoshop/1.0/camera-profile"
     private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
     private static let invalid = Failure("Invalid or mismatched Sony RAW lens profile.")
 
-    init(_ data: Data) throws {
+    package init(_ data: Data) throws {
         let camera = Self.camera, rdf = Self.rdf, invalid = Self.invalid
         guard data.count <= 1 << 20, !data.contains(0), let xml = String(data: data, encoding: .utf8),
               !xml.contains("<!DOCTYPE"), !xml.contains("<!ENTITY") else { throw invalid }
@@ -41,8 +71,8 @@ struct SonyShading {
         let items = sequence.elements(forLocalName: "li", uri: rdf)
         guard let first = items.first,
               let lens = field(try child(first, rdf, "Description"), "Lens") else { throw invalid }
-        zoom = lens == "FE 24-105mm F4 G OSS"
-        guard zoom || lens == "FE 50mm F2.5 G" else { throw invalid }
+        zoom = lens == Self.zoomLens
+        guard zoom || lens == Self.primeLens else { throw invalid }
         for item in items {
             let row = try child(item, rdf, "Description")
             guard field(row, "Make") == "SONY", field(row, "Lens") == lens,

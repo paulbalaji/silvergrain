@@ -584,7 +584,26 @@ pub export fn sg_q3_import_detail(bytes: [*]const u8, len: usize, dcp: [*]const 
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .detail, w, h, .imported, look, false);
 }
 
+const arw = @import("arw2_input.zig");
 const sony_shading = @import("sony_shading.zig");
+
+// Select the desktop LCP without decoding the mosaic. The renderer checks
+// calibration coverage once the caller supplies the selected profile's rows.
+pub export fn sg_a7iv_import_lens(bytes: ?[*]const u8, len: usize) c_int {
+    const input = arw.parse((bytes orelse return 0)[0..len]) catch return 0;
+    return sonyImportLens(&input);
+}
+
+fn sonyImportLens(input: *const arw.Input) c_int {
+    if (!input.supportsProfile()) return 0;
+    // Projection checks the exact lens name for this layout and the signed
+    // distortion packet, including whether the corrected crop is possible.
+    _ = @import("sony_distortion.zig").polynomial(input) catch return 0;
+    const focal, const aperture = input.lensSettings() catch return 0;
+    const zoom = input.layout == .lossless;
+    if (!sony_shading.inRange(focal, aperture, zoom)) return 0;
+    return if (zoom) 2 else 1;
+}
 
 // The optional lens calibration selects the untouched import
 // comparison. Both the Look and the calibration come from local files.
@@ -611,6 +630,73 @@ fn sonyExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.
     return .{ ramp, patch };
 }
 
+test "Sony desktop import selects only the measured lens, layout and ISO combinations" {
+    try std.testing.expectEqual(0, sg_a7iv_import_lens(null, 0));
+    try std.testing.expectEqual(0, sg_a7iv_import_lens("II", 2));
+
+    // Synthetic EXIF, lateral CA and common-plane correction at 50 mm f/4.
+    var data: [272]u8 = @splat(0);
+    data[8] = 1;
+    dng.field(&data, 10, .little, 34665, 4, 1, 26);
+    data[26] = 4;
+    dng.field(&data, 28, .little, 33437, 5, 1, 234);
+    dng.field(&data, 40, .little, 37386, 5, 1, 242);
+    dng.field(&data, 52, .little, 41989, 3, 1, 50);
+    dng.field(&data, 64, .little, 42036, 2, 15, 250);
+    data[80] = 4;
+    dng.field(&data, 82, .little, 0x7034, 3, 1, 1);
+    dng.field(&data, 94, .little, 0x7035, 8, 33, 134);
+    dng.field(&data, 106, .little, 0x7036, 3, 1, 17);
+    dng.field(&data, 118, .little, 0x7037, 8, 17, 200);
+    data[134] = 32;
+    data[200] = 16;
+    for ([_]u8{ 0, 1, 3, 7, 13, 20, 28, 36, 45, 54, 62, 69, 75, 78, 78, 75 }, 0..) |knot, i|
+        data[202 + 2 * i] = knot;
+    data[234] = 4;
+    data[238] = 1;
+    data[242] = 50;
+    data[246] = 1;
+    @memcpy(data[250..265], "FE 50mm F2.5 G\x00");
+    var input = arw.Input{
+        .root = try dng.Ifd.init(&data, .little, 8),
+        .raw = try dng.Ifd.init(&data, .little, 80),
+        .payload = &.{},
+        .layout = .{ .compressed = @splat(0) },
+        .neutral = .{ 1, 1, 1 },
+        .iso = 250,
+    };
+    try std.testing.expectEqual(1, sonyImportLens(&input));
+    data[60] = 35;
+    data[242] = 35;
+    try std.testing.expectEqual(0, sonyImportLens(&input));
+    data[60] = 50;
+    data[242] = 50;
+    input.iso = 100;
+    try std.testing.expectEqual(0, sonyImportLens(&input));
+    input.layout = .{ .lossless = @splat(0) };
+    try std.testing.expectEqual(0, sonyImportLens(&input));
+    dng.field(&data, 64, .little, 42036, 2, 21, 250);
+    @memcpy(data[250..271], "FE 24-105mm F4 G OSS\x00");
+    try std.testing.expectEqual(2, sonyImportLens(&input));
+    // Equivalent focal length, CA, distortion, aperture and lens identity.
+    for ([_]usize{ 60, 134, 200, 238, 250 }) |offset| {
+        data[offset] ^= 1;
+        try std.testing.expectEqual(0, sonyImportLens(&input));
+        data[offset] ^= 1;
+    }
+    for ([_]u8{ 3, 23 }) |aperture| {
+        data[234] = aperture;
+        try std.testing.expectEqual(0, sonyImportLens(&input));
+    }
+    data[234] = 4;
+    input.iso = 12800;
+    try std.testing.expectEqual(0, sonyImportLens(&input));
+    input.iso = 100;
+    @memset(data[202..234], 0);
+    try std.testing.expect(input.supportsProfile());
+    try std.testing.expectEqual(0, sonyImportLens(&input));
+}
+
 test "Sony +1 EV doubles scene gain and preserves the base shoulder" {
     const wb = RGB{ 0.375, 1, 0.625 };
     const base, const original = try sonyExposure(wb, 0.35, false);
@@ -630,7 +716,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     if (mode == .signed and !mono and !imported) return 8;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
-    const input = @import("arw2_input.zig").parse(bytes[0..len]) catch |err| {
+    const input = arw.parse(bytes[0..len]) catch |err| {
         return if ((imported or mode != .directional) and err == error.InvalidIso) 9 else 1;
     };
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
@@ -693,7 +779,6 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     if (retained) |raw| {
         // cameraFrame compacts the rows before interpolation. The green
         // plane keeps the unwarped sensor coordinates in this crop.
-        const arw = @import("arw2_input.zig");
         const start = arw.crop[1] * arw.active_width + arw.crop[0];
         @import("sony_mono_detail.zig").finish(rgba[0 .. w * h], w, raw[start..], arw.active_width, perturbed);
     }

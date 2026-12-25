@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Grain
+import GrainZig
 import ImageIO
 
 extension Checks {
@@ -102,11 +103,24 @@ extension Checks {
         try FileManager.default.copyItem(at: jpeg.url, to: arw)
         record["url"] = arw.absoluteString
         record["camera"] = "ILCE-7M4"
-        record["exif"] = ["iso": 100]
         record["width"] = 7008
         record["height"] = 4672
-        let sony = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
-        try expect(sony.profileCamera == .a7iv && sony.exportProfiles == controlled, "Sony α7 IV menu recognises an ISO 100 ARW")
+        func sonyPhoto(_ iso: Int, lens: String) throws -> Photo {
+            var original = record
+            original["exif"] = ["iso": iso]
+            original["lens"] = lens
+            return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: original))
+        }
+        let sony = try sonyPhoto(100, lens: "")
+        try expect(sony.profileCamera == .a7iv && sony.exportProfiles == controlled, "Sony α7 IV keeps controlled profiles without a lens")
+        let prime = "FE 50mm F2.5 G", zoom = "FE 24-105mm F4 G OSS"
+        try await checkSonyShading(prime: prime, zoom: zoom)
+        for (lens, iso, otherISO) in [(prime, 250, 100), (zoom, 100, 250)] {
+            let matched = try sonyPhoto(iso, lens: " \(lens) ")
+            let mismatch = try sonyPhoto(otherISO, lens: lens)
+            try expect(matched.exportProfiles == withDetail, "Sony \(lens) offers import detail at ISO \(iso)")
+            try expect(mismatch.exportProfiles == controlled, "Sony \(lens) stays controlled at ISO \(otherISO)")
+        }
         do {
             try await engine.exportProfileTIFF(sony, profile: .color, resources: root, to: output)
             throw Failure("Accepted a mislabeled Sony original")
@@ -151,10 +165,13 @@ extension Checks {
             }
         }
         if let resources = env["A7IV_PROFILE_RESOURCES"] {
-            for (key, iso) in [("A7IV_LOSSLESS_ARW", 100.0), ("A7IV_COMPRESSED_ARW", 250.0)] {
+            if let path = env["A7IV_LOSSLESS_ARW"], path != env["A7IV_ZOOM_ARW"] {
+                try await checkProfileTIFF(.a7iv, path: path, resources: resources, engine: engine, output: output, expectedISO: 100)
+            }
+            for (key, iso, lens) in [("A7IV_COMPRESSED_ARW", 250.0, 1), ("A7IV_ZOOM_ARW", 100.0, 2)] {
                 if let path = env[key] {
                     try await checkProfileTIFF(.a7iv, path: path, resources: resources, engine: engine,
-                                               output: output, expectedISO: iso)
+                                               output: output, expectedISO: iso, expectedSonyLens: lens)
                 }
             }
         }
@@ -175,12 +192,66 @@ extension Checks {
         }
     }
 
+    private static func checkSonyShading(prime: String, zoom: String) async throws {
+        func profile(_ lenses: String...) throws -> SonyShading {
+            let rows = lenses.map { lens in
+                """
+                <rdf:li><rdf:Description p:Make="SONY" p:Lens="\(lens)" p:CameraRawProfile="True"
+                    p:SensorFormatFactor="1" p:PreferMetadataDistort="True" p:FocusDistance="3"
+                    p:FocalLength="50" p:ApertureValue="4">
+                  <p:PerspectiveModel><rdf:Description p:Version="2">
+                    <p:VignetteModel p:VignetteModelParam1="-0.2" p:VignetteModelParam2="0.1" p:VignetteModelParam3="0"/>
+                  </rdf:Description></p:PerspectiveModel>
+                </rdf:Description></rdf:li>
+                """
+            }.joined()
+            let xml = """
+            <x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+                xmlns:ps="http://ns.adobe.com/photoshop/1.0/" xmlns:p="http://ns.adobe.com/photoshop/1.0/camera-profile">
+              <rdf:RDF><rdf:Description><ps:CameraProfiles><rdf:Seq>\(rows)</rdf:Seq></ps:CameraProfiles></rdf:Description></rdf:RDF>
+            </x:xmpmeta>
+            """
+            return try SonyShading(Data(xml.utf8))
+        }
+        let primeProfile = try profile(prime), zoomProfile = try profile(zoom)
+        try expect(!primeProfile.zoom && zoomProfile.zoom && primeProfile.samples == [50, 4, -0.2, 0.1, 0] &&
+                   zoomProfile.samples == primeProfile.samples,
+                   "Sony RAW profiles identify each lens and preserve shading coefficient order")
+        try await expectError("Sony RAW profiles reject mixed lenses") { _ = try profile(prime, zoom) }
+    }
+
     private static func checkProfileTIFF(_ camera: ProfileCamera, path: String, resources: String,
-                                         engine: Imaging, output: URL, expectedISO: Double? = nil) async throws {
+                                         engine: Imaging, output: URL, expectedISO: Double? = nil,
+                                         expectedSonyLens: Int? = nil) async throws {
         var photo = try await engine.ingest(URL(fileURLWithPath: path))
         try expect(photo.profileCamera == camera, "recognised " + camera.rawValue)
         if let expectedISO {
             try expect(photo.cameraSettings.iso == expectedISO, "\(camera.rawValue) fixture expects ISO \(expectedISO)")
+        }
+        let profiles = URL(fileURLWithPath: resources)
+        var withoutLens: URL?
+        defer { if let withoutLens { try? FileManager.default.removeItem(at: withoutLens) } }
+        if let expectedSonyLens {
+            let lens = try Imaging.readCameraFile(photo.url, limit: 256 << 20).withUnsafeBytes { bytes in
+                sg_a7iv_import_lens(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            }
+            try expect(Int(lens) == expectedSonyLens, "Sony original selects the expected RAW lens profile")
+            try expect(photo.exportProfiles == [.color, .importColor, .monochrome], "Sony ARW exposes all three profiles")
+            let files = FileManager.default
+            let missing = output.deletingLastPathComponent().appending(path: "without-lens")
+            try files.createDirectory(at: missing, withIntermediateDirectories: false)
+            withoutLens = missing
+            for directory in ["CameraProfiles", "Settings"] {
+                try files.createSymbolicLink(at: missing.appending(path: directory),
+                                             withDestinationURL: profiles.appending(path: directory))
+            }
+            do {
+                try await engine.exportProfileTIFF(photo, profile: .importColor, resources: missing, to: output)
+                throw Failure("Accepted Sony import without shading")
+            } catch {
+                try expect(error.localizedDescription.contains("RAW lens profile") && !files.fileExists(atPath: output.path),
+                           "Sony import detail requires a local lens profile and leaves no TIFF when missing")
+            }
         }
         photo.edits.exposure = 1
         photo.edits.crop = .square
@@ -194,7 +265,6 @@ extension Checks {
                            !FileManager.default.fileExists(atPath: output.path), "R6 export requires local profiles")
             }
         }
-        let profiles = URL(fileURLWithPath: resources)
         let cancelled = Task { [photo] in
             withUnsafeCurrentTask { $0?.cancel() }
             try await engine.exportProfileTIFF(photo, profile: .color, resources: profiles, to: output)
@@ -207,7 +277,8 @@ extension Checks {
         }
         var renders = Set<Data>()
         for profile in photo.exportProfiles {
-            try await engine.exportProfileTIFF(photo, profile: profile, resources: profiles, to: output)
+            let source = profile == .importColor ? profiles : (withoutLens ?? profiles)
+            try await engine.exportProfileTIFF(photo, profile: profile, resources: source, to: output)
             let digest = try autoreleasepool {
                 guard let file = CGImageSourceCreateWithURL(output as CFURL, nil),
                       let image = CGImageSourceCreateImageAtIndex(file, 0, nil),
@@ -228,7 +299,7 @@ extension Checks {
             }
             renders.insert(digest)
             try await expectError("\(camera.rawValue) export preserves an existing TIFF") {
-                try await engine.exportProfileTIFF(photo, profile: profile, resources: profiles, to: output)
+                try await engine.exportProfileTIFF(photo, profile: profile, resources: source, to: output)
             }
             try FileManager.default.removeItem(at: output)
         }
