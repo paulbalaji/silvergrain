@@ -1,6 +1,8 @@
 import CoreImage
 import Foundation
 import Grain
+import ImageIO
+import UniformTypeIdentifiers
 
 extension Checks {
     static func previewIdentityChecks(root: URL) async throws {
@@ -288,6 +290,13 @@ extension Checks {
         let reset = try await rendered([edited, jpeg], prefix: "reset")
         try expect(reset == direct, "a stored pan with no crop keeps the edited RAW in paired delivery")
 
+        jpeg.edits = Edits()
+        jpeg.edits.framing = CropFraming(rect: [0, 0, 1, 1], angle: 0)
+        let fullFrame = try await rendered([jpeg], prefix: "fullFrame")
+        let fullPair = try await rendered([jpeg, edited], prefix: "fullPair")
+        try expect(jpeg.edits.framing != nil && fullFrame == unchanged && fullPair == direct,
+                   "full-frame imported JPEG crop leaves the edited RAW in paired delivery")
+
         guard let framing = CropFraming(rect: [0.1, 0.2, 0.8, 0.9], angle: 0) else {
             throw Failure("Invalid paired crop.")
         }
@@ -299,6 +308,27 @@ extension Checks {
             let expected = try await rendered([jpeg], prefix: label)
             let result = try await rendered([jpeg, edited], prefix: label + "pair")
             try expect(result == expected && result != direct, "paired delivery preserves the \(label) JPEG")
+        }
+
+        for (label, width, orientation, ratio) in [("exact", 300, 1, Crop.classic),
+                                                   ("portrait", 300, 6, .classicPortrait),
+                                                   ("trim", 301, 1, .classic)] {
+            try FileManager.default.removeItem(at: sibling)
+            guard let image = thumbnail.cropping(to: CGRect(x: 0, y: 0, width: width, height: 200)),
+                  let destination = CGImageDestinationCreateWithURL(sibling as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+            else { throw Failure("Cannot create paired crop fixture.") }
+            CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else { throw Failure("Cannot write paired crop fixture.") }
+            jpeg = try await engine.ingest(sibling)
+            let original = try await rendered([jpeg], prefix: label + "original")
+            jpeg.edits.crop = ratio
+            let cropped = try await rendered([jpeg], prefix: label + "crop")
+            let pair = try await rendered([edited, jpeg], prefix: label + "pair")
+            if width == 300 {
+                try expect(cropped == original && pair == direct, "matching \(label) JPEG ratio keeps the edited RAW")
+            } else {
+                try expect(cropped != original && pair == cropped, "a one-pixel JPEG crop wins paired delivery")
+            }
         }
     }
 

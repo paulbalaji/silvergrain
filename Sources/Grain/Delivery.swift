@@ -1,4 +1,6 @@
 import Foundation
+import GrainZig
+import ImageIO
 
 package enum ExportFormat: String, CaseIterable, Sendable {
     case jpeg = "JPEG", raw = "Original RAW", both = "JPEG + RAW"
@@ -12,6 +14,7 @@ package struct Delivery: Sendable {
     }
 
     fileprivate var outputs = [Output]()
+    fileprivate var pairedRaw: Photo?
     fileprivate var missingRaw: String?
     package var filenames: [String] { outputs.map(\.name) }
 }
@@ -58,13 +61,36 @@ extension Photo {
             case .lensVignette: finish.lensAmount != 0
             case .vignette: finish.amount != 0
             case .grain: finish.grain > 0
-            // Auto Sync can leave a stored pan after the crop returns to Original.
-            case .crop: edits.framing != nil || edits.crop != .original || edits.turns % 4 != 0
+            case .crop: hasDeliveryCrop
             case .lensProfile: correctable
             case .grayMixer: edits.basic?.profile == .mono
             default: true
             }
         }
+    }
+
+    private var hasDeliveryCrop: Bool {
+        if edits.turns % 4 != 0 { return true }
+        if let framing = edits.framing {
+            return framing.angle != 0 || framing.rect != [0, 0, 1, 1]
+        }
+        guard let ratio = edits.crop.ratio else { return false }
+        // RAW decoder extents can differ from the catalogue's pixel dimensions.
+        guard isJPEG else { return true }
+        func trims(_ w: Int, _ h: Int) -> Bool {
+            var extent = sg_render_rect(x: 0, y: 0, width: Double(w), height: Double(h))
+            var crop = sg_render_rect()
+            return sg_render_crop(&extent, ratio, edits.centerX, edits.centerY, &crop) != 0 ||
+                crop.width != extent.width || crop.height != extent.height
+        }
+        // Ingest stores sensor dimensions. Only consult EXIF if orientation matters.
+        let upright = trims(width, height), sideways = trims(height, width)
+        guard upright != sideways else { return upright }
+        guard let stamp = try? FileStamp(url), !stamp.placeholder,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return true }
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        return (5...8).contains(orientation) ? sideways : upright
     }
 
     fileprivate var isJPEG: Bool { ["JPG", "JPEG"].contains(format) }
@@ -80,18 +106,19 @@ extension ExportOptions {
         var index = 0
         for photo in selection where seen.insert(photo.id).inserted {
             var raw: Photo? = photo.isRaw ? photo : nil
+            var item = Delivery()
             var render = photo
             if let group = siblings[photo.url.deletingPathExtension()], group.count == 2,
                let negative = group.first(where: \.isRaw), let jpeg = group.first(where: \.isJPEG),
                negative.camera.isEmpty || jpeg.camera.isEmpty || negative.camera == jpeg.camera,
                negative.capture.isEmpty || jpeg.capture.isEmpty || negative.capture == jpeg.capture {
                 raw = negative
-                render = !jpeg.hasDeliveryEdits && negative.hasDeliveryEdits ? negative : jpeg
+                render = jpeg
+                if format != .raw { item.pairedRaw = negative }
                 seen.insert(negative.id)
                 seen.insert(jpeg.id)
             }
 
-            var item = Delivery()
             if format != .jpeg, raw == nil { item.missingRaw = photo.name }
             if format == .raw, raw == nil {
                 deliveries.append(item)
@@ -133,7 +160,12 @@ extension Imaging {
                 if output.original {
                     try Self.copyVerified(output.source.url, to: destination, expected: output.source.digest)
                 } else {
-                    try writeJPEG(output.source, to: destination, options: options)
+                    // Resolving an exact-fit crop may read EXIF. Keep it off the export panel.
+                    var source = output.source
+                    if let raw = item.pairedRaw, raw.hasDeliveryEdits, !source.hasDeliveryEdits {
+                        source = raw
+                    }
+                    try writeJPEG(source, to: destination, options: options)
                     report.renderedJPEG = RenderedJPEG(destination)
                 }
                 report.written.append(destination)
