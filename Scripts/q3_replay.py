@@ -22,6 +22,9 @@ else:
     import registration
 
 
+Q3_SHAPE = (6336, 9520)
+
+
 def _blur(x):
     # Separable [1, 2, 1]/4. Apply before packing the four pixel phases.
     y = (x[:, :, 2:] + x[:, :, :-2] + 2 * x[:, :, 1:-1]) * .25
@@ -42,11 +45,15 @@ def _unpack(x):
 class Detail(nn.Module):
     """Predict a Lab residual on a half-resolution grid, with all four phases."""
 
-    def __init__(self):
+    def __init__(self, *, extended=False):
         super().__init__()
         self.first = nn.Conv2d(64, 48, 3, padding=1)
         self.mid = nn.Conv2d(48, 48, 3, padding=1)
         self.next = nn.Conv2d(48, 48, 3, padding=1)
+        self.extended = extended
+        if extended:
+            self.more = nn.Conv2d(48, 48, 3, padding=1)
+            self.last = nn.Conv2d(48, 48, 3, padding=1)
         self.final = nn.Conv2d(48, 12, 1)
 
     def __call__(self, inputs):
@@ -59,18 +66,22 @@ class Detail(nn.Module):
         ], axis=-1))
         f = nn.silu(self.first(4 * mx.arcsinh(features / 4)))
         g = f + nn.silu(self.mid(f))
-        return _unpack(self.final(g + nn.silu(self.next(g))))
+        g = g + nn.silu(self.next(g))
+        if self.extended:
+            g = g + nn.silu(self.more(g))
+            g = g + nn.silu(self.last(g))
+        return _unpack(self.final(g))
 
 
 def _perceptual(model, batch):
     # Approximate the lightness, chroma and hue scales during fitting.
     # Use the independent full CIEDE2000 implementation for acceptance.
     x, target = batch[..., :6], batch[..., 6:]
-    # The first pass scores the inner 36x36 area, including one pair
-    # around its perimeter with partial context. The edge pass below
-    # restricts comparisons to the fully supported 32x32 area.
-    error = (model(x) + x[..., :3] - target)[:, 8:-8, 8:-8]
-    lab = target[:, 8:-8, 8:-8]
+    # Include one packed pair of partial context around the fully
+    # supported centre. The edge pass excludes that perimeter.
+    margin = 12 if model.extended else 8
+    error = (model(x) + x[..., :3] - target)[:, margin:-margin, margin:-margin]
+    lab = target[:, margin:-margin, margin:-margin]
     light, a, b = (lab[..., k] for k in range(3))
     dl, da, db = (error[..., k] for k in range(3))
     adjust = 1 + .5 * (1 - mx.rsqrt(1 + (625 / (a*a + b*b + .01)) ** 3.5))
@@ -86,9 +97,10 @@ def _perceptual(model, batch):
 
 
 def _edges(model, batch):
+    margin = 14 if model.extended else 10
     x, target = batch[..., :6], batch[..., 6:]
-    error = (model(x) + x[..., :3] - target)[:, 10:-10, 10:-10]
-    lab = target[:, 10:-10, 10:-10]
+    error = (model(x) + x[..., :3] - target)[:, margin:-margin, margin:-margin]
+    lab = target[:, margin:-margin, margin:-margin]
 
     def difference(residual, reference):
         # Give errors in smooth regions more weight than high-contrast edges.
@@ -100,6 +112,16 @@ def _edges(model, batch):
     flat = mx.mean(mx.sqrt(error*error + .001) + .08 * error*error)
     return flat + .48 * (difference(error, lab) +
                          difference(error.transpose(0, 2, 1, 3), lab.transpose(0, 2, 1, 3)))
+
+
+def _reflect(batch, rows, cols):
+    # Reflect an odd window before removing the last row and column.
+    # Reflecting an even window would swap even and odd coordinates.
+    if rows:
+        batch = batch[:, ::-1]
+    if cols:
+        batch = batch[:, :, ::-1]
+    return batch[:, :-1, :-1]
 
 
 def _fit(model, samples, loss, seed, epochs, rate):
@@ -122,6 +144,8 @@ def _fit(model, samples, loss, seed, epochs, rate):
             optimizer.learning_rate = .00015 if loss is _perceptual else .00005
         for start in range(0, len(samples), 32):
             batch = samples[mx.array(order[start:start+32].astype(np.int32))]
+            if model.extended:
+                batch = _reflect(batch, rng.random() < .5, rng.random() < .5)
             if rng.random() < .5:
                 batch = batch.transpose(0, 2, 1, 3)
             value = update(batch)
@@ -140,22 +164,25 @@ def _plain(path, source):
     return plain
 
 
-def _samples(source, unfiltered, reference, repeat):
+def _samples(source, unfiltered, reference, repeat, *, extended=False):
     if any(unfiltered.samefile(path) for path in (source, reference, repeat)):
         raise ValueError("Unfiltered render must be a separate file")
     native, target, report = reference_score.registered_pair(source, reference, repeat)
     if not report["eligible"]:
         raise ValueError(report["error"])
+    if extended and native.shape[:2] != Q3_SHAPE:
+        raise ValueError("Refinement needs full-size landscape Q3 renders")
     plain = _plain(unfiltered, native)
     if reference_score.identical(plain, target) or reference_score.identical(native, target):
         raise ValueError("Training inputs must not duplicate the Lightroom target")
     if native.shape[0] > native.shape[1]:
         raise ValueError("Use upright landscape Q3 examples for training")
-    rng = np.random.default_rng(193)
-    y, x = [2 * rng.integers(0, (n - 52)//2, 1152) for n in native.shape[:2]]
-    rows = y[:, None, None] + np.arange(52)[None, :, None]
-    cols = x[:, None, None] + np.arange(52)[None, None, :]
-    samples = np.empty((len(rows), 52, 52, 9), np.float32)
+    side = 57 if extended else 52
+    rng = np.random.default_rng(839 if extended else 193)
+    y, x = [2 * rng.integers(0, (n - side)//2, 1152) for n in native.shape[:2]]
+    rows = y[:, None, None] + np.arange(side)[None, :, None]
+    cols = x[:, None, None] + np.arange(side)[None, None, :]
+    samples = np.empty((len(rows), side, side, 9), np.float32)
     for start in range(0, len(rows), 96):
         slab = slice(start, start + 96)
         for j, image in enumerate((native, plain, target)):
@@ -163,16 +190,30 @@ def _samples(source, unfiltered, reference, repeat):
     return mx.array(samples)
 
 
-def train(weights, examples):
+def train(weights, examples, *, refine=None):
     if weights.suffix != ".safetensors":
         raise ValueError("Expected a .safetensors destination")
     if weights.exists():
         raise FileExistsError(weights)
-    samples = mx.concatenate([_samples(*group) for group in examples], axis=0)
+    extended = refine is not None
+    if extended:
+        if refine.suffix != ".safetensors":
+            raise ValueError("Expected base .safetensors weights")
+        base = Detail()
+        base.load_weights(str(refine))
+    samples = mx.concatenate([_samples(*group, extended=extended) for group in examples], axis=0)
     mx.random.seed(38)
-    model = Detail()
-    _fit(model, samples, _perceptual, 38, 36, .001)
-    _fit(model, samples, _edges, 39, 24, .00018)
+    model = Detail(extended=extended)
+    if extended:
+        model.update(base.parameters())
+        for layer in (model.more, model.last):
+            layer.weight = layer.weight * .1
+            layer.bias = layer.bias * 0
+        _fit(model, samples, _perceptual, 40, 40, .0006)
+        _fit(model, samples, _edges, 41, 24, .00018)
+    else:
+        _fit(model, samples, _perceptual, 38, 36, .001)
+        _fit(model, samples, _edges, 39, 24, .00018)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "weights.safetensors"
         model.save_weights(str(path))
@@ -192,7 +233,7 @@ def _smooth(z):
     return z
 
 
-def _correct(original, lab, delta):
+def _correct(original, lab, delta, *, extended=False):
     low = prophoto.y(original)
     high = np.clip((.9375 - low)*8, 0, 1)
     peak = low
@@ -211,7 +252,13 @@ def _correct(original, lab, delta):
     local = _smooth(energy)
     weak = .8 / (1 + 4*local + 64*local*local)
     change = delta * np.array([1., .9375, .9375])
-    change[..., 1:] += weak * (hp / (1 + 64*energy) - change[..., 1:])
+    texture = change[..., 1:]
+    if extended:
+        # Preserve the learned low-frequency colour correction in shadows.
+        # Apply the weak-edge guard to the remaining chroma detail.
+        shadow = np.clip((50 - _smooth(_smooth(lab[..., :1]))) / 20, 0, 1)
+        texture = texture - shadow * _smooth(_smooth(texture))
+    change[..., 1:] += weak * (hp / (1 + 64*energy) - texture)
     return prophoto.from_lab(lab + change*weight, original)
 
 
@@ -225,7 +272,8 @@ def _strip(model, native, plain, orientation):
     x = mx.array(planes[None])
     prediction = (model(x) + model(x.transpose(0, 2, 1, 3)).transpose(0, 2, 1, 3)) * .5
     delta = np.array(prediction)[0]
-    return _correct(native, lab, delta[::-1] if orientation == 8 else delta)
+    return _correct(native, lab, delta[::-1] if orientation == 8 else delta,
+                    extended=model.extended)
 
 
 def _gr3_orientation(raw):
@@ -284,16 +332,20 @@ def replay(weights, native, unfiltered, output, orientation, *, gr3_dng=None):
     b = _plain(unfiltered, a)
     if (a.shape[0] > a.shape[1]) != (orientation == 8):
         raise ValueError("Image shape does not match the original DNG orientation")
-    model = Detail()
-    model.load_weights(str(weights))
+    tensors = mx.load(str(weights))
+    model = Detail(extended="more.weight" in tensors)
+    if model.extended and (gr3_dng is not None or tuple(sorted(a.shape[:2])) != Q3_SHAPE):
+        raise ValueError("Refined weights are for Q3 replay only")
+    model.load_weights(list(tensors.items()))
     icc = prophoto.reference_icc(native, a.shape)
 
     def strips():
-        # Three full-resolution blur steps, three half-resolution
-        # convolutions and local texture support. Keep row parity fixed.
+        # Each extra packed 3x3 layer needs two more input rows per side.
+        # Keep the halo even to preserve row parity in every strip.
+        halo = 16 if model.extended else 12
         for y in range(0, len(a), 128):
-            i = max(0, y-12)
-            j = min(len(a), y+140)
+            i = max(0, y-halo)
+            j = min(len(a), y+128+halo)
             rendered = _strip(model, a[i:j], b[i:j], orientation)
             if gr3_dng is not None:
                 rendered = _gr3_guard(a[i:j], rendered)
@@ -335,6 +387,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     fit = commands.add_parser("train")
     fit.add_argument("weights", type=Path)
+    fit.add_argument("--refine", type=Path, metavar="BASE",
+                     help="extend a base Q3 model using the same training frames")
     fit.add_argument("--example", type=Path, nargs=4, action="append", required=True,
                      metavar=("NATIVE", "UNFILTERED", "REFERENCE", "REPEAT"))
     apply = commands.add_parser("apply")
@@ -349,7 +403,7 @@ def main():
     raw.add_argument("--renderer", type=Path, required=True, help="Path to RenderPairs")
     args = parser.parse_args()
     if args.command == "train":
-        train(args.weights, args.example)
+        train(args.weights, args.example, refine=args.refine)
     elif args.command == "raw":
         replay_raw(args.weights, args.raw, args.dcp, args.color, args.output, args.renderer)
     else:

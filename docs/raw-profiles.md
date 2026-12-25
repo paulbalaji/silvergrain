@@ -6420,6 +6420,82 @@ comparison](reference-rendering.md#reconstruct-high-iso-q3-adobe-color)
 also cleared SSIM on Q6, but both colour limits still failed. The
 controlled Adobe Color count remains 7/8.
 
+### Refine low-ISO Q3 import detail offline
+
+Use the [base calibration](#calibrate-an-offline-q3-import-replay) and
+the same five public frames in the same order. Immediately after the
+training command, with the example arguments still set, run
+
+```sh
+refined=.build/q3-refined.safetensors
+"$py" -m Scripts.q3_replay train "$refined" --refine "$weights" "$@"
+```
+
+Pass `"$refined"` as the weights argument to `raw` or `apply` for full-size
+Q3 imports at ISO 100 to 500. Prefer `raw` to verify camera and ISO.
+TIFF dimensions alone cannot establish either. Keep both weight files
+local and use the base model for GR III. This experiment leaves the
+desktop renderer and native command unchanged.
+
+Two extra convolutions see more of the neighbourhood. Training reflects
+57×57 patches around a centre pixel before cropping to 56×56. This
+preserves row and column parity on the rendered grid. The two loss
+windows are 32×32 and 28×28. In shadows the replay keeps broad colour
+corrections while limiting changes to fine detail. A second fit reproduced all
+12 tensors exactly.
+
+We compared untouched Adobe Color imports against Lightroom Classic
+16.1, process 15.4. Only A, B, E, F and G supplied training pixels.
+Both sets informed development, so a fresh shoot is still needed.
+The ISO 8000 frame Q6 is outside this calibration. Keep these counts
+separate from controlled renders and Develop adjustments.
+
+Each set covers 422,231,040 pixels. The table gives pass counts and
+the average of the seven full-frame mean ΔE00 scores per set.
+
+| Q3 frames | Native passes | Base passes | Refined passes | Native mean ΔE00 | Base mean ΔE00 | Refined mean ΔE00 |
+|---|---:|---:|---:|---:|---:|---:|
+| A through G | 6/7 | 7/7 | 7/7 | 0.853031 | 0.750617 | 0.721621 |
+| Q1 through Q5, Q7, Q8 | 6/7 | 6/7 | 7/7 | 0.719055 | 0.632793 | 0.594664 |
+
+Q4 crossed the mean limit, from 1.013404 to 0.979111. Its p95 fell
+from 2.530776 to 2.455951 and Y SSIM rose from 0.998066 to 0.998145.
+D had the largest refined p95, down from 2.995815 to 2.950267. Even
+if all 2,903,212 pixels at ΔE00 ≥ 3 remained after dropping one of
+the 204 equal blocks on D, their share would be at most 4.837%.
+
+All primary references repeated exactly. All 126 required tiles and
+1,075 of 1,078 dense tiles aligned at zero shift. The other three
+were ambiguous. Two subsequent batches gave a second distinct,
+repeatable import each for Q2 and Q4. Against these alternate targets,
+mean ΔE00 fell from 0.446492 to 0.421202 on Q2 and from 1.013721 to
+0.979407 on Q4. Neither target adds an independent exposure.
+
+Every refined frame improved mean and p95 ΔE00, Y SSIM, Y RMSE and
+mean absolute luminance and colour gradient error over both baselines.
+Fewer pixels reached ΔE00 3 than in the base replay on every frame.
+Channel clipping masks matched native. Each frame improved all eight
+whole-frame gradient measures over native across 120,621,584 adjacent
+pairs. Splitting by six luminance bands exposed 50 regressions in
+672 comparisons against native. The darkest band was unchanged.
+
+Keep the refinement optional. Against the base replay, A through G
+added 30,746 spurious colour transitions in total. The second set
+removed 84,357 overall, though Q2 added 60. F and Q7 added missed
+and reversed colour transitions. Q8 added 5,953 spurious luminance
+transitions. Additional shadow smoothing left Q5 with 3,894 more
+missed colour transitions than native, so we discarded it.
+
+We also repeated both training stages with A and B to score E, F and G,
+then with E, F and G to score A and B. C and D kept the five-image
+fit. All seven passed with the scored frame excluded from training.
+The average frame mean ΔE00 fell from 0.774397 to 0.757600 against
+the matching base fits. All five newly trained base renders reproduced
+the archived split pixels exactly. On F, mean absolute colour gradient
+error fell from 0.157419 to 0.151423, below native at 0.155675. Against
+native, B added 11,469 spurious colour transitions and F missed 12
+more. These smaller fits also had fewer training updates.
+
 ### Isolate the Q3 high ISO colour noise estimate
 
 We kept Q6 and added five 60 MP DNGs from the same Fotopolis set.

@@ -33,6 +33,8 @@ class ReplayTests(unittest.TestCase):
     def pair(self, shape):
         rng = np.random.default_rng(76)
         pixels = rng.integers(15000, 56000, shape + (3,), dtype=np.uint16)
+        # Weak chroma detail in shadows across both strip boundaries.
+        pixels[:, :64] = rng.integers(8800, 8840, pixels[:, :64].shape, dtype=np.uint16)
         for path, rgb in ((self.native, pixels), (self.plain, pixels + 500)):
             tifffile.imwrite(path, rgb, photometric="rgb", iccprofile=profile())
 
@@ -43,17 +45,69 @@ class ReplayTests(unittest.TestCase):
         np.testing.assert_array_equal(np.array(qr._unpack(packed)), data)
 
     def test_nonuniform_strips_and_portrait_match_single_pass(self):
+        self.check_strips()
+
+    def check_strips(self):
         for shape, orientation in [((274, 320), 1), ((274, 230), 8)]:
             self.pair(shape)
-            qr.replay(self.weights, self.native, self.plain, self.output, orientation)
+            with patch.object(qr, "Q3_SHAPE", tuple(sorted(shape))):
+                qr.replay(self.weights, self.native, self.plain, self.output, orientation)
             a, b = (qr.prophoto.read_tiff(path) for path in (self.native, self.plain))
             expected = qr._strip(self.model, a, b, orientation)
             actual = qr.prophoto.read_tiff(self.output)
             self.assertFalse(np.array_equal(actual, a))
             np.testing.assert_array_equal(actual, expected)
-            with self.assertRaises(FileExistsError):
+            with patch.object(qr, "Q3_SHAPE", tuple(sorted(shape))), self.assertRaises(FileExistsError):
                 qr.replay(self.weights, self.native, self.plain, self.output, orientation)
             self.output.unlink()
+
+    def test_refined_strips_match_single_pass(self):
+        self.model = qr.Detail(extended=True)
+        self.model.save_weights(str(self.weights))
+        self.check_strips()
+
+    def test_reflections_preserve_phase_before_cropping(self):
+        y, x = np.indices((57, 57))
+        phase = (2*(y % 2) + x % 2)[:56, :56]
+        for rows in (True, False):
+            for cols in (True, False):
+                data = qr.mx.array(np.stack([y, x], axis=-1)[None])
+                u, v = np.moveaxis(np.array(qr._reflect(data, rows, cols))[0], -1, 0)
+                np.testing.assert_array_equal(2*(u % 2) + v % 2, phase)
+                self.assertEqual((u[0, 0], v[0, 0]), (56*rows, 56*cols))
+
+    def test_refined_chroma_preserves_broad_shadow_correction(self):
+        delta = np.full((8, 8, 3), [0., 1., -1.])
+        for level, scale in [(25, 1.), (40, .6), (65, .2)]:
+            lab = np.full(delta.shape, [float(level), 0., 0.])
+            native = qr.prophoto.from_lab(lab, np.full(delta.shape, 32768, np.uint16))
+            actual = qr._correct(native, lab, delta, extended=True)
+            expected = qr.prophoto.from_lab(lab + delta * (.9375 * scale), native)
+            np.testing.assert_array_equal(actual, expected)
+
+    def test_refinement_starts_from_strict_base_weights(self):
+        refined = self.root / "refined.safetensors"
+        with patch.object(qr, "_samples", return_value=qr.mx.zeros((1, 57, 57, 9))), \
+                patch.object(qr, "_fit"):
+            qr.train(refined, [()], refine=self.weights)
+            with self.assertRaises(ValueError):
+                qr.train(self.root / "again.safetensors", [()], refine=refined)
+        tensors = qr.mx.load(str(refined))
+        for key, value in qr.mx.load(str(self.weights)).items():
+            np.testing.assert_array_equal(np.array(tensors[key]), np.array(value))
+
+    def test_refinement_rejects_wrong_dimensions_and_incomplete_weights(self):
+        refined = self.root / "refined.safetensors"
+        qr.Detail(extended=True).save_weights(str(refined))
+        tensors = qr.mx.load(str(refined))
+        self.pair((240, 320))
+        with self.assertRaisesRegex(ValueError, "Q3 replay only"):
+            qr.replay(refined, self.native, self.plain, self.output, 1)
+        del tensors["last.bias"]
+        qr.mx.save_safetensors(str(refined), tensors)
+        with patch.object(qr, "Q3_SHAPE", (240, 320)), self.assertRaises(ValueError):
+            qr.replay(refined, self.native, self.plain, self.output, 1)
+        self.assertFalse(self.output.exists())
 
     def test_raw_command_uses_private_pair_and_original_orientation(self):
         renderer, raw, dcp, color = [self.root / name for name in ("RenderPairs", "in.dng", "camera.dcp", "Color.xmp")]
@@ -130,9 +184,13 @@ class ReplayTests(unittest.TestCase):
             qr.replay(self.weights, self.native, self.plain, self.output, 1)
 
     def test_both_training_losses_backpropagate(self):
-        t = qr.mx.random.normal((2, 52, 52, 9))
+        for extended, side in ((False, 52), (True, 56)):
+            self.check_losses(qr.Detail(extended=extended), side)
+
+    def check_losses(self, model, side):
+        t = qr.mx.random.normal((2, side, side, 9))
         for loss in (qr._perceptual, qr._edges):
-            value, gradients = qr.nn.value_and_grad(self.model, loss)(self.model, t)
+            value, gradients = qr.nn.value_and_grad(model, loss)(model, t)
             self.assertTrue(np.isfinite(float(value)))
             for layer in gradients.values():
                 for array in layer.values():
@@ -143,24 +201,27 @@ class ReplayTests(unittest.TestCase):
         def zero(x):
             return qr.mx.zeros_like(x[..., :3])
 
-        def losses(row):
-            batch = np.zeros((1, 52, 52, 9), np.float32)
+        def losses(row, side):
+            batch = np.zeros((1, side, side, 9), np.float32)
             batch[0, row, 20, 6] = 1
             return tuple(float(loss(zero, qr.mx.array(batch))) for loss in (qr._perceptual, qr._edges))
 
-        outside = losses(7)
-        partial = losses(8)
-        inside = losses(10)
-        self.assertGreater(partial[0], outside[0])
-        self.assertEqual(partial[1], outside[1])
-        self.assertGreater(inside[1], partial[1])
+        for extended, side, margin in ((False, 52, 8), (True, 56, 12)):
+            zero.extended = extended
+            outside = losses(margin - 1, side)
+            partial = losses(margin, side)
+            inside = losses(margin + 2, side)
+            self.assertGreater(partial[0], outside[0])
+            self.assertEqual(partial[1], outside[1])
+            self.assertGreater(inside[1], partial[1])
 
     def test_orientation_eight_tracks_rotated_grid(self):
         self.pair((220, 340))
         a, b = (qr.prophoto.read_tiff(path) for path in (self.native, self.plain))
-        result = qr._strip(self.model, np.rot90(a), np.rot90(b), 8)
-        expected = np.rot90(qr._strip(self.model, a, b, 1))
-        np.testing.assert_array_equal(result, expected)
+        for model in (self.model, qr.Detail(extended=True)):
+            result = qr._strip(model, np.rot90(a), np.rot90(b), 8)
+            expected = np.rot90(qr._strip(model, a, b, 1))
+            np.testing.assert_array_equal(result, expected)
 
     def test_training_rejects_target_leaks_and_shifted_inputs(self):
         self.pair((240, 320))
@@ -172,6 +233,8 @@ class ReplayTests(unittest.TestCase):
         for path in (target, repeat, self.native):
             with self.assertRaisesRegex(ValueError, "separate file"):
                 qr._samples(self.native, path, target, repeat)
+        with self.assertRaisesRegex(ValueError, "full-size landscape"):
+            qr._samples(self.native, self.plain, target, repeat, extended=True)
         with self.assertRaisesRegex(ValueError, "duplicate"):
             qr._samples(self.native, self.plain, target, repeat)
         tifffile.imwrite(self.plain, np.roll(pixels, 3, axis=1), photometric="rgb", iccprofile=profile())
