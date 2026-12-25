@@ -756,6 +756,7 @@ final class Library {
         panel.title = title
         let clarity = switch photo.profileCamera {
         case .q3, .zr: "Monochrome approximates +8 Clarity. "
+        case .gr3: "Monochrome approximates +8 Clarity at ISO 320–500 and omits it otherwise. "
         default: "Monochrome omits +8 Clarity. "
         }
         panel.message = "Use Lightroom Classic’s local \(profile.rawValue) profile at 0 EV with As Shot white balance. " +

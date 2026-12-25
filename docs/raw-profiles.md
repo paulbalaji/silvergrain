@@ -4892,8 +4892,36 @@ Scripts/zig.sh render -- --gr3-import "$raw" "$dcp" .build/gr3-import.tif "$colo
 
 The comparison uses As Shot white balance, the DNG baseline plus the
 profile exposure offset, automatic black estimation and the fitted
-SDR response. Controlled Monochrome keeps B&W Mix at zero and omits
-the Look’s +8 Clarity. Import requires a valid EXIF ISO, filters colour
+SDR response. Controlled Monochrome keeps B&W Mix at zero. At 0 EV
+and ISO 320 to 500 it approximates the Look’s +8 Clarity. It omits
+that adjustment at other ISO values, with missing ISO and at +1 EV.
+Append `--replay-source` to the 0 EV Monochrome command to reproduce
+the input to the [offline replay](reference-rendering.md#render-a-monochrome-tiff-from-one-raw-file).
+
+We reused five public files from the set above at ISO 320, 400 and
+500. A direct transfer of the Q3 adjustment brightened some midtones
+too much. On the Ricoh, contrast increases with the magnitude of the
+local lightness difference and falls off earlier in highlights. The
+renderer protects dark neighbours before rotating clockwise portraits.
+
+| Monochrome at 0 EV | Before | After |
+|---|---:|---:|
+| Targets passed | 5/5 | 5/5 |
+| Mean ΔE00 | 0.461279 | 0.457575 |
+| Mean frame p95 ΔE00 | 1.365881 | 1.350310 |
+| Mean linear Y SSIM | 0.996584 | 0.996637 |
+| Pixels at ΔE00 ≥ 3 | 258,958 | 246,054 |
+| Spurious Y gradients | 1,308,685 | 1,277,815 |
+| Neutral to Monochrome RMS error in L* | 0.791333 | 0.783092 |
+
+Each frame improved on all seven measures. The comparison covers
+120 million pixels and 239,950,000 adjacent pairs, including 21,241,439
+flat reference pairs. Of 120 gradient checks across six brightness
+ranges, 20 improved and 100 tied. Black and white masks stayed
+identical, including 163,915 extra whites. These development scenes
+still need an independent check.
+
+Import requires a valid EXIF ISO, filters colour
 noise before Adobe Color and sharpens all three channels at unit
 BaselineSharpness. The Q3 import restores the original chroma after
 sharpening. Develop and JPEG export still use Apple RAW.

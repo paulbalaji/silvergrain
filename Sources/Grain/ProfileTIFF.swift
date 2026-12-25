@@ -144,6 +144,9 @@ extension Imaging {
                 }
                 (width, height) = try q3Dimensions(source, count: bytes.count)
             case .gr3:
+                if replaySource && (imported || detail || monoNeutral || perturbed || look?.monochrome != true) {
+                    throw Failure("GR III replay requires controlled Adobe Monochrome at 0 EV.")
+                }
                 guard sg_gr3_dimensions(source, bytes.count, &width, &height) else {
                     throw Failure("Expected a supported full-size GR III DNG.")
                 }
@@ -181,6 +184,10 @@ extension Imaging {
                                                  table.baseAddress, table.count, points, curve.count, mono,
                                                  imported, perturbed)
                             case .gr3:
+                                if replaySource {
+                                    return sg_gr3_sdr_replay(source, bytes.count, profile, input.count, rgba, width, height,
+                                                             table.baseAddress, table.count, points, curve.count)
+                                }
                                 return sg_gr3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                   table.baseAddress, table.count, points, curve.count, mono,
                                                   imported, detail, perturbed)

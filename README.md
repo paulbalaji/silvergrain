@@ -115,7 +115,7 @@ The export uses As Shot white balance at 0 EV. It writes a 16-bit ProPhoto RGB T
 
 Select one original Ricoh GR III DNG. Choose **File → Export GR III TIFF → Adobe Color…** or **Adobe Monochrome…**, then choose a new filename. Silvergrain reads the matching Adobe Standard camera profile and the selected Look from Lightroom Classic installed on this Mac. Lightroom can stay closed. Silvergrain bundles no Adobe profiles.
 
-This export uses As Shot white balance at 0 EV and skips Develop edits and crops. Monochrome omits the profile’s +8 Clarity. The 16-bit ProPhoto RGB TIFF measures 6000 × 4000 or 4000 × 6000. Only the [tested original GR III layout](docs/raw-profiles.md#render-a-gr-iii-sdr-comparison) is supported. If the source has changed or the profiles are unavailable, the export stops. Develop and JPEG export still use Apple RAW.
+This export uses As Shot white balance at 0 EV and skips Develop edits and crops. Monochrome approximates the profile’s +8 Clarity at ISO 320 to 500 and omits it otherwise. The 16-bit ProPhoto RGB TIFF measures 6000 × 4000 or 4000 × 6000. Only the [tested original GR III layout](docs/raw-profiles.md#render-a-gr-iii-sdr-comparison) is supported. If the source has changed or the profiles are unavailable, the export stops. Develop and JPEG export still use Apple RAW.
 
 ### Export a Nikon ZR profile TIFF
 

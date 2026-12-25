@@ -79,7 +79,7 @@ fn rootIfd(data: []const u8) !Ifd {
     return Ifd.init(data, .little, 8);
 }
 
-// Read EXIF only for the import treatment after parse validated the layout.
+// Read EXIF for import defaults or Monochrome contrast after validating the layout.
 pub fn importIso(data: []const u8) !u16 {
     return dng.importIso(try rootIfd(data));
 }

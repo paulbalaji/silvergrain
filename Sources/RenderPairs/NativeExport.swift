@@ -66,12 +66,14 @@ enum NativeExport {
         if replaySource || arguments.contains("--replay-source") {
             let validCount = switch mode {
             case .q3SDR: arguments.count == 4
+            case .gr3SDR: !perturbed && arguments.count == 4
             case .eos5d4SDR: (3...4).contains(arguments.count)
             default: false
             }
             guard replaySource, validCount, !arguments.contains(where: { $0.hasPrefix("--") }) else {
                 throw Failure("Expected --5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source [--perturbed] or " +
-                              "--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]")
+                              "--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed] or " +
+                              "--gr3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source")
             }
         } else if monoNeutral {
             guard arguments.count == 4 && !arguments.contains("--perturbed") else {
@@ -133,7 +135,9 @@ enum NativeExport {
         }
         let look = arguments.count >= 4 && !monoNeutral ? try SDRLook(Imaging.readCameraFile(URL(fileURLWithPath: arguments[3]), limit: 1 << 20)) : nil
         if replaySource, let look, !look.monochrome {
-            if mode == .q3SDR { throw Failure("Q3 --replay-source requires Adobe Monochrome.") }
+            if mode == .q3SDR || mode == .gr3SDR {
+                throw Failure("\(mode.camera) --replay-source requires Adobe Monochrome.")
+            }
             throw Failure("--replay-source accepts only neutral or Adobe Monochrome.")
         }
         if mode.isImport && !embedded && look?.name != "Adobe Color" {
@@ -176,7 +180,7 @@ enum NativeExport {
         case .q3SDR, .q3Import, .q3ImportPair, .r6SDR: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
-        case .gr3SDR: "edge-aware green"
+        case .gr3SDR: replaySource ? "edge-aware green replay source" : "edge-aware green"
         case .gr3Import: "Bayer"
         case .q3Profile, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
         }
@@ -193,6 +197,8 @@ enum NativeExport {
             note = ""
         } else if mode == .q3SDR && !replaySource {
             note = " · approximates +8 Clarity at ISO 100–500"
+        } else if mode == .gr3SDR && !perturbed && !replaySource {
+            note = " · approximates +8 Clarity at ISO 320–500"
         } else if mode == .zrSDR {
             note = " · approximates +8 Clarity at ISO 100"
         } else {

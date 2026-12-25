@@ -103,6 +103,12 @@ int32_t sg_gr3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                    const uint8_t *table, size_t table_len, const uint8_t *points,
                    size_t points_len, bool monochrome, bool imported, bool detail_import, bool perturbed);
 
+// GR III Monochrome input for calibrated replay at 0 EV. Requires a Look.
+int32_t sg_gr3_sdr_replay(const uint8_t *bytes, size_t len, const uint8_t *profile,
+                          size_t profile_len, uint16_t *rgba, size_t width, size_t height,
+                          const uint8_t *table, size_t table_len, const uint8_t *points,
+                          size_t points_len);
+
 // Desktop 5D Mark IV profile exports require upright full-size ISO 100 CR2,
 // standard or Dual Pixel. Leave imported, perturbed and color_detail false for 0 EV.
 bool sg_5d4_profile_supported(const uint8_t *bytes, size_t len);

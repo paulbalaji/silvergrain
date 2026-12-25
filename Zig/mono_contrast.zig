@@ -1,4 +1,4 @@
-//! Local contrast for low ISO Q3 Adobe Monochrome at 0 and +1 EV.
+//! Local contrast for controlled Q3 and GR III Adobe Monochrome exports.
 const std = @import("std");
 const scene = @import("import_scene.zig");
 const detail = @import("mono_detail.zig");
@@ -9,10 +9,17 @@ fn smooth(t: f32) f32 {
     return x * x * (3 - 2 * x);
 }
 
-// Keep the light-side lift at both exposures. At +1 EV avoid
+pub const Mode = enum { q3, q3_plus, gr3 };
+
+// Keep the Q3 light-side lift at both exposures. At +1 EV avoid
 // deepening the dark side of the local contrast signal.
-fn contrast(light: f32, signal: f32, perturbed: bool) f32 {
-    const gain: f32 = if (signal > 0) 0.075 else if (perturbed) 0 else 0.03;
+fn contrast(light: f32, signal: f32, mode: Mode) f32 {
+    // On the Ricoh, taper earlier to avoid over-brightening highlights.
+    if (mode == .gr3) {
+        const strength = 0.04 * smooth(@abs(signal) / 32);
+        return light + signal * strength * smooth((light - 46) / 24) * smooth((80 - light) / 32);
+    }
+    const gain: f32 = if (signal > 0) 0.075 else if (mode == .q3_plus) 0 else 0.03;
     return light + signal * gain * smooth((light - 46) / 24) * smooth((99 - light) / 36);
 }
 
@@ -29,7 +36,7 @@ fn weight(square: f32, comptime width: f32) f32 {
 // The local contrast pass can amplify noise and obscure faint edges.
 // Smooth small variations, but maintain the weakest differences in
 // textured areas. Neither term crosses a strong luminance edge.
-fn refine(light: []const f32, i: usize, width: usize, original: f32) f32 {
+fn refine(light: []const f32, i: usize, width: usize, original: f32, mode: Mode) f32 {
     const c = light[i];
     const y = luminance(c);
     const x = i % width;
@@ -53,11 +60,12 @@ fn refine(light: []const f32, i: usize, width: usize, original: f32) f32 {
     const adjusted = c + smooth((original - 46) / 12) * strength * correction;
     // A bright sample next to a much darker one can sit well above
     // the surrounding shadows. Fade the whole adjustment at that edge.
-    const blend = smooth((original - 46 - 0.7 * largest) / 8);
+    const guard: f32 = if (mode == .gr3) 1 else 0.7;
+    const blend = smooth((original - 46 - guard * largest) / 8);
     return original + blend * (adjusted - original);
 }
 
-pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, perturbed: bool) !void {
+pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode: Mode) !void {
     const table = try allocator.alloc(f32, 65536);
     defer allocator.free(table);
     for (table, 0..) |*out, i| {
@@ -68,11 +76,11 @@ pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, pertu
     defer allocator.free(light);
     for (pixels, light) |p, *v| v.* = table[p[0]];
     try detail.contrast(light, width);
-    for (pixels, light) |p, *v| v.* = contrast(table[p[0]], v.*, perturbed);
+    for (pixels, light) |p, *v| v.* = contrast(table[p[0]], v.*, mode);
     for (pixels, 0..) |*p, i| {
         const original = table[p[0]];
         if (original <= 46 or p[0] == 65535) continue;
-        const value = refine(light, i, width, original);
+        const value = refine(light, i, width, original, mode);
         if (value == original or value >= 100 or value <= 0) continue;
         const code = scene.proPhoto(scene.fromLab(.{ value, 0, 0 })[0]);
         if (code != 0 and code != 65535) p.* = .{ code, code, code, p[3] };
@@ -80,41 +88,41 @@ pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, pertu
 }
 
 test "Q3 contrast is asymmetric and fades at shadows and highlights" {
-    try std.testing.expectEqual(@as(f32, 46), contrast(46, 10, false));
-    try std.testing.expectEqual(@as(f32, 99), contrast(99, -10, false));
+    try std.testing.expectEqual(@as(f32, 46), contrast(46, 10, .q3));
+    try std.testing.expectEqual(@as(f32, 99), contrast(99, -10, .q3));
     // Half gain at each end of the active range.
-    try std.testing.expectApproxEqAbs(@as(f32, 58.375), contrast(58, 10, false), 0.00001);
-    try std.testing.expectApproxEqAbs(@as(f32, 57.85), contrast(58, -10, false), 0.00001);
-    try std.testing.expectApproxEqAbs(@as(f32, 81.375), contrast(81, 10, false), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 58.375), contrast(58, 10, .q3), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 57.85), contrast(58, -10, .q3), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 81.375), contrast(81, 10, .q3), 0.00001);
 }
 
 test "Q3 at plus one retains positive contrast and drops the negative gain" {
-    try std.testing.expectEqual(contrast(58, 10, false), contrast(58, 10, true));
-    try std.testing.expectEqual(contrast(81, 10, false), contrast(81, 10, true));
-    try std.testing.expectEqual(@as(f32, 58), contrast(58, -10, true));
-    try std.testing.expectEqual(@as(f32, 81), contrast(81, -10, true));
+    try std.testing.expectEqual(contrast(58, 10, .q3), contrast(58, 10, .q3_plus));
+    try std.testing.expectEqual(contrast(81, 10, .q3), contrast(81, 10, .q3_plus));
+    try std.testing.expectEqual(@as(f32, 58), contrast(58, -10, .q3_plus));
+    try std.testing.expectEqual(@as(f32, 81), contrast(81, -10, .q3_plus));
 }
 
-test "Q3 refinement ignores row wraps and separates weak and medium steps" {
+test "Monochrome refinement ignores row wraps and separates weak and medium steps" {
     var light: [9]f32 = @splat(60);
     light[2] = 60.02;
-    try std.testing.expectEqual(@as(f32, 60), refine(&light, 3, 3, 60));
+    try std.testing.expectEqual(@as(f32, 60), refine(&light, 3, 3, 60, .q3));
     // An orthogonal strong edge supplies texture without pulling the centre.
     light[6] = 65;
-    try std.testing.expectEqual(@as(f32, 60), refine(&light, 3, 3, 60));
+    try std.testing.expectEqual(@as(f32, 60), refine(&light, 3, 3, 60, .q3));
     light[4] = 60.02;
-    try std.testing.expect(refine(&light, 3, 3, 60) < 59.999);
+    try std.testing.expect(refine(&light, 3, 3, 60, .q3) < 59.999);
     light[4] = 60.1;
-    try std.testing.expect(refine(&light, 3, 3, 60) > 60.001);
+    try std.testing.expect(refine(&light, 3, 3, 60, .q3) > 60.001);
     light[6] = 95;
-    try std.testing.expectEqual(@as(f32, 59), refine(&light, 3, 3, 59));
+    try std.testing.expectEqual(@as(f32, 59), refine(&light, 3, 3, 59, .q3));
 }
 
 test "Q3 Monochrome leaves constant fields unchanged" {
     for ([_]u16{ 12000, 35000, 60000 }) |code| {
         const pixel: Pixel = .{ code, code, code, 212 };
         var frame: [65 * 67]Pixel = @splat(pixel);
-        try finish(std.testing.allocator, &frame, 65, false);
+        try finish(std.testing.allocator, &frame, 65, .q3);
         for (frame) |p| try std.testing.expectEqual(pixel, p);
     }
 }
@@ -126,7 +134,7 @@ test "Q3 Monochrome preserves a rising ramp from black to white" {
         const code: u16 = @intCast((i % width) * 65535 / (width - 1));
         p.* = .{ code, code, code, 65535 };
     }
-    try finish(std.testing.allocator, &frame, width, false);
+    try finish(std.testing.allocator, &frame, width, .q3);
     for (frame, 0..) |p, i| {
         const x = i % width;
         if (x == 0) try std.testing.expectEqual(0, p[0]) else try std.testing.expect(p[0] > frame[i - 1][0]);
@@ -134,7 +142,7 @@ test "Q3 Monochrome preserves a rising ramp from black to white" {
     }
 }
 
-test "Q3 Monochrome adds edge contrast while preserving channels, alpha and endpoint masks" {
+test "Monochrome adds edge contrast while preserving channels, alpha and endpoint masks" {
     const width = 65;
     var frame: [width * 65]Pixel = undefined;
     for (&frame, 0..) |*p, i| {
@@ -149,9 +157,9 @@ test "Q3 Monochrome adds edge contrast while preserving channels, alpha and endp
         p.* = .{ code, code, code, @intCast(i) };
     }
     const before = frame;
-    for ([_]bool{ false, true }) |perturbed| {
+    for ([_]Mode{ .q3, .q3_plus, .gr3 }) |mode| {
         frame = before;
-        try finish(std.testing.allocator, &frame, width, perturbed);
+        try finish(std.testing.allocator, &frame, width, mode);
         for (frame, before) |p, q| {
             try std.testing.expect(p[0] == p[1] and p[0] == p[2]);
             try std.testing.expectEqual(q[3], p[3]);
@@ -159,11 +167,20 @@ test "Q3 Monochrome adds edge contrast while preserving channels, alpha and endp
             try std.testing.expectEqual(q[0] == 65535, p[0] == 65535);
         }
         const edge = 32 * width + 32;
-        if (perturbed) {
+        // At this step the GR III guard protects the darker neighbour.
+        if (mode == .q3_plus or mode == .gr3) {
             try std.testing.expectEqual(32000, frame[edge - 1][0]);
         } else {
             try std.testing.expect(frame[edge - 1][0] < 32000);
         }
         try std.testing.expect(frame[edge][0] > 42000);
     }
+}
+
+test "GR III contrast treats both sides symmetrically and fades earlier" {
+    try std.testing.expectEqual(@as(f32, 46), contrast(46, 10, .gr3));
+    try std.testing.expectEqual(@as(f32, 80), contrast(80, -10, .gr3));
+    const lift = contrast(58, 10, .gr3) - 58;
+    try std.testing.expect(lift > 0);
+    try std.testing.expectEqual(lift, 58 - contrast(58, -10, .gr3));
 }

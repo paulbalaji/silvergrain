@@ -1140,6 +1140,11 @@ This keeps the native input used for calibration and the comparison
 below. At +1 EV the switch precedes `--perturbed`. Both exposures
 use the original input without the native local contrast pass.
 
+For the [GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison),
+the script requests `--replay-source` only for Monochrome at 0 EV.
+This preserves its calibrated input at ISO 320 to 500. The +1 EV
+command already omits local contrast and rejects this switch.
+
 The Q3 check at 0 EV used seven public originals from two shoots at
 ISO 100 to 250. All seven Lightroom pairs repeated exactly within one
 run. Each covered 60,318,720 pixels. Keep these results separate from

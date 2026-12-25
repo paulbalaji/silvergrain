@@ -487,6 +487,26 @@ class SDRTests(unittest.TestCase):
                 self.command[-1] = mode
                 self.assertIn(usage, self.reject(*args, look, *flags))
 
+    def test_gr3_replay_source_requires_zero_ev_monochrome(self):
+        self.command[-1] = "--gr3-sdr"
+        raw, dcp, look = (self.root / name for name in ("bad.dng", "bad.dcp", "look.xmp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, self.output]
+        replay, plus = "--replay-source", "--perturbed"
+        usage = b"--gr3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source"
+        look.write_text(MONO)
+        for extra in ([replay], [replay, look], [look, replay, replay], [look, plus, replay], [look, replay, plus]):
+            with self.subTest(extra=extra):
+                self.assertIn(usage, self.reject(*args, *extra))
+        for xml, message in ((MONO, b"full-size GR III DNG"), (COLOR, b"GR III --replay-source requires Adobe Monochrome"),
+                             (XML, b"Invalid or unsupported fixed SDR Look")):
+            look.write_text(xml)
+            self.assertIn(message, self.reject(*args, look, replay))
+        for mode in ("--gr3-import", "--gr3-import-detail"):
+            self.command[-1] = mode
+            self.assertIn(usage, self.reject(*args, look, replay))
+
     def test_5d4_replay_source_accepts_only_neutral_or_monochrome_at_both_exposures(self):
         self.command[-1] = "--5d4-sdr"
         raw, dcp, look = (self.root / name for name in ("bad.CR2", "bad.dcp", "look.xmp"))
@@ -507,7 +527,7 @@ class SDRTests(unittest.TestCase):
                 self.assertIn(b"5D Mark IV CR2", self.reject(*args, *profile, *suffix))
             look.write_text(COLOR)
             self.assertIn(b"neutral or Adobe Monochrome", self.reject(*args, look, *suffix))
-            for mode in ("--5d4-import", "--5d4-color-detail", "--gr3-sdr"):
+            for mode in ("--5d4-import", "--5d4-color-detail"):
                 self.command[-1] = mode
                 self.assertIn(usage, self.reject(*args, look, *suffix))
 
@@ -603,7 +623,10 @@ class SDRTests(unittest.TestCase):
                          "requires a supported GR III DNG and matching local profile")
     def test_gr3_sdr_rejects_invalid_profiles_without_fallback(self):
         self.command[-1] = "--gr3-sdr"
-        self.check_invalid_profiles(os.environ["GR3_DNG"], os.environ["GR3_DCP"])
+        raw = os.environ["GR3_DNG"]
+        self.check_invalid_profiles(raw, os.environ["GR3_DCP"])
+        if mono := os.getenv("GR3_MONO_XMP"):
+            self.assertIn(b"profile", self.reject(raw, self.root / "invalid.dcp", self.output, mono, "--replay-source"))
 
     @unittest.skipUnless(os.getenv("CANON_CR2") and os.getenv("CANON_CR2_DCP"),
                          "requires a supported 5D Mark IV CR2 and matching local profile")
@@ -797,6 +820,16 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--zr-sdr"
         self.check_sdr_looks("ZR", "ZR_NEF")
 
+    def check_replay_pixels(self, native, replay):
+        self.assertEqual(replay.shape, native.shape)
+        for image in (native, replay):
+            self.assertTrue(identical(image[..., 0], image[..., 1]))
+            self.assertTrue(identical(image[..., 1], image[..., 2]))
+        for start in range(0, len(native), 256):
+            rows = slice(start, start + 256)
+            for endpoint in (0, 65535):
+                self.assertTrue(np.array_equal(native[rows, :, 0] == endpoint, replay[rows, :, 0] == endpoint))
+
     def check_q3_replay(self, render, raw, mono, normal, brighter):
         with tifffile.TiffFile(raw) as original:
             exif = original.pages[0].tags.valueof(34665)
@@ -805,16 +838,9 @@ class SDRTests(unittest.TestCase):
         for native, exposure in ((normal, []), (brighter, ["--perturbed"])):
             path = self.root / "replay.tif"
             replay = render(path, mono, "--replay-source", *exposure)
-            self.assertEqual(replay.shape, native.shape)
-            for image in (native, replay):
-                self.assertTrue(identical(image[..., 0], image[..., 1]))
-                self.assertTrue(identical(image[..., 1], image[..., 2]))
+            self.check_replay_pixels(native, replay)
             if isinstance(iso, int) and not 100 <= iso <= 500:
                 self.assertTrue(identical(native, replay))
-            for start in range(0, len(native), 256):
-                rows = slice(start, start + 256)
-                for endpoint in (0, 65535):
-                    self.assertTrue(np.array_equal(native[rows, :, 0] == endpoint, replay[rows, :, 0] == endpoint))
             levels.append(np.mean(prophoto.y(replay[::32, ::32])))
             path.unlink()
         self.assertGreater(levels[1], levels[0])
@@ -833,6 +859,7 @@ class SDRTests(unittest.TestCase):
                 self.assertEqual(b"relative replay source" in result.stdout, "--replay-source" in look)
             rgb = prophoto.read_tiff(output, mmap=True)
             if camera == "GR3":
+                self.assertEqual(b"edge-aware green replay source" in result.stdout, "--replay-source" in look)
                 with tifffile.TiffFile(raw) as original:
                     orientation = original.pages[0].tags.valueof(274)
                 self.assertIn(orientation, (1, 6, 8))
@@ -890,6 +917,9 @@ class SDRTests(unittest.TestCase):
                 self.assertEqual(identical(brighter[..., 0], brighter[..., 1]), gray)
                 if gray:
                     self.assertTrue(identical(brighter[..., 1], brighter[..., 2]))
+                if gray and camera == "GR3":
+                    replay = render(self.root / "replay.tif", os.environ[variable], "--replay-source")
+                    self.check_replay_pixels(rgb, replay)
                 if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "IPHONE", "R6"):
                     full = render(self.root / "import.tif", os.environ[variable], imported=True)
                     self.assertEqual(full.shape, rgb.shape)
