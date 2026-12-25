@@ -152,7 +152,8 @@ export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: u
         break :blk camera.prepare(allocator, rgb, output[0..count], g.planes, g.radius, cal.neutral) catch return 5;
     };
     var info: [8]f64 = undefined;
-    const result = sg_r6_render(output, count, &g.planes, g.radius, floor, &cal.neutral, &cal.diagonal, cal.signature, cal.baseline, dcp, dcp_len, "Adobe Standard", table, table_len, points, points_len, perturbed, mono, g.wide, &info);
+    const mode: Output = if (!mono) .color else if (replay_source) .replay else .monochrome;
+    const result = renderProfile(output[0..count], &g.planes, g.radius, floor, &cal.neutral, &cal.diagonal, cal.signature, cal.baseline, dcp[0..dcp_len], "Adobe Standard", table, table_len, points, points_len, perturbed, mode, g.wide, &info);
     switch (result) {
         0 => {},
         2 => return 4,
@@ -232,13 +233,57 @@ export fn sg_r6_render(
     wide: bool,
     info: *[8]f64,
 ) c_int {
-    if (output_count != count or !(floor >= 0 and std.math.isFinite(floor)) or
+    if (output_count != count) return 1;
+    return renderProfile(output[0..count], planes, radius, floor, neutral, diagonal, signature, baseline, dcp[0..dcp_len], base, table, table_len, points, points_len, perturbed, if (mono) .replay else .color, wide, info);
+}
+
+const Output = enum { color, replay, monochrome };
+
+// Only mix in the hue projection near equal red and blue gains.
+// Taper to the original projection at a five percent difference.
+fn hueWeight(neutral: RGB) u32 {
+    const red = neutral[0];
+    const blue = neutral[2];
+    const difference = @abs(red - blue) / @min(red, blue);
+    return @intFromFloat(@round(4096 * @max(0, 1 - 20 * difference)));
+}
+
+test "R6 hue weight is symmetric and independent of white balance scale" {
+    try std.testing.expectEqual(4096, hueWeight(.{ 0.55, 1, 0.55 }));
+    try std.testing.expectEqual(2048, hueWeight(.{ 0.5125, 1, 0.5 }));
+    try std.testing.expectEqual(2048, hueWeight(.{ 0.25, 0.5, 0.25625 }));
+    try std.testing.expectEqual(0, hueWeight(.{ 0.5, 1, 0.525 }));
+    try std.testing.expectEqual(0, hueWeight(.{ 0.65, 1, 0.5 }));
+}
+
+fn renderProfile(
+    pixels: []Pixel,
+    planes: *const [3][4]f64,
+    radius: f64,
+    floor: f64,
+    neutral: *const RGB,
+    diagonal: *const RGB,
+    signature: [*:0]const u8,
+    baseline: f64,
+    dcp: []const u8,
+    base: ?[*:0]const u8,
+    table: ?[*]const u8,
+    table_len: usize,
+    points: ?[*]const u8,
+    points_len: usize,
+    perturbed: bool,
+    mode: Output,
+    wide: bool,
+    info: *[8]f64,
+) c_int {
+    if (!(floor >= 0 and std.math.isFinite(floor)) or
         !std.mem.eql(f64, &planes[1], &.{ 1, 0, 0, 0 })) return 1;
-    const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 2;
+    const p = @import("dcp.zig").parse(dcp) catch return 2;
     const transform = cameraTransform(p, neutral.*, diagonal.*, std.mem.span(signature)) catch return 2;
     const ev = baseline + p.exposure_offset;
     if (!(ev >= 0 and ev <= 32)) return 2;
     const ramp = @exp2(ev + @as(f64, if (perturbed) 1 else 0));
+    const mono = mode != .color;
     const look = sdr.readLook(table, table_len, points, points_len, mono) catch return 3;
     defer if (look) |l| l.deinit();
     if (look != null) {
@@ -248,7 +293,6 @@ export fn sg_r6_render(
     }
 
     const allocator = std.heap.page_allocator;
-    const pixels = output[0..count];
     // Use the same one-percent scene check as the 5D IV. Isolated
     // white sites can be real highlights and must not trigger a second pass.
     var patch = shoulder(transform.neutral, ramp, perturbed, look != null) catch return 2;
@@ -264,6 +308,7 @@ export fn sg_r6_render(
     develop(allocator, pixels, drops, .{
         .sensor = .{ .r6 = patch },
         .treatment = if (mono) .monochrome else .prophoto,
+        .r6_hue_weight = if (mode == .monochrome and look != null) hueWeight(neutral.*) else 0,
         .look = look,
         .camera = &.{},
         .rgba = &.{},

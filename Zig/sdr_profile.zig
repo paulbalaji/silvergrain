@@ -121,6 +121,34 @@ fn r6Drop(low: u16, peak: u16, alternate: u16) u8 {
     return @intCast((delta + 8192) / 16384);
 }
 
+// Mix at most a quarter of the hue projection into the late D50
+// code. Fade from black and leave the separate highlight pass alone.
+fn r6Hue(late: u16, early: u16, weight: u32) u16 {
+    const fade: u32 = @min(late, 4096, r6_start -| late);
+    const gain = (weight * fade + 2048) / 4096;
+    const distance: u32 = @max(late, early) - @min(late, early);
+    const offset: u16 = @intCast((gain * distance + 8192) / 16384);
+    return if (late < early) late + offset else late - offset;
+}
+
+test "R6 hue blend is bounded, symmetric and preserves clipped sites" {
+    try std.testing.expectEqual(21000, r6Hue(20000, 24000, 4096));
+    try std.testing.expectEqual(19000, r6Hue(20000, 16000, 4096));
+    try std.testing.expectEqual(20500, r6Hue(20000, 24000, 2048));
+    try std.testing.expectEqual(20000, r6Hue(20000, 24000, 0));
+    try std.testing.expectEqual(2304, r6Hue(2048, 4096, 4096));
+    try std.testing.expectEqual(61439, r6Hue(61439, 0, 4096));
+    for (0..65536) |i| {
+        const code: u16 = @intCast(i);
+        try std.testing.expectEqual(code, r6Hue(code, code, 4096));
+        for ([_]u16{ 0, 65535 }) |end| {
+            const result = r6Hue(code, end, 4096);
+            try std.testing.expectEqual(code == 0, result == 0);
+            try std.testing.expectEqual(code == 65535, result == 65535);
+        }
+    }
+}
+
 fn r6MonoHighlight(plain: u16, alternate: u16) u16 {
     return plain - r6Drop(plain, plain, alternate);
 }
@@ -200,6 +228,7 @@ pub const Render = struct {
     canon_mono_pass: bool = false,
     canon_projection: ?bool = null,
     hue_projection: bool = false,
+    r6_hue_weight: u32 = 0,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
     gr3_mono_pass: bool = false,
@@ -512,6 +541,15 @@ pub const Render = struct {
                 }
             } else {
                 for (self.rgba[start..end], start..) |*out, i| {
+                    if (self.r6_hue_weight != 0) {
+                        const pair = mono_projection.pack(self.look.?, self.response, plain.linearPixel(i) catch return);
+                        const code = if (r6_mono and pair[0] > r6_start)
+                            r6MonoHighlight(pair[0], proPhoto(scene.luminance(self.develop(i) catch return)))
+                        else
+                            r6Hue(pair[0], pair[1], self.r6_hue_weight);
+                        out.* = .{ code, code, code, 65535 };
+                        continue;
+                    }
                     if (self.hue_projection) {
                         out.* = mono_projection.pack(self.look.?, self.response, plain.linearPixel(i) catch return);
                         continue;

@@ -910,7 +910,7 @@ Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" mono.tif "$mono_xmp"
 
 The app and RenderPairs decode both formats in Zig without LibRaw. They retain four columns and two rows outside the active area for relative Bayer interpolation, apply the per-channel warp and write the 6960 × 4640 crop in 16-bit ProPhoto RGB. The DNG supplies AsShotNeutral, calibration and the exposure offset. The [original CR3 path](#compare-an-original-r6-mark-iii-cr3) uses Canon metadata. These commands skip optional distortion and shading corrections and Develop edits. Use [the separate lens comparison](#correct-r6-lens-distortion-and-shading-from-the-cr3) on an original CR3 to test distortion and shading. When a conversion retains the recognized Canon MakerNote layout, conflicting body, quality or RF lens identifiers rule it out. Missing private data does not rule out a conversion. C-RAW remains unsupported.
 
-Native Monochrome [approximates +8 Clarity at 0 and +1 EV](#check-r6-mark-iii-monochrome-contrast). Append `--replay-source` to the Monochrome command for the earlier comparison below. Put it before `--perturbed` for the +1 EV replay. Both replay commands skip native local contrast.
+Native Monochrome [approximates +8 Clarity at 0 and +1 EV](#check-r6-mark-iii-monochrome-contrast). Append `--replay-source` to the Monochrome command for the earlier comparison below. Put it before `--perturbed` for the +1 EV replay. Both replay commands skip the hue blend and native local contrast.
 
 On twelve public ISO 100 conversions from the three tested lenses, all 36 controlled renders passed against matching, repeatable Lightroom Classic 16.1 exports at process 15.4. The prior column uses the offline DHT/DCB reconstruction below on the same frames. Each value averages twelve full-frame measurements. Lower ΔE00 is better.
 
@@ -1020,6 +1020,57 @@ The number of pixels with at least three L* units of response error
 fell from 212,323 to 203,604. Neither version reversed or missed any
 of the 410,991,675 strong exposure changes. Treat this as a comparison
 across batches on development frames.
+
+#### Mix the two R6 Monochrome projections
+
+The renderer projects hue to grey before applying the tone curve
+and mixes the resulting ProPhoto code with the existing D50 code
+before local contrast. The hue contribution reaches one quarter
+when red and blue white balance gains are equal. It falls linearly
+to zero when the larger gain exceeds the smaller by 5%. It also
+fades at black and ends before the separate highlight correction.
+
+We chose this range on the development set. A wider blend increased
+mean ΔE00 on A at 0 EV. Tapering only by red gain still increased
+error in the change from neutral to Monochrome on 05 at 0 EV.
+
+We checked 14 public ISO 100 CR3 files at 0 EV and 13 at +1 EV
+against repeatable Lightroom Classic 16.1 exports at process 15.4.
+The eight renders of 04, 16, 32 and 33 changed. The other 19 stayed
+identical. All 72 required registration tiles on the changed renders
+aligned at zero displacement. The table covers the eight changed
+renders, with 32,294,400 pixels each.
+
+| Controlled Monochrome | Before | After |
+|---|---:|---:|
+| Average frame mean ΔE00 | 0.43356 | 0.39253 |
+| Average frame p95 ΔE00 | 1.35379 | 1.21164 |
+| Average Y SSIM | 0.997427 | 0.997727 |
+| Average linear Y RMSE | 0.007122 | 0.006630 |
+| Pixels with ΔE00 ≥ 3 of 258,355,200 | 827,485 | 519,517 |
+| Mean absolute Y gradient error across 516,617,600 pairs | 0.001204 | 0.001183 |
+| Missed gradients | 4,978,230 | 4,778,388 |
+| Reversed gradients | 3,451,721 | 3,180,723 |
+| Spurious gradients | 5,164,485 | 4,928,917 |
+
+Every changed render improved on all nine measures. Black and white
+masks stayed identical. The blend removed 312,256 large errors and
+introduced 4,288. Sample 33 at +1 EV accounted for 249,222 of the
+307,968 net reduction. Gradient error fell in all 48 brightness bands
+across those renders. The signed L* change from neutral to Monochrome
+improved in RMS on all eight.
+
+Only 16, 32 and 33 had both a changed result and matching neutral
+anchors across batches. On their 96,883,200 paired pixels the RMS
+error in the one-stop change fell from 0.66713 to 0.58641 L*.
+Errors of at least three L* units fell from 135,284 to 16,966.
+Neither version missed or reversed a strong exposure change. Across
+all eleven eligible pairs, including eight unchanged pairs, RMS fell
+from 0.55531 to 0.52988 L*. We excluded 04 and A from paired scoring
+because their neutral anchors changed. Sample 37 had only a 0 EV
+comparison and 35 remained unregistered. Check the gain range on
+another shoot before widening it. This test excludes untouched
+import and Develop.
 
 ### Render a converted R6 Mark III DNG
 
