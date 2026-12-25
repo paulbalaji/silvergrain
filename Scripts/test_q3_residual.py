@@ -2,6 +2,7 @@
 from importlib.util import find_spec
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -94,6 +95,30 @@ class ResidualTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             qr.apply(self.weights, self.root, self.out, symmetric=symmetric)
         self.out.unlink()
+
+    def test_raw_replay_renders_detail_and_cleans_up_on_success_and_failure(self):
+        raw, dcp, color, renderer = [self.root / name for name in
+                                     ("source.dng", "profile.dcp", "Adobe Color.xmp", "RenderPairs")]
+        args = ["q3_residual", "raw", *map(str, (self.weights, raw, dcp, color, self.out)),
+                "--renderer", str(renderer)]
+        tags = {50708: "LEICA Q3", 274: 8, 34665: {"ISOSpeedRatings": 500}}
+        page = SimpleNamespace(tags=SimpleNamespace(valueof=tags.get))
+        for options in ([], ["--symmetric"]):
+            with patch("sys.argv", args + options), patch.object(qr.tifffile, "TiffFile") as reader, \
+                    patch.object(qr.q3_replay.subprocess, "run") as run, patch.object(qr, "apply") as apply:
+                reader.return_value.__enter__.return_value.pages = [page]
+                qr.main()
+                folder = run.call_args.args[0][4]
+                run.assert_called_once_with([renderer.resolve(), "--q3-import-pair", raw, dcp, folder,
+                                             color, "--with-detail"], check=True)
+                apply.assert_called_once_with(self.weights, folder, self.out, symmetric=bool(options))
+                self.assertFalse(folder.parent.exists())
+
+                apply.side_effect = ValueError("Invalid layers")
+                with self.assertRaisesRegex(ValueError, "Invalid layers"):
+                    qr.main()
+                self.assertFalse(run.call_args.args[0][4].parent.exists())
+                self.assertFalse(self.out.exists())
 
     def test_training_rejects_different_repeats_and_identical_inputs(self):
         self.layers((258, 320))

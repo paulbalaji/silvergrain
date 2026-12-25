@@ -8332,6 +8332,18 @@ renders, profiles and weights local. Use different shoots for evaluation.
 "$py" -m Scripts.q3_residual apply "$weights" "$dir" "$output"
 ```
 
+With RenderPairs built and the same residual weights, use `raw` to
+start directly from a DNG. Supply an unused output filename. Allow
+about 1 GiB for three temporary TIFFs plus 345 MiB for the output.
+The command decodes once and removes its intermediate files on exit.
+Omit `--symmetric` for the single-view replay.
+
+```sh
+renderer="$(swift build -c release --show-bin-path)/RenderPairs"
+"$py" -m Scripts.q3_residual raw "$weights" "$raw" "$dcp" "$color_xmp" "$output" \
+  --renderer "$renderer" --symmetric
+```
+
 The model estimates a D50 Lab correction using all three renders and
 the two pixel phases. A local high-pass filter turns the correction off
 in flat fields. Four alternating sweeps over adjacent pixels limit
@@ -8363,7 +8375,7 @@ averaging 0.711789 before and 0.663455 after. D regressed from
 1.00436 to 1.03451. Keep this replay separate from ordinary import.
 
 For a slower replay with the same weights, add `--symmetric` to
-`q3_residual apply`. Each strip runs through the model eight times.
+`q3_residual apply` or `q3_residual raw`. Each strip runs through the model eight times.
 Reflections carry the phase values with the pixels. Transposing the
 image also swaps the two phase channels. After undoing each transform,
 average the Lab corrections. Scale the a* and b* correction by the
@@ -8391,6 +8403,26 @@ per frame. Desktop export and ordinary import stay unchanged.
 |---|---:|---:|---:|---:|
 | D | 1.010548 | 3.172743 | 0.998050 | +10,428 |
 | Q4 | 1.081786 | 2.750597 | 0.997458 | +17,055 |
+
+The ten-original fit above includes examples from both shoots. With
+those weights, the eight-view replay passed all seven remaining
+full-size frames. Each Lightroom pair repeated exactly and all 63
+registration tiles aligned. Clipping counts matched ordinary import.
+These are known validation scenes. A third shoot is still needed.
+
+| Seven validation frames | Ordinary import | Eight-view replay |
+|---|---:|---:|
+| Frames passing all targets | 5 | 7 |
+| Average frame mean ΔE00 | 0.663562 | 0.561774 |
+| Average frame p95 ΔE00 | 1.864666 | 1.531558 |
+| Average Y SSIM | 0.998178 | 0.998800 |
+| Pixels at ΔE00 ≥ 3 out of 422,231,040 | 8,028,146 | 4,919,817 |
+
+Across 844,351,088 adjacent pairs, missed, reversed and spurious
+transitions fell in both luminance and colour. Q4 still had 4,748
+extra missed luminance transitions and Q7 had 9,459 extra missed
+colour transitions. At 4× reduction, D and Q4 had 5,156 and 2,775
+extra missed luminance transitions respectively.
 
 ### Calibrate an offline Q3 import replay
 

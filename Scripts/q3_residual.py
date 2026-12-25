@@ -216,11 +216,17 @@ def main():
     run = commands.add_parser("apply")
     for name in ("weights", "folder", "output"):
         run.add_argument(name, type=Path)
-    run.add_argument("--symmetric", action="store_true",
-                     help="average eight orientations and reduce uncertain colour corrections")
+    raw = q3_replay.raw_command(commands)
+    for command in (run, raw):
+        command.add_argument("--symmetric", action="store_true",
+                             help="average eight orientations and reduce uncertain colour corrections")
     args = parser.parse_args()
     if args.command == "train":
         train(args.weights, args.example)
+    elif args.command == "raw":
+        with q3_replay.raw_layers(args.weights, args.raw, args.dcp, args.color, args.output,
+                                  args.renderer, detail=True) as (folder, _):
+            apply(args.weights, folder, args.output, symmetric=args.symmetric)
     else:
         apply(args.weights, args.folder, args.output, symmetric=args.symmetric)
 

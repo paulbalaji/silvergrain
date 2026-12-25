@@ -4,6 +4,7 @@ Training requires independent repeated Lightroom exports. Replay uses two
 Silvergrain renders and local weights. Raw replay and GR III transfer also read DNG metadata.
 """
 import argparse
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 import tempfile
@@ -375,7 +376,9 @@ def replay(weights, native, unfiltered, output, orientation, *, gr3_dng=None):
             raise
 
 
-def replay_raw(weights, raw, dcp, color, output, renderer):
+@contextmanager
+def raw_layers(weights, raw, dcp, color, output, renderer, *, detail=False):
+    """Validate a low-ISO Q3 capture and keep its layers only for this replay."""
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     if output.suffix.lower() not in (".tif", ".tiff"):
@@ -393,8 +396,24 @@ def replay_raw(weights, raw, dcp, color, output, renderer):
             raise ValueError("Expected Q3 ISO 100 to 500")
     with tempfile.TemporaryDirectory() as folder:
         pair = Path(folder) / "pair"
-        subprocess.run([renderer.resolve(), "--q3-import-pair", raw, dcp, pair, color], check=True)
+        command = [renderer.resolve(), "--q3-import-pair", raw, dcp, pair, color]
+        if detail:
+            command.append("--with-detail")
+        subprocess.run(command, check=True)
+        yield pair, orientation
+
+
+def replay_raw(weights, raw, dcp, color, output, renderer):
+    with raw_layers(weights, raw, dcp, color, output, renderer) as (pair, orientation):
         replay(weights, pair / "native.tif", pair / "plain.tif", output, orientation)
+
+
+def raw_command(commands):
+    raw = commands.add_parser("raw", help="Replay a Leica Q3 DNG at ISO 100 to 500")
+    for name in ("weights", "raw", "dcp", "color", "output"):
+        raw.add_argument(name, type=Path)
+    raw.add_argument("--renderer", type=Path, required=True, help="Path to RenderPairs")
+    return raw
 
 
 def main():
@@ -413,10 +432,7 @@ def main():
     source.add_argument("--orientation", type=int, choices=(1, 8))
     source.add_argument("--gr3-dng", type=Path,
                         help="GR III ISO 400 or 500. Use --gr3-import with --replay-source for the native TIFF")
-    raw = commands.add_parser("raw", help="Replay a Leica Q3 DNG at ISO 100 to 500")
-    for name in ("weights", "raw", "dcp", "color", "output"):
-        raw.add_argument(name, type=Path)
-    raw.add_argument("--renderer", type=Path, required=True, help="Path to RenderPairs")
+    raw_command(commands)
     args = parser.parse_args()
     if args.command == "train":
         train(args.weights, args.example, refine=args.refine)
