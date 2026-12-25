@@ -7,7 +7,7 @@ import tifffile
 
 
 MODEL = "Canon EOS R6 Mark III"
-LENSES = {"RF50mm F1.4 L VCM": 50, "RF45mm F1.2 STM": 45}
+LENSES = {"RF20mm F1.4 L VCM": 20, "RF50mm F1.4 L VCM": 50, "RF45mm F1.2 STM": 45}
 RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
 CAM = "{http://ns.adobe.com/photoshop/1.0/camera-profile}"
 EMBEDDED = "{http://ns.adobe.com/camera-raw-embedded-lens-profile/1.0/}"
@@ -79,9 +79,16 @@ def _optics(packet, lens, focal, aperture, info):
     with np.errstate(over="ignore"):
         knots[:, 0] *= fpx / radius
     r, light = knots.T
-    if (not np.isfinite(knots).all() or r[0] != 0 or light[0] != 1 or r[-1] < corner or light[-1] < .125
+    if (not np.isfinite(knots).all() or r[0] != 0 or light[0] != 1 or r[-1] < corner or light[-1] <= 0
             or np.any(r[1:] <= r[:-1]) or np.any(light[1:] > light[:-1])):
         raise ValueError("Invalid R6 lens shading knots")
+    # The RF20mm can fall below 1/8 illumination beyond the crop. The Zig
+    # sampler checks that source radius increases up to the mapped corner.
+    # Keep the full interpolation segment containing that corner.
+    if focal == 20:
+        knots = knots[:np.searchsorted(r, corner) + 1]
+    if knots[-1, 1] < .125:
+        raise ValueError("Unsupported R6 lens shading gain")
     return radius, radial, knots
 
 

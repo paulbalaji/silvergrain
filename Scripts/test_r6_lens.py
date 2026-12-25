@@ -24,15 +24,19 @@ class R6LensTests(unittest.TestCase):
         self.planes = np.tile([1., 0, 0, 0], (3, 1))
         self.fixture(50)
 
-    def fixture(self, focal):
-        if focal == 50:
+    def fixture(self, focal, points=KNOTS):
+        if focal == 20:
+            lens, aperture, av = "RF20mm F1.4 L VCM", 14, "0.970854"
+            self.curve = (-.15, .05, -.01)
+        elif focal == 50:
             lens, aperture, av = "RF50mm F1.4 L VCM", 71, "5.655638"
+            self.curve = (.06, .1, -.05)
         else:
             lens, aperture, av = "RF45mm F1.2 STM", 56, "4.970854"
-        self.curve = (.06 if focal == 50 else -.2, .1, -.05)
+            self.curve = (-.2, .1, -.05)
         self.exif = dict(LensModel=lens, FocalLength=(focal, 1), FNumber=(aperture, 10))
         self.tags = {271: "Canon", 272: MODEL, 274: 1, 50708: MODEL, 34665: self.exif}
-        knots = "".join(f"<r:li>{x}, {y}</r:li>" for x, y in KNOTS)
+        knots = "".join(f"<r:li>{x}, {y}</r:li>" for x, y in points)
         self.xml = f"""<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
             xmlns:a="http://ns.adobe.com/exif/1.0/aux/" xmlns:e="http://cipa.jp/exif/1.0/"
             xmlns:p="http://ns.adobe.com/photoshop/1.0/" xmlns:c="http://ns.adobe.com/photoshop/1.0/camera-profile"
@@ -73,6 +77,20 @@ class R6LensTests(unittest.TestCase):
                 for array in (radial, knots):
                     self.assertEqual(array.dtype, np.float64)
                     self.assertTrue(array.flags.c_contiguous)
+
+    def test_rf20_shading_keeps_the_segment_through_the_crop_corner(self):
+        points = [(0, 1), (.75, .4), (1, .18), (1.1, .1)]
+        self.fixture(20, points)
+        radius, radial, knots = self.read()
+        self.assertLess(knots[-2, 0], radial.sum())
+        self.assertGreater(knots[-1, 0], radial.sum())
+        np.testing.assert_allclose(knots, np.array(points[:3]) * [6982 * 20 / 36 / radius, 1])
+        for old, new in [("1, 0.18", "1, 0.12"), ("1.1, 0.1", "1.1, 0"),
+                         ("1.1, 0.1", "1.1, 0.3"), ("1.1, 0.1", "0.9, 0.1"),
+                         ("1.1, 0.1", "1.1, NaN")]:
+            self.assertIn(old, self.xml)
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                self.read(self.xml.replace(old, new))
 
     def test_reject_mismatched_capture(self):
         for fields, changes in ((self.meta, [dict(canonLevels=False), dict(orientation=8), dict(model="other")]),

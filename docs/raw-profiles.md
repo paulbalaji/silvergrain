@@ -1418,6 +1418,48 @@ Color error on both frames. On A, reverse p95 rose from 1.40211 to
 reverse. Keep this an opt-in diagnostic. Automatic lateral CA remains
 off, so neither exposure qualifies for an untouched import score.
 
+#### Test RF20mm correction on converted R6 Mark III files
+
+The optional `--r6-lens` path now reads the RF20mm F1.4 L VCM
+profile. We checked [Photography Blog](https://www.photographyblog.com/reviews/canon_eos_r6_mark_iii_review)
+samples 40 at f/5 and 37 at f/1.4. Both are upright ISO 100 frames.
+We verified the sensor samples in each lossless conversion against
+the original CR3 before rendering.
+
+At f/1.4 the final two shading knots lie outside the image and below
+the minimum supported illumination of 1/8. Validate the whole curve
+for finite, increasing radii and positive, nonincreasing illumination.
+Keep the first knot at or beyond the mapped corner and every earlier
+knot. All retained points must meet the 1/8 limit. The sampler checks
+that source radius increases throughout the crop. RF45mm and RF50mm
+still use their complete curves.
+
+Repeat the [lens sweep](reference-rendering.md#diagnose-lens-repeatability)
+on both originals in the same file order, reversing the switch order
+in the second batch. We used Lightroom Classic 16.1, process 15.4.
+With automatic lateral CA off, all 48 pairwise comparisons within
+triplicates matched exactly. With it on, all 48 differed. Each set
+of three comparisons shares exports. Even with it off, the two runs
+differed on both Adobe Color frames with lens correction enabled.
+Keep these edited controls separate from untouched import.
+
+Use the [converted DNG command](#render-a-converted-r6-mark-iii-dng)
+with `--r6-lens`. For Adobe Color add `--import-iso 100 --import-detail`
+to the enhanced profile command and compare to I10a and I10b.
+For neutral omit the enhanced profile and import filters and compare
+to N10a and N10b. Score the same output against both runs.
+
+| RF20mm treatment | Files passed in both runs | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest Y SSIM |
+|---|---:|---:|---:|---:|
+| Adobe Color | 2/2 | 0.823367 | 1.978967 | 0.996295 |
+| Neutral | 2/2 | 0.887163 | 2.044725 | 0.998378 |
+
+All 72 required tiles and 614 of 616 additional tiles aligned at
+zero. One additional tile on 40 was ambiguous in both Adobe Color
+runs. With `--r6-lens` omitted, both files also passed the corresponding
+I00 and N00 controls in both runs. Each full frame has 32,294,400
+pixels. These results cover two exposures and one lens.
+
 ## Check green recovery and dark surrounds
 
 The following options are for the offline camera renderer. The baseline is the DHT render with `--patch-shoulder`. Keep the same RAW input, matching reference DNG, local profile, measured tone and ProPhoto ICC.
