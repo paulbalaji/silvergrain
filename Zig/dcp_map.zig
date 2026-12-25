@@ -85,12 +85,13 @@ pub fn apply(table: anytype, rgb: [3]f64) [3]f64 {
 }
 
 pub fn applyDual(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f64) [3]f64 {
-    return applyMap(first, second, weightFirst, rgb, false);
+    return applyMap(first, second, weightFirst, rgb, .standard);
 }
 
-/// Only for the controlled iPhone Adobe Color Look at 0 EV.
-pub fn applyPhoneColor(table: anytype, rgb: [3]f64) [3]f64 {
-    return applyMap(table, table, 1, rgb, true);
+pub const LookMode = enum { standard, iphone, iphone_plus_one };
+
+pub fn applyLook(table: anytype, rgb: [3]f64, mode: LookMode) [3]f64 {
+    return applyMap(table, table, 1, rgb, mode);
 }
 
 fn fade(x: f64) f64 {
@@ -98,7 +99,7 @@ fn fade(x: f64) f64 {
     return t * t * (3 - 2 * t);
 }
 
-fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f64, comptime phone_color: bool) [3]f64 {
+fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f64, mode: LookMode) [3]f64 {
     const r = unit(rgb[0]);
     const g = unit(rgb[1]);
     const b = unit(rgb[2]);
@@ -122,7 +123,7 @@ fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f6
     else
         mix(lookup.sample(second), lookup.sample(first), weightFirst);
 
-    if (phone_color and value > 0.01 and value < 1.0 / 15.0 and sat < 2.0 / 15.0) {
+    if (mode != .standard and value > 0.01 and value < 1.0 / 15.0 and sat < 2.0 / 15.0) {
         // Near black, the hue and saturation of the first node influence
         // a wider range than the linear grid predicts. Blend its weight
         // toward the saturation measured in gamma 1.8 ProPhoto. Preserve
@@ -136,9 +137,18 @@ fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f6
             // Attenuate both corrections near black. The Adobe Color
             // axis switches from -180 to +170 degrees between 180 and
             // 190. Fade the extra rotation across that steep transition.
-            const weight = (11.0 / 16.0) * fade((value - 0.01) / 0.015) * (1 - 15 * value) * extra;
-            const rotation = fade(@abs(hue * 60 - 185) / 12.5);
-            adjustment[0] += weight * rotation * (axis[0] - adjacent[0]);
+            var weight = (11.0 / 16.0) * fade((value - 0.01) / 0.015) * (1 - 15 * value) * extra;
+            const delta = @abs(hue * 60 - 185);
+            var distance = @min(delta, 360 - delta) / 12.5;
+            if (mode == .iphone_plus_one) {
+                // After a one-stop lift, halve the correction. Hue is less
+                // reliable at low chroma. Scale the distance in units of
+                // one saturation interval at the midpoint of the value cell.
+                const signal = @sqrt(30 * value);
+                weight *= 0.5 * @min(1, signal);
+                distance *= 15 * sat * signal;
+            }
+            adjustment[0] += weight * fade(distance) * (axis[0] - adjacent[0]);
             adjustment[1] += weight * (axis[1] - adjacent[1]);
         }
     }
@@ -182,19 +192,39 @@ test "iPhone Color extends only the dark neutral node of the linear Look" {
     try expectRGB(pixel, apply(table, pixel));
     const weight = (11.0 / 16.0) * 0.4 * (1 - 15 * (1 - std.math.pow(f64, 0.92, 1.0 / 1.8)));
     const span = 0.0032 * (1 - weight);
-    try expectRGB(.{ 0.04, 0.04 - span * (1 - 2 * weight), 0.04 - span }, applyPhoneColor(table, pixel));
+    try expectRGB(.{ 0.04, 0.04 - span * (1 - 2 * weight), 0.04 - span }, applyLook(table, pixel, .iphone));
     // The extra hue shift vanishes at the centre of the axis wrap.
     const cyan = [3]f64{ 0.0368, 0.04 - 0.0032 / 12.0, 0.04 };
-    try expectRGB(.{ 0.04 - span, 0.04 - span / 12.0, 0.04 }, applyPhoneColor(table, cyan));
+    try expectRGB(.{ 0.04 - span, 0.04 - span / 12.0, 0.04 }, applyLook(table, cyan, .iphone));
     // Just below the first saturation knot, subtract the weight that
     // ordinary interpolation already gives this node.
     const dim = [3]f64{ 0.04, 0.038, 0.039 };
     const delta = (11.0 / 16.0) * 0.4 * 15 * (std.math.pow(f64, 0.95, 1.0 / 1.8) - 0.95);
     const share = 0.1 + delta;
     const rise = 0.002 * (1 - share);
-    try expectRGB(.{ 0.04, 0.04 - rise, 0.04 - rise * (0.5 + 2 * share) }, applyPhoneColor(table, dim));
+    try expectRGB(.{ 0.04, 0.04 - rise, 0.04 - rise * (0.5 + 2 * share) }, applyLook(table, dim, .iphone));
     for ([_][3]f64{ @splat(0), @splat(0.02), .{ 0.01, 0.0095, 0.0095 }, .{ 0.1, 0.095, 0.095 }, .{ 0.02, 0.04, 0.02 }, .{ 0.04, 0.035, 0.035 } }) |rgb|
-        try expectRGB(apply(table, rgb), applyPhoneColor(table, rgb));
+        for ([_]LookMode{ .iphone, .iphone_plus_one }) |mode| try expectRGB(apply(table, rgb), applyLook(table, rgb, mode));
+}
+
+test "iPhone Color at +1 EV limits the extra rotation in dim weak chroma" {
+    var entries: [16 * 16][3]f64 = @splat(identity);
+    entries[0] = .{ 120, 0, 1 };
+    const table = Table{ .sats = 16, .vals = 16, .entries = &entries };
+    // 195 degrees, 8% saturation and a peak of 1/40.
+    const pixel = [3]f64{ 0.023, 0.0245, 0.025 };
+    try expectRGB(pixel, applyLook(table, pixel, .standard));
+    const signal = @sqrt(@as(f64, 0.75));
+    const weight = (11.0 / 32.0) * signal * 0.625 * (1 - 15 * (1 - std.math.pow(f64, 0.92, 1.0 / 1.8)));
+    const span = 0.002 * (1 - weight);
+    const distance = 0.8 * 1.2 * signal;
+    const rotation = 2 * weight * distance * distance * (3 - 2 * distance);
+    try expectRGB(.{ 0.025 - span, 0.025 - span * (0.25 + rotation), 0.025 }, applyLook(table, pixel, .iphone_plus_one));
+
+    // In weak chroma the fade can reach red from both sides of the wrap.
+    const left = applyLook(table, .{ 0.025, 0.024925, 0.02492500000001 }, .iphone_plus_one);
+    const right = applyLook(table, .{ 0.025, 0.02492500000001, 0.024925 }, .iphone_plus_one);
+    try expectRGB(left, right);
 }
 
 test "identity preserves all hue sectors and neutral pixels" {

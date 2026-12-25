@@ -842,7 +842,9 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     if (mono_neutral and (mono or table_len != 0 or points_len != 0)) return 8;
     var look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
-    if (look) |*l| l.phone_color = !perturbed and !mono;
+    if (look) |*l| {
+        if (!mono) l.mode = if (perturbed) .iphone_plus_one else .iphone;
+    }
     const input = @import("iphone_dng.zig").parse(bytes[0..len]) catch return 1;
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;
     // Keep the as-shot white and fitted response fixed. Match the Lightroom

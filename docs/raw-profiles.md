@@ -4360,8 +4360,9 @@ saturation in gamma 1.8 ProPhoto, then apply 11/16 of the difference
 to hue and saturation only. Fade in between linear peaks 0.01 and
 0.025. Reduce the extra hue rotation within 12.5° of the steep
 transition centred at 185°. The correction vanishes at a linear peak
-of 1/15. At +1 EV it added false edges on Main, so that comparison
-retains ordinary interpolation.
+of 1/15. Applying the same correction at +1 EV added false edges
+on Main. The [+1 EV comparison](#compare-both-iphone-profiles-at-1-ev)
+uses a smaller adjustment.
 
 Against the fixed shoulder and original Look, all six neutral and
 Color frames improved mean and p95 ΔE00, linear Y SSIM and Y RMSE.
@@ -4474,26 +4475,35 @@ tiles aligned at zero displacement. Each row covers 48,771,072 pixels.
 
 | Rear camera | Profile | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
 | --- | --- | ---: | ---: | ---: |
-| Main | Adobe Color | 0.625188 | 1.186950 | 0.999094 |
+| Main | Adobe Color | 0.624784 | 1.186950 | 0.999094 |
 | Main | Adobe Monochrome | 0.787105 | 1.884777 | 0.996481 |
-| Ultra wide | Adobe Color | 0.487953 | 1.205116 | 0.999404 |
+| Ultra wide | Adobe Color | 0.486955 | 1.202691 | 0.999404 |
 | Ultra wide | Adobe Monochrome | 0.742565 | 1.761371 | 0.997706 |
-| Telephoto | Adobe Color | 0.436317 | 0.861987 | 0.998996 |
+| Telephoto | Adobe Color | 0.434982 | 0.859086 | 0.998996 |
 | Telephoto | Adobe Monochrome | 0.971907 | 2.248690 | 0.994731 |
 
 All six passed. Measuring the change from the matching +1 EV neutral
 with `Scripts/look_effect.py` also showed lower RMS error than leaving
 neutral unchanged on every pair.
 
-Compared with the fixed shoulder, mean Adobe Color ΔE00 fell from
+At +1 EV the near-black Adobe Color adjustment starts at half the
+0 EV strength and decreases further below a linear peak of 1/30.
+Scale the distance from the hue transition by the saturation in
+table intervals and the square root of the peak relative to 1/30.
+This limits the extra rotation where the hue is least reliable.
+With the highlight curve held fixed, the adjustment reduced pixels
+at ΔE00 ≥ 3 from 6,858 to 4,175 across the three Color frames.
+Of 144 brightness-band gradient checks, 89 improved and 55 tied.
+
+Compared with the fixed shoulder and original Look, mean Adobe Color ΔE00 fell from
 0.789007, 0.614067 and 0.514419 in camera order. Across the six
 neutral and Color renders, pixels at ΔE00 ≥ 3 fell from 12,562 to
-8,937. All six kept identical per-channel clipping masks. None of
+6,254. All six kept identical per-channel clipping masks. None of
 the 35 populated brightness bands gained missed, reversed or false
 luminance or colour edges.
 
 On 116,277,776 strong Lightroom Color changes from neutral, reversals
-fell from 628 to 455 and misses from four to zero. The change to neutral
+fell from 628 to 18 and misses from four to zero. The change to neutral
 also reduced Monochrome reversals from 1,352,766 to 1,127,079 without
 changing any Monochrome pixels. Two secondary measures worsened.
 Ultra wide Monochrome gain moved from 0.998643 to 1.007851, further

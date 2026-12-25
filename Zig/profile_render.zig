@@ -296,7 +296,11 @@ export fn sg_profile_render(
         if (!std.mem.eql(u8, profile.name, base) and
             !(std.mem.eql(u8, base, "Adobe Standard") and std.mem.eql(u8, profile.name, "Adobe Standard v2"))) return 6;
         var result = enhanced.init(bytes_look[0..blob_len], points.?[0..size]) catch return 6;
-        result.phone_color = mode == .iphone;
+        result.mode = switch (mode) {
+            .iphone => .iphone,
+            .iphone_plus_one => .iphone_plus_one,
+            else => .standard,
+        };
         break :blk result;
     } else null;
     defer if (look) |l| l.deinit();
