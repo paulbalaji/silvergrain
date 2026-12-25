@@ -3902,6 +3902,12 @@ Black endpoint disagreements on Sony rose by 47 of 32,741,376 pixels. White disa
 
 ### Render a Nikon ZR SDR comparison
 
+The [desktop profile export](../README.md#export-a-nikon-zr-profile-tiff)
+shares the 0 EV Adobe Color and Adobe Monochrome renderer below. It
+checks the original against the import digest and verifies the lossless
+layout, embedded correction data and ISO 100 before rendering. Other
+ISOs, neutral, +1 EV and untouched import remain separate comparisons.
+
 For the tested upright lossless layout, RenderPairs reads the original
 14-bit NEF directly. Supply a matching local Nikon ZR Adobe Standard DCP
 and a new TIFF path. Use the local Adobe Color or Adobe Monochrome XMP
@@ -4025,8 +4031,8 @@ changed 1,254,185 by less than 0.25 L*. These counts can overlap.
 #### Check local contrast on ZR Monochrome
 
 The controlled `--zr-sdr` command applies this correction to lossless
-ISO 100 NEFs with the Monochrome Look at 0 and +1 EV. It leaves the
-desktop renderer, neutral, Adobe Color and untouched import unchanged.
+ISO 100 NEFs with the Monochrome Look at 0 and +1 EV. It also runs in the desktop Monochrome TIFF export. Neutral, Adobe Color
+and untouched import remain unchanged.
 Other ISO values and missing ISO metadata keep the previous rendering.
 
 From equal-channel ProPhoto RGB16, compute a full-frame L\* pyramid.
@@ -4128,11 +4134,11 @@ Use fresh output files and the corresponding reference pair for each treatment. 
 | Adobe Color | 0/5 | 1.282 | 3.752 | 0.99636 |
 | Untouched import | 1/6 | 1.137 | 3.281 | 0.99193 |
 
-The same frame passed neutral (0.99859 mean ΔE00) and untouched import (0.94619). Its Adobe Color mean was 1.06963. The original development exposure had no separate Adobe Color pair. All six still miss the app colour targets.
+The same frame passed neutral (0.99859 mean ΔE00) and untouched import (0.94619). Its Adobe Color mean was 1.06963. The original development exposure had no separate Adobe Color pair. All six still miss the Apple RAW colour targets.
 
 ### Directional interpolation on lossless ZR files
 
-Use the same inputs as [the projected ZR comparison](#replay-the-projected-zr-lens-map) and new output paths. This experiment changes the offline decoder only. The app still uses Apple RAW.
+Use the same inputs as [the projected ZR comparison](#replay-the-projected-zr-lens-map) and new output paths. This experiment changes the offline decoder only. Develop and JPEG export still use Apple RAW.
 
 ```sh
 LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output "$frame" --zr-directional

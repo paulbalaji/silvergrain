@@ -169,9 +169,10 @@ enum NativeExport {
         let raw = try Imaging.readCameraFile(URL(fileURLWithPath: original), limit: 256 << 20)
         guard let profile else { return (try Imaging.renderProRAW(raw), nil) }
         let dcp = try Imaging.readCameraFile(URL(fileURLWithPath: profile), limit: 64 << 20)
-        if mode.isGR3 {
-            return (try Imaging.renderGR3(raw, dcp: dcp, look: look, imported: mode.isImport,
-                                          detail: mode == .gr3ImportDetail, perturbed: perturbed), nil)
+        if mode.isGR3 || mode.isZR {
+            let camera: ProfileCamera = mode.isGR3 ? .gr3 : .zr
+            return (try Imaging.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look, imported: mode.isImport,
+                                                  detail: mode == .gr3ImportDetail, perturbed: perturbed), nil)
         }
         let shading = try lens.map(SonyShading.init)
         return try raw.withUnsafeBytes { bytes in
@@ -183,8 +184,6 @@ enum NativeExport {
                 }
             } else if mode.isA7IV {
                 (width, height) = (7008, 4672)
-            } else if mode.isZR {
-                (width, height) = (6048, 4032)
             } else if mode.isPhone {
                 (width, height) = (6048, 8064)
             } else {
@@ -238,11 +237,6 @@ enum NativeExport {
                                                   table.baseAddress, table.count, points, curve.count, mono,
                                                   mode.isImport, perturbed, mode == .eos5d4ColorDetail)
                             }
-                            if mode.isZR {
-                                return sg_zr_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                                 table.baseAddress, table.count, points, curve.count, mono,
-                                                 mode.isImport, perturbed)
-                            }
                             return sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                              table.baseAddress, table.count, points, curve.count, mono,
                                              mode.isImport, perturbed)
@@ -268,7 +262,6 @@ enum NativeExport {
                 if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
                 if status == 4 { throw Failure("Unsupported or mismatched \(mode.camera) camera profile.") }
                 if status == 1 && mode.isPhone { throw Failure("Expected a supported linear iPhone 18 Pro DNG.") }
-                if status == 1 && mode.isZR { throw Failure("Expected a supported upright lossless Nikon ZR NEF.") }
                 if status == 1 && mode.isA7IV { throw Failure("Expected a supported upright full-size α7 IV ARW.") }
                 throw Failure("Unsupported \(mode.camera) input or rendering failure (\(status)).")
             }

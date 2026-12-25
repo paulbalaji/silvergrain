@@ -21,6 +21,17 @@ pub fn parse(data: []const u8) !Metadata {
     return metadata(try dng.zrLayout(data));
 }
 
+// The desktop profile export is calibrated on upright lossless ISO 100 NEFs.
+// Check the original, even if the catalogue still says ISO 100.
+pub export fn sg_zr_profile_supported(bytes: [*]const u8, len: usize) bool {
+    const input = parse(bytes[0..len]) catch return false;
+    return (dng.importIso(input.root) catch return false) == 100;
+}
+
+test "ZR profile export rejects missing camera metadata" {
+    try std.testing.expect(!sg_zr_profile_supported("", 0));
+}
+
 fn metadata(layout: dng.ZrLayout) !Metadata {
     const records = layout.records;
     // NEFInfo offsets are relative to the inner TIFF. The records used

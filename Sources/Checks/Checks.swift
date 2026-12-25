@@ -92,7 +92,7 @@ import UniformTypeIdentifiers
         try await previewIdentityChecks(root: root)
         try await comparisonTIFFChecks(photo, engine: engine, root: root)
         try await proRAWChecks(photo, engine: engine, root: root)
-        try await ricohChecks(photo, engine: engine, root: root)
+        try await profileTIFFChecks(photo, engine: engine, root: root)
         try await identityReplayChecks(root: root)
         try await originalAuditChecks(root: root)
         try await discoveryChecks(root: root)

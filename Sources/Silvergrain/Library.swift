@@ -741,17 +741,19 @@ final class Library {
     }
 
     var proRAWSelection: Photo? { selectedOriginal.flatMap { $0.proRAWCandidate ? $0 : nil } }
-    var gr3Selection: Photo? { selectedOriginal.flatMap { $0.gr3Candidate ? $0 : nil } }
+    var profileSelection: Photo? { selectedOriginal.flatMap { $0.profileCamera == nil ? nil : $0 } }
+    var profileExportTitle: String? { profileSelection?.profileCamera.map { "Export \($0.rawValue) TIFF" } }
 
-    func exportGR3(_ profile: RicohProfile) {
-        guard job == nil, !presenting, draft == nil, let photo = gr3Selection else { return }
+    func exportProfileTIFF(_ profile: ExportProfile) {
+        guard job == nil, !presenting, draft == nil, let photo = profileSelection,
+              let title = profileExportTitle else { return }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.adobe.LightroomClassicCC7"),
               let resources = Bundle(url: app)?.resourceURL else {
-            error = "GR III profile export requires a local installation of Lightroom Classic."
+            error = "Profile TIFF export requires a local installation of Lightroom Classic."
             return
         }
         let panel = NSSavePanel()
-        panel.title = "Export GR III TIFF"
+        panel.title = title
         panel.message = "Use Lightroom Classic’s local \(profile.rawValue) profile at 0 EV with As Shot white balance. " +
             "The full-size 16-bit ProPhoto RGB TIFF skips edits and crops. " +
             (profile == .monochrome ? "Monochrome omits +8 Clarity. " : "") + "Choose a new filename."
@@ -760,7 +762,7 @@ final class Library {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         run { [self] in
             status = "Rendering \(profile.rawValue) TIFF…"
-            try await worker.exportGR3(photo, profile: profile, resources: resources, to: url)
+            try await worker.exportProfileTIFF(photo, profile: profile, resources: resources, to: url)
             status = "Exported " + url.lastPathComponent
         }
     }

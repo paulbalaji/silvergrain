@@ -1,0 +1,96 @@
+import CryptoKit
+import Foundation
+import Grain
+import ImageIO
+
+extension Checks {
+    static func profileTIFFChecks(_ jpeg: Photo, engine: Imaging, root: URL) async throws {
+        let output = root.appending(path: "ricoh.tif")
+        try await expectError("GR III export rejects ordinary images") {
+            try await engine.exportProfileTIFF(jpeg, profile: .color, resources: root, to: output)
+        }
+        let input = root.appending(path: "ricoh.dng")
+        try FileManager.default.copyItem(at: jpeg.url, to: input)
+        var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(jpeg)) as? [String: Any] ?? [:]
+        record["url"] = input.absoluteString
+        record["camera"] = "RICOH GR III       "
+        let fake = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        try expect(fake.profileCamera == .gr3, "GR III export accepts a space-padded camera name")
+        do {
+            try await engine.exportProfileTIFF(fake, profile: .monochrome, resources: root, to: output)
+            throw Failure("Accepted missing profiles")
+        } catch {
+            try expect(error.localizedDescription.contains("Adobe Monochrome profiles"), "GR III requires the selected profile")
+        }
+        try Data([0]).write(to: input)
+        do {
+            try await engine.exportProfileTIFF(fake, profile: .color, resources: root, to: output)
+            throw Failure("Accepted changed GR III original")
+        } catch {
+            try expect(error.localizedDescription.contains("changed since import"), "GR III verifies the original before rendering")
+        }
+        try FileManager.default.removeItem(at: input)
+        try expect(!FileManager.default.fileExists(atPath: output.path), "failed GR III export leaves no TIFF")
+
+        let nef = root.appending(path: "nikon.nef")
+        try FileManager.default.copyItem(at: jpeg.url, to: nef)
+        record["url"] = nef.absoluteString
+        record["camera"] = "NIKON ZR"
+        record["exif"] = ["iso": 100]
+        let nikon = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        try expect(nikon.profileCamera == .zr, "ZR menu recognises an ISO 100 NEF")
+        do {
+            try await engine.exportProfileTIFF(nikon, profile: .color, resources: root, to: output)
+            throw Failure("Accepted mislabeled NEF")
+        } catch {
+            try expect(error.localizedDescription.contains("lossless Nikon ZR NEF"), "ZR checks verified camera bytes before profiles")
+        }
+        try FileManager.default.removeItem(at: nef)
+        try expect(!FileManager.default.fileExists(atPath: output.path), "failed Nikon ZR export leaves no TIFF")
+
+        let env = ProcessInfo.processInfo.environment
+        if let path = env["GR3_DNG"], let resources = env["GR3_PROFILE_RESOURCES"] {
+            try await checkProfileTIFF(.gr3, path: path, resources: resources, engine: engine, output: output)
+        }
+        if let path = env["ZR_NEF"], let resources = env["ZR_PROFILE_RESOURCES"] {
+            try await checkProfileTIFF(.zr, path: path, resources: resources, engine: engine, output: output)
+        }
+    }
+
+    private static func checkProfileTIFF(_ camera: ProfileCamera, path: String, resources: String,
+                                         engine: Imaging, output: URL) async throws {
+        var photo = try await engine.ingest(URL(fileURLWithPath: path))
+        try expect(photo.profileCamera == camera, "recognised " + camera.rawValue)
+        photo.edits.exposure = 1
+        photo.edits.crop = .square
+        let profiles = URL(fileURLWithPath: resources)
+        let cancelled = Task { [photo] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await engine.exportProfileTIFF(photo, profile: .color, resources: profiles, to: output)
+        }
+        do {
+            try await cancelled.value
+            throw Failure("Accepted cancelled export")
+        } catch is CancellationError {
+            try expect(!FileManager.default.fileExists(atPath: output.path), "cancelled \(camera.rawValue) export leaves no TIFF")
+        }
+        var renders = Set<Data>()
+        for profile in ExportProfile.allCases {
+            try await engine.exportProfileTIFF(photo, profile: profile, resources: profiles, to: output)
+            guard let file = CGImageSourceCreateWithURL(output as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(file, 0, nil) else { throw Failure("Missing \(camera.rawValue) TIFF") }
+            let fullSize = camera == .zr ? image.width == 6048 && image.height == 4032 :
+                min(image.width, image.height) == 4000 && max(image.width, image.height) == 6000
+            try expect(fullSize &&
+                       image.bitsPerComponent == 16 && image.colorSpace?.copyICCData() != nil,
+                       "\(camera.rawValue) \(profile.rawValue) exports tagged full-size RGB16 despite crop")
+            guard let pixels = image.dataProvider?.data else { throw Failure("Missing \(camera.rawValue) pixels") }
+            renders.insert(Data(SHA256.hash(data: pixels as Data)))
+            try await expectError("\(camera.rawValue) export preserves an existing TIFF") {
+                try await engine.exportProfileTIFF(photo, profile: profile, resources: profiles, to: output)
+            }
+            try FileManager.default.removeItem(at: output)
+        }
+        try expect(renders.count == 2, "\(camera.rawValue) Color and Monochrome produce distinct pixels")
+    }
+}

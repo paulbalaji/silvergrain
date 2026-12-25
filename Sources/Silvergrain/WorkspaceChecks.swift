@@ -34,7 +34,7 @@ import SwiftUI
         try checkBasicReset(root)
         print("PASS Basic group resets, Auto Sync, Undo and Redo")
         try checkOriginalTIFFSelection(root)
-        print("PASS single-photo ProRAW TIFF selection")
+        print("PASS single-photo ProRAW, GR III and Nikon ZR TIFF selection")
         try checkDetailReset(root)
         print("PASS explicit RAW detail resets, Auto Sync, Undo and Redo")
         try checkMixers(root)
@@ -233,16 +233,29 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     let catalogue = try Catalogue(at: root.appending(path: "ProRAW"))
     let ricoh = try workspacePhoto(root.appending(path: "ricoh.DNG"), bytes: Data([6]), camera: "RICOH GR III       ")
     let other = try workspacePhoto(root.appending(path: "other.DNG"), bytes: Data([7]), camera: "RICOH GR IIIx")
-    try catalogue.save([first, jpeg, ricoh, other])
+    var nikon = try workspacePhoto(root.appending(path: "nikon.NEF"), bytes: Data([8]), camera: "NIKON ZR")
+    guard nikon.profileCamera == nil else { throw Failure("Missing ZR ISO") }
+    var exif = nikon.cameraSettings
+    exif.iso = 200
+    nikon.exif = exif
+    guard nikon.profileCamera == nil else { throw Failure("Unsupported ZR ISO") }
+    nikon.exif?.iso = 100
+    try catalogue.save([first, jpeg, ricoh, other, nikon])
     let lib = try Library(catalogue: catalogue)
+    lib.select(nikon)
+    guard lib.profileSelection?.id == nikon.id, lib.profileExportTitle == "Export Nikon ZR TIFF",
+          lib.proRAWSelection == nil else { throw Failure("Nikon ZR selection") }
+    lib.selected.insert(ricoh.id)
+    guard lib.profileSelection == nil else { throw Failure("Mixed camera selection") }
     lib.select(ricoh)
-    guard lib.gr3Selection?.id == ricoh.id, lib.proRAWSelection == nil else { throw Failure("GR III selection") }
+    guard lib.profileExportTitle == "Export GR III TIFF" else { throw Failure("Ricoh export command") }
+    guard lib.profileSelection?.id == ricoh.id, lib.proRAWSelection == nil else { throw Failure("GR III selection") }
     lib.selected.insert(other.id)
-    guard lib.gr3Selection == nil else { throw Failure("Multiple GR III selection") }
+    guard lib.profileSelection == nil else { throw Failure("Multiple GR III selection") }
     lib.select(other)
-    guard lib.gr3Selection == nil else { throw Failure("GR IIIx selected for GR III export") }
+    guard lib.profileSelection == nil else { throw Failure("GR IIIx selected for GR III export") }
     lib.select(first)
-    guard lib.gr3Selection == nil, lib.proRAWSelection?.id == first.id else { throw Failure("Selected ProRAW missing") }
+    guard lib.profileSelection == nil, lib.proRAWSelection?.id == first.id else { throw Failure("Selected ProRAW missing") }
     lib.selected.insert(jpeg.id)
     guard lib.proRAWSelection == nil else { throw Failure("Multiple ProRAW selection") }
     lib.select(jpeg)
