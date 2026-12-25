@@ -1593,6 +1593,87 @@ to 473,866. Reject both variants. Test the correction before Bayer
 detail next. These measurements do not cover untouched import or
 Develop edits.
 
+#### Calibrate R6 Adobe Color detail from the original mosaic
+
+This optional offline experiment uses the original CR3 and its matching
+[controlled Adobe Color TIFF](#export-a-controlled-r6-mark-iii-tiff).
+The desktop export and RenderPairs stay unchanged. Use upright ISO 100
+originals and the three lenses supported above. Keep the photographs,
+profiles, reference exports and fitted weights local. Use public samples
+for the comparison below.
+
+Use the [MLX comparison environment](#calibrate-an-offline-q3-import-replay)
+and Zig 0.17.1. Each example takes a stable numeric scene index, the
+original CR3, exposure (0 or 1), the native ProPhoto RGB16 TIFF and
+two Lightroom exports at that exposure. Generate the native TIFF with
+`--r6-sdr` and Adobe Color, adding `--perturbed` at +1 EV. The tool
+checks the CR3 layout, TIFF dimensions, repeat pixels and nine registration
+tiles. Keep the source, exposure and TIFF together. A TIFF alone cannot
+confirm which original, profile or exposure produced it.
+
+For example, to try two exposures of the same scene and replay another
+frame, choose new paths for the weights and output.
+
+```sh
+"$py" Scripts/r6_residual.py train detail.safetensors \
+  --example 1 "$raw" 0 "$native0" "$look0" "$repeat0" \
+  --example 1 "$raw" 1 "$native1" "$look1" "$repeat1"
+"$py" Scripts/r6_residual.py apply detail.safetensors "$other_cr3" 0 "$other_native" result.tif
+"$py" Scripts/reference_score.py result.tif "$other_look" "$other_repeat" --gradients
+```
+
+To reproduce the fit, supply public Photography Blog frames in this
+order, each first at 0 then +1 EV. Use index 1 for 02, 2 for 05, 3 for
+16, 4 for 24, 8 for 06, 9 for 32 and 10 for 40. The index seeds 1,024
+windows per export. The same positions are used at both exposures.
+Training used Lightroom Classic 16.1 build 202612111216, process 15.4,
+As Shot, Adobe Standard and the Adobe Color Look.
+
+The [Zig reader](../Zig/r6_samples.zig) extracts the 6960 × 4640 mosaic
+at sensor column 172 and row 108. Compare each site with pairs two
+pixels away on the same colour plane. Divide the local difference and
+the vertical versus horizontal difference by an estimate of sensor
+noise. In black-subtracted sensor codes, approximate the variance by
+0.2 times the nonnegative local signal plus one. The model also receives
+Lab, local Lab differences, Bayer phase, exposure and the RF20mm flag.
+
+Four valid 3 × 3 convolutions predict a Lab change. Remove its local
+mean in lightness and half its local mean in colour with a 5 × 5
+binomial filter. Apply the [Q3 contrast constraint](#replay-q3-detail-residuals)
+to lightness after RGB16 gamut protection. Keep original pixels within
+4 L* of black or white, fading in the correction over the next 4 L*.
+This last step protects small exposure changes near the ends of the scale.
+
+We tested seven other public originals on 13 eligible full-frame
+comparisons. These were Photography Blog 01, 03, 04, 33, 37, 39 and
+raw.pixls.us 8961 at 0 and +1 EV, excluding 37 at +1 EV. Sample 35
+at both exposures and 37 at +1 EV failed the original registration
+check. The other scenes informed development and some share a shoot.
+Treat the older 0 EV comparisons as historical controls. Their records
+lack an explicit profile digest.
+
+| Across 13 comparisons | Native | Offline |
+|---|---:|---:|
+| Average frame mean ΔE00 | 0.501415 | 0.414892 |
+| Average frame p95 ΔE00 | 1.396558 | 1.159555 |
+| Pixels with ΔE00 ≥ 3 of 419,827,200 | 2,230,417 | 1,139,218 |
+| Missed luminance edges of 562,979,045 | 5,851,274 | 4,305,893 |
+| Reversed colour edges of 377,475,104 | 504,722 | 237,448 |
+
+All 13 improved in these measures, linear luminance RMSE and SSIM.
+The RGB16 endpoint masks stayed identical. All 117 required tiles
+aligned at zero displacement. Of 1,001 extra tiles, one was inconclusive.
+8 of 624 gradient comparisons by brightness band got worse.
+
+We separately measured the change from 0 to +1 EV on two public
+originals with matching neutral anchors. Without protecting shadows and highlights,
+the model missed 15 additional exposure changes. With protection,
+response RMS error fell from 0.19354 to 0.18591 L* on 39 and from
+0.25323 to 0.24861 L* on training frame 40. Misses stayed at one
+and zero respectively. Both kept zero reversals. These tests cover
+controlled Adobe Color only. Independent shoots and more exposure
+pairs are needed before considering a change to desktop rendering.
+
 ### Verify R6 sensor samples before demosaicing
 
 Use the same twelve upright ISO 100 conversions as the controlled
