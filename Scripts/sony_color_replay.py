@@ -115,11 +115,23 @@ def train(weights, raw, dcp, color, zero, plus, renderer):
     detail._save(model, weights)
 
 
-def _protect(original, proposed):
+def _fade(original, proposed):
     # Avoid adding texture to the nearly white plateaus in the native render.
     gain = np.clip((.9375 - prophoto.y(original)) * 16, 0, 1)
     change = proposed.astype(np.float64) - original
     return np.rint(original + gain[..., None] * change).astype("<u2")
+
+
+def _protect(original, proposed):
+    # ProPhoto Y is a weighted mean of linear channels. Even neutral
+    # code 60000 gives only 0.853, below the start of the fade at 0.875.
+    bright = (original[..., 0] > 60000) | (original[..., 1] > 60000) | (original[..., 2] > 60000)
+    if np.count_nonzero(bright) > bright.size // 2:
+        # Avoid gathering extra copies of a mostly bright strip.
+        return _fade(original, proposed)
+    result = proposed.astype("<u2")
+    result[bright] = _fade(original[bright], proposed[bright])
+    return result
 
 
 def _strips(model, native, mosaic, perturbed):

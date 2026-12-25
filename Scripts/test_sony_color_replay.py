@@ -56,6 +56,18 @@ class SonyColorReplayTests(unittest.TestCase):
         self.assertEqual(result.dtype, np.uint16)
         np.testing.assert_array_equal(result.astype(int) - native, [[delta, delta // 2, [0, 0, 0]]])
 
+    def test_sparse_and_dense_highlights_match_full_rgb16_fade(self):
+        ramp = np.arange(65536, dtype=np.uint16)
+        native = np.repeat(ramp[:, None], 3, axis=1).reshape(256, 256, 3)
+        native[0, :3] = [[60000, 65535, 60000], [65535, 59000, 0], [60000, 60000, 65535]]
+        for rgb in (native, native[-20:], native[1:120:2]):
+            proposed = 65535 - rgb
+            before = proposed.copy()
+            gain = np.clip((.9375 - replay.prophoto.y(rgb)) * 16, 0, 1)
+            expected = np.rint(rgb + gain[..., None] * (proposed.astype(float) - rgb))
+            np.testing.assert_array_equal(replay._protect(rgb, proposed), expected)
+            np.testing.assert_array_equal(proposed, before)
+
     def test_real_model_matches_one_pass_across_both_seams_and_two_row_tail(self):
         rng = np.random.default_rng(532)
         native = rng.integers(15000, 46000, (258, 80, 3), dtype=np.uint16)
