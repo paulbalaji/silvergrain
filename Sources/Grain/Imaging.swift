@@ -205,7 +205,7 @@ package actor Imaging {
         }
         guard let raw = activeRAW else { return nil }
         let native = raw.filter.nativeSize
-        let nativeEdge = max(native.width, native.height)
+        let nativeEdge = Double(max(native.width, native.height))
         if let decoded = raw.decoded, decoded.exposure == edits.exposure, decoded.lens == edits.lens {
             return (decoded.frame, nativeEdge)
         }
