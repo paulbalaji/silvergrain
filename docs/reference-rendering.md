@@ -976,6 +976,30 @@ This offline test uses two Silvergrain renders, a measured neutral ramp
 and a separate synthetic hue calibration. It omits the profile’s +8
 Clarity and leaves the native renderer and desktop app unchanged.
 
+#### Check the native iPhone Monochrome baseline
+
+Repeat the paired replay with `--iphone-sdr` neutral and Monochrome
+renders from three public iPhone 18 Pro linear DNGs. Each rear camera
+contributed one photo at 0 and +1 EV. All three photos came from the
+same shoot. The twelve native input renders matched the earlier RGB16
+controls exactly. Each of the six comparisons had 48,771,072 pixels.
+
+| Measure across six comparisons | Native Monochrome | Hue and detail replay |
+|---|---:|---:|
+| Mean ΔE00 | 0.78315 | 0.54020 |
+| Mean frame p95 ΔE00 | 1.75901 | 1.18176 |
+| Pixels at ΔE00 ≥ 3 of 292,626,432 | 634,956 | 582 |
+| Reversed Y gradients of 332,466,212 strong pairs | 261,365 | 2,508 |
+| Mean Y SSIM | 0.996759 | 0.998035 |
+
+Each comparison had lower mean and p95 ΔE00, fewer missed, spurious
+and reversed Y gradients, and identical black and white masks.
+Y SSIM improved on five. Ultra Wide at 0 EV fell from 0.998255 to
+0.998150. A separate trial reduced shadow lightness by up to 0.5 L\*.
+It recovered the Ultra Wide score but introduced 287 extra spurious
+Y gradients on Main at 0 EV and three more reversals at +1 EV.
+We rejected the shadow change. Keep the replay experimental.
+
 ### Measure the isolated Monochrome detail response
 
 We repeated the Clarity comparison on seven more public exposures from the GR III, EOS 5D Mark IV, EOS R6 Mark III, ZR and Q3. On all nine frames, moving +8 from the profile to Develop gave identical pixels. Cancelling it in Develop matched setting both values to zero. Both EOS R6 Mark III untouched imports changed between repeats, so we excluded those import pairs. The controlled exports repeated exactly.
