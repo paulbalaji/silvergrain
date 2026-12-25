@@ -4060,9 +4060,10 @@ directly in Zig. Supply an original 14-bit, single-strip lossless DNG,
 the matching local Adobe Standard DCP and, for the Looks, the local
 Adobe Color and Adobe Monochrome XMP files. Use a new destination for
 each ProPhoto RGB16 TIFF. The reader crops in sensor coordinates,
-then writes 6000 × 4000 for orientation 1 or turns the crop 90°
-counterclockwise for orientation 8 (4000 × 6000). It rejects embedded
-XMP, other orientations and unmeasured sensor layouts.
+then writes 6000 × 4000 for orientation 1. Portraits measure
+4000 × 6000 after a 90° turn clockwise for orientation 6 or
+counterclockwise for orientation 8. It rejects embedded XMP, other
+orientations and unmeasured sensor layouts.
 
 ```sh
 Scripts/zig.sh render -- --gr3-sdr "$raw" "$dcp" .build/gr3-neutral.tif
@@ -4488,6 +4489,57 @@ Controlled neutral, Adobe Color and Adobe Monochrome each passed
 both optional detail renders kept identical RGB16 pixels. These
 results cover native RenderPairs. The desktop app still uses Apple RAW.
 
+#### Check clockwise GR III portraits
+
+The native renderer now accepts orientation 6. It keeps the same
+portrait grid as orientation 8 for the automatic black estimate and
+sensor detail. Reversing the finished pixels in place turns the
+result 180° without changing the order of the colour channels.
+
+We first checked the [26-file default](#compare-default-gr-iii-detail-on-26-scenes)
+on six further [Photography Blog DNGs](https://www.photographyblog.com/reviews/ricoh_gr_iii_review).
+Samples 41, 42, 45, 11, 34 and 56 passed untouched import and all
+three controlled treatments at 0 EV. Sample 11 resembles sample 10
+from the earlier set. Across the other five, the detail pass reduced
+mean import ΔE00 from 0.59047 to 0.56620. These six have no +1 EV
+profile comparison.
+
+The same review supplied two original ISO 200 clockwise portraits,
+04 and 06. The previous renderer rejected both. Lightroom Classic
+16.1, process 15.4, exported both files four times in two different
+orders. Some exports changed between runs despite matching recorded
+settings. We scored every version that repeated exactly. Each file
+had one additional +1 EV neutral export without a match. We excluded
+those two exports. Only four of the 14 file and treatment combinations
+matched across all applicable runs.
+
+| Treatment | Files passed | Repeated versions passed | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest Y SSIM |
+|---|---:|---:|---:|---:|---:|
+| Untouched import | 2/2 | 4/4 | 0.814365 | 2.543782 | 0.995865 |
+| Neutral at 0 EV | 2/2 | 4/4 | 0.669468 | 2.222351 | 0.998325 |
+| Adobe Color at 0 EV | 2/2 | 3/3 | 0.713477 | 2.493907 | 0.998445 |
+| Adobe Monochrome at 0 EV | 2/2 | 3/3 | 0.477444 | 1.609007 | 0.995136 |
+| Neutral at +1 EV | 2/2 | 2/2 | 0.843024 | 2.480324 | 0.996862 |
+| Adobe Color at +1 EV | 2/2 | 3/3 | 0.899058 | 2.783301 | 0.997057 |
+| Adobe Monochrome at +1 EV | 2/2 | 3/3 | 0.555233 | 1.706860 | 0.994578 |
+
+Each comparison covers 24 million pixels. All nine required tiles
+aligned. For each of the 14 native renders we changed only the
+orientation tag to 8 on a copy and ran the previous renderer. Turning
+that output 180° reproduced the new RGB16 pixels exactly.
+
+We also changed the tags on copies of samples 33, 02 and 44 at
+ISO 400 or 500. The two portrait directions matched after the same
+half turn on import, controlled Adobe Color and the optional Q3
+replay. Both ISO 500 detail renders matched too. These are rotation
+checks on existing files. The two original clockwise files are
+outside the optional replay’s ISO range.
+
+The cumulative counts are 34/34 files for untouched import and each
+0 EV treatment, and 28/28 for each +1 EV treatment. They count files
+once per treatment, including development files and similar scenes.
+The desktop app still uses Apple RAW.
+
 ### Check Q3 detail transfer on the GR III
 
 We applied the [Q3 import replay](#calibrate-an-offline-q3-import-replay)
@@ -4551,7 +4603,7 @@ reduced mean ΔE00 below 1 on both ISO 500 scenes.
 
 Supply the original GR III DNG with `--gr3-dng` in place of
 `--orientation`. Use the full-size native import and controlled Adobe
-Color TIFFs from that exposure. Replay reads orientation 1 or 8 and
+Color TIFFs from that exposure. Replay reads orientation 1, 6 or 8 and
 accepts only the [measured ISO and sensor levels](#ten-gr-iii-scenes-at-iso-100-to-500)
 for ISO 400 and 500. It leaves the native pixel unchanged when
 the minimum linear Y in its 5 × 5 neighbourhood is at most 0.020.

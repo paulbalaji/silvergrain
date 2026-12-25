@@ -916,11 +916,15 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const patch = gr3Shoulder(transform.neutral, ramp, treatment, iso, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
     const interpolation: ricoh.Interpolation = if (imported and patch == null) .directional else .edge_green;
-    const frame = ricoh.cameraFrame(allocator, input, interpolation) catch return 5;
+    // Both portrait tags share the orientation 8 sampling grid and Bayer
+    // phase. They differ by a half turn after all strip filters finish.
+    var working = input;
+    if (input.orientation == 6) working.orientation = 8;
+    const frame = ricoh.cameraFrame(allocator, working, interpolation) catch return 5;
     defer allocator.free(frame);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    return runProfile(.{
+    const status = runProfile(.{
         .response = &response,
         .sensor = if (patch) |curve|
             .{ .gr3_shoulder = curve }
@@ -935,6 +939,8 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         .transform = transform,
         .ramp = ramp,
     });
+    if (status == 0 and input.orientation == 6) std.mem.reverse([4]u16, rgba[0 .. w * h]);
+    return status;
 }
 
 test "GR III SDR rejects wrong dimensions, invalid inputs and missing Looks before writing" {

@@ -215,13 +215,21 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(partial[1], outside[1])
             self.assertGreater(inside[1], partial[1])
 
-    def test_orientation_eight_tracks_rotated_grid(self):
+    def test_quarter_turns_track_rotated_grid(self):
         self.pair((220, 340))
         a, b = (qr.prophoto.read_tiff(path) for path in (self.native, self.plain))
         for model in (self.model, qr.Detail(extended=True)):
-            result = qr._strip(model, np.rot90(a), np.rot90(b), 8)
-            expected = np.rot90(qr._strip(model, a, b, 1))
-            np.testing.assert_array_equal(result, expected)
+            original = qr._strip(model, a, b, 1)
+            for orientation, turns in ((8, 1), (6, -1)):
+                with self.subTest(orientation=orientation, extended=model.extended):
+                    result = qr._strip(model, np.rot90(a, turns), np.rot90(b, turns), orientation)
+                    np.testing.assert_array_equal(result, np.rot90(original, turns))
+
+    def test_explicit_q3_orientation_six_rejected_even_for_portrait(self):
+        self.pair((320, 240))
+        with self.assertRaisesRegex(ValueError, "Q3 orientation"):
+            qr.replay(self.weights, self.native, self.plain, self.output, 6)
+        self.assertFalse(self.output.exists())
 
     def test_training_rejects_target_leaks_and_shifted_inputs(self):
         self.pair((240, 320))
@@ -275,9 +283,11 @@ class GR3GuardTests(unittest.TestCase):
         root = SimpleNamespace(tags=tags, pages=[SimpleNamespace(tags=sensor)])
         with patch.object(qr.tifffile, "TiffFile") as reader:
             reader.return_value.__enter__.return_value.pages = [root]
-            self.assertEqual(qr._gr3_orientation("frame.dng"), 8)
+            for orientation in (1, 6, 8):
+                with patch.dict(tags, {274: orientation}):
+                    self.assertEqual(qr._gr3_orientation("frame.dng"), orientation)
             for target, key, value in (
-                (tags, 50708, "RICOH GR IIIx"), (tags, 274, 6), (tags, 700, b"xmp"),
+                (tags, 50708, "RICOH GR IIIx"), (tags, 274, 7), (tags, 700, b"xmp"),
                 (tags, 34665, {"ISOSpeedRatings": 200}), (tags, 34665, None),
                 (sensor, 256, 6000), (sensor, 50714, (256,)*4), (sensor, 50717, 15867),
             ):

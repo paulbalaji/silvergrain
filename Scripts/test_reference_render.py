@@ -168,6 +168,31 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--gr3-import-detail"
         self.check_import_inputs(b"Expected a supported full-size GR III DNG")
 
+    @unittest.skipUnless(all(os.getenv(key) for key in ("GR3_DNG", "GR3_DCP", "GR3_COLOR_XMP")),
+                         "requires a GR III DNG and local Adobe Color profiles")
+    def test_gr3_clockwise_preserves_sensor_phase(self):
+        dcp, color = os.environ["GR3_DCP"], os.environ["GR3_COLOR_XMP"]
+        portraits = []
+        for orientation in (8, 6):
+            raw = self.root / f"portrait-{orientation}.dng"
+            shutil.copyfile(os.environ["GR3_DNG"], raw)
+            with tifffile.TiffFile(raw, mode="r+b") as source:
+                source.pages[0].tags[274].overwrite(orientation)
+            portraits.append(raw)
+
+        for mode in ("--gr3-import", "--gr3-sdr"):
+            with self.subTest(mode=mode):
+                images = []
+                for raw in portraits:
+                    output = self.root / f"{raw.stem}{mode}.tif"
+                    result = subprocess.run([self.command[0], mode, raw, dcp, output, color],
+                                            check=True, capture_output=True, timeout=300)
+                    self.assertEqual(b"untouched import" in result.stdout, mode == "--gr3-import")
+                    rgb = prophoto.read_tiff(output, mmap=True)
+                    self.assertEqual(rgb.shape, (6000, 4000, 3))
+                    images.append(rgb)
+                self.assertTrue(identical(np.rot90(images[0], 2), images[1]))
+
     @unittest.skipUnless(all(os.getenv(key) for key in (
         "GR3_DETAIL_DNG", "GR3_DNG", "GR3_DCP", "GR3_COLOR_XMP")),
         "requires an ISO 500 GR III, a lower ISO control and local profiles")
@@ -682,7 +707,8 @@ class SDRTests(unittest.TestCase):
             if camera == "GR3":
                 with tifffile.TiffFile(raw) as original:
                     orientation = original.pages[0].tags.valueof(274)
-                self.assertEqual(rgb.shape, {1: (4000, 6000, 3), 8: (6000, 4000, 3)}[orientation])
+                self.assertIn(orientation, (1, 6, 8))
+                self.assertEqual(rgb.shape, (4000, 6000, 3) if orientation == 1 else (6000, 4000, 3))
             elif camera == "CANON_CR2":
                 self.assertIn(b"5D Mark IV directional", result.stdout)
                 with tifffile.TiffFile(raw) as original:

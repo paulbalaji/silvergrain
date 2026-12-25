@@ -265,14 +265,15 @@ def _correct(original, lab, delta, *, extended=False):
 def _strip(model, native, plain, orientation):
     lab = prophoto.lab(native)
     planes = np.concatenate([lab, prophoto.lab(plain)], axis=-1).astype(np.float32)
-    # Orientation 8 swaps the axes and reverses the row parity. Average
-    # both axis orders so neither receives a privileged direction.
-    if orientation == 8:
-        planes = planes[::-1].copy()
+    # A quarter turn reverses row parity for 8 and column parity for 6.
+    # Undo the reversal before averaging predictions in both axis orders.
+    axis = {8: 0, 6: 1}.get(orientation)
+    if axis is not None:
+        planes = np.flip(planes, axis).copy()
     x = mx.array(planes[None])
     prediction = (model(x) + model(x.transpose(0, 2, 1, 3)).transpose(0, 2, 1, 3)) * .5
     delta = np.array(prediction)[0]
-    return _correct(native, lab, delta[::-1] if orientation == 8 else delta,
+    return _correct(native, lab, np.flip(delta, axis) if axis is not None else delta,
                     extended=model.extended)
 
 
@@ -284,7 +285,7 @@ def _gr3_orientation(raw):
         tags = root.tags
         orientation = tags.valueof(274)
         exif = tags.valueof(34665)
-        if (tags.valueof(50708) != "RICOH GR III" or orientation not in (1, 8)
+        if (tags.valueof(50708) != "RICOH GR III" or orientation not in (1, 6, 8)
                 or 700 in tags or not isinstance(exif, dict) or not root.pages):
             raise ValueError("Expected an original full-size GR III DNG")
         sensor = root.pages[0].tags
@@ -322,15 +323,17 @@ def replay(weights, native, unfiltered, output, orientation, *, gr3_dng=None):
         if orientation is not None:
             raise ValueError("Read orientation from the GR III DNG")
         orientation = _gr3_orientation(gr3_dng)
-    if weights.suffix != ".safetensors" or orientation not in (1, 8):
-        raise ValueError("Expected local .safetensors weights and DNG orientation 1 or 8")
+    elif orientation not in (1, 8):
+        raise ValueError("Expected Q3 orientation 1 or 8")
+    if weights.suffix != ".safetensors":
+        raise ValueError("Expected local .safetensors weights")
     if output.suffix.lower() not in (".tif", ".tiff"):
         raise ValueError("Expected a TIFF destination")
     a = prophoto.read_tiff(native, mmap=True)
     if gr3_dng is not None and sorted(a.shape[:2]) != [4000, 6000]:
         raise ValueError("Expected a full-size GR III render")
     b = _plain(unfiltered, a)
-    if (a.shape[0] > a.shape[1]) != (orientation == 8):
+    if (a.shape[0] > a.shape[1]) != (orientation in (6, 8)):
         raise ValueError("Image shape does not match the original DNG orientation")
     tensors = mx.load(str(weights))
     model = Detail(extended="more.weight" in tensors)

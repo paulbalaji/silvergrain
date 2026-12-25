@@ -35,7 +35,7 @@ pub const Input = struct {
 };
 
 pub fn dimensions(orientation: u16) [2]usize {
-    return if (orientation == 8) .{ height, width } else .{ width, height };
+    return if (orientation == 6 or orientation == 8) .{ height, width } else .{ width, height };
 }
 
 fn long(ifd: Ifd, tag: u16) !u32 {
@@ -87,7 +87,7 @@ pub fn importIso(data: []const u8) !u16 {
 pub fn parse(data: []const u8) !Input {
     const root = try rootIfd(data);
     const orientation = dng.short(try root.read(274, 3, 1), .little);
-    if (try long(root, 254) != 1 or (orientation != 1 and orientation != 8) or
+    if (try long(root, 254) != 1 or (orientation != 1 and orientation != 6 and orientation != 8) or
         !std.mem.eql(u8, try root.read(271, 2, 30), "RICOH IMAGING COMPANY, LTD.  \x00") or
         !std.mem.eql(u8, try root.read(272, 2, 20), "RICOH GR III       \x00") or
         !std.mem.eql(u8, try root.read(50708, 2, 13), "RICOH GR III\x00") or
@@ -218,13 +218,15 @@ test "GR III reads the first SubIFD strip, signed baseline and probe camera neut
     }
 }
 
-test "GR III accepts a quarter turn left and rejects other rotations" {
+test "GR III accepts both quarter turns and rejects other orientations" {
     var data = fixture();
-    data[54] = 8;
-    const input = try parse(&data);
-    try std.testing.expectEqual(8, input.orientation);
-    try std.testing.expectEqual([2]usize{ 4000, 6000 }, dimensions(input.orientation));
-    for ([_]u8{ 2, 3, 4, 5, 6, 7, 9 }) |unsupported| {
+    for ([_]u8{ 6, 8 }) |orientation| {
+        data[54] = orientation;
+        const input = try parse(&data);
+        try std.testing.expectEqual(orientation, input.orientation);
+        try std.testing.expectEqual([2]usize{ 4000, 6000 }, dimensions(input.orientation));
+    }
+    for ([_]u8{ 0, 2, 3, 4, 5, 7, 9 }) |unsupported| {
         data[54] = unsupported;
         try std.testing.expectError(error.UnsupportedDng, parse(&data));
     }
