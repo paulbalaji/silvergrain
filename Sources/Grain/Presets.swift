@@ -178,6 +178,12 @@ package struct Preset: Identifiable, Sendable {
         for (key, uri) in [("Description", rdf), ("Parameters", crs), ("Description", rdf)] {
             guard let current = nodes.last else { return false }
             let children = current.elements(forLocalName: key, uri: uri)
+            // parseType="Resource" puts the properties on this node, without
+            // an intervening rdf:Description. Never accept both spellings at once.
+            if uri == rdf, let type = current.attribute(forLocalName: "parseType", uri: rdf) {
+                guard type.stringValue == "Resource", children.isEmpty else { return false }
+                continue
+            }
             guard children.count <= 1 else { return false }
             guard let child = children.first else { break }
             nodes.append(child)
@@ -334,6 +340,20 @@ package struct Preset: Identifiable, Sendable {
                 var sample = Edits()
                 if Self.applyExtra(key, value, to: &sample) { settings[key] = value }
                 else { ignored.insert(key) }
+            }
+        }
+        // Old and new names can target the same slider. Resolve conflicts
+        // after validation so an invalid setting cannot displace a valid one.
+        for (legacy, current) in [
+            ("SplitToningShadowHue", "ColorGradeShadowHue"),
+            ("SplitToningShadowSaturation", "ColorGradeShadowSat"),
+            ("SplitToningHighlightHue", "ColorGradeHighlightHue"),
+            ("SplitToningHighlightSaturation", "ColorGradeHighlightSat"),
+            ("SplitToningBalance", "ColorGradeBalance"),
+        ] {
+            if let old = settings[legacy], let new = settings[current], old != new {
+                settings[legacy] = nil
+                ignored.insert(legacy)
             }
         }
         if !asShot, let mode = fields["WhiteBalance"],

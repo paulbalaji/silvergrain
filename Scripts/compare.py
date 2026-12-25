@@ -201,6 +201,10 @@ def monochrome_hint(desc):
     hints = []
     for tag in (CRS + "Look", RDF + "Description", CRS + "Parameters", RDF + "Description"):
         children = node.findall(tag)
+        if tag == RDF + "Description" and RDF + "parseType" in node.attrib:
+            if node.get(RDF + "parseType") != "Resource" or children:
+                return None
+            continue
         if not children:
             break
         if len(children) != 1:

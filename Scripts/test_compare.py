@@ -76,8 +76,9 @@ class PairTests(unittest.TestCase):
         parameters = f'<c:Parameters>{direct}</c:Parameters>'
         nested = f'<r:Description>{parameters}</r:Description>'
 
-        def check(outer, body, expected):
-            ref.write_bytes(self.packet(outer, f'<c:Look>{body}</c:Look>'))
+        def check(outer, body, expected, resource=False):
+            kind = ' r:parseType="Resource"' if resource else ''
+            ref.write_bytes(self.packet(outer, f'<c:Look{kind}>{body}</c:Look>'))
             skipped = Counter()
             selected = project_pairs(project, pairs, skipped)
             if expected is None:
@@ -87,6 +88,18 @@ class PairTests(unittest.TestCase):
                 self.assertFalse(skipped)
                 self.assertEqual(selected[0]["record"]["edits"]["basic"]["profile"], expected)
 
+        compact = ('<c:Parameters r:parseType="Resource">'
+                   '<c:ConvertToGrayscale>True</c:ConvertToGrayscale></c:Parameters>')
+        check("", compact, "Monochrome", resource=True)
+        check("", parameters, "Monochrome", resource=True)
+        check("", f"<r:Description>{compact}</r:Description>", "Monochrome")
+        check("", compact, None)
+        check("", nested, None, resource=True)
+        check("", compact + compact, None, resource=True)
+        check("", f"<c:Mask>{compact}</c:Mask>", None, resource=True)
+        check('c:ConvertToGrayscale="False"', compact, "Standard", resource=True)
+        check("", f'<c:Parameters r:parseType="Resource">{direct}</c:Parameters>', None, resource=True)
+        check("", compact.replace("Resource", "Literal"), None, resource=True)
         check("", nested, "Monochrome")
         check("", direct, "Monochrome")
         check("", '<c:ConvertToGrayscale> 1 </c:ConvertToGrayscale>', "Monochrome")

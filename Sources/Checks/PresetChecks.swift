@@ -379,6 +379,58 @@ extension Checks {
                    monochrome.profileWarning?.contains("monochrome") == true && treatment.basic?.profile == .mono &&
                    treatment.basic?.clarity == 0 && treatment.exposure == 0,
                    "Look parameters supply only a monochrome hint and retain unsupported profile warnings")
+        let compact = """
+        <c:Parameters r:parseType="Resource">
+          <c:ConvertToGrayscale>1</c:ConvertToGrayscale><c:Exposure2012>3</c:Exposure2012>
+        </c:Parameters>
+        """
+        func resource(_ body: String) -> String {
+            "<c:Look r:parseType=\"Resource\">\(body)</c:Look>"
+        }
+        let explicit = #"<c:Parameters><r:Description c:ConvertToGrayscale="True"/></c:Parameters>"#
+        for (i, xml) in [resource(compact), resource(explicit),
+                         "<c:Look><r:Description>\(compact)</r:Description></c:Look>"].enumerated() {
+            let preset = try read("", xml)
+            var target = fixed
+            preset.apply(to: &target.edits)
+            let output = try await jpeg(target, "resource-\(i)")
+            try expect(preset.supported == ["ConvertToGrayscale"] && preset.unsupported == ["Look"] &&
+                       output == native, "compact Look supplies only a monochrome hint")
+        }
+        for body in [compact + compact, "<c:Mask>\(compact)</c:Mask>", "<r:Description>\(compact)</r:Description>"] {
+            let preset = try read("", resource(body))
+            try expect(preset.supported.isEmpty && preset.unsupported == ["Look"],
+                       "ambiguous or masked compact parameters cannot change treatment")
+        }
+
+        let legacyGrade = """
+        c:SplitToningShadowHue="0" c:SplitToningShadowSaturation="100" c:SplitToningBalance="-50"
+        c:SplitToningHighlightHue="160" c:SplitToningHighlightSaturation="20"
+        """
+        let modern = """
+        c:ColorGradeShadowHue="240" c:ColorGradeShadowSat="80" c:ColorGradeBalance="30"
+        c:ColorGradeHighlightHue="25" c:ColorGradeHighlightSat="45"
+        """
+        let grade = try read(modern)
+        let split = try read(legacyGrade)
+        var graded = fixed
+        grade.apply(to: &graded.edits)
+        let reference = try await jpeg(graded, "grade")
+        for (i, attributes) in [legacyGrade + " " + modern, modern + " " + legacyGrade].enumerated() {
+            let preset = try read(attributes)
+            var target = fixed
+            preset.apply(to: &target.edits)
+            let output = try await jpeg(target, "aliases-\(i)")
+            try expect(grade.supported.count == 5 && split.supported.count == 5 &&
+                       preset.supported == grade.supported && preset.unsupported == split.supported &&
+                       target.edits == graded.edits && output == reference && output != baseline,
+                       "valid Color Grading overrides conflicting Split Toning in either order")
+        }
+        let invalidGrade = try read(#"c:SplitToningBalance="10" c:ColorGradeBalance="110""#)
+        let equal = try read(#"c:SplitToningBalance="10" c:ColorGradeBalance="10""#)
+        try expect(invalidGrade.supported == ["SplitToningBalance"] && invalidGrade.unsupported == ["ColorGradeBalance"] &&
+                   equal.supported.count == 2 && equal.unsupported.isEmpty,
+                   "invalid or matching Color Grading leaves valid legacy controls intact")
         let colour = try read(#"c:ConvertToGrayscale="False""#, parameters)
         var bands = Edits()
         try read(#"c:GrayMixerRed="60" c:GrayMixerOrange="-50" c:LuminanceAdjustmentRed="5""#).apply(to: &bands)
