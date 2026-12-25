@@ -7851,6 +7851,30 @@ to 131,032 of 8,567,686 strong changes. Spurious Y gradients rose from
 32,585 to 39,585 of 957,232 flat pairs. Check this range on another
 shoot before drawing wider conclusions.
 
+#### Check Q3 lightness near the frame edges
+
+At ISO 100 to 500 the import detail pass estimates a small inward
+shift in L* from the radial gradient. It uses full-frame pixel centres,
+including in rotated images and across strip boundaries. The fitted
+shift scales as the seventh power of distance from the centre and
+reaches 1/32 pixel at the midpoint of the left and right edges of a
+landscape frame. It leaves the crop and the controlled profiles alone.
+
+The two previously failing public imports above still miss the limits.
+Both primary Lightroom repeats matched exactly and all 18 registration
+tiles aligned. Each frame contains 60,318,720 pixels.
+
+| Scene | Mean ΔE00 before | Mean ΔE00 after | p95 before | p95 after | Pixels at ΔE00 ≥ 3 before | Pixels at ΔE00 ≥ 3 after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| D, ISO 100 | 1.018192 | 1.017803 | 3.281165 | 3.280510 | 3,663,865 | 3,661,859 |
+| Q4, ISO 250 | 1.137066 | 1.135950 | 2.925361 | 2.921332 | 2,804,861 | 2,793,654 |
+
+Reversed luminance transitions fell by 1,788 on D and 8,673 on Q4,
+each across 120,621,584 adjacent pairs. Some colour edges regressed.
+On D, missed colour transitions rose from 267,320 to 267,341 and
+spurious ones from 168,474 to 168,518. Black and white clipping
+counts stayed fixed. Treat these as development scenes.
+
 ### Calibrate an offline Q3 import replay
 
 This local experiment estimates how much detail the two Silvergrain

@@ -407,7 +407,7 @@ pub const Render = struct {
                 const channels: @Vector(3, u16) = original;
                 if (@reduce(.Min, channels) == 0 or @reduce(.Max, channels) == 65535) continue;
                 const lab = if (blurred) |buf|
-                    q3_detail.adjust(samples, buf, self.width, i, self.width < self.camera.len / self.width)
+                    q3_detail.adjust(samples, buf, self.width, i, first / self.width + y, self.camera.len / self.width)
                 else
                     gr3_detail.adjust(samples, self.width, i, self.width == gr3.height, mode);
                 if (!std.mem.eql(f64, &lab, &samples[i].lab)) sharp[i] = protectedCodes(original, lab);

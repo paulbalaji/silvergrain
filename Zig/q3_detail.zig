@@ -60,7 +60,18 @@ pub fn rows(input: []const Sample, scratch: []Blur, w: usize, y: usize, first: b
     return .{ slot(scratch, w, above), slot(scratch, w, y), slot(scratch, w, below) };
 }
 
-pub fn adjust(input: []const Sample, blurred: Rows, w: usize, i: usize, rotated: bool) [3]f64 {
+// Approximate a small inward shift in L* at the edges of the Q3 frame.
+// The fitted shift is 1/32 pixel at the long edge midpoint and decays
+// with the seventh power of radius. Use pixel centres in the whole image.
+fn radialLight(x: usize, y: usize, w: usize, h: usize, dx: f64, dy: f64) f64 {
+    const radius = @as(f64, @floatFromInt(@max(w, h))) * 0.5;
+    const rx = (@as(f64, @floatFromInt(x)) + 0.5 - @as(f64, @floatFromInt(w)) * 0.5) / radius;
+    const ry = (@as(f64, @floatFromInt(y)) + 0.5 - @as(f64, @floatFromInt(h)) * 0.5) / radius;
+    const r2 = rx * rx + ry * ry;
+    return (dx * rx + dy * ry) * 0.5 * (r2 * r2 * r2) / 32;
+}
+
+pub fn adjust(input: []const Sample, blurred: Rows, w: usize, i: usize, y: usize, h: usize) [3]f64 {
     const centre = input[i];
     const lab: Vec = centre.lab;
     const dl, const da, const db = centre.delta;
@@ -106,9 +117,12 @@ pub fn adjust(input: []const Sample, blurred: Rows, w: usize, i: usize, rotated:
     // A quarter turn reverses row parity. All strips start on even rows.
     const dx = lab - scale(@as(Vec, input[neighbours[3]].lab) + @as(Vec, input[neighbours[5]].lab), 0.5);
     const dy = lab - scale(@as(Vec, input[neighbours[1]].lab) + @as(Vec, input[neighbours[7]].lab), 0.5);
-    const phase = (if (i % w % 2 == 0) dx else -dx) + (if ((i / w % 2 == 0) != rotated) dy else -dy);
+    const phase = (if (i % w % 2 == 0) dx else -dx) + (if ((y % 2 == 0) != (w < h)) dy else -dy);
     var result = lab;
     result[0] += guard * light / @sqrt(1 + light * light / 9);
+    const across = input[neighbours[5]].lab[0] - input[neighbours[3]].lab[0];
+    const down = input[neighbours[7]].lab[0] - input[neighbours[1]].lab[0];
+    result[0] -= guard * radialLight(x, y, w, h, across, down);
     inline for (1..3) |c| {
         // Scale the colour band by local contrast. In flat regions
         // carry part of the lightness change into chroma instead.
@@ -128,12 +142,12 @@ test "Q3 detail preserves flat colour and protects shadow and highlight neighbou
     var scratch: [3 * 5]Blur = undefined;
     for (0..5) |y| {
         const blur = rows(&samples, &scratch, 5, y, y == 0);
-        for (y * 5..(y + 1) * 5) |i| try std.testing.expectEqual(flat.lab, adjust(&samples, blur, 5, i, false));
+        for (y * 5..(y + 1) * 5) |i| try std.testing.expectEqual(flat.lab, adjust(&samples, blur, 5, i, y, 5));
     }
     samples[12] = .{ .lab = .{ 54, 6, -7 }, .y = 0.25, .delta = .{ 0.5, -1, 2 } };
     const changed = rows(&samples, &scratch, 5, 2, true);
     const original = samples[12].lab;
-    const result = adjust(&samples, changed, 5, 12, false);
+    const result = adjust(&samples, changed, 5, 12, 2, 5);
     // The impulse has centre weights 1/4 and 36/256 in the two blurs.
     const expected = [3]f64{ 55.510353796351275, 6.528197455126374, -7.530219391441028 };
     for (expected, result) |target, actual| try std.testing.expectApproxEqAbs(target, actual, 1e-10);
@@ -141,7 +155,7 @@ test "Q3 detail preserves flat colour and protects shadow and highlight neighbou
         for (indices(12, 5, samples.len)) |i| {
             const previous = samples[i].y;
             samples[i].y = y;
-            try std.testing.expectEqual(original, adjust(&samples, changed, 5, 12, false));
+            try std.testing.expectEqual(original, adjust(&samples, changed, 5, 12, 2, 5));
             samples[i].y = previous;
         }
     }
@@ -162,12 +176,12 @@ test "Q3 detail follows orientation 8 at every alignment and the clamped borders
     var expected: [w * h][3]f64 = undefined;
     for (0..h) |y| {
         const row = rows(&source, &scratch, w, y, y == 0);
-        for (y * w..(y + 1) * w) |i| expected[i] = adjust(&source, row, w, i, false);
+        for (y * w..(y + 1) * w) |i| expected[i] = adjust(&source, row, w, i, y, h);
     }
     for (0..w) |y| {
         const row = rows(&rotated, &scratch, h, y, y == 0);
         for (0..h) |x| {
-            const actual = adjust(&rotated, row, h, y * h + x, true);
+            const actual = adjust(&rotated, row, h, y * h + x, y, w);
             for (expected[x * w + w - 1 - y], actual) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-10);
         }
     }
@@ -193,4 +207,13 @@ test "Q3 blur rows clamp at frame edges and restart inside the strip halo" {
             try std.testing.expectEqualSlices(Blur, &expected[@min(y + 1, h - 1)], row[2]);
         }
     }
+}
+
+test "Q3 lightness follows the radial gradient in full frame coordinates" {
+    try std.testing.expectEqual(0.0, radialLight(4, 2, 9, 5, 2, 4));
+    try std.testing.expectEqual(0.0, radialLight(8, 2, 9, 5, 0, 4));
+    const shift = radialLight(7, 2, 10, 5, 2, 0);
+    try std.testing.expectEqual(1.0 / 4096.0, shift);
+    try std.testing.expectEqual(-shift, radialLight(2, 2, 10, 5, 2, 0));
+    try std.testing.expectEqual(shift, radialLight(2, 7, 5, 10, 0, 2));
 }
