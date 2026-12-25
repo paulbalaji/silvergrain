@@ -1,4 +1,4 @@
-//! Local contrast for controlled Q3 and GR III Adobe Monochrome exports.
+//! Local contrast for controlled Q3, GR III and R6 Mark III Adobe Monochrome exports.
 const std = @import("std");
 const scene = @import("import_scene.zig");
 const detail = @import("mono_detail.zig");
@@ -9,11 +9,24 @@ fn smooth(t: f32) f32 {
     return x * x * (3 - 2 * x);
 }
 
-pub const Mode = enum { q3, q3_plus, gr3 };
+pub const Mode = enum { q3, q3_plus, gr3, r6 };
+
+fn r6Weight(light: f32) f32 {
+    return smooth((light - 12) / 18) * smooth((98 - light) / 32);
+}
 
 // Keep the Q3 light-side lift at both exposures. At +1 EV avoid
 // deepening the dark side of the local contrast signal.
 fn contrast(light: f32, signal: f32, mode: Mode) f32 {
+    // Preserve weak shadow transitions on the R6. Only darken the
+    // midtones when the local contrast signal is sufficiently strong.
+    if (mode == .r6) {
+        const strength = if (signal > 0)
+            0.03 * smooth(signal / 12)
+        else
+            0.06 * smooth((light - 30) / 20) * smooth((-signal - 10) / 10);
+        return light + signal * strength * r6Weight(light);
+    }
     // On the Ricoh, taper earlier to avoid over-brightening highlights.
     if (mode == .gr3) {
         const strength = 0.04 * smooth(@abs(signal) / 32);
@@ -57,6 +70,7 @@ fn refine(light: []const f32, i: usize, width: usize, original: f32, mode: Mode)
         correction += (light[j] - c) * (0.20 * weight(square, 0.00125) - 0.75 * weight(square, 0.00036));
     }
     const strength = energy / (energy + 4 * 0.0007 * 0.0007);
+    if (mode == .r6) return c + 0.5 * r6Weight(original) * strength * correction;
     const adjusted = c + smooth((original - 46) / 12) * strength * correction;
     // A bright sample next to a much darker one can sit well above
     // the surrounding shadows. Fade the whole adjustment at that edge.
@@ -79,7 +93,9 @@ pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode:
     for (pixels, light) |p, *v| v.* = contrast(table[p[0]], v.*, mode);
     for (pixels, 0..) |*p, i| {
         const original = table[p[0]];
-        if (original <= 46 or p[0] == 65535) continue;
+        if (mode == .r6) {
+            if (original <= 12 or original >= 98) continue;
+        } else if (original <= 46 or p[0] == 65535) continue;
         const value = refine(light, i, width, original, mode);
         if (value == original or value >= 100 or value <= 0) continue;
         const code = scene.proPhoto(scene.fromLab(.{ value, 0, 0 })[0]);
@@ -157,7 +173,7 @@ test "Monochrome adds edge contrast while preserving channels, alpha and endpoin
         p.* = .{ code, code, code, @intCast(i) };
     }
     const before = frame;
-    for ([_]Mode{ .q3, .q3_plus, .gr3 }) |mode| {
+    for ([_]Mode{ .q3, .q3_plus, .gr3, .r6 }) |mode| {
         frame = before;
         try finish(std.testing.allocator, &frame, width, mode);
         for (frame, before) |p, q| {
@@ -167,8 +183,8 @@ test "Monochrome adds edge contrast while preserving channels, alpha and endpoin
             try std.testing.expectEqual(q[0] == 65535, p[0] == 65535);
         }
         const edge = 32 * width + 32;
-        // At this step the GR III guard protects the darker neighbour.
-        if (mode == .q3_plus or mode == .gr3) {
+        // Only the original Q3 mode darkens the weaker side of this step.
+        if (mode != .q3) {
             try std.testing.expectEqual(32000, frame[edge - 1][0]);
         } else {
             try std.testing.expect(frame[edge - 1][0] < 32000);
@@ -183,4 +199,13 @@ test "GR III contrast treats both sides symmetrically and fades earlier" {
     const lift = contrast(58, 10, .gr3) - 58;
     try std.testing.expect(lift > 0);
     try std.testing.expectEqual(lift, 58 - contrast(58, -10, .gr3));
+}
+
+test "R6 preserves weak negative contrast and fades both gains near endpoints" {
+    try std.testing.expectEqual(@as(f32, 45), contrast(45, -6, .r6));
+    try std.testing.expectEqual(@as(f32, 30), contrast(30, -20, .r6));
+    try std.testing.expectEqual(@as(f32, 12), contrast(12, 20, .r6));
+    try std.testing.expectEqual(@as(f32, 98), contrast(98, -20, .r6));
+    try std.testing.expectApproxEqAbs(@as(f32, 60.36), contrast(60, 12, .r6), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 58.8), contrast(60, -20, .r6), 0.00001);
 }

@@ -885,7 +885,9 @@ Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" color.tif "$color_xmp"
 Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" mono.tif "$mono_xmp"
 ```
 
-The app and RenderPairs decode both formats in Zig without LibRaw. They retain four columns and two rows outside the active area for relative Bayer interpolation, apply the per-channel warp and write the 6960 × 4640 crop in 16-bit ProPhoto RGB. The DNG supplies AsShotNeutral, calibration and the exposure offset. The [original CR3 path](#compare-an-original-r6-mark-iii-cr3) uses Canon metadata. Both skip optional distortion and shading corrections and Develop edits. Monochrome omits +8 Clarity.
+The app and RenderPairs decode both formats in Zig without LibRaw. They retain four columns and two rows outside the active area for relative Bayer interpolation, apply the per-channel warp and write the 6960 × 4640 crop in 16-bit ProPhoto RGB. The DNG supplies AsShotNeutral, calibration and the exposure offset. The [original CR3 path](#compare-an-original-r6-mark-iii-cr3) uses Canon metadata. Both skip optional distortion and shading corrections and Develop edits. When a conversion retains the recognized Canon MakerNote layout, conflicting body, quality or RF lens identifiers rule it out. Missing private data does not rule out a conversion. C-RAW remains unsupported.
+
+Native Monochrome [approximates +8 Clarity at 0 EV](#check-r6-mark-iii-monochrome-contrast-at-0-ev). Append `--replay-source` to the Monochrome command for the earlier comparison below. Put it before `--perturbed` for the +1 EV replay, where neither path applies local contrast.
 
 On twelve public ISO 100 conversions from the three tested lenses, all 36 controlled renders passed against matching, repeatable Lightroom Classic 16.1 exports at process 15.4. The prior column uses the offline DHT/DCB reconstruction below on the same frames. Each value averages twelve full-frame measurements. Lower ΔE00 is better.
 
@@ -917,6 +919,42 @@ Zig derives the As Shot gains and daylight calibration from Canon ColorData v66.
 In the earlier comparison using LibRaw to unpack the twelve public development frames above, the original CR3 and converted DNG produced identical RGB16 pixels in all 36 comparisons at 0 EV and all 27 eligible comparisons at +1 EV. This checks the input path against the existing Lightroom controls. It does not establish parity on other scenes, C-RAW, untouched imports, optional distortion and shading, or Develop edits.
 
 Three further exposures from the [Photography Blog review](https://www.photographyblog.com/reviews/canon_eos_r6_mark_iii_review) tested the frozen calibration. Samples 04 (RF45mm) and 39 (RF20mm) each passed neutral at 0 EV and both Adobe profiles at 0 and +1 EV against Lightroom. On sample 35 (RF20mm), the upper-left registration tile was ambiguous in all five comparisons. We excluded those comparisons from colour scoring. All three exposures remain in the sensor check.
+
+### Check R6 Mark III Monochrome contrast at 0 EV
+
+We compared native CR3 renders with and without local contrast against
+the same Lightroom Classic 16.1 Monochrome exports at process 15.4.
+We used the twelve ISO 100 development frames above plus samples 04
+and 39 to tune the adjustment. Sample 35 remained excluded. All 14
+references repeated exactly within their runs. All 126 required tiles
+aligned at zero displacement, as did 1,077 of 1,078 extra tiles.
+One extra tile was ambiguous.
+
+A uniform gain more than doubled the count of large errors on sample
+04. The R6 now keeps weak negative differences out of the broad
+contrast adjustment and tapers both gains near black and white.
+A lighter correction handles differences between adjacent pixels.
+On 04 the count fell from 3,353 to 3,334.
+
+| Adobe Monochrome at 0 EV | Before | After |
+|---|---:|---:|
+| Average frame mean ΔE00 | 0.40831 | 0.37942 |
+| Average frame p95 ΔE00 | 1.15722 | 1.05071 |
+| Average Y SSIM | 0.997511 | 0.997770 |
+| Average linear Y RMSE | 0.007117 | 0.006349 |
+| Pixels with ΔE00 ≥ 3 of 452,121,600 | 758,768 | 315,124 |
+| Mean absolute Y gradient error across 904,080,800 adjacent pairs | 0.001034 | 0.001002 |
+| Missed gradients | 8,628,560 | 7,267,052 |
+| Reversed gradients | 3,974,379 | 3,784,559 |
+| Spurious gradients | 7,124,371 | 6,701,989 |
+
+All 14 passed before and after. Black and white masks stayed identical.
+The change removed 449,296 large errors and introduced 5,652. Whole-frame
+gradient error fell on every frame, though it rose 0.10% across pairs
+with brighter Y from 1/64 to below 1/32. On sample 05 it rose 1.58%
+in the next band, from 1/32 to below 1/16. Test on an independent
+shoot before generalizing. This comparison excludes untouched import,
+Develop edits and the separate offline replay.
 
 ### Render a converted R6 Mark III DNG
 

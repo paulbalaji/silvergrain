@@ -1140,6 +1140,11 @@ This keeps the native input used for calibration and the comparison
 below. At +1 EV the switch precedes `--perturbed`. Both exposures
 use the original input without the native local contrast pass.
 
+For [R6 Mark III CR3s and converted DNGs](raw-profiles.md#export-a-controlled-r6-mark-iii-tiff),
+the script also passes `--replay-source` for Monochrome at both exposures.
+At 0 EV it bypasses native local contrast to avoid applying it twice.
+At +1 EV the native output already omits this step.
+
 For the [GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison),
 the script requests `--replay-source` only for Monochrome at 0 EV.
 This preserves its calibrated input at ISO 320 to 500. The +1 EV

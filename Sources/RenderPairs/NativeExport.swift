@@ -63,7 +63,14 @@ enum NativeExport {
         let replaySource = inputs.last == "--replay-source"
         let arguments = inputs.dropLast(replaySource ? 1 : 0)
         let monoNeutral = mode == .iphoneSDR && arguments.last == "--mono-neutral"
-        if replaySource || arguments.contains("--replay-source") {
+        if mode == .r6SDR {
+            guard arguments.count == 4 || (!replaySource && arguments.count == 3),
+                  !arguments.contains(where: { $0.hasPrefix("--") }),
+                  ["cr3", "dng"].contains(URL(fileURLWithPath: arguments[0]).pathExtension.lowercased()) else {
+                let options = replaySource ? "MONO.xmp --replay-source" : "[LOOK.xmp]"
+                throw Failure("Expected \(mode.rawValue) ORIGINAL.CR3|CONVERTED.DNG PROFILE.dcp NEW.tif \(options) [--perturbed]")
+            }
+        } else if replaySource || arguments.contains("--replay-source") {
             let validCount = switch mode {
             case .q3SDR, .a7ivSDR: arguments.count == 4
             case .gr3SDR: !perturbed && arguments.count == 4
@@ -83,11 +90,6 @@ enum NativeExport {
         } else if embedded {
             guard arguments.count == 2 && !arguments.contains("--perturbed") else {
                 throw Failure("Expected --iphone-import ORIGINAL.DNG NEW.tif")
-            }
-        } else if mode == .r6SDR {
-            guard (3...4).contains(arguments.count), !arguments.contains(where: { $0.hasPrefix("--") }),
-                  ["cr3", "dng"].contains(URL(fileURLWithPath: arguments[0]).pathExtension.lowercased()) else {
-                throw Failure("Expected \(mode.rawValue) ORIGINAL.CR3|CONVERTED.DNG PROFILE.dcp NEW.tif [LOOK.xmp] [--perturbed]")
             }
         } else if mode.isA7IVImport {
             guard arguments.count == 5 && !arguments.contains("--perturbed") else {
@@ -136,7 +138,7 @@ enum NativeExport {
         }
         let look = arguments.count >= 4 && !monoNeutral ? try SDRLook(Imaging.readCameraFile(URL(fileURLWithPath: arguments[3]), limit: 1 << 20)) : nil
         if replaySource, let look, !look.monochrome {
-            if mode == .q3SDR || mode == .gr3SDR || mode == .a7ivSDR {
+            if mode == .q3SDR || mode == .gr3SDR || mode == .a7ivSDR || mode == .r6SDR {
                 throw Failure("\(mode.camera) --replay-source requires Adobe Monochrome.")
             }
             throw Failure("--replay-source accepts only neutral or Adobe Monochrome.")
@@ -175,10 +177,10 @@ enum NativeExport {
         case .q3ImportDetail: "relative + import detail"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
-        case .q3SDR where replaySource: "relative replay source"
+        case .q3SDR, .r6SDR: replaySource ? "relative replay source" : "relative"
         case .eos5d4SDR where replaySource, .a7ivSDR where replaySource: "directional replay source"
         case .eos5d4SDR, .eos5d4Import: "directional (adaptive on qualifying upright ISO 100 scenes)"
-        case .q3SDR, .q3Import, .q3ImportPair, .r6SDR: "relative"
+        case .q3Import, .q3ImportPair: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
         case .gr3SDR: replaySource ? "edge-aware green replay source" : "edge-aware green"
@@ -202,7 +204,7 @@ enum NativeExport {
             note = " · approximates +8 Clarity on compressed ISO 250 only"
         } else if mode == .gr3SDR && !perturbed && !replaySource {
             note = " · approximates +8 Clarity at ISO 320–500"
-        } else if mode == .zrSDR {
+        } else if mode == .zrSDR || (mode == .r6SDR && !perturbed && !replaySource) {
             note = " · approximates +8 Clarity at ISO 100"
         } else {
             note = " · omits +8 Clarity"

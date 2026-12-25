@@ -63,7 +63,8 @@ fn expand(pixels: [][4]u16) void {
     }
 }
 
-export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool) c_int {
+export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool, replay_source: bool) c_int {
+    if (replay_source and !mono) return 8;
     if (w != camera.width or h != camera.height) return 1;
     const data = bytes[0..len];
     const file = inspect(data) catch return 1;
@@ -89,6 +90,9 @@ export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: u
         else => return result,
     }
     expand(rgba[0..count]);
+    if (mono and !perturbed and !replay_source) {
+        @import("mono_contrast.zig").finish(allocator, rgba[0..count], camera.width, .r6) catch return 5;
+    }
     return 0;
 }
 
@@ -103,7 +107,8 @@ test "R6 expands packed ProPhoto RGB in the same buffer" {
 test "R6 rejects unrelated files before touching output" {
     var pixel: [4]u16 = @splat(37);
     try std.testing.expect(!sg_r6_supported("cr3", 3));
-    try std.testing.expectEqual(@as(c_int, 1), sg_r6_sdr("cr3", 3, "", 0, @ptrCast(&pixel), camera.width, camera.height, null, 0, null, 0, false, true));
+    try std.testing.expectEqual(@as(c_int, 1), sg_r6_sdr("cr3", 3, "", 0, @ptrCast(&pixel), camera.width, camera.height, null, 0, null, 0, false, true, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_r6_sdr("cr3", 3, "", 0, @ptrCast(&pixel), camera.width, camera.height, null, 0, null, 0, false, false, true));
     try std.testing.expectEqual([4]u16{ 37, 37, 37, 37 }, pixel);
 }
 

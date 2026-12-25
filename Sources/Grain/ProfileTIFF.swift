@@ -137,6 +137,9 @@ extension Imaging {
                 guard !imported, !detail, !monoNeutral else {
                     throw Failure("R6 Mark III export supports controlled profiles only.")
                 }
+                if replaySource && look?.monochrome != true {
+                    throw Failure("R6 Mark III replay requires controlled Adobe Monochrome.")
+                }
                 (width, height) = (6960, 4640)
             case .q3:
                 if replaySource && (imported || detail || monoNeutral || look?.monochrome != true) {
@@ -177,7 +180,7 @@ extension Imaging {
                                                   imported, perturbed, detail, replaySource)
                             case .r6:
                                 return sg_r6_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                                 table.baseAddress, table.count, points, curve.count, mono, perturbed)
+                                                 table.baseAddress, table.count, points, curve.count, mono, perturbed, replaySource)
                             case .q3:
                                 if replaySource {
                                     return sg_q3_sdr_replay(source, bytes.count, profile, input.count, rgba, width, height,

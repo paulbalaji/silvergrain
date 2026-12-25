@@ -359,6 +359,8 @@ class SDRTests(unittest.TestCase):
         dcp.write_bytes(b"invalid")
         usage = b"--r6-sdr ORIGINAL.CR3|CONVERTED.DNG PROFILE.dcp NEW.tif [LOOK.xmp] [--perturbed]"
         self.assertIn(usage, self.reject(self.root / "bad.r6probe", dcp, self.output))
+        replay, plus = "--replay-source", "--perturbed"
+        self.assertIn(b"MONO.xmp --replay-source", self.reject("bad.NEF", dcp, self.output, look, replay))
         invalid = b"R6 Mark III CR3 or converted DNG"
         for name in ("bad.dng", "bad.CR3"):
             raw = self.root / name
@@ -367,10 +369,16 @@ class SDRTests(unittest.TestCase):
             for extra in (("--import",), ("--mono-neutral",), ("--perturbed", "--perturbed"), (look, look)):
                 self.assertIn(usage, self.reject(*args, *extra))
             self.assertIn(invalid, self.reject(*args))
+            for extra in ([replay], [replay, plus], [look, replay, replay], [look, plus, replay],
+                          [look, replay, plus, plus], [replay, look]):
+                self.assertIn(b"Expected --r6-sdr", self.reject(*args, *extra))
             for xml in (COLOR, MONO):
                 look.write_text(xml)
                 self.assertIn(invalid, self.reject(*args, look, "--perturbed"))
                 self.assertIn(invalid, self.reject(*args, look))
+                message = invalid if xml == MONO else b"requires Adobe Monochrome"
+                self.assertIn(message, self.reject(*args, look, replay))
+                self.assertIn(message, self.reject(*args, look, replay, plus))
             self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg")))
             self.output.write_bytes(b"keep")
             self.assertIn(b"already exists", self.reject(*args))
@@ -852,11 +860,13 @@ class SDRTests(unittest.TestCase):
                 self.assertTrue(np.array_equal(native[rows, :, 0] == endpoint, replay[rows, :, 0] == endpoint))
 
     def check_replay_exposures(self, camera, render, raw, mono, normal, brighter):
-        with tifffile.TiffFile(raw) as original:
-            exif = original.pages[0].tags.valueof(34665)
-            if camera == "A7IV":
-                compressed = original.pages[0].pages[0].compression == 32767
-        iso = exif.get("ISOSpeedRatings") if isinstance(exif, dict) else None
+        iso = None
+        if camera != "R6":
+            with tifffile.TiffFile(raw) as original:
+                exif = original.pages[0].tags.valueof(34665)
+                if camera == "A7IV":
+                    compressed = original.pages[0].pages[0].compression == 32767
+            iso = exif.get("ISOSpeedRatings") if isinstance(exif, dict) else None
         levels = []
         for native, exposure in ((normal, []), (brighter, ["--perturbed"])):
             path = self.root / "replay.tif"
@@ -864,7 +874,7 @@ class SDRTests(unittest.TestCase):
             self.check_replay_pixels(native, replay)
             if camera == "A7IV":
                 self.assertEqual(identical(native, replay), not (compressed and iso == 250))
-            elif isinstance(iso, int) and not 100 <= iso <= 500:
+            elif (camera == "R6" and exposure) or (isinstance(iso, int) and not 100 <= iso <= 500):
                 self.assertTrue(identical(native, replay))
             levels.append(np.mean(prophoto.y(replay[::32, ::32])))
             path.unlink()
@@ -880,7 +890,7 @@ class SDRTests(unittest.TestCase):
                                     check=True, capture_output=True, timeout=300 if imported else 180)
             self.assertEqual(b"untouched import" in result.stdout, imported)
             self.assertEqual(b"+1 EV" in result.stdout, "--perturbed" in look)
-            if camera == "Q3":
+            if camera in ("Q3", "R6"):
                 self.assertEqual(b"relative replay source" in result.stdout, "--replay-source" in look)
             rgb = prophoto.read_tiff(output, mmap=True)
             if camera == "GR3":
@@ -896,6 +906,8 @@ class SDRTests(unittest.TestCase):
                 self.assertEqual(rgb.shape, {1: (4480, 6720, 3), 8: (6720, 4480, 3)}[orientation])
             elif camera == "R6":
                 self.assertIn(b"R6 Mark III", result.stdout)
+                if b"Adobe Monochrome" in result.stdout:
+                    self.assertIn(b"approximates +8 Clarity" if len(look) == 1 else b"omits +8 Clarity", result.stdout)
                 self.assertEqual(rgb.shape, (4640, 6960, 3))
             elif camera == "IPHONE":
                 self.assertIn(b"iPhone 18 Pro linear DNG", result.stdout)
@@ -938,7 +950,7 @@ class SDRTests(unittest.TestCase):
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
                 gray = variable == f"{camera}_MONO_XMP"
-                brighter = check_exposure(rgb, os.environ[variable], replay=camera in ("Q3", "A7IV") and gray)
+                brighter = check_exposure(rgb, os.environ[variable], replay=camera in ("Q3", "A7IV", "R6") and gray)
                 self.assertFalse(identical(brighter, plus))
                 self.assertEqual(identical(brighter[..., 0], brighter[..., 1]), gray)
                 if gray:
