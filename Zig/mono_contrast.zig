@@ -138,10 +138,18 @@ fn finishFrame(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode
         try detail.canon5d4(light, width);
     } else {
         try detail.contrast(light, width);
-        for (pixels, light) |p, *v| v.* = contrast(table[p[0]], v.*, mode);
+        detail.runRows(pixels.len / width, parallel, adjust, .{ pixels, light, table, width, mode });
     }
     // Each strip reads neighbours from the finished lightness plane.
     detail.runRows(pixels.len / width, parallel, encode, .{ pixels, light, table, width, mode });
+}
+
+// Apply the camera weighting in disjoint strips. All strips must
+// finish before refinement reads across their boundaries.
+fn adjust(pixels: []const Pixel, light: []f32, table: []const f32, width: usize, mode: Mode, _: usize, first: usize, last: usize) void {
+    const start = first * width;
+    const end = last * width;
+    for (pixels[start..end], light[start..end]) |p, *v| v.* = contrast(table[p[0]], v.*, mode);
 }
 
 fn encode(pixels: []Pixel, light: []const f32, table: []const f32, width: usize, mode: Mode, _: usize, first: usize, last: usize) void {
@@ -200,7 +208,7 @@ test "R6 ridge lift preserves slopes, weak transitions and shadows" {
     try std.testing.expectEqual(0, ridgeLift(&.{ 50, 50, 60, 60 }, sides, 70, 70));
 }
 
-test "Monochrome strip encoding matches serial refinement across uneven rows in every mode" {
+test "Monochrome strip weighting and encoding match serial passes across uneven rows in every mode" {
     const width = 67;
     const height = 75; // Uneven split with a longer final strip.
     var original: [width * height]Pixel = undefined;
