@@ -8029,6 +8029,68 @@ On D, missed colour transitions rose from 267,320 to 267,341 and
 spurious ones from 168,474 to 168,518. Black and white clipping
 counts stayed fixed. Treat these as development scenes.
 
+### Measure the effect of distant RAW samples
+
+On two public Leica Q3 ISO 100 originals, changing only the outer mosaic
+changed shadows well inside the untouched centre. The effect persisted
+in neutral exports with sharpening and colour noise reduction disabled.
+A model that only sees a small neighbourhood cannot recover this part
+of the rendering unless its input already includes the scene adjustment.
+
+For each 9536 × 6344 mosaic, leave the outer 32 samples and the rectangle
+[2384, 7152) × [1586, 4758) untouched. Make three lossless copies.
+
+1. Re-encode the control. Require the original compressed strip exactly.
+2. Brighten the remaining samples by two stops above black (512),
+   preserving values below black and clipping at 16383.
+3. Instead, copy those sites from the other frame at identical coordinates.
+
+Verify the decoded samples and metadata. Allow a fresh raw identifier
+and updated strip length. Use the same Adobe Standard v2 profile,
+As Shot white balance and export settings within each triplet. Do not
+judge these copies by their embedded previews. Use the
+[reference catalogue](reference-rendering.md#reuse-the-silvergrain-catalogue)
+and compare one repeated treatment at a time. The box is zero-based
+x, y, width and height in the 9520 × 6336 output.
+
+```sh
+.build/metrics-env/bin/python Scripts/reference_surround.py \
+  "$original" "$original_repeat" "$changed" "$changed_repeat" \
+  --box 2896 2098 3728 2140
+```
+
+The tool requires exact full-frame repeats and nine reliable zero-offset
+tiles in the box. Separately verify that the RAW samples, readbacks and
+geometry meet the conditions above. For each half of the box, group
+original L* values into quarter-unit bins. Retain bins with at least
+32 pixels. Interpolate their mean shifts at the other half's original
+lightness, holding the endpoints constant. Swap halves and pool both
+predictions for 2 ≤ L* < 60. The `explained` field gives the reduction
+in squared error relative to predicting no shift. It can be negative
+and is null for zero change. This tests transfer across the same frame,
+not prediction on another scene.
+
+Lightroom Classic 16.1, process 15.4. Both control imports matched the
+archived originals. All 18 repeat pairs matched and all 108 primary
+tiles aligned. The table covers untouched Adobe Color import alone.
+Each box contains 7,977,920 pixels. Shadow means use original 5 ≤ L* < 10.
+
+| Centre | Surround | Shadow pixels | Mean shift (L*) | Evaluated pixels | RMS before (L*) | RMS after (L*) |
+|---|---|---:|---:|---:|---:|---:|
+| D | Brighter | 1,195,538 | −1.5024 | 6,943,150 | 1.14285 | 0.12705 |
+| D | E | 1,195,538 | +0.3833 | 6,943,150 | 0.27663 | 0.03021 |
+| E | Brighter | 1,598,291 | −0.1708 | 6,468,135 | 0.13526 | 0.01344 |
+| E | D | 1,598,291 | −0.1933 | 6,468,135 | 0.15491 | 0.01487 |
+
+The curve reduced squared error by 98.76% to 99.08% on import, 99.75%
+to 99.93% on controlled Adobe Color and 99.78% to 99.96% on neutral.
+A separate check sampled the existing black estimate before local
+chroma filtering on the 17-pixel grid. For E with D outside, controlled
+Adobe Color darkened by 0.199 L* on 5,611 shadow sites. The isolated
+Silvergrain adjustment brightened them by 0.075 L*. Test the scene
+estimate before tuning local detail. These interventions do not add
+independent originals or change desktop rendering.
+
 ### Replay Q3 detail residuals
 
 This offline experiment keeps the normal low-ISO correction as a starting
