@@ -555,9 +555,8 @@ Use the remaining Q3 chart with equal gains without the patch shoulder,
 which requires a peak gain of at least 1.5. Adding the highlight step
 reduced mean ΔE00 from 0.33693 to 0.09845, p95 from 1.83187 to 0.21344
 and maximum error from 2,278 to 214 codes over 384 patches. White
-disagreements fell from 5 to 4. Extending the correction to unequal
-gains increased error at several white balances, so that extension
-was rejected.
+disagreements fell from 5 to 4. Using the same threshold at unequal
+gains increased error at several white balances.
 
 These patches informed the model. An earlier experimental application
 of the original colour fit in the Q3 Adobe Color path improved sampled mean ΔE00 and
@@ -572,6 +571,46 @@ from 38,710 to 49,310 and from 3,643 to 4,129 respectively.
 Both comparisons used the experimental Q3 sensor path, with 9 primary
 and 77 additional tiles aligned per frame. Keep the alternative separate
 from the default renderer.
+
+#### Check the early shoulder at unequal white balances
+
+With fitted neutral `colour-tone`, combine `--patch-shoulder`,
+`--early-shoulder` and `--recover-green`. For unit green gain and
+a larger red or blue gain, measure the channel gaps after white
+balance. Measure proximity to sensor white before white balance.
+Use the same sequence of lifts as above with a sensor threshold of
+0.35. Blend the result back to spatial green recovery with a cubic
+smoothstep as the brightest balanced channel rises from 1 to 1.5.
+Multiply the contribution of the new estimate by `max(0, 2/gain − 1)`,
+where gain includes the profile exposure offset. Only the spatial
+estimate can supply values above sensor white. This limit prevents
+the fade from darkening a clipped channel as the others rise.
+
+The comparison uses synthetic Q3 Bayer patches, Adobe Standard v2
+and the fitted neutral response. Remove the 512 pedestal, scale by
+65535/15871 and repeat each camera sample over a 3×3 square. Compare
+its centre with the per-channel median in the central 24×24 Lightroom
+pixels of each 64×64 tile. All eight validation charts repeated exactly
+at 0 EV. Each chart contains 192 random sensor colours and 192 colours
+with balanced peaks running from 0.3 to 1.6 before sensor clipping.
+
+| Metric across 3,072 validation patches | Spatial recovery | Blended recovery |
+|---|---:|---:|
+| Mean ΔE00 | 1.24228 | 1.11724 |
+| p95 ΔE00 | 3.96626 | 3.95639 |
+| Maximum RGB16 error (codes) | 10,105 | 10,105 |
+| Mean absolute RGB16 error (codes) | 544.38 | 521.13 |
+| ΔE00 ≥ 3 (patches) | 299 | 263 |
+| Black disagreements (patches) | 1 | 1 |
+| White disagreements (patches) | 224 | 223 |
+
+Mean ΔE00 fell on all eight charts. No chart regressed on any
+listed measure. Earlier tests without the fade added clipped whites.
+The final clipping limit came from a separate rising-input test.
+Of the eight validation charts, four stay within the calibrated gain
+range when doubling exposure. The probe produced identical pixels
+before and after the change on all four. This checks the bypass at
++1 EV. The Lightroom slider exports lack repeats for those four charts.
 
 ### Separate Q3 camera calibration from the profile look
 

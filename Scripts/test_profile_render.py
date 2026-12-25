@@ -531,6 +531,28 @@ class ProfileRenderTests(unittest.TestCase):
             render(self.root, self.profile, expected, auto_black=True, **args)
         np.testing.assert_allclose(np.load(actual), np.load(expected), atol=3e-5)
 
+    def test_fitted_patch_recovery_uses_balanced_targets_before_the_shoulder(self):
+        self.write_profile([t for t in self.tags if t[0] not in (50940, 51109)])
+        (self.root / "meta.json").write_text(json.dumps(dict(self.meta, neutral=[.5, 1, 2/3])))
+        camera = np.empty((4, 5, 3), dtype="<u2")
+        camera[:] = [26214, 42598, 39321]  # Balanced RGB near (.8, .65, .9).
+        args = dict(stage="colour-tone", fitted_tone=True, kelvin=6500,
+                    patch_shoulder=True, early_shoulder=True)
+        for ev, weight in ((0, 1), (1, 0)):
+            camera.tofile(self.root / "camera.bin")
+            actual = self.root / f"recovery-{ev}.npy"
+            render(self.root, self.profile, actual, baseline=ev, recover_green=True, **args)
+
+            red = .4 + (.45 - .4) * (.05 / .65)**2
+            green = .65 + (red + .45 - .65) * (.30 / .65)**2
+            adjusted = camera.copy()
+            if weight:
+                adjusted[:] = np.rint(np.array([red, green, .6]) * 65535)
+            adjusted.tofile(self.root / "camera.bin")
+            expected = self.root / f"balanced-{ev}.npy"
+            render(self.root, self.profile, expected, baseline=ev, **args)
+            np.testing.assert_allclose(np.load(actual), np.load(expected), atol=3e-5)
+
     def test_measured_tone_requires_missing_curve_and_default_black(self):
         output = self.root / "measured.npy"
         plain = [t for t in self.tags if t[0] != 50940]

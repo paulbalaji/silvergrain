@@ -8,18 +8,72 @@ fn black(x: f64) f64 {
     return v * v;
 }
 
-fn lift(x: f64, target: f64) f64 {
-    if (x <= 0.25 or x >= target) return x;
-    const t = (x - 0.25) / 0.75;
+fn lift(x: f64, target: f64, knee: f64) f64 {
+    if (x <= knee or x >= target) return x;
+    const t = (x - knee) / (1 - knee);
     return x + t * t * (target - x);
 }
 
-// Neutral-gain controls put all three sensor whites on the same scale.
-// Lift the weaker red or blue first. Green follows their adjusted mean.
+// Measure the gap in balanced RGB, but the distance to clipping in
+// sensor units. Green follows the mean of the adjusted red and blue.
+fn balance(camera: RGB, neutral: RGB, knee: f64) RGB {
+    const red = lift(camera[0], camera[2] / neutral[2] * neutral[0], knee);
+    const blue = lift(camera[2], camera[0] / neutral[0] * neutral[2], knee);
+    const mean = (red / neutral[0] + blue / neutral[2]) / 2;
+    return .{ red, lift(camera[1], mean, knee), blue };
+}
+
 pub fn balanceHighlights(camera: RGB) RGB {
-    const red = lift(camera[0], camera[2]);
-    const blue = lift(camera[2], camera[0]);
-    return .{ red, lift(camera[1], (red + blue) / 2), blue };
+    return balance(camera, @splat(1), 0.25);
+}
+
+// Unequal-gain patch fit with green at unit gain. Return to the spatial
+// estimate as the balanced peak moves beyond white or gain reaches +1 EV.
+pub fn patchHighlights(camera: RGB, neutral: RGB, recovered: RGB, ramp: f64) RGB {
+    const peak = @max(camera[0] / neutral[0], camera[1], camera[2] / neutral[2]);
+    if (peak >= 1.5 or ramp >= 2) return recovered;
+    const t = @min(1, 3 - 2 * peak);
+    const weight = t * t * (3 - 2 * t) * (2 / ramp - 1);
+    var out = recovered;
+    // A clipped channel must not darken when another channel keeps
+    // rising through the fade. Only the spatial estimate may exceed white.
+    for (&out, balance(camera, neutral, 0.35)) |*v, x| {
+        v.* = @min(@max(1, v.*), v.* + weight * (x - v.*));
+    }
+    return out;
+}
+
+test "patch highlights use sensor distance, balanced targets and bounded recovery" {
+    const n: RGB = .{ 0.5, 1, 0.75 };
+    const grey: RGB = .{ 0.375, 0.75, 0.5625 };
+    try std.testing.expectEqual(grey, patchHighlights(grey, n, grey, 1));
+    const low: RGB = .{ 0.35, 0.35, 0.75 };
+    try std.testing.expectEqual(low, patchHighlights(low, n, low, 1));
+    const x: RGB = .{ 0.4, 0.675, 0.75 };
+    const y = patchHighlights(x, n, x, 1);
+    const red: f64 = 0.4 + 0.1 / 169.0;
+    try std.testing.expectApproxEqAbs(red, y[0], 1e-15);
+    try std.testing.expectApproxEqAbs(0.675 + (red + 0.5 - 0.675) / 4, y[1], 1e-15);
+    try std.testing.expectEqual(x[2], y[2]);
+    const hot: RGB = .{ 0.75, 0.875, 0.75 };
+    const spatial: RGB = .{ 0.75, 1.125, 0.75 };
+    try std.testing.expectEqual(spatial, patchHighlights(hot, n, spatial, 1));
+    try std.testing.expectEqual(x, patchHighlights(x, n, x, 2));
+    const mid: RGB = .{ 0.625, 0.675, 0.75 };
+    const full = balance(mid, n, 0.35);
+    const half = patchHighlights(mid, n, mid, 1);
+    for (half, full, mid) |v, a, b| try std.testing.expectApproxEqAbs((a + b) / 2, v, 1e-15);
+}
+
+test "clipped sensors stay at white as the balanced peak rises" {
+    const n: RGB = .{ 2.0 / 3.0, 1, 0.8 };
+    for (0..257) |i| {
+        const peak = 1.35 + 0.15 * @as(f64, @floatFromInt(i)) / 256;
+        const blue: RGB = .{ peak * n[0], 0.5, 1 };
+        try std.testing.expectEqual(blue[2], patchHighlights(blue, n, blue, 1)[2]);
+        const green: RGB = .{ peak * n[0], 1, 0.5 * peak * n[2] };
+        try std.testing.expectEqual(@as(f64, 1), patchHighlights(green, n, green, 1)[1]);
+    }
 }
 
 test "unity highlights preserve greys, red-blue symmetry and the stronger channel" {

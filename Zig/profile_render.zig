@@ -313,13 +313,17 @@ export fn sg_profile_render(
         const full = headroom.recoverGreen(.{ 1, 1, 1 }, transform.neutral);
         break :blk headroom.develop(transform, full, ramp, profile.look, patch, early) catch return 4;
     } else null;
-    // Unequal channel gains require separate highlight calibration.
     const unity = colour_tone and fitted_neutral and !preserve and
         std.mem.eql(f64, &transform.neutral, &RGB{ 1, 1, 1 });
+    const fit_patch = colour_tone and fitted_neutral and mode == .early_recover and
+        transform.neutral[1] == 1 and @min(transform.neutral[0], transform.neutral[2]) < 1;
     for (input[0..count], output[0..count], 0..) |src, *dst, i| {
         var camera = headroom.unpack(src);
         if (unity) camera = colour_response.balanceHighlights(camera);
-        if (recover) camera = headroom.recoverAt(input[0..count], width, i, camera, transform.neutral);
+        if (recover) {
+            const spatial = headroom.recoverAt(input[0..count], width, i, camera, transform.neutral);
+            camera = if (fit_patch) colour_response.patchHighlights(camera, transform.neutral, spatial, ramp) else spatial;
+        }
         var rgb = if (preserve)
             headroom.develop(transform, camera, ramp, profile.look, patch, early) catch return 4
         else blk: {
