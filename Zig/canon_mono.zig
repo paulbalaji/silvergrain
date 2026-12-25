@@ -87,12 +87,11 @@ fn plusOne(code: u16) u16 {
     return @import("warp_probe.zig").quantize(@as(f64, @floatFromInt(lifted)) - ramp / 8);
 }
 
-/// Workers have finished. Read the unmodified grey from red and
-/// stage the correction in green so no second frame is needed.
-pub fn finish(pixels: [][4]u16, width: usize, mode: enum { sensor_shoulder, plus_one }) void {
+const Mode = enum { sensor_shoulder, plus_one };
+
+fn correctRows(pixels: [][4]u16, width: usize, mode: Mode, first: usize, end: usize) void {
     const height = pixels.len / width;
-    std.debug.assert(width >= 3 and height >= 3 and pixels.len % width == 0);
-    for (0..height) |y| {
+    for (first..end) |y| {
         const rows = taps(y, height);
         for (0..width) |x| {
             const cols = taps(x, width);
@@ -125,12 +124,53 @@ pub fn finish(pixels: [][4]u16, width: usize, mode: enum { sensor_shoulder, plus
                     }
                 }
             }
-            centre[1] = corrected(centre[0], low, maximum - minimum, small, large, if (mode == .plus_one) sum else null);
+            const adjusted = corrected(centre[0], low, maximum - minimum, small, large, if (mode == .plus_one) sum else null);
+            centre[1] = if (mode == .plus_one) plusOne(adjusted) else adjusted;
         }
     }
-    for (pixels) |*p| {
-        const code = if (mode == .plus_one) plusOne(p[1]) else p[1];
-        p.* = .{ code, code, code, p[3] };
+}
+
+/// Each strip reads only red, including the two-row halo at either
+/// edge, and stages its own corrections in green. Wait for all reads
+/// before replacing the original grey.
+pub fn finish(pixels: [][4]u16, width: usize, mode: Mode) void {
+    const height = pixels.len / width;
+    std.debug.assert(width >= 3 and height >= 3 and pixels.len % width == 0);
+    const workers = 8;
+    var threads: [workers - 1]std.Thread = undefined;
+    var started: usize = 0;
+    const span = height / workers;
+    if (!@import("builtin").single_threaded and span >= 8) {
+        for (&threads, 0..) |*thread, i| {
+            thread.* = std.Thread.spawn(.{}, correctRows, .{ pixels, width, mode, i * span, (i + 1) * span }) catch break;
+            started += 1;
+        }
+    }
+    // The caller takes the remainder, including any unstarted strips.
+    correctRows(pixels, width, mode, started * span, height);
+    for (threads[0..started]) |thread| thread.join();
+    for (pixels) |*p| p.* = .{ p[1], p[1], p[1], p[3] };
+}
+
+test "Canon detail strips preserve Bayer phase and the original two-row halo" {
+    const width = 13;
+    const height = 75; // Nine rows per strip, then three extra in the last.
+    var original: [width * height][4]u16 = undefined;
+    for (&original, 0..) |*p, i| {
+        const code: u16 = switch (i % 31) {
+            0 => 65535,
+            1 => 18432,
+            else => @intCast(30000 + (i * 617 % 2071)),
+        };
+        p.* = .{ code, code, code, @intCast(i) };
+    }
+    for ([_]Mode{ .sensor_shoulder, .plus_one }) |mode| {
+        var expected = original;
+        correctRows(&expected, width, mode, 0, height);
+        var actual = original;
+        finish(&actual, width, mode);
+        for (expected, actual) |p, out|
+            try std.testing.expectEqual([4]u16{ p[1], p[1], p[1], p[3] }, out);
     }
 }
 
