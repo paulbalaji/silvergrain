@@ -1,0 +1,167 @@
+"""Compare two renderers' 0 to +1 EV lightness changes with a repeated Lightroom Look.
+
+Use one-based frame numbers in completed controlled captures. Each candidate
+pair contains separate ProPhoto RGB16 renders in exposure order. Exit 1 if
+any response error increases, 2 for invalid or unregistered inputs.
+"""
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+
+if __package__:
+    from . import prophoto, reference_run, reference_score, registration
+else:
+    import prophoto
+    import reference_run
+    import reference_score
+    import registration
+
+
+def _target(root, index, *, plus, monochrome):
+    manifest, build = reference_run.validate(root, look_plus_one=plus)
+    frames = manifest["frames"]
+    if type(index) is not int or not 1 <= index <= len(frames):
+        raise ValueError("Expected a one-based frame number in each batch")
+    frame = frames[index - 1]
+    stage, key = ("mono", "monochrome") if monochrome else ("look", "color")
+    if key not in manifest:
+        raise ValueError(f"Expected an explicit {key} profile in both captures")
+
+    # validate() has checked the readback and exact repeats within this batch.
+    # As Shot can still resolve to different settings between captures.
+    with (root / "readback.tsv").open(newline="") as stream:
+        _, revision, _ = next(stream).strip().split("\t")
+        rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+        neutral = next(r for r in rows if r["stage"] == "neutral" and r["file"] == frame["file"])
+    settings = dict(lightroom=manifest["lightroom"], revision=revision, build=build,
+                    process=manifest["process"], profile=frame["profile"])
+    identity = frame["sha256"], manifest[key], neutral["Temperature"], neutral["Tint"]
+    return root / stage / Path(frame["file"]).with_suffix(".tif"), settings, identity
+
+
+def _separate(roots, candidates):
+    stages = reference_run.STAGES + ("look", "look_repeat", "mono", "mono_repeat", "off", "off_repeat")
+    seen = set()
+
+    def check(path):
+        stat = path.stat()
+        key = stat.st_dev, stat.st_ino
+        if key in seen:
+            raise ValueError("Use separate files for all candidates and capture exports")
+        seen.add(key)
+
+    for path in candidates:
+        check(path)
+        folder = path.resolve().parent
+        if folder.name in stages and (folder.parent / "manifest.json").is_file():
+            raise ValueError("Supply candidate renders separate from Lightroom captures")
+    for root in roots:
+        for stage in stages:
+            for path in (root / stage).glob("Frame*.tif"):
+                check(path)
+
+
+def _compare(reference, before, after, monochrome):
+    if monochrome:
+        # All three channels are equal. Use the same D50 conversion once per code.
+        gray = np.arange(65536, dtype=np.uint16)
+        light = prophoto.lab(np.repeat(gray[:, None], 3, axis=1))[:, 0]
+
+    def delta(pair, rows):
+        a, b = pair
+        if monochrome:
+            return light[b[rows, :, 0]] - light[a[rows, :, 0]]
+        return prophoto.lab(b[rows])[..., 0] - prophoto.lab(a[rows])[..., 0]
+
+    height, width = reference[0].shape[:2]
+    pixels = height * width
+    totals = np.zeros((2, 5))
+    strong = 0
+    for top in range(0, height, 128):
+        rows = slice(top, top + 128)
+        expected = delta(reference, rows)
+        mask = np.abs(expected) > 1
+        strong += np.count_nonzero(mask)
+        for row, pair in zip(totals, (before, after)):
+            actual = delta(pair, rows)
+            error = np.abs(actual - expected)
+            row += (np.square(error).sum(), error.sum(), np.count_nonzero(error >= 3),
+                    np.count_nonzero(mask & (actual * expected < 0)),
+                    np.count_nonzero(mask & (np.abs(actual) < .25)))
+
+    def metrics(row):
+        squared, absolute, tail, opposite, missed = row
+        return dict(rms=math.sqrt(squared / pixels), mae=float(absolute / pixels),
+                    ge3=int(tail), reversed=int(opposite), missed=int(missed))
+
+    old, new = map(metrics, totals)
+    return dict(space="L*", pixels=pixels, strong=int(strong), before=old, after=new,
+                worse=[key for key in old if new[key] > old[key]])
+
+
+def measure(zero, plus, before, after, *, monochrome=False):
+    low, settings, source = _target(*zero, plus=False, monochrome=monochrome)
+    high, adjusted, other = _target(*plus, plus=True, monochrome=monochrome)
+    if settings != adjusted:
+        raise ValueError("Lightroom build, process or camera profile changed")
+    if source != other:
+        raise ValueError("Expected the same RAW, Look profile and white balance")
+    _separate((zero[0], plus[0]), (*before, *after))
+
+    primary = {}
+
+    def align(name, a, b):
+        tiles = registration.tiles(a, b)
+        if not reference_score.aligned(tiles):
+            raise ValueError(f"{name} requires nine aligned tiles at zero displacement")
+        primary[name] = len(tiles)
+
+    def pair(files):
+        return tuple(prophoto.read_tiff(path, mmap=True) for path in files)
+
+    reference = pair((low, high))
+    align("reference", *reference)
+    if not reference_run.brightened(*reference):
+        raise ValueError("Expected a brighter Lightroom Look at +1 EV")
+    old, new = pair(before), pair(after)
+    for name, (a, b) in (("before", old), ("after", new)):
+        if monochrome and not all(reference_score.identical(rgb[..., :2], rgb[..., 1:]) for rgb in (a, b)):
+            raise ValueError("Expected equal-channel Monochrome renders")
+        align(name, a, b)
+        align(name + "_zero", a, reference[0])
+        align(name + "_plus", b, reference[1])
+    return dict(**settings, zero_frame=zero[1], plus_frame=plus[1], primary=primary,
+                look="Adobe Monochrome" if monochrome else "Adobe Color",
+                **_compare(reference, old, new, monochrome))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    look = parser.add_mutually_exclusive_group(required=True)
+    look.add_argument("--monochrome", action="store_true")
+    look.add_argument("--color", action="store_true")
+    for name in ("zero", "plus"):
+        parser.add_argument("--" + name, nargs=2, required=True, metavar=("DIR", "FRAME"))
+    for name in ("before", "after"):
+        parser.add_argument("--" + name, nargs=2, required=True, type=Path, metavar=("EV0", "EV1"))
+    args = parser.parse_args(argv)
+    try:
+        zero, plus = ((Path(root), int(index)) for root, index in (args.zero, args.plus))
+    except ValueError:
+        parser.error("Expected integer frame numbers")
+    try:
+        result = measure(zero, plus, args.before, args.after, monochrome=args.monochrome)
+    except ValueError as exc:
+        parser.error(str(exc))
+    except (OSError, TypeError, KeyError, IndexError, AttributeError):
+        parser.error("Cannot read comparison files or capture metadata")
+    print(json.dumps(result, allow_nan=False))
+    return int(bool(result["worse"]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -113,6 +113,8 @@ For [Basic](https://github.com/paulbalaji/silvergrain/issues/102), use a 276 pt 
 
 ### Verification and repeatable checks
 
+The [exposure comparison](reference-rendering.md#compare-the-change-from-0-to-1-ev) checks the lightness change from 0 to +1 EV for Adobe Color or Adobe Monochrome against repeated Lightroom exports. It measures controlled profile TIFFs separately from Develop edits.
+
 With two synthetic frames in a disposable catalogue, the running app opened Develop with D. An unbound increase left Exposure unchanged. Clicking the Exposure label bound the keys. Dragging Contrast and entering a signed Contrast value preserved that target. Decreasing still changed Exposure, including after navigating to the other photo. Clicking the Contrast label then switched the target. Minus changed Contrast from 0 to −5 and Undo restored it, leaving Exposure at −0.10. Equal pointer travel on the thumb changed Contrast by 32 units, compared with 24 after the initial jump on the rail. Separate offscreen checks covered active-only marking, persistence and pasting. The source checks include synthetic AppKit function and navigation events where a macOS desktop session is available.
 
 For the next pass, run these cases on each supported keyboard layout and log remaining differences in [the shortcut issue](https://github.com/paulbalaji/silvergrain/issues/45).

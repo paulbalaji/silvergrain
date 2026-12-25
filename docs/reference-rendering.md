@@ -739,6 +739,50 @@ contrast with a 33 × 33 mean lowered RMS on all three frames, but
 36 of 72 luminance gradient checks worsened. The renderer keeps
 the original treatment.
 
+### Compare the change from 0 to +1 EV
+
+A correction can improve both finished images and still make the exposure
+step less accurate. Compare two versions of the renderer against the same
+repeated Lightroom exports. Use controlled As Shot SDR renders with the
+same Look throughout. Keep untouched import and edited Develop tests separate.
+
+Use a normal capture and a second capture with `--look-plus-one`. Both
+must record the selected XMP digest. For Adobe Color, supply `--color`
+when preparing **both** captures. A zero-exposure run that records
+only the Look name cannot establish that the profile versions match.
+
+Supply the capture directories and one-based frame numbers. Here the
+same original is frame 4 at zero and frame 5 at +1 EV. Give each
+renderer’s two standalone ProPhoto RGB16 TIFFs in exposure order.
+Verify the candidate settings and source yourself. The TIFFs alone
+do not identify the RAW or exposure.
+
+```sh
+"$py" Scripts/exposure_response.py --monochrome \
+  --zero "$pair" 4 --plus "$plus" 5 \
+  --before "$old_zero" "$old_plus" \
+  --after "$new_zero" "$new_plus"
+```
+
+For Adobe Color use `--color` instead of `--monochrome`. The command
+validates both captures, checks the original, Lightroom version,
+process, profile and white balance, and requires all nine registration
+tiles to align in each comparison. Use separate files for the four
+renders and keep them outside the capture directories.
+
+For every pixel subtract the 0 EV L* from the +1 EV L* within each
+pair. Compare each renderer’s change with Lightroom’s. The JSON reports
+RMS and mean absolute error in L*, plus the count of absolute errors
+at least 3 L*. Where the reference changes by more than 1 L* in either
+direction, count opposite signs as reversed and changes smaller than
+0.25 L* in magnitude as missed. The counts can overlap.
+
+Exit 0 means no measure worsened, 1 lists regressions in `worse` and
+2 excludes invalid or unregistered comparisons. Use the separate
+[profile comparison](#measure-the-change-from-neutral) and absolute
+frame scores as well. A shared bias can cancel in this test, and L*
+alone does not measure colour accuracy.
+
 ### Controlled Monochrome measurements
 
 On 18 public exposures from six required bodies, plain luminance passed 0/18 and Monochrome replay passed 18/18. These are offline profile measurements. Keep them separate from app, import and Adobe Color scores. No public iPhone 18 Pro pair was available.
