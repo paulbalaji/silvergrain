@@ -47,6 +47,20 @@ class IPhoneImportTests(unittest.TestCase):
         self.assertEqual(self.output.read_bytes(), b"keep")
 
     @unittest.skipUnless(os.getenv("IPHONE_DNG"), "requires a rear iPhone 18 Pro linear DNG")
+    def test_corrupt_final_tile_leaves_no_partial_export(self):
+        raw = self.root / "damaged.DNG"
+        shutil.copyfile(os.environ["IPHONE_DNG"], raw)
+        with tifffile.TiffFile(raw) as dng:
+            linear, = (page for page in dng.pages[0].pages if page.photometric == 34892)
+            end = linear.dataoffsets[-1] + linear.databytecounts[-1]
+        with raw.open("r+b") as stream:
+            stream.seek(end - 2)
+            self.assertEqual(stream.read(2), b"\xff\xd9")
+            stream.seek(end - 1)
+            stream.write(b"\0")
+        self.assertIn(b"Could not render", self.reject(raw, self.output))
+
+    @unittest.skipUnless(os.getenv("IPHONE_DNG"), "requires a rear iPhone 18 Pro linear DNG")
     def test_embedded_profile_errors_never_fall_back(self):
         raw = self.root / "copy.DNG"
         shutil.copyfile(os.environ["IPHONE_DNG"], raw)
