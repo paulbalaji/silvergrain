@@ -2927,39 +2927,40 @@ py=.build/metrics-env/bin/python
 "$py" Scripts/zr_he.py "$nef" "$dcp" "$mono" "$ref" mono.tif --mode monochrome
 ```
 
-Use `import` only for the NIKKOR Z 28-135mm f/4 PZ. All three treatments
-apply its mandatory distortion, lateral chromatic aberration and shading
-corrections. The shading calculation uses the projected green source
-position and the distance from the optical centre to the farthest sensor
-corner. One measured lens polynomial dips to 0.999943 near the centre.
-The lossless path keeps its existing gain bounds and sampling coordinates.
+All three treatments apply the NIKKOR Z 28-135mm f/4 PZ lens's mandatory
+distortion, lateral chromatic aberration and shading corrections.
+Shading uses the projected green source position and the distance from
+the optical centre to the farthest sensor corner. One measured lens
+polynomial dips to 0.999943 near the centre. The lossless path keeps
+its existing gain bounds and sampling coordinates.
 
-For the NIKKOR Z 24-70mm f/2.8 S, use `color` or `monochrome` with optional
-lens corrections off. Both retain the optical shift and lateral colour
-correction. The import command rejects this lens. Lightroom enabled
-optional corrections on import and the initial reconstruction missed
-registration on both development frames. The
-[recovery command](#recover-an-unsupported-mosaic) still rejects any
-original that requires a warp.
+On the NIKKOR Z 24-70mm f/2.8 S, `import` models the observed Lightroom
+default with lens corrections enabled. Optional distortion and shading
+use the centred sensor diagonal. The radial scale keeps each sensor edge
+midpoint within the recorded crop. In the controlled `color` and
+`monochrome` comparisons, optional corrections are off. Both retain
+the optical shift and lateral colour correction. The
+[recovery command](#recover-an-unsupported-mosaic) still rejects originals
+that require a warp.
 
 We measured 13 [public originals](https://www.photographyblog.com/reviews/nikon_zr_review)
 against matching Lightroom Classic 16.1 process 15.4 repeat exports.
-Six used the 28-135mm and seven used the 24-70mm. Five additional
-24-70mm frames entered the controlled comparison after the initial
-eight. Each row includes every pixel of the supported frames. The
-import row excludes all seven 24-70mm frames.
+Six used the 28-135mm and seven used the 24-70mm. Each comparison
+includes every pixel of every frame. The same shoot informed the lens
+model. Only one 24-70mm frame used the wide end of the zoom.
 
 | As Shot, 0 EV | Passes | Average mean ΔE00 | Highest p95 ΔE00 | Lowest linear Y SSIM |
 | --- | ---: | ---: | ---: | ---: |
-| Untouched Adobe Color import | 6/6 | 0.535304 | 1.698581 | 0.997337 |
+| Untouched Adobe Color import | 13/13 | 0.511445 | 1.815216 | 0.997337 |
 | Controlled Adobe Color | 13/13 | 0.519066 | 1.972977 | 0.994108 |
 | Controlled Adobe Monochrome | 13/13 | 0.398475 | 1.526647 | 0.997625 |
 
-All 288 standard and 2,464 additional dense tiles aligned. On the eight
-initial conversions, the projected lens maps matched all 96 RGB radial
-coefficients at float32 precision. Six separate lossless import renders
-retained identical RGB16 pixels. These checks cover one HE★ shoot and
-do not establish Develop parity or other ISO settings.
+All 351 standard and 3,003 additional dense tiles aligned. On the eight
+initial conversions, the projected DNG lens maps matched all 96 RGB
+radial coefficients at float32 precision. The DNG map on the 24-70mm
+contains only the lateral colour correction. Six separate lossless
+import renders retained identical RGB16 pixels. Other sensitivities,
+lenses, shoots and Develop remain unverified.
 
 ## Recover an unsupported mosaic
 

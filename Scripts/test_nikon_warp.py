@@ -107,19 +107,47 @@ class NikonWarpTests(unittest.TestCase):
                 self.he_lens()
             self.records[tag][offset] = old
 
-    def test_optional_he_star_controlled_only(self):
+    def test_optional_he_star_treatments(self):
         model = "NIKKOR Z 24-70mm f/2.8 S"
         self.records[13][4], self.records[5][4] = 14, 1
         expected = nikon_warp.validate_info(self.info(), self.meta, he_star=True)
         np.testing.assert_array_equal(self.he_lens(model=model),
                                       [*expected[:2], 1, 0, 0, 0, *expected[6:], 0, 0, 0, 0, 1])
-        with self.assertRaisesRegex(ValueError, "registration"):
+        # Import needs a valid shading record even though the controlled
+        # profile and the unwarped mosaic do not use it.
+        with self.assertRaises(ValueError):
             self.he_lens(model=model, imported=True)
+        self.vignette()
+        actual = self.he_lens(model=model, imported=True)
+        np.testing.assert_array_equal(actual[:2], expected[:2])
+        np.testing.assert_array_equal(actual[6:12], expected[6:])
+        w, h = 6064, 4040
+        radius = np.hypot(w / 2 + .5 * w / (w - 1), h / 2 + .75 * h / (h - 1))
+        scale = radius / np.hypot(w / 2, h / 2)
+        ratio = scale * np.hypot(6048, 4032) / np.hypot(w, h)
+        np.testing.assert_allclose(actual[3:6], expected[3:6] * [ratio**2, ratio**3, ratio**4])
+        np.testing.assert_allclose(actual[12:], [scale**2/16, scale**4/8, -scale**6*3/16, scale**8/4, 3/8])
+        self.assertEqual(self.he_lens(model=model)[2], 1)
         with self.assertRaises(ValueError):
             self.he_lens(model=model, iso=200)
         self.records[13][4] = 3
         with self.assertRaises(ValueError):
             self.he_lens(model=model)
+
+    def test_edge_midpoint_limits_optional_import_scale(self):
+        meta = dict(self.meta, width=6064, height=4040)
+        lens = np.zeros(17)
+        lens[2] = 1.05
+        # Short edge constrains the scale before the long edge.
+        lens[3] = -.1
+        actual = nikon_warp._optional_import(lens.copy(), meta)
+        expected = 4032 / 4040 / (1 - .1 * 4040**2 / (6064**2 + 4040**2))
+        self.assertAlmostEqual(actual[2], expected)
+        lens[2] = .95
+        self.assertEqual(nikon_warp._optional_import(lens.copy(), meta)[2], .95)
+        lens[3] = -10
+        with self.assertRaises(ValueError):
+            nikon_warp._optional_import(lens, meta)
 
     def test_bad_records_and_optional_or_he_inputs(self):
         for tag, offset, value in [(5, 4, 1), (13, 4, 14), (8, 8, 0), (7, 52, 4), (5, 0, 0), (9, 0, 1)]:
