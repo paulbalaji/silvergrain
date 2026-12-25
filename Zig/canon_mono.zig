@@ -11,7 +11,10 @@ const RGB = [3]f64;
 // sector, blend in a grey projected from the synthetic hue chart before
 // both curves. The fraction falls to zero at cyan and magenta.
 pub fn project(look: enhanced.Look, response: *const profile.Response, linear: RGB) RGB {
-    const mapped = look.map(linear);
+    return projectMapped(look, response, look.map(linear));
+}
+
+fn projectMapped(look: enhanced.Look, response: *const profile.Response, mapped: RGB) RGB {
     const rgb = look.finish(curves.applyTone(mapped, response, profile.lookup));
     const red, const green, const blue = rgb;
     const next = @max(red, green);
@@ -49,6 +52,17 @@ test "5D IV Monochrome mixes only excess blue and projects it before both curves
     profile.sg_fitted_response(&response);
     for ([_]RGB{ @splat(0), @splat(0.25), @splat(1), .{ 1, 0, 1 }, .{ 0, 1, 1 }, .{ 0.2, 0.7, 0.3 } }) |rgb|
         try std.testing.expectEqual(profile.applyLook(look, &response, rgb), project(look, &response, rgb));
+
+    // Packing must leave the input to the detail passes unchanged.
+    for ([_]bool{ false, true }) |plus| {
+        const red = RGB{ 0.5, 0, 0 };
+        const code = scene.proPhoto(scene.luminance(project(look, &response, red)));
+        const pixel = pack(look, &response, red, plus);
+        try std.testing.expectEqual([3]u16{ code, code, code }, pixel[0..3].*);
+        try std.testing.expect(pixel[3] > 0);
+        try std.testing.expectEqual(0, pack(look, &response, @splat(0.25), plus)[3]);
+        try std.testing.expectEqual(0, pack(look, &response, .{ 1, 0, 0 }, plus)[3]);
+    }
 
     // Fully blue and halfway to magenta and cyan, at a nonzero floor.
     const samples = [_]RGB{ .{ 1, 1, 5 }, .{ 3, 1, 5 }, .{ 1, 3, 5 } };
@@ -333,4 +347,166 @@ test "the upright crop crosses the one percent threshold at sample 1043" {
     try std.testing.expect(!enough(1042, sites));
     try std.testing.expect(enough(1043, sites));
     try std.testing.expect(enough(1, 100));
+}
+
+// Fit to a synthetic 72-hue Lightroom sweep. Interpolate the position
+// between the minimum and maximum channel before either tone curve.
+fn chartGray(rgb: RGB) f64 {
+    const low = @min(rgb[0], rgb[1], rgb[2]);
+    const span = @max(rgb[0], rgb[1], rgb[2]) - low;
+    if (span == 0) return low;
+    const r = (rgb[0] - low) / span;
+    const g = (rgb[1] - low) / span;
+    const b = (rgb[2] - low) / span;
+
+    // One normalized channel is zero and another is one. Only the
+    // middle channel has a nonzero curvature term. Each hue sector
+    // is monotone and all six boundary values lie in (0,1).
+    const base = 12 + 25 * r + 87 * g - b * (7 * r + 27 * g);
+    const red = r * (1 - r) * (11 - 34 * r + 8 * (b - g));
+    const green = g * (1 - g) * (14 * g - 13 + 15 * (r - b));
+    const blue = b * (1 - b) * (16 + 10 * (g - r));
+    return low + span * ((base + red + green + blue) / 128);
+}
+
+fn smooth(v: f64) f64 {
+    const t = std.math.clamp(v, 0, 1);
+    return t * t * (3 - 2 * t);
+}
+
+// Carry a candidate lift in alpha through the usual detail and contrast
+// passes. Keep their original luminance inputs and both endpoints intact.
+pub fn pack(look: enhanced.Look, response: *const profile.Response, linear: RGB, plus: bool) [4]u16 {
+    const rgb = look.map(linear);
+    const y = scene.luminance(projectMapped(look, response, rgb));
+    const code = scene.proPhoto(y);
+    const unchanged = [4]u16{ code, code, code, 0 };
+    const high = @max(rgb[0], rgb[1], rgb[2]);
+    const low = @min(rgb[0], rgb[1], rgb[2]);
+    if (high <= 0 or high <= 2 * low or high >= 1) return unchanged;
+    const early = look.finish(@splat(profile.lookup(response, chartGray(rgb))))[0];
+    if (early <= y) return unchanged;
+    const alt = scene.proPhoto(y + (early - y) * smooth(1 - 2 * low / high) * smooth(2 - 2 * high));
+    const lift = if (plus) plusOne(alt) -| plusOne(code) else alt -| code;
+    return .{ code, code, code, lift };
+}
+
+test "5D IV chart projection preserves grays and hue sector boundaries" {
+    try std.testing.expectEqual(0.25, chartGray(@splat(0.25)));
+    const colors = [_]RGB{ .{ 1, 0, 0 }, .{ 1, 1, 0 }, .{ 0, 1, 0 }, .{ 0, 1, 1 }, .{ 0, 0, 1 }, .{ 1, 0, 1 } };
+    for (colors, [_]f64{ 37, 124, 99, 72, 12, 30 }) |rgb, factor|
+        try std.testing.expectEqual(factor / 128, chartGray(rgb));
+}
+
+// Count strong signals over a square, clipping the window to the frame.
+// Only alpha is read, so output RGB can be updated in place.
+fn Coverage(comptime radius: usize, comptime threshold: u16) type {
+    return struct {
+        columns: [6720]u16 = @splat(0),
+        count: usize = 0,
+        rows: usize = 0,
+
+        fn startRow(self: *@This(), pixels: []const [4]u16, width: usize, y: usize) void {
+            const height = pixels.len / width;
+            const end = @min(height, y + radius + 1);
+            self.rows = end - (y -| radius);
+            if (y > radius) {
+                const first = (y - radius - 1) * width;
+                for (self.columns[0..width], pixels[first..][0..width]) |*n, px| n.* -= @intFromBool(px[3] > threshold);
+            }
+            const first = if (y == 0) 0 else @min(height, y + radius);
+            for (first..end) |r| {
+                for (self.columns[0..width], pixels[r * width ..][0..width]) |*n, px| n.* += @intFromBool(px[3] > threshold);
+            }
+            self.count = 0;
+            for (self.columns[0..@min(radius, width)]) |n| self.count += n;
+        }
+
+        fn advance(self: *@This(), width: usize, x: usize) void {
+            if (x > radius) self.count -= self.columns[x - radius - 1];
+            if (x + radius < width) self.count += self.columns[x + radius];
+        }
+
+        fn fraction(self: *const @This(), width: usize, x: usize) f64 {
+            const samples = self.rows * (@min(width, x + radius + 1) - (x -| radius));
+            return @as(f64, @floatFromInt(self.count)) / @as(f64, @floatFromInt(samples));
+        }
+    };
+}
+
+// A broad patch must support the lift. The four adjacent sites balance
+// Bayer phases. Limit the change to 1024 codes, with up to 1024 more
+// when a majority of the smaller patch needs a large correction.
+pub fn finishProjection(pixels: [][4]u16, width: usize) void {
+    std.debug.assert(width > 0 and width <= 6720 and pixels.len % width == 0);
+    const height = pixels.len / width;
+    var broad = Coverage(128, 256){};
+    var core = Coverage(64, 1536){};
+    for (0..height) |y| {
+        broad.startRow(pixels, width, y);
+        core.startRow(pixels, width, y);
+        for (0..width) |x| {
+            broad.advance(width, x);
+            core.advance(width, x);
+            const i = y * width + x;
+            const p = &pixels[i];
+            const d = p[3];
+            if (d <= 128 or p[0] == 0) continue;
+            const gate = @min(1.0, 4 * broad.fraction(width, x) - 1);
+            if (gate <= 0) continue;
+            const weight = smooth(@as(f64, @floatFromInt(d - 128)) / 384);
+            const cross = 4 * @as(u32, d) + pixels[if (y == 0) i else i - width][3] +
+                pixels[if (y + 1 == height) i else i + width][3] + pixels[if (x == 0) i else i - 1][3] +
+                pixels[if (x + 1 == width) i else i + 1][3];
+            const signal = @as(f64, @floatFromInt(cross)) / 8;
+            const lift = 1024 * signal / @sqrt(signal * signal + 1024 * 1024);
+            const extra = 1024 * smooth(2 * core.fraction(width, x) - 1);
+            const step = @import("warp_probe.zig").quantize((lift + extra) * weight * gate);
+            const code = p[0] +| step;
+            if (code < 65535) p[0..3].* = @splat(code);
+        }
+    }
+    for (pixels) |*p| p[3] = 65535;
+}
+
+test "lift clamps the cross, softens small signals and protects endpoints" {
+    var pixels: [7][4]u16 = undefined;
+    for (&pixels, [_]u16{ 1024, 32, 1024, 0, 6000, 6000, 6000 }) |*p, d| p.* = .{ 100, 100, 100, d };
+    pixels[4][0..3].* = @splat(0);
+    pixels[5][0..3].* = @splat(65000);
+    finishProjection(&pixels, 7);
+    for (pixels, [_]u16{ 776, 100, 716, 100, 0, 65000, 1109 }) |p, y|
+        try std.testing.expectEqual([4]u16{ y, y, y, 65535 }, p);
+}
+
+test "lift requires more than a quarter of in-frame sites above 256" {
+    var pixels: [4][4]u16 = @splat(.{ 40, 40, 40, 256 });
+    pixels[0][3] = 512;
+    finishProjection(&pixels, 2);
+    for (pixels) |p| try std.testing.expectEqual([4]u16{ 40, 40, 40, 65535 }, p);
+}
+
+test "5D IV projection counts only in-frame sites as the window moves" {
+    var pixels: [5 * 4][4]u16 = @splat(.{ 10, 10, 10, 0 });
+    pixels[0][3] = 257;
+    pixels[12][3] = 257;
+    pixels[19][3] = 256;
+    var window = Coverage(1, 256){};
+    for (0..4) |y| {
+        window.startRow(&pixels, 5, y);
+        for (0..5) |x| {
+            window.advance(5, x);
+            var count: usize = 0;
+            var n: usize = 0;
+            for (pixels, 0..) |px, i| {
+                if (@max(x, i % 5) - @min(x, i % 5) > 1 or @max(y, i / 5) - @min(y, i / 5) > 1) continue;
+                count += @intFromBool(px[3] > 256);
+                n += 1;
+            }
+            try std.testing.expectEqual(@as(f64, @floatFromInt(count)) / @as(f64, @floatFromInt(n)), window.fraction(5, x));
+        }
+    }
+    @memset(&pixels, .{ 100, 100, 100, 2048 });
+    finishProjection(&pixels, 5);
+    for (pixels) |px| try std.testing.expectEqual([4]u16{ 2040, 2040, 2040, 65535 }, px);
 }

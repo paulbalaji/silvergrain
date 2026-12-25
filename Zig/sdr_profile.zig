@@ -197,6 +197,7 @@ pub const Render = struct {
     canon_bias: f64 = 0,
     canon_early: bool = false,
     canon_mono_pass: bool = false,
+    canon_projection: ?bool = null,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
     gr3_mono_pass: bool = false,
@@ -509,6 +510,11 @@ pub const Render = struct {
                 }
             } else {
                 for (self.rgba[start..end], start..) |*out, i| {
+                    if (self.canon_projection) |plus| {
+                        const source = plain.linearPixel(i) catch return;
+                        out.* = canon_mono.pack(self.look.?, self.response, source, plus);
+                        continue;
+                    }
                     const linear = plain.develop(i) catch return;
                     const rgb: Camera = switch (self.treatment) {
                         .srgb => encode(linear),
@@ -1014,6 +1020,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         .response = &response,
         .sensor = .{ .canon5d4 = patch },
         .canon_mono_pass = mono and paired,
+        .canon_projection = if (mono and paired and look != null and !needs_shoulder and shadows.storage == null) perturbed else null,
         .import_iso = if (imported) input.iso else 0,
         .look = look,
         .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
@@ -1059,6 +1066,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     // camera buffers have been released. Replays supply their own pass.
     if (job.canon_mono_pass) {
         @import("mono_contrast.zig").finish(allocator, job.rgba, w, .canon5d4) catch return 7;
+        if (job.canon_projection != null) canon_mono.finishProjection(job.rgba, w);
         return 0;
     }
     if (color_detail) {

@@ -3068,6 +3068,52 @@ checked in six luminance ranges, seven of 18 ranges gained spurious
 edges and one gained missed edges. The largest spurious increase
 was 696 of 136,445 flat pairs in linear Y from 1/16 to below 1/8.
 
+#### Check saturated colours in 5D Mark IV Monochrome
+
+On upright ISO 100 originals with neither shadow reconstruction nor
+sensor highlight recovery, some saturated colours still rendered too
+dark. The largest errors came from a compact region that a grid of
+sampled patches missed. Compare the whole frame at both exposures.
+
+Use the same Adobe Monochrome commands as above. Keep the existing
+blue projection and contrast inputs. A second gray estimate uses a
+72-hue synthetic Lightroom sweep to place gray between the lowest
+and highest mapped channels before both curves. Fade the difference
+in above 50% saturation and out as the brightest channel approaches
+white. Carry only positive differences through the detail passes.
+
+Apply the lift where more than a quarter of a 257 × 257 window
+needs over 256 RGB16 codes. Average the centre with the mean of its
+four neighbours. Limit the lift smoothly to 1,024 codes. Allow up to
+1,024 more when over half of a 129 × 129 window needs more than 1,536.
+Keep black and white fixed. Applying the estimate without enough
+spatial support reduced the error tail but reversed more edges.
+
+Against Lightroom Classic 16.1, process 15.4, five of the 22 repeatable
+renders above changed. Three originals changed at reset and two of
+those changed at +1 EV. The two +1 originals came from one shoot.
+Compare against the previous blue and contrast correction. Each
+frame has 30,105,600 pixels.
+
+| EV | Changed renders | Pixels compared | ΔE00 ≥ 3 before | ΔE00 ≥ 3 after |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 3 | 90,316,800 | 12,537 | 11,687 |
+| +1 | 2 | 60,211,200 | 79,811 | 36,392 |
+
+Mean and p95 ΔE00, linear Y RMS error and gradient error fell on
+each changed render. Y SSIM rose. Missed, reversed and spurious
+edges fell on each frame and black and white masks matched exactly.
+
+Only one changed original had identical Lightroom neutral anchors
+across the two exposure batches. On this standard CR2, errors of at
+least 3 L* in the 0 to +1 EV response fell from 60,483 to 44,501.
+After subtracting each renderer’s own neutral change, that count
+fell from 59,905 to 37,813. Exclude the Dual Pixel primary image
+from this paired comparison because its anchors differed. The third
+original had only a repeatable reset comparison. These are calibration
+results for profile TIFFs. Import, Adobe Color and the calibrated
+replay keep their previous processing.
+
 #### Check textured 5D Mark IV imports at ISO 100
 
 Run `--5d4-import` above against the untouched Lightroom Classic 16.1
