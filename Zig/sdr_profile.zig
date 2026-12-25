@@ -986,6 +986,7 @@ fn runProfile(settings: Render) c_int {
     }
     defer if (job.decode) |table| allocator.destroy(table);
     job.render() catch return 7;
+    if (job.treatment == .sony_mono_noise) @import("sony_mono_detail.zig").finish(job.rgba, job.width);
     return 0;
 }
 

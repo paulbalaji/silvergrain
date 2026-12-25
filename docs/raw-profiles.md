@@ -4547,7 +4547,8 @@ pixels the count at ΔE00 ≥ 3 fell from 5,965,783 to 5,408,009. Black
 disagreements rose from 31,452 to 31,468. White disagreements held at 94,297.
 
 The remaining lossless frame is the single ISO 12800 example. The last
-row uses [signed reconstruction and contrast](#test-lossless-sony-monochrome-at-iso-12800).
+row uses [signed reconstruction and contrast](#test-lossless-sony-monochrome-at-iso-12800)
+before the [detail correction](#recover-sony-monochrome-detail-at-iso-12800).
 
 | ISO 12800 treatment | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
 |---|---:|---:|---:|---:|---:|---:|
@@ -4651,13 +4652,65 @@ but reversed 158 more colour changes over 327,355,360 adjacent pairs.
 | Adobe Color | 4.868943 | 11.807021 | 0.964167 |
 | Adobe Color filtered | 3.695078 | 8.773585 | 0.981963 |
 | Adobe Monochrome | 1.649920 | 4.528114 | 0.949356 |
-| Adobe Monochrome filtered | 1.008979 | 2.773677 | 0.980913 |
+| Adobe Monochrome filtered before detail correction | 1.008979 | 2.773677 | 0.980913 |
 
 Filtering Adobe Color missed 3,537 more colour changes in the darkest
 band. Removing the existing Monochrome contrast correction reduced missed
 luminance changes by 35,618 but raised mean ΔE00 to 1.192616 and p95 to
 3.115097, and lowered Y SSIM to 0.977690. One noisy scene cannot establish
 a general noise correction. Monochrome still omits the Look’s +8 Clarity.
+
+#### Recover Sony Monochrome detail at ISO 12800
+
+`--a7iv-mono-noise` now corrects fine detail after signed reconstruction
+and contrast. We compared the same public lossless ARW at two exposure
+settings against separate Lightroom Classic 16.1 Monochrome repeats.
+Each row covers 32,741,376 pixels.
+
+| Exposure | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after | Pixels at ΔE00 ≥ 3 before | Pixels at ΔE00 ≥ 3 after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 EV | 0.670087 | 0.615432 | 2.022622 | 1.884099 | 0.990502 | 0.992178 | 378,401 | 298,972 |
+| +1 EV | 1.008979 | 0.898536 | 2.773677 | 2.497457 | 0.980913 | 0.984633 | 1,242,877 | 892,774 |
+
+The 0 EV render passed. At +1 EV, only Y SSIM missed the 0.99 target.
+Both repeated exactly in RGB16 and aligned on all 9 required and 77
+dense tiles. Black and white masks stayed identical. Missed, reversed
+and spurious Y changes and mean absolute gradient error fell in each
+of six brightness bands at both settings, over 65,471,072 adjacent
+pairs per render. After averaging 2×2 and 4×4 blocks in linear Y, all
+gradient totals improved, but 14 of the 96 band checks worsened. The
+largest increase was 141 extra misses among 2,606,631 strong changes
+at 0 EV after 2×2 averaging. Twelve other Sony comparisons including Adobe Color
+and untouched imports retained their previous RGB16 hashes.
+
+The filter reads encoded grey values in a 5×5 window. It groups neighbours
+by reflections about each axis, exchanging axes for red and blue sites
+and transposing the second green site to match the first. Each group
+contributes its mean minus the centre. The window mean blends two sets
+of weights linearly between codes 16384 and 49152, holding the nearest
+weights outside that interval. For a predicted change `d`, add
+`d / (1 + (d / 3072)²)` and round to the nearest code. Keep the original
+if either code is an endpoint or the result lies outside the original
+window range. Leave the two-pixel border alone.
+
+To reproduce the fit, use the +1 EV render before this step. Sample all
+four sites of each 2×2 block starting at (8, 8) every 32 pixels, with
+block origins below x = 6996 and y = 4660. Keep 9×9 source windows with
+codes strictly between 128 and 65407 and population standard deviation
+below 5000. At each of the 87,756 retained sites, subtract the window
+mean of (Lightroom minus render) from the centre difference. Use the 9×9
+source mean for the two blend weights during fitting. Divide the weighted
+5×5 predictors and target by 2048 and solve ridge regression without
+an intercept, adding 0.25 to the diagonal for each of red, pooled green
+and blue. Round group weights to multiples of 1/128 and divide evenly
+among taps.
+
+We compared variants on 7,957 separate 8×8 windows. Adding unscaled
+sensor differences raised 0 EV mean and p95 error. Scaling them with
+exposure improved the sampled results but required access to the original
+mosaic after projection. The grey filter uses the existing output buffer.
+Both settings informed selection on this one scene. A second
+high-ISO scene is still needed to assess generalisation.
 
 #### Compare a Sony import directly from the original
 
