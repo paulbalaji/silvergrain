@@ -127,7 +127,73 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
     if (overlaps) return error.OverlappingBuffers;
     for (raw) |sample| if ((!levels.allow_zero and sample == 0) or sample > levels.white) return error.InvalidSample;
 
-    for (0..height) |y| {
+    const frame = Frame{
+        .raw = raw,
+        .width = width,
+        .height = height,
+        .output = output,
+        .neutral = neutral,
+        .noise = noise,
+    };
+    const parallel = raw.len >= 256 * 1024 and height >= workers * 2;
+    runPass(levels, .green, &frame, parallel);
+    runPass(levels, .colour, &frame, parallel);
+}
+
+const Frame = struct {
+    raw: []const u16,
+    width: usize,
+    height: usize,
+    output: [][3]u16,
+    neutral: [3]f64,
+    noise: Q3Noise,
+};
+
+const workers = 8;
+const Pass = enum { green, colour };
+
+fn runPass(comptime levels: Levels, comptime pass: Pass, frame: *const Frame, parallel: bool) void {
+    const Worker = struct {
+        fn run(image: *const Frame, begin: usize, end: usize) void {
+            if (pass == .green)
+                greenRows(levels, image, begin, end)
+            else
+                colourRows(levels, image, begin, end);
+        }
+    };
+    if (@import("builtin").single_threaded or !parallel) return Worker.run(frame, 0, frame.height);
+
+    // Green reads only the mosaic. Colour reads entire RGB neighbours up
+    // to one row away, so leave one read-only row between writing workers.
+    const span = frame.height / workers;
+    const gap: usize = @intFromBool(pass == .colour);
+    var threads: [workers - 1]std.Thread = undefined;
+    var started: usize = 0;
+    for (&threads, 0..) |*thread, i| {
+        const begin = i * span;
+        thread.* = std.Thread.spawn(.{}, Worker.run, .{ frame, begin, begin + span - gap }) catch break;
+        started += 1;
+    }
+    // The caller owns the tail, including all ranges that failed to start.
+    Worker.run(frame, started * span, frame.height);
+    for (threads[0..started]) |thread| thread.join();
+
+    if (pass == .colour) {
+        for (0..started) |i| {
+            const boundary = (i + 1) * span;
+            Worker.run(frame, boundary - 1, boundary);
+        }
+    }
+}
+
+fn greenRows(comptime levels: Levels, frame: *const Frame, begin: usize, end: usize) void {
+    const raw = frame.raw;
+    const width = frame.width;
+    const height = frame.height;
+    const output = frame.output;
+    const neutral = frame.neutral;
+    const noise = frame.noise;
+    for (begin..end) |y| {
         var rows: [5][]const u16 = undefined;
         for (neighbors(y, height), &rows) |j, *row| row.* = raw[j * width ..][0..width];
         for (0..width) |x| {
@@ -163,12 +229,18 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
             }
         }
     }
+}
 
-    const chroma = Chroma{ .raw = raw, .strength = noise.colourStrength() };
+fn colourRows(comptime levels: Levels, frame: *const Frame, begin: usize, end: usize) void {
+    const width = frame.width;
+    const height = frame.height;
+    const output = frame.output;
+    const neutral = frame.neutral;
+    const chroma = Chroma{ .raw = frame.raw, .strength = frame.noise.colourStrength() };
 
     // Fill only missing red and blue. Keep the additive estimate at
     // the border and at clipped centres.
-    for (0..height) |y| {
+    for (begin..end) |y| {
         const ys = neighbors(y, height);
         const above = ys[1] * width;
         const below = ys[3] * width;
@@ -427,6 +499,32 @@ inline fn average(comptime levels: Levels, rgb: []const [3]u16, neutral: [3]f64,
 
 const testing = std.testing;
 const test_neutral = [3]f64{ 0.5, 1, 0.625 };
+
+test "Bayer row workers match serial interpolation across odd seams and an uneven tail" {
+    const w = 31;
+    const h = 43;
+    var raw: [w * h]u16 = undefined;
+    for (&raw, 0..) |*code, i| code.* = if (i % 29 == 0) 16383 else @intCast(1 + (i * 3571) % 16383);
+    var expected: [w * h][3]u16 = undefined;
+    var actual: [w * h][3]u16 = undefined;
+    var frame = Frame{
+        .raw = &raw,
+        .width = w,
+        .height = h,
+        .output = &expected,
+        .neutral = test_neutral,
+        .noise = .{ .iso = 3200, .colour = true },
+    };
+    inline for (.{ q3_levels, Levels{ .black = 512, .relative = true }, Levels{ .black = 512, .edge_green = true } }) |levels| {
+        frame.output = &expected;
+        runPass(levels, .green, &frame, false);
+        runPass(levels, .colour, &frame, false);
+        frame.output = &actual;
+        runPass(levels, .green, &frame, true);
+        runPass(levels, .colour, &frame, true);
+        try testing.expectEqualSlices([3]u16, &expected, &actual);
+    }
+}
 
 test "flat RGGB colour extends through mirrored borders and the smallest tile" {
     const tile = [_]u16{ 1024, 8192, 8192, 15000 };
