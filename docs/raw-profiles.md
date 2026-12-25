@@ -5383,6 +5383,42 @@ Eleven Adobe Color previews missed p95, eight missed the mean and two
 missed SSIM. These counts overlap. Check colour detail at high-contrast
 edges before considering this path for the workspace.
 
+#### Check colour detail at both resolutions
+
+Add `--refine` to the Adobe Color command to render the same source twice.
+The second pass uses the full 24 MP [GR III import](#compare-gr-iii-imports-at-iso-100-to-400)
+and reduces its output in linear light. This costs a full import and an
+extra RGB16 frame. The top-level score measures a blend of the two previews.
+The JSON also contains the separate `native` and `reduced` scores. All
+three previews must align. A threshold miss on a component alone does
+not disqualify the blend.
+
+The blend starts with the native result. For a D50 Lab distance *d*
+between the two previews, the reduced sample contributes
+`0.5 / (1 + d² / 4)`. At two Lab units its share falls to one quarter.
+This limits false colour where the mosaic reduction loses edge detail.
+Keep native pixels at channel limits and reject edits that create new
+limits. Neither render nor the blend reads Lightroom pixels.
+
+This follow-up reused all 34 originals after examining the misses.
+There was no new holdout. All 918 tiles aligned. Each column averages
+one whole-frame value per original.
+
+| Adobe Color at 2048 px | Passes | Mean ΔE00 | Frame p95 ΔE00 | Linear Y SSIM | Linear Y RMSE |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reduce the mosaic first | 22/34 | 0.833066 | 2.533320 | 0.994788 | 0.006590 |
+| Reduce the full import | 34/34 | 0.563486 | 1.404455 | 0.999400 | 0.002050 |
+| Combine both previews | 34/34 | 0.550601 | 1.379575 | 0.998928 | 0.002463 |
+
+The blend improved all four measures over the reduced mosaic on every
+original. Endpoint disagreements still rose on six originals at black
+and five at white. The blend retains the full import's endpoint masks.
+Against the full import it improved mean ΔE00 on 21 and p95
+on 20, but increased Y RMSE on all 34. Keep the native import unchanged.
+The reduced path samples black on an upright grid, so changing only EXIF
+orientation can shift shadow values. These comparisons use the original
+orientation tags throughout.
+
 ### Render a GR III SDR comparison
 
 The [GR III TIFF export](../README.md#export-a-gr-iii-profile-tiff) in the

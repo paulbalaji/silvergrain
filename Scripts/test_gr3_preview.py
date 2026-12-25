@@ -151,6 +151,7 @@ class PreviewTests(unittest.TestCase):
                     patch.object(preview, "_render") as render, patch.object(preview, "shrink") as shrink, \
                     patch.object(preview.registration, "tiles", return_value=tiles), \
                     patch.object(preview.reference_score, "_measure", return_value=(metrics, {})):
+                render.return_value.shape = (h, w, 3)
                 status = preview.main([*map(str, self.inputs), option, str(path)])
                 report = json.loads(output.getvalue())
                 self.assertEqual((report["scope"], report["look"]), ("preview", look))
@@ -159,3 +160,48 @@ class PreviewTests(unittest.TestCase):
                 self.assertEqual(shrink.call_args.args[1:], (w, h))
                 self.assertEqual((status, report["eligible"], report["passed"]),
                                  (expected, expected != 2, expected == 0))
+
+    def test_refinement_requires_color_and_uses_native_import_flags(self):
+        with self.assertRaisesRegex(ValueError, "Adobe Color"):
+            preview.score(*self.inputs, mono=self.mono, refine=True)
+        self.lib.sg_gr3_sdr.return_value = 9
+        with self.assertRaisesRegex(ValueError, "stage 9"):
+            preview._render(self.lib, b"raw", b"dcp", (b"table", 5, b"curve", 5),
+                            6, 4, False, native=True)
+        self.assertEqual(self.lib.sg_gr3_sdr.call_args.args[-4:], (False, True, False, False))
+        self.lib.sg_gr3_preview.assert_not_called()
+
+    def test_refinement_preserves_native_limits_and_rejects_large_disagreement(self):
+        native = np.full((65, 4, 3), 30000, dtype=np.uint16)
+        native[:, 0, 1] = 0
+        native[:, 1, 0] = 65535
+        reduced = np.full_like(native, 30100)
+        reduced[:, 3] = (1000, 60000, 65000)
+        result = preview._refine(reduced, native)
+        np.testing.assert_array_equal(result[:, :2], native[:, :2])
+        self.assertTrue(np.all((30030 < result[:, 2]) & (result[:, 2] < 30060)))
+        self.assertLess(abs(result[:, 3].astype(int) - 30000).max(), 30)
+        np.testing.assert_array_equal(result[0], result[-1])
+
+    def test_refinement_reports_both_controls_and_requires_alignment(self):
+        aligned = [dict(status="ok", dx=0, dy=0) for _ in range(9)]
+        moved = [*aligned[:-1], dict(status="ok", dx=1, dy=0)]
+        good = dict(delta_e_00_mean=0.5, delta_e_00_p95=1, ssim_y=1)
+        miss = dict(good, delta_e_00_p95=4)
+        for shift in (0, 1, 2):
+            registrations = [aligned, aligned, aligned]
+            if shift:
+                registrations[shift] = moved
+            with self.subTest(shift=shift), patch.object(preview, "_dimensions", return_value=(6, 4)), \
+                    patch.object(preview, "_render", return_value=self.rgb) as render, \
+                    patch.object(preview, "shrink", return_value=self.rgb), \
+                    patch.object(preview.registration, "tiles", side_effect=registrations), \
+                    patch.object(preview.reference_score, "_measure",
+                                 side_effect=[(good, {}), (miss, {}), (good, {})]):
+                result = preview.score(*self.inputs, color=self.color, refine=True)
+                self.assertEqual(render.call_args.args[-3:], (6, 4, False))
+                self.assertEqual(render.call_args.kwargs, dict(native=True))
+                self.assertEqual(result["method"], "two-scale")
+                self.assertFalse(result["reduced"]["passed"])
+                self.assertEqual(result["native"]["eligible"], shift != 2)
+                self.assertEqual((result["passed"], result["eligible"]), (not shift, not shift))

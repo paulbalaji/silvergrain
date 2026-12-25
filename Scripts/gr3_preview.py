@@ -3,6 +3,8 @@
 Use the same 0 EV, As Shot treatment for both references. Metrics on an
 unaligned preview are diagnostic only. Exit 0 for a preview pass, 1 for
 a threshold miss and 2 for invalid inputs or failed registration.
+--refine adds a full-size Adobe Color import render and scores the
+two-scale result alongside both component previews.
 """
 import argparse
 import ctypes as ct
@@ -68,14 +70,20 @@ def _dimensions(lib, raw):
     return width.value, height.value
 
 
-def _render(lib, raw, dcp, look, w, h, mono):
-    kernel = lib.sg_gr3_preview
+def _render(lib, raw, dcp, look, w, h, mono, *, native=False):
+    if native:
+        kernel = lib.sg_gr3_sdr
+        # Adobe Color import, with the normal detail path at 0 EV.
+        flags = (False, True, False, False)
+    else:
+        kernel = lib.sg_gr3_preview
+        flags = (mono,)
     blob = [ct.c_char_p, ct.c_size_t]
     output = np.ctypeslib.ndpointer(np.uint16, shape=(h, w, 4), flags="C_CONTIGUOUS,WRITEABLE")
-    kernel.argtypes = [*blob, *blob, output, ct.c_size_t, ct.c_size_t, *blob, *blob, ct.c_bool]
+    kernel.argtypes = [*blob, *blob, output, ct.c_size_t, ct.c_size_t, *blob, *blob, *([ct.c_bool] * len(flags))]
     kernel.restype = ct.c_int
     rgba = np.empty((h, w, 4), dtype=np.uint16)
-    status = kernel(raw, len(raw), dcp, len(dcp), rgba, w, h, *look, mono)
+    status = kernel(raw, len(raw), dcp, len(dcp), rgba, w, h, *look, *flags)
     if status:
         raise ValueError(f"GR III preview failed (stage {status})")
     if rgba[..., 3].min() != 65535:
@@ -83,7 +91,37 @@ def _render(lib, raw, dcp, look, w, h, mono):
     return rgba[..., :3]
 
 
-def score(source, dcp, reference, repeat, *, color=None, mono=None):
+def _refine(reduced, native):
+    """Use the reduced estimate only where the two scales agree in D50 Lab."""
+    result = np.empty_like(native)
+    for top in range(0, len(native), 64):
+        rows = slice(top, top + 64)
+        base = prophoto.lab(native[rows])
+        delta = prophoto.lab(reduced[rows]) - base
+        # Equal shares at zero distance. At two Lab units the reduced
+        # share halves, limiting false colour along high-contrast edges.
+        distance2 = np.sum(delta * delta, axis=2, keepdims=True)
+        weight = 0.5 / (1 + distance2 / 4)
+        result[rows] = prophoto.from_lab(base + weight * delta, native[rows])
+    return result
+
+
+def _report(candidate, target, name):
+    h, w = candidate.shape[:2]
+    tiles = registration.tiles(candidate, target)
+    eligible = reference_score.aligned(tiles)
+    metrics, endpoints = reference_score._measure(candidate, target)
+    report = dict(scope="preview", look=name, width=w, height=h, pixels=w*h,
+                  eligible=eligible, passed=eligible and reference_score._passes(metrics),
+                  metrics=metrics, endpoint_channels=endpoints, tiles=tiles)
+    if not eligible:
+        report["error"] = "Expected nine reliable preview tiles at zero displacement"
+    return report
+
+
+def score(source, dcp, reference, repeat, *, color=None, mono=None, refine=False):
+    if refine and mono is not None:
+        raise ValueError("Refinement requires an Adobe Color import")
     if (color is None) == (mono is None):
         raise ValueError("Choose one of --import-color or --mono")
     if reference.samefile(repeat):
@@ -108,16 +146,18 @@ def score(source, dcp, reference, repeat, *, color=None, mono=None):
         raise ValueError("Monochrome RGB channels differ")
 
     w, h = (2048, 1366) if width > height else (1366, 2048)
-    candidate = _render(lib, raw, dcp.read_bytes(), look, w, h, monochrome)
+    profile = dcp.read_bytes()
+    reduced = _render(lib, raw, profile, look, w, h, monochrome)
     target = shrink(a, w, h)
-    tiles = registration.tiles(candidate, target)
-    eligible = reference_score.aligned(tiles)
-    metrics, endpoints = reference_score._measure(candidate, target)
-    report = dict(scope="preview", look=name, width=w, height=h, pixels=w*h,
-                  eligible=eligible, passed=eligible and reference_score._passes(metrics),
-                  metrics=metrics, endpoint_channels=endpoints, tiles=tiles)
-    if not eligible:
-        report["error"] = "Expected nine reliable preview tiles at zero displacement"
+    if not refine:
+        return _report(reduced, target, name)
+
+    native = shrink(_render(lib, raw, profile, look, width, height, False, native=True), w, h)
+    report = _report(_refine(reduced, native), target, name)
+    report.update(method="two-scale", reduced=_report(reduced, target, name),
+                  native=_report(native, target, name))
+    if not report["reduced"]["eligible"] or not report["native"]["eligible"]:
+        report.update(eligible=False, passed=False, error="Unaligned component preview")
     return report
 
 
@@ -132,6 +172,8 @@ def main(argv=None):
                         help="Adobe Color XMP with untouched Lightroom import references")
     choice.add_argument("--mono", type=Path, metavar="XMP",
                         help="Adobe Monochrome XMP with controlled 0 EV Monochrome references")
+    parser.add_argument("--refine", action="store_true",
+                        help="Also render the full Adobe Color import and score a two-scale preview")
     args = parser.parse_args(argv)
     try:
         report = score(**vars(args))
