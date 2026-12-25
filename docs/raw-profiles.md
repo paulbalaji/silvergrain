@@ -818,6 +818,28 @@ Each of eight Bayer charts varies As Shot gains and includes 16 bands at 24 inpu
 
 `--patch-shoulder` replaces the fixed `--preserve-highlights` curve. The [Zig experiment](../Zig/profile_headroom.zig) interpolates six rounded knee and width pairs using the largest white balance multiplier times the linear baseline gain. The warm chart checks interpolation. Gains outside 1.5 to 4 are unsupported. Above the knee, compress the peak towards the knee plus one width with an exponential curve, retaining the relative middle channel. This is a hypothesis about neutral highlights. Develop exposure remains a separate experiment.
 
+### Export a controlled R6 Mark III TIFF
+
+Use the [File menu](../README.md#export-an-r6-mark-iii-profile-tiff) for Adobe Color or Adobe Monochrome. RenderPairs also accepts a neutral control. Each command takes one upright, full-size ISO 100 lossless DNG converted in Lightroom Classic and a matching local Adobe Standard DCP. Use a new output path for each render.
+
+```sh
+Scripts/zig.sh render -- --r6-sdr "$dng" "$canon_dcp" neutral.tif
+Scripts/zig.sh render -- --r6-sdr "$dng" "$canon_dcp" color.tif "$color_xmp"
+Scripts/zig.sh render -- --r6-sdr "$dng" "$canon_dcp" mono.tif "$mono_xmp"
+```
+
+The Zig decoder reads the 7144 × 4760 RGGB mosaic. It keeps four columns and two rows outside the active area for relative interpolation. Red and blue gains come from AsShotNeutral. It applies the mandatory per-channel warp, uses the DNG calibration and exposure offset and writes the 6960 × 4640 crop in 16-bit ProPhoto RGB. The app and RenderPairs share this path. Neither needs LibRaw for these DNGs. Direct CR3 profile TIFFs, optional distortion and shading, Develop edits and +1 EV are outside this command. Monochrome omits +8 Clarity.
+
+On twelve public ISO 100 conversions from the three tested lenses, all 36 controlled renders passed against matching, repeatable Lightroom Classic 16.1 exports at process 15.4. The prior column uses the offline DHT/DCB reconstruction below on the same frames. Each value averages twelve full-frame measurements. Lower ΔE00 is better.
+
+| Treatment at 0 EV | Prior mean ΔE00 | Native mean ΔE00 | Prior p95 ΔE00 | Native p95 ΔE00 |
+|---|---:|---:|---:|---:|
+| Neutral | 0.565 | 0.429 | 1.317 | 1.033 |
+| Adobe Color | 0.639 | 0.511 | 1.591 | 1.306 |
+| Adobe Monochrome | 0.429 | 0.416 | 1.173 | 1.133 |
+
+Every frame improved on both colour measures, linear luminance RMSE and luminance SSIM. All 324 required tiles aligned at zero displacement. Of 2,772 additional tiles, 2,770 aligned and two remained inconclusive. These are the same development frames as the offline comparison. The untouched imports had inconsistent repeats and are excluded.
+
 ### Render a converted R6 Mark III DNG
 
 The offline renderer can take both sensor samples and calibration from one

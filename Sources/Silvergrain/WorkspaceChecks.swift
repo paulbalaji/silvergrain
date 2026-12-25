@@ -287,8 +287,25 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
                                        width: 7008, height: 4672)
     sonyDNG.exif = sony.exif
     guard sonyDNG.profileCamera == nil else { throw Failure("DNG selected for Sony ARW export") }
-    try catalogue.save([first, jpeg, ricoh, other, nikon, leica, canon, sony])
+    let r6Model = "Canon EOS R6 Mark III"
+    var r6 = try workspacePhoto(root.appending(path: "r6.DNG"), bytes: Data([17]), camera: r6Model,
+                                width: 6960, height: 4640)
+    guard r6.profileCamera == nil else { throw Failure("Missing R6 Mark III ISO") }
+    r6.exif = r6.cameraSettings
+    r6.exif?.iso = 200
+    guard r6.profileCamera == nil else { throw Failure("Unsupported R6 Mark III ISO") }
+    r6.exif?.iso = 100
+    var cr3 = try workspacePhoto(root.appending(path: "r6.CR3"), bytes: Data([18]), camera: r6Model,
+                                 width: 6960, height: 4640)
+    cr3.exif = r6.exif
+    try catalogue.save([first, jpeg, ricoh, other, nikon, leica, canon, sony, r6, cr3])
     let lib = try Library(catalogue: catalogue)
+    lib.select(cr3)
+    guard lib.profileSelection == nil, lib.profileExportTitle == nil else { throw Failure("CR3 selected for R6 DNG export") }
+    lib.select(r6)
+    guard lib.profileSelection?.id == r6.id, lib.profileSelection?.profileCamera == .r6,
+          lib.profileExportTitle == "Export R6 Mark III TIFF",
+          lib.proRAWSelection == nil else { throw Failure("R6 Mark III DNG selection") }
     lib.select(sony)
     guard lib.profileSelection?.id == sony.id, lib.profileSelection?.profileCamera == .a7iv,
           lib.profileExportTitle == "Export Sony α7 IV TIFF",

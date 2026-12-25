@@ -57,6 +57,10 @@ import Grain
             }
             return
         }
+        if CommandLine.arguments.dropFirst().first?.hasPrefix("--r6-") == true {
+            FileHandle.standardError.write(Data("R6 Mark III supports --r6-sdr at 0 EV only.\n".utf8))
+            exit(1)
+        }
         if let mode = CommandLine.arguments.dropFirst().first, mode == "--find-original" || mode == "--relink" {
             do {
                 try await locate(Array(CommandLine.arguments.dropFirst(2)), commit: mode == "--relink")

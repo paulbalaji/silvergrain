@@ -4,6 +4,7 @@ import GrainZig
 
 package enum ProfileCamera: String, Sendable {
     case canon5d4 = "5D Mark IV"
+    case r6 = "R6 Mark III"
     case gr3 = "GR III"
     case a7iv = "Sony α7 IV"
     case zr = "Nikon ZR"
@@ -18,6 +19,12 @@ package enum ProfileCamera: String, Sendable {
             }
             guard supported else { throw Failure("Expected a supported upright full-size 5D Mark IV CR2 at ISO 100.") }
             return "Canon EOS 5D Mark IV Adobe Standard"
+        case .r6:
+            let supported = raw.withUnsafeBytes { bytes in
+                sg_r6_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            }
+            guard supported else { throw Self.invalidR6 }
+            return "Canon EOS R6 Mark III Adobe Standard"
         case .gr3: return "RICOH GR III Adobe Standard"
         case .q3:
             let supported = raw.withUnsafeBytes { bytes in
@@ -47,6 +54,10 @@ package enum ProfileCamera: String, Sendable {
             }
         }
     }
+
+    fileprivate static let invalidR6 = Failure(
+        "Expected a supported upright lossless R6 Mark III DNG at ISO 100 with an RF20mm, RF45mm or RF50mm lens."
+    )
 }
 
 package enum ExportProfile: String, CaseIterable, Sendable {
@@ -79,6 +90,7 @@ extension Photo {
     package var profileCamera: ProfileCamera? {
         switch (format, camera.trimmingCharacters(in: .whitespacesAndNewlines)) {
         case ("CR2", "Canon EOS 5D Mark IV") where cameraSettings.iso == 100: .canon5d4
+        case ("DNG", "Canon EOS R6 Mark III") where cameraSettings.iso == 100: .r6
         case ("DNG", "RICOH GR III"): .gr3
         case ("DNG", "LEICA Q3") where (100...500).contains(cameraSettings.iso ?? 0): .q3
         case _ where proRAWCandidate: .iphone
@@ -120,6 +132,11 @@ extension Imaging {
                 guard sg_5d4_dimensions(source, bytes.count, &width, &height) else {
                     throw Failure("Expected a supported full-size 5D Mark IV CR2.")
                 }
+            case .r6:
+                guard !imported, !detail, !perturbed, !monoNeutral else {
+                    throw Failure("R6 Mark III DNG export supports controlled profiles at 0 EV only.")
+                }
+                (width, height) = (6960, 4640)
             case .q3:
                 (width, height) = try q3Dimensions(source, count: bytes.count)
             case .gr3:
@@ -148,6 +165,9 @@ extension Imaging {
                                 return sg_5d4_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                   table.baseAddress, table.count, points, curve.count, mono,
                                                   imported, perturbed, detail)
+                            case .r6:
+                                return sg_r6_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                 table.baseAddress, table.count, points, curve.count, mono)
                             case .q3:
                                 return sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                  table.baseAddress, table.count, points, curve.count, mono,
@@ -175,10 +195,12 @@ extension Imaging {
             }
             switch status {
             case 0: break
+            case 1 where camera == .r6: throw ProfileCamera.invalidR6
             case 1 where camera == .iphone: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
             case 1 where camera == .a7iv: throw Failure("Expected a supported upright full-size α7 IV ARW.")
             case 1 where camera == .zr: throw Failure("Expected a supported upright lossless Nikon ZR NEF.")
             case 4 where camera == .iphone: throw Failure("Unsupported or mismatched iPhone 18 Pro camera profile.")
+            case 4 where camera == .r6: throw Failure("Unsupported R6 Mark III camera profile or white balance.")
             case 4: throw Failure("Unsupported or mismatched \(camera.rawValue) camera profile.")
             case 8: throw Failure("Unsupported Look or mismatched base profile.")
             case 9 where camera == .canon5d4 && detail:

@@ -102,7 +102,28 @@ extension Checks {
         try FileManager.default.removeItem(at: arw)
         try expect(!FileManager.default.fileExists(atPath: output.path), "failed Sony α7 IV export leaves no TIFF")
 
+        let converted = root.appending(path: "r6.dng")
+        try FileManager.default.copyItem(at: jpeg.url, to: converted)
+        record["url"] = converted.absoluteString
+        record["camera"] = "Canon EOS R6 Mark III"
+        record["exif"] = ["iso": 100]
+        record["width"] = 6960
+        record["height"] = 4640
+        let r6 = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        try expect(r6.profileCamera == .r6, "R6 Mark III menu recognises an ISO 100 DNG")
+        do {
+            try await engine.exportProfileTIFF(r6, profile: .color, resources: root, to: output)
+            throw Failure("Accepted mislabeled DNG")
+        } catch {
+            try expect(error.localizedDescription.contains("R6 Mark III DNG"), "R6 checks verified DNG bytes before profiles")
+        }
+        try FileManager.default.removeItem(at: converted)
+        try expect(!FileManager.default.fileExists(atPath: output.path), "failed R6 Mark III export leaves no TIFF")
+
         let env = ProcessInfo.processInfo.environment
+        if let path = env["R6_DNG"], let resources = env["R6_PROFILE_RESOURCES"] {
+            try await checkProfileTIFF(.r6, path: path, resources: resources, engine: engine, output: output, expectedISO: 100)
+        }
         if let resources = env["A7IV_PROFILE_RESOURCES"] {
             for (key, iso) in [("A7IV_LOSSLESS_ARW", 100.0), ("A7IV_COMPRESSED_ARW", 250.0)] {
                 if let path = env[key] {
@@ -137,6 +158,16 @@ extension Checks {
         }
         photo.edits.exposure = 1
         photo.edits.crop = .square
+        if camera == .r6 {
+            let missing = output.deletingLastPathComponent().appending(path: "missing-profiles")
+            do {
+                try await engine.exportProfileTIFF(photo, profile: .monochrome, resources: missing, to: output)
+                throw Failure("Exported without R6 profiles")
+            } catch {
+                try expect(error.localizedDescription.contains("Adobe Monochrome profiles") &&
+                           !FileManager.default.fileExists(atPath: output.path), "R6 export requires local profiles")
+            }
+        }
         let profiles = URL(fileURLWithPath: resources)
         let cancelled = Task { [photo] in
             withUnsafeCurrentTask { $0?.cancel() }
@@ -160,6 +191,7 @@ extension Checks {
                 case .canon5d4: image.width == 6720 && image.height == 4480
                 case .q3: min(image.width, image.height) == 6336 && max(image.width, image.height) == 9520
                 case .gr3: min(image.width, image.height) == 4000 && max(image.width, image.height) == 6000
+                case .r6: image.width == 6960 && image.height == 4640
                 case .zr: image.width == 6048 && image.height == 4032
                 case .iphone: image.width == 6048 && image.height == 8064
                 }

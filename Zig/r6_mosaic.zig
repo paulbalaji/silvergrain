@@ -27,7 +27,7 @@ fn integers(ifd: Ifd, tag: u16, comptime expected: []const u32) !bool {
     return true;
 }
 
-fn rawIfd(data: []const u8) !Ifd {
+pub fn rawIfd(data: []const u8) !Ifd {
     if (!std.mem.startsWith(u8, data, "II*\x00\x08\x00\x00\x00")) return error.InvalidHeader;
     const root = try Ifd.init(data, .little, 8);
     if (try long(root, 254) != 1 or !try root.matches(274, &.{1}) or
@@ -65,6 +65,60 @@ fn rawIfd(data: []const u8) !Ifd {
         if (dng.word(active[i * 4 ..], .little) != v) return error.UnsupportedDng;
     }
     return raw;
+}
+
+pub const Calibration = struct {
+    neutral: [3]f64,
+    diagonal: [3]f64,
+    baseline: f64,
+    signature: [:0]const u8,
+};
+
+fn rationals(root: Ifd, tag: u16, comptime T: type, comptime count: u32) ![count]f64 {
+    const bytes = try root.read(tag, if (T == i32) 10 else 5, count);
+    var values: [count]f64 = undefined;
+    for (&values, 0..) |*value, i| {
+        const num = std.mem.readInt(T, bytes[i * 8 ..][0..4], .little);
+        const den = std.mem.readInt(T, bytes[i * 8 + 4 ..][0..4], .little);
+        if (den <= 0) return error.UnsupportedDng;
+        value.* = @as(f64, @floatFromInt(num)) / @as(f64, @floatFromInt(den));
+    }
+    return values;
+}
+
+// Read IFD0 separately from the sensor layout and optical corrections.
+pub fn calibration(data: []const u8) !Calibration {
+    if (!std.mem.startsWith(u8, data, "II*\x00\x08\x00\x00\x00")) return error.InvalidHeader;
+    const root = try Ifd.init(data, .little, 8);
+    for (root.rows) |*row| switch (dng.short(row, .little)) {
+        50729, 52530 => return error.UnsupportedDng, // AsShotWhiteXY or CameraCalibration3
+        else => {},
+    };
+    if (!try root.unit(50727, &.{ 1, 1, 1 })) return error.UnsupportedDng;
+    const first = try rationals(root, 50723, i32, 9);
+    const second = try rationals(root, 50724, i32, 9);
+    for (first, second, 0..) |a, b, i| {
+        if (a != b or (if (i % 4 == 0) a <= 0 else a != 0)) return error.UnsupportedDng;
+    }
+
+    // The converter rounds AsShotNeutral to six places. Recover Canon's
+    // integer gains relative to green exactly as in profile-probe.cpp.
+    var neutral = try rationals(root, 50728, u32, 3);
+    if (neutral[1] != 1) return error.UnsupportedDng;
+    for ([_]usize{ 0, 2 }) |i| {
+        if (neutral[i] == 0) return error.UnsupportedDng;
+        const gain = @round(1024 / neutral[i]);
+        if (gain < 1024 or gain > 16383 or @abs(1024 / gain - neutral[i]) > 6e-7) return error.UnsupportedDng;
+        neutral[i] = 1024 / gain;
+    }
+    const signature = "com.adobe";
+    if (!std.mem.eql(u8, try root.read(50931, 2, signature.len + 1), signature ++ "\x00")) return error.UnsupportedDng;
+    return .{
+        .neutral = neutral,
+        .diagonal = .{ first[0], first[4], first[8] },
+        .baseline = (try rationals(root, 50730, i32, 1))[0],
+        .signature = signature,
+    };
 }
 
 // All JPEGs decode to a full tile. Only the last column and row contain
@@ -147,4 +201,47 @@ test "R6 crop requires exact rational coordinates and rejects a missing tag" {
     try std.testing.expect(!try integers(raw, 50719, &.{ 10, 10 }));
     try std.testing.expectError(error.MissingTag, integers(raw, 50720, &.{ 6960, 4640 }));
     try std.testing.expectError(error.InvalidHeader, decode(std.testing.allocator, &data));
+}
+
+test "R6 calibration recovers rounded gains and rejects inconsistent metadata" {
+    var data: [296]u8 = @splat(0);
+    @memcpy(data[0..8], "II*\x00\x08\x00\x00\x00");
+    data[8] = 6;
+    dng.field(&data, 10, .little, 50723, 10, 9, 86);
+    dng.field(&data, 22, .little, 50724, 10, 9, 158);
+    dng.field(&data, 34, .little, 50727, 5, 3, 230);
+    dng.field(&data, 46, .little, 50728, 5, 3, 254);
+    dng.field(&data, 58, .little, 50730, 10, 1, 278);
+    dng.field(&data, 70, .little, 50931, 2, 10, 286);
+    for (0..9) |i| {
+        data[86 + i * 8] = if (i % 4 == 0) 10 else 0;
+        data[90 + i * 8] = 10;
+    }
+    data[86] = 9;
+    data[150] = 11;
+    @memcpy(data[158..230], data[86..158]);
+    for (0..6) |i| data[230 + 4 * i] = 1;
+    for ([_]u32{ 500000, 1000000, 615385 }, 0..) |num, i| {
+        std.mem.writeInt(u32, data[254 + i * 8 ..][0..4], num, .little);
+        std.mem.writeInt(u32, data[258 + i * 8 ..][0..4], 1000000, .little);
+    }
+    data[278] = 26;
+    data[282] = 100;
+    @memcpy(data[286..], "com.adobe\x00");
+
+    const result = try calibration(&data);
+    try std.testing.expectEqual([3]f64{ 0.5, 1, 1024.0 / 1664.0 }, result.neutral);
+    try std.testing.expectEqual([3]f64{ 0.9, 1, 1.1 }, result.diagonal);
+    try std.testing.expectEqual(@as(f64, 0.26), result.baseline);
+    try std.testing.expectEqualStrings("com.adobe", result.signature);
+    // Mismatched matrices, non-unit balance, wrong green, inexact gain,
+    // zero baseline denominator and a missing signature terminator.
+    for ([_]usize{ 86, 230, 262, 270, 282, 295 }, [_]u8{ 1, 1, 1, 2, 100, 1 }) |i, mask| {
+        var bad = data;
+        bad[i] ^= mask;
+        try std.testing.expectError(error.UnsupportedDng, calibration(&bad));
+    }
+    data[94] = 1;
+    data[166] = 1;
+    try std.testing.expectError(error.UnsupportedDng, calibration(&data));
 }

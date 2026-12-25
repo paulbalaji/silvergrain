@@ -49,6 +49,13 @@ int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
 bool sg_q3_profile_supported(const uint8_t *bytes, size_t len);
 bool sg_q3_profile_v2(const uint8_t *dcp, size_t len);
 
+// Upright ISO 100 R6 Mark III lossless DNG conversion, controlled 0 EV.
+bool sg_r6_supported(const uint8_t *bytes, size_t len);
+int32_t sg_r6_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
+                  size_t profile_len, uint16_t *rgba, size_t width, size_t height,
+                  const uint8_t *table, size_t table_len, const uint8_t *points,
+                  size_t points_len, bool monochrome);
+
 // Same output layout in single-gamma ProPhoto RGB.
 // Pass a decoded Look table and native Float32 curve pairs together, or
 // zero byte counts for neutral. Monochrome requires a Look. Import requires a colour Look.

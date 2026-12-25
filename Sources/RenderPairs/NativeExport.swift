@@ -16,6 +16,7 @@ enum NativeExport {
         case gr3SDR = "--gr3-sdr"
         case gr3Import = "--gr3-import"
         case gr3ImportDetail = "--gr3-import-detail"
+        case r6SDR = "--r6-sdr"
         case eos5d4SDR = "--5d4-sdr"
         case eos5d4ColorDetail = "--5d4-color-detail"
         case eos5d4Import = "--5d4-import"
@@ -40,6 +41,7 @@ enum NativeExport {
                 isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport
         }
         var camera: String {
+            if self == .r6SDR { return ProfileCamera.r6.rawValue }
             if isPhone { return "iPhone 18 Pro" }
             if isZR { return "Nikon ZR" }
             if is5D4 { return "5D Mark IV" }
@@ -66,6 +68,11 @@ enum NativeExport {
         } else if embedded {
             guard arguments.count == 2 && !arguments.contains("--perturbed") else {
                 throw Failure("Expected --iphone-import ORIGINAL.DNG NEW.tif")
+            }
+        } else if mode == .r6SDR {
+            guard !perturbed, (3...4).contains(arguments.count), !arguments.contains(where: { $0.hasPrefix("--") }),
+                  URL(fileURLWithPath: arguments[0]).pathExtension.lowercased() == "dng" else {
+                throw Failure("Expected --r6-sdr CONVERTED.DNG PROFILE.dcp NEW.tif [LOOK.xmp]")
             }
         } else if mode.isA7IVImport {
             guard arguments.count == 5 && !arguments.contains("--perturbed") else {
@@ -146,7 +153,7 @@ enum NativeExport {
         case .q3ImportDetail: "relative + import detail"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
-        case .q3SDR, .q3Import, .q3ImportPair: "relative"
+        case .q3SDR, .q3Import, .q3ImportPair, .r6SDR: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
         case .gr3SDR: "edge-aware green"
@@ -171,6 +178,7 @@ enum NativeExport {
         let dcp = try Imaging.readCameraFile(URL(fileURLWithPath: profile), limit: 64 << 20)
         let camera: ProfileCamera? = switch mode {
         case .eos5d4SDR, .eos5d4Import, .eos5d4ColorDetail: .canon5d4
+        case .r6SDR: .r6
         case .gr3SDR, .gr3Import, .gr3ImportDetail: .gr3
         case .a7ivSDR: .a7iv
         case .zrSDR, .zrImport: .zr

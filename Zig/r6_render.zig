@@ -1,5 +1,4 @@
-//! Controlled ISO 100 R6 Mark III render after the LibRaw camera probe.
-//! The caller validates the conversion and supplies calibration from that same DNG.
+//! Controlled ISO 100 R6 Mark III renders from a converted DNG or the offline camera probe.
 const std = @import("std");
 const sdr = @import("sdr_profile.zig");
 const profile = @import("profile_render.zig");
@@ -9,6 +8,83 @@ const detail = @import("r6_detail.zig");
 const Pixel = [3]u16;
 const RGB = [3]f64;
 const count = camera.width * camera.height;
+
+const mosaic = @import("r6_mosaic.zig");
+const geometry = @import("r6_geometry.zig");
+
+export fn sg_r6_supported(bytes: [*]const u8, len: usize) bool {
+    _ = geometry.read(bytes[0..len]) catch return false;
+    _ = mosaic.calibration(bytes[0..len]) catch return false;
+    return true;
+}
+
+// Keep the extra four columns and two rows outside ActiveArea used in
+// the original CR3 interpolation. Both offsets preserve the RGGB phase.
+fn reconstruct(allocator: std.mem.Allocator, data: []const u8, neutral: RGB) ![]Pixel {
+    const raw = try mosaic.decode(allocator, data);
+    defer allocator.free(raw);
+    const w = mosaic.sensor_width - 158;
+    const h = mosaic.sensor_height - 96;
+    const active = raw[0 .. w * h];
+    for (0..h) |y| {
+        const row = raw[(y + 96) * mosaic.sensor_width + 158 ..][0..w];
+        for (row, active[y * w ..][0..w]) |sample, *dst| dst.* = @min(sample, 13995);
+    }
+    const rgb = try allocator.alloc(Pixel, active.len);
+    errdefer allocator.free(rgb);
+    try @import("bayer.zig").r6(active, w, h, rgb, neutral);
+    return rgb;
+}
+
+fn expand(pixels: [][4]u16) void {
+    // Expand backwards so no unread RGB values are overwritten.
+    const packed_rgb: [*]const Pixel = @ptrCast(pixels.ptr);
+    var i = pixels.len;
+    while (i > 0) {
+        i -= 1;
+        const rgb = packed_rgb[i];
+        pixels[i] = rgb ++ [1]u16{65535};
+    }
+}
+
+export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool) c_int {
+    if (w != camera.width or h != camera.height) return 1;
+    const data = bytes[0..len];
+    const g = geometry.read(data) catch return 1;
+    const cal = mosaic.calibration(data) catch return 1;
+    const allocator = std.heap.page_allocator;
+    const output: [*]Pixel = @ptrCast(rgba);
+    const floor = blk: {
+        const rgb = reconstruct(allocator, data, cal.neutral) catch return 1;
+        defer allocator.free(rgb);
+        break :blk camera.prepare(allocator, rgb, output[0..count], g.planes, g.radius, cal.neutral) catch return 5;
+    };
+    var info: [8]f64 = undefined;
+    const result = sg_r6_render(output, count, &g.planes, g.radius, floor, &cal.neutral, &cal.diagonal, cal.signature, cal.baseline, dcp, dcp_len, "Adobe Standard", table, table_len, points, points_len, false, mono, g.wide, &info);
+    switch (result) {
+        0 => {},
+        2 => return 4,
+        3 => return 8,
+        else => return result,
+    }
+    expand(rgba[0..count]);
+    return 0;
+}
+
+test "R6 expands packed ProPhoto RGB in the same buffer" {
+    var pixels = [_][4]u16{ .{ 1, 2, 3, 4 }, .{ 5, 6, 7, 8 }, .{ 9, 0, 0, 0 } };
+    expand(&pixels);
+    try std.testing.expectEqual([4]u16{ 1, 2, 3, 65535 }, pixels[0]);
+    try std.testing.expectEqual([4]u16{ 4, 5, 6, 65535 }, pixels[1]);
+    try std.testing.expectEqual([4]u16{ 7, 8, 9, 65535 }, pixels[2]);
+}
+
+test "R6 rejects unrelated files before touching output" {
+    var pixel: [4]u16 = @splat(37);
+    try std.testing.expect(!sg_r6_supported("cr3", 3));
+    try std.testing.expectEqual(@as(c_int, 1), sg_r6_sdr("cr3", 3, "", 0, @ptrCast(&pixel), camera.width, camera.height, null, 0, null, 0, false));
+    try std.testing.expectEqual([4]u16{ 37, 37, 37, 37 }, pixel);
+}
 
 // The patch fit ends at a peak gain of four. At +1 EV hold only
 // the curve lookup at the last measured knot. Leave the full exposure

@@ -89,6 +89,29 @@ pub fn canon5d4(comptime black: comptime_int, comptime relative: bool, raw: []co
     return interpolate(.{ .black = black, .relative = relative }, raw, width, height, output, neutral, .{});
 }
 
+/// Controlled ISO 100 EOS R6 Mark III. The caller clips the mosaic at
+/// the DNG white level and retains the extra DHT/DCB camera margins.
+pub fn r6(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
+    const levels = Levels{ .black = 512, .white = 13995, .relative = true, .allow_zero = true };
+    try interpolate(levels, raw, width, height, output, neutral, .{});
+    // Match the independent probe's single-precision truncation at each
+    // measured site. Only the two missing colours come from interpolation.
+    const multiplier: f32 = 65535.0 / @as(f32, levels.white - levels.black);
+    for (raw, output, 0..) |sample, *pixel, i| {
+        const c = ((i % width) & 1) + ((i / width) & 1);
+        const value = @as(f32, @floatFromInt(sample -| levels.black)) * multiplier;
+        pixel[c] = @intFromFloat(@min(value, 65535));
+    }
+}
+
+test "R6 relative preserves measured codes with the Canon level span and truncation" {
+    const samples = [_]u16{ 0, 513, 514, 13995 };
+    var pixels: [4][3]u16 = undefined;
+    try r6(&samples, 2, 2, &pixels, .{ 0.5, 1, 0.6 });
+    for (pixels, [4]usize{ 0, 1, 1, 2 }, [4]u16{ 0, 4, 9, 65535 }) |pixel, c, value|
+        try std.testing.expectEqual(value, pixel[c]);
+}
+
 fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, noise: Q3Noise) !void {
     if (width < 2 or height < 2 or raw.len != output.len or
         raw.len % width != 0 or raw.len / width != height) return error.InvalidDimensions;
