@@ -1,4 +1,4 @@
-//! Local contrast for controlled Q3, GR III, R6 Mark III and iPhone 18 Pro Adobe Monochrome exports.
+//! Local contrast for controlled Adobe Monochrome exports.
 const std = @import("std");
 const scene = @import("import_scene.zig");
 const detail = @import("mono_detail.zig");
@@ -9,7 +9,7 @@ fn smooth(t: f32) f32 {
     return x * x * (3 - 2 * x);
 }
 
-pub const Mode = enum { q3, q3_plus, gr3, gr3_plus, r6, r6_plus, iphone };
+pub const Mode = enum { q3, q3_plus, gr3, gr3_plus, r6, r6_plus, iphone, canon5d4 };
 
 fn r6Weight(light: f32, mode: Mode) f32 {
     // The same midtones sit closer to white at +1 EV.
@@ -156,7 +156,9 @@ fn finishFrame(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode
     const light = try allocator.alloc(f32, pixels.len);
     defer allocator.free(light);
     for (pixels, light) |p, *v| v.* = table[p[0]];
-    if (mode == .iphone) {
+    if (mode == .canon5d4) {
+        try detail.canon5d4(light, width);
+    } else if (mode == .iphone) {
         try detail.standard(light, width);
     } else {
         try detail.contrast(light, width);
@@ -171,14 +173,33 @@ fn encode(pixels: []Pixel, light: []const f32, table: []const f32, width: usize,
         const original = table[p[0]];
         if (p[0] == 0 or p[0] == 65535) continue;
         switch (mode) {
-            .iphone => {},
+            .iphone, .canon5d4 => {},
             .r6, .r6_plus => if (original <= 12 or (mode == .r6 and original >= 98)) continue,
             else => if (original <= 46) continue,
         }
-        const value = refine(light, i, width, original, mode);
+        const value = if (mode == .canon5d4) light[i] else refine(light, i, width, original, mode);
         if (value == original or value >= 100 or value <= 0) continue;
         const code = scene.proPhoto(scene.fromLab(.{ value, 0, 0 })[0]);
         if (code != 0 and code != 65535) p.* = .{ code, code, code, p[3] };
+    }
+}
+
+test "5D IV Monochrome encodes the filtered lightness without further refinement" {
+    const width = 67;
+    var pixels: [width * 65]Pixel = undefined;
+    var light: [pixels.len]f32 = undefined;
+    for (&pixels, &light, 0..) |*p, *l, i| {
+        const code: u16 = if (i % width < 32) @intCast(18000 + i % 57) else 60000;
+        p.* = .{ code, code, code, @intCast(i) };
+        const y = std.math.pow(f64, @as(f64, @floatFromInt(code)) / 65535, 461.0 / 256.0);
+        l.* = @floatCast(scene.toLab(@splat(y))[0]);
+    }
+    try detail.canon5d4(&light, width);
+    try finish(std.testing.allocator, &pixels, width, .canon5d4);
+    for (pixels, light, 0..) |p, l, i| {
+        const f = (@as(f64, l) + 16) / 116;
+        const code = scene.proPhoto(f * f * f);
+        try std.testing.expectEqual(Pixel{ code, code, code, @intCast(i) }, p);
     }
 }
 
@@ -215,7 +236,7 @@ test "Monochrome strip encoding matches serial refinement across uneven rows in 
         };
         p.* = .{ code, code, code, @intCast(i) };
     }
-    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus, .iphone }) |mode| {
+    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus, .iphone, .canon5d4 }) |mode| {
         var expected = original;
         var actual = original;
         try finishFrame(std.testing.allocator, &expected, width, mode, false);
@@ -332,7 +353,7 @@ test "Monochrome adds edge contrast while preserving channels, alpha and endpoin
         p.* = .{ code, code, code, @intCast(i) };
     }
     const before = frame;
-    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus, .iphone }) |mode| {
+    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus, .iphone, .canon5d4 }) |mode| {
         frame = before;
         try finish(std.testing.allocator, &frame, width, mode);
         for (frame, before) |p, q| {
@@ -342,7 +363,7 @@ test "Monochrome adds edge contrast while preserving channels, alpha and endpoin
             try std.testing.expectEqual(q[0] == 65535, p[0] == 65535);
         }
         const edge = 32 * width + 32;
-        if (mode != .q3 and mode != .iphone) {
+        if (mode != .q3 and mode != .iphone and mode != .canon5d4) {
             try std.testing.expectEqual(32000, frame[edge - 1][0]);
         } else {
             try std.testing.expect(frame[edge - 1][0] < 32000);

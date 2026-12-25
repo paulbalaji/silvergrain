@@ -210,7 +210,14 @@ pub fn contrast(light: []f32, width: usize) !void {
         return error.MonoDetailFailed;
 }
 
-const Mode = enum { standard, replay, contrast };
+// The 5D IV amplifies weak texture at full strength. Skip the finest
+// band and use two thirds of the broad signal at both exposures.
+pub fn canon5d4(light: []f32, width: usize) !void {
+    if (width == 0 or apply(light.ptr, light.len, width, light.len / width, .canon5d4) != 0)
+        return error.MonoDetailFailed;
+}
+
+const Mode = enum { standard, replay, contrast, canon5d4 };
 
 fn apply(input: ?[*]f32, len: usize, width: usize, height: usize, comptime mode: Mode) c_int {
     const replay = mode == .replay;
@@ -298,10 +305,11 @@ const Frame = struct {
                 if (mode == .replay) guide.prepare(src, y + 2);
                 const local = y - 2 * start;
                 for (src.data[y * src.w ..][0..src.w], 0..) |*v, x| {
-                    const high = self.half.expand(x, y);
-                    const fine = remap(v.* - high) + mid.expand(x, local);
+                    const high = if (mode == .canon5d4) 0 else remap(v.* - self.half.expand(x, y));
+                    const fine = high + mid.expand(x, local);
                     const correction = if (mode == .replay) guide.correction(x, y, src.height()) else 0;
-                    const wide = broad.expand(x, local);
+                    const weight: f32 = if (mode == .canon5d4) 2.0 / 3.0 else 1;
+                    const wide = weight * broad.expand(x, local);
                     const signal = fine + correction + wide - 0.2 * @abs(wide);
                     v.* = if (mode == .contrast) signal else adjust(v.*, signal);
                 }
@@ -309,6 +317,25 @@ const Frame = struct {
         }
     }
 };
+
+test "5D IV local contrast separates the finest two bands" {
+    const width = 65;
+    var light: [width * 67]f32 = undefined;
+    // Alternating columns disappear in the first reduction.
+    for (&light, 0..) |*v, i| v.* = if (i % width % 2 == 0) 35 else 45;
+    const original = light;
+    try canon5d4(&light, width);
+    try std.testing.expectEqualSlices(f32, &original, &light);
+    try standard(&light, width);
+    try std.testing.expect(light[0] < 35 and light[1] > 45);
+
+    // The four-column wave disappears only at quarter resolution.
+    const wave = [_]f32{ 32, 40, 48, 40 };
+    for (&light, 0..) |*v, i| v.* = wave[i % width % 4];
+    const before = light;
+    try canon5d4(&light, width);
+    try std.testing.expect(light[0] < before[0] and light[2] > before[2]);
+}
 
 test "invalid mono planes leave all input samples untouched" {
     var data: [32 * 33]f32 = @splat(40);

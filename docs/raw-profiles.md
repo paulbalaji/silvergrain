@@ -2679,7 +2679,9 @@ Scripts/zig.sh render -- --5d4-import "$raw" "$dcp" .build/5d4-import.tif "$colo
 
 All four use As Shot balance, zero user exposure, an estimated +0.35 EV
 baseline, measured optical black and the fitted SDR response. Orientation
-8 rotates the crop to 4480 × 6720. Monochrome omits +8 Clarity. Only the
+8 rotates the crop to 4480 × 6720. On upright ISO 100 files,
+[Adobe Monochrome](#check-5d-mark-iv-monochrome-contrast) approximates
++8 Clarity at 0 and +1 EV. Other inputs and replay sources omit it. Only the
 untouched import comparison uses cross chroma, green detail, ISO-based
 scene colour filtering and an initial pass of unit-strength RGB sharpening. The [high-ISO Monochrome comparison](#preserve-5d-mark-iv-monochrome-endpoints-at-high-iso)
 uses two reconstructions.
@@ -2700,6 +2702,51 @@ For the native smoke tests, set `RENDER_PAIRS`, `CANON_CR2`,
 `CANON_CR2_DCP`, `CANON_CR2_COLOR_XMP`, `CANON_CR2_MONO_XMP` and
 `Q3_DCP` (the wrong-camera control). Run
 `"$py" -m unittest -v -k 5d4 Scripts.test_reference_render`.
+
+#### Check 5D Mark IV Monochrome contrast
+
+The controlled Adobe Monochrome export uses a different order of
+operations for blue tones. D50 gives blue little weight after tone
+mapping. Where blue is the largest channel, estimate gray from the
+Look’s colour map before applying either tone curve. Blend that result
+with the ordinary D50 gray in proportion to how far blue exceeds the
+next channel relative to the channel range. The correction falls to
+zero at cyan and magenta. It also fades out between 15/16 and
+31/32 of linear D50 luminance to preserve nearly clipped highlights.
+
+To approximate the profile’s +8 Clarity, adjust lightness once after
+shadow reconstruction. Keep the half-resolution contrast signal and
+two thirds of the broader signal. The finest band amplified weak
+texture. The full broad adjustment also introduced extra edges.
+The contrast pass preserves black and white codes.
+
+Use `--5d4-sdr` with Adobe Monochrome on upright full-size ISO 100
+CR2s. Add `--perturbed` for +1 EV. The File menu uses the same path
+at 0 EV. The [calibrated replay](reference-rendering.md#compare-monochrome-on-eos-5d-mark-iv-files)
+uses `--replay-source` to skip both changes.
+
+We compared 14 public originals at 0 EV and eight of those at +1 EV
+against repeatable Lightroom Classic exports. Each render covers
+30,105,600 pixels. Both versions passed the absolute thresholds on
+all 22 renders. Mean and p95 ΔE00 fell and linear Y SSIM rose on
+every render. The table averages frame scores within each exposure.
+
+| EV | Renders | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 14 | 0.555114 | 0.456831 | 1.601926 | 1.317702 | 0.995858 | 0.996958 |
+| +1 | 8 | 0.709906 | 0.582354 | 2.003767 | 1.605707 | 0.994281 | 0.995558 |
+
+Across 662,323,200 pixels, the count at ΔE00 ≥ 3 fell from
+3,977,537 to 2,095,442. Four pairs also had matching exposure
+anchors. Errors of at least 3 L* in the change from 0 to +1 EV fell
+from 82,506 to 76,950 across 120,422,400 pixels.
+Use the other frames for absolute comparisons only.
+
+Missed, reversed and spurious edges fell on each whole frame.
+Individual brightness ranges still show tradeoffs. On three renders
+checked in six luminance ranges, seven of 18 ranges gained spurious
+edges and one gained missed edges. The largest spurious increase
+was 696 of 136,445 flat pairs in linear Y from 1/16 to below 1/8.
 
 #### Check textured 5D Mark IV imports at ISO 100
 

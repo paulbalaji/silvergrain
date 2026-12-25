@@ -968,7 +968,7 @@ class SDRTests(unittest.TestCase):
             self.assertEqual(b"+1 EV" in result.stdout, "--perturbed" in look)
             if camera in ("Q3", "R6"):
                 self.assertEqual(b"relative replay source" in result.stdout, "--replay-source" in look)
-            if camera in ("GR3", "R6", "IPHONE") and b"Adobe Monochrome" in result.stdout:
+            if camera in ("GR3", "R6", "IPHONE", "CANON_CR2") and b"Adobe Monochrome" in result.stdout:
                 clarity = b"omits +8 Clarity" if "--replay-source" in look else b"approximates +8 Clarity"
                 self.assertIn(clarity, result.stdout)
             rgb = prophoto.read_tiff(output, mmap=True)

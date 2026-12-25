@@ -90,11 +90,14 @@ extension Checks {
         record["height"] = 4480
         let canon = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
         try expect(canon.profileCamera == .canon5d4 && canon.exportProfiles == withDetail, "5D Mark IV menu recognises an ISO 100 CR2")
-        do {
-            try await engine.exportProfileTIFF(canon, profile: .color, resources: root, to: output)
-            throw Failure("Accepted mislabeled CR2")
-        } catch {
-            try expect(error.localizedDescription.contains("5D Mark IV CR2"), "5D Mark IV checks verified camera bytes before profiles")
+        for profile in canon.exportProfiles {
+            do {
+                try await engine.exportProfileTIFF(canon, profile: profile, resources: root, to: output)
+                throw Failure("Accepted mislabeled CR2")
+            } catch {
+                try expect(error.localizedDescription.contains("5D Mark IV CR2"),
+                           "5D Mark IV checks verified camera bytes before reading \(profile.lookName)")
+            }
         }
         try FileManager.default.removeItem(at: cr2)
         try expect(!FileManager.default.fileExists(atPath: output.path), "failed 5D Mark IV export leaves no TIFF")
@@ -176,7 +179,7 @@ extension Checks {
             }
         }
         if let path = env["CANON_CR2"], let resources = env["CANON_PROFILE_RESOURCES"] {
-            try await checkProfileTIFF(.canon5d4, path: path, resources: resources, engine: engine, output: output)
+            try await checkProfileTIFF(.canon5d4, path: path, resources: resources, engine: engine, output: output, expectedISO: 100)
         }
         if let path = env["Q3_DNG"], let resources = env["Q3_PROFILE_RESOURCES"] {
             try await checkProfileTIFF(.q3, path: path, resources: resources, engine: engine, output: output)

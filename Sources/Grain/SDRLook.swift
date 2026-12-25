@@ -84,7 +84,7 @@ package struct SDRLook: Sendable {
         case "Adobe Color":
             guard fields["ConvertToGrayscale"] == "False", fields["Clarity2012"] == nil else { throw invalid }
         case "Adobe Monochrome":
-            // As in Scripts/look_replay.py, leave out the local Clarity adjustment.
+            // The native renderer handles +8 Clarity separately on supported inputs.
             guard fields["ConvertToGrayscale"] == "True", Int(fields["Clarity2012"] ?? "") == 8,
                   identifier(fields["UUID"] ?? "") else { throw invalid }
         default: throw invalid

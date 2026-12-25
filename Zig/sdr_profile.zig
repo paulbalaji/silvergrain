@@ -196,6 +196,7 @@ pub const Render = struct {
     import_iso: u16 = 0,
     canon_bias: f64 = 0,
     canon_early: bool = false,
+    canon_mono_pass: bool = false,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
     gr3_mono_pass: bool = false,
@@ -246,7 +247,10 @@ pub const Render = struct {
             }
         }
         const linear = try self.linearPixel(i);
-        if (self.look) |look| return profile.applyLook(look, self.response, linear);
+        if (self.look) |look| {
+            if (self.canon_mono_pass) return canon_mono.project(look, self.response, linear);
+            return profile.applyLook(look, self.response, linear);
+        }
         return curves.applyTone(linear, self.response, profile.lookup);
     }
 
@@ -1003,6 +1007,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     var job = Render{
         .response = &response,
         .sensor = .{ .canon5d4 = patch },
+        .canon_mono_pass = mono and paired,
         .import_iso = if (imported) input.iso else 0,
         .look = look,
         .treatment = if (imported) .imported else if (mono) .monochrome else .prophoto,
@@ -1012,7 +1017,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         .transform = transform,
         .ramp = @exp2(ev + exposure),
     };
-    if (shadows.storage) |storage| {
+    if (shadows.storage) |storage| pair: {
         defer allocator.free(camera);
         defer allocator.free(storage);
         const floor = estimateBlack(allocator, camera, w, transform.neutral) catch return 6;
@@ -1028,7 +1033,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         if (perturbed) {
             // The extra stop moves the shoulder ahead of both Looks.
             // Keep its sensor calibration at the original exposure.
-            job.sensor = .{ .canon5d4 = headroom.PatchShoulder.init(transform.neutral, @exp2(ev)) catch return 0 };
+            job.sensor = .{ .canon5d4 = headroom.PatchShoulder.init(transform.neutral, @exp2(ev)) catch break :pair };
             job.canon_early = true;
         }
         const adjusted = runProfile(job);
@@ -1038,16 +1043,22 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
             pixel[0..3].* = canon_shadow.finish(base, pixel[0..3].*, sensor, perturbed and look == null, if (perturbed) shadows.weight else 1);
         }
         if (perturbed) @import("canon_plus_detail.zig").finish(job.rgba, camera[0..w], shadows.weight);
+    } else {
+        const result = runProfile(job);
+        allocator.free(camera);
+        if (result != 0) return result;
+        if (mono and upright_low) finishCanonMono(job.rgba, w, patch != null, perturbed and !needs_shoulder);
+    }
+    // Apply local contrast once to the final RGB16 codes, after both
+    // camera buffers have been released. Replays supply their own pass.
+    if (job.canon_mono_pass) {
+        @import("mono_contrast.zig").finish(allocator, job.rgba, w, .canon5d4) catch return 7;
         return 0;
     }
-    const result = runProfile(job);
-    allocator.free(camera);
-    if (result != 0) return result;
     if (color_detail) {
         @import("canon_color_detail.zig").finish(allocator, job.rgba, w, input.orientation, perturbed, input.iso) catch return 7;
         return 0;
     }
-    if (mono and upright_low) finishCanonMono(job.rgba, w, patch != null, perturbed and !needs_shoulder);
     if (!mono or input.iso < 2500 or input.iso > 8000) return 0;
 
     // Keep the directional result for near-black and near-white detail.

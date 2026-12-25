@@ -1,6 +1,77 @@
 //! Full-size, upright ISO 100 5D Mark IV Adobe Monochrome comparisons.
 const std = @import("std");
 const matrix = @import("dcp_matrix.zig");
+const enhanced = @import("enhanced_profile.zig");
+const profile = @import("profile_render.zig");
+const curves = @import("dcp_curve.zig");
+const scene = @import("import_scene.zig");
+const RGB = [3]f64;
+
+// D50 gives blue very little weight after tone mapping. In the blue
+// sector, blend in a grey projected from the synthetic hue chart before
+// both curves. The fraction falls to zero at cyan and magenta.
+pub fn project(look: enhanced.Look, response: *const profile.Response, linear: RGB) RGB {
+    const mapped = look.map(linear);
+    const rgb = look.finish(curves.applyTone(mapped, response, profile.lookup));
+    const red, const green, const blue = rgb;
+    const next = @max(red, green);
+    if (blue <= next or mapped[2] <= @max(mapped[0], mapped[1])) return rgb;
+
+    // Normalise the blue sector to [0, 1]. Blue is one, the smaller
+    // channel is zero and the middle channel selects one of two cubics.
+    const low = @min(mapped[0], mapped[1]);
+    const span = mapped[2] - low;
+    const t = (@max(mapped[0], mapped[1]) - low) / span;
+    const weight = if (mapped[0] > mapped[1])
+        13 + 17 * t + t * (1 - t) * (13 - 28 * t)
+    else
+        13 + 59 * t + t * (1 - t) * (20 * t - 33);
+    const y = low + span * (weight / 128);
+    const early = look.finish(@as(RGB, @splat(profile.lookup(response, y))));
+    const fraction = (blue - next) / (blue - @min(red, green));
+    const base = scene.luminance(rgb);
+    // Preserve the nearly clipped shoulder. Fade the correction
+    // between 15/16 and 31/32 of linear D50 Y.
+    const fade = std.math.clamp(31 - 32 * base, 0, 1);
+    return @splat(base + (early[0] - base) * fraction * fade);
+}
+
+test "5D IV Monochrome mixes only excess blue and projects it before both curves" {
+    const endian = @import("builtin").cpu.arch.endian();
+    const entries = [_]f32{ 0, 1, 1, 0, 1, 1 };
+    const points = [_]f32{ 0, 0, 0.5, 0.625, 1, 1 };
+    const look = enhanced.Look{
+        .table = .{ .hues = 1, .sats = 2, .vals = 1, .srgb = false, .bytes = std.mem.asBytes(&entries), .endian = endian },
+        .curve = try curves.Curve.init(std.testing.allocator, .{ .bytes = std.mem.asBytes(&points), .endian = endian }),
+    };
+    defer look.curve.deinit(std.testing.allocator);
+    var response: profile.Response = undefined;
+    profile.sg_fitted_response(&response);
+    for ([_]RGB{ @splat(0), @splat(0.25), @splat(1), .{ 1, 0, 1 }, .{ 0, 1, 1 }, .{ 0.2, 0.7, 0.3 } }) |rgb|
+        try std.testing.expectEqual(profile.applyLook(look, &response, rgb), project(look, &response, rgb));
+
+    // Fully blue and halfway to magenta and cyan, at a nonzero floor.
+    const samples = [_]RGB{ .{ 1, 1, 5 }, .{ 3, 1, 5 }, .{ 1, 3, 5 } };
+    for (samples, [_]f64{ 52, 85, 147 }, [_]f64{ 1, 0.5, 0.5 }) |sample, weight, fraction| {
+        const rgb = RGB{ sample[0] / 8, sample[1] / 8, sample[2] / 8 };
+        const late = scene.luminance(profile.applyLook(look, &response, rgb));
+        const early = profile.applyLook(look, &response, @splat(0.125 + 0.5 * weight / 512))[0];
+        for (project(look, &response, rgb)) |v|
+            try std.testing.expectApproxEqAbs(late + fraction * (early - late), v, 1e-12);
+    }
+
+    const highlight = RGB{ 0.75, 0.75, 1 };
+    const base = scene.luminance(profile.applyLook(look, &response, highlight));
+    const highlighted = profile.applyLook(look, &response, @splat(0.75 + 0.25 * 13 / 128.0))[0];
+    try std.testing.expect(base > 15.0 / 16.0 and base < 31.0 / 32.0);
+    const expected = base + (31 - 32 * base) * (highlighted - base);
+    try std.testing.expectApproxEqAbs(expected, project(look, &response, highlight)[0], 1e-12);
+
+    const white = RGB{ 0.9375, 0.9375, 1 };
+    const shoulder = scene.luminance(profile.applyLook(look, &response, white));
+    try std.testing.expect(shoulder > 31.0 / 32.0 and shoulder < 1);
+    try std.testing.expectEqual(shoulder, project(look, &response, white)[0]);
+}
 
 /// Ignore isolated bright sites. The odd sampling stride visits every
 /// Bayer phase on the same crop as the profile black estimator.
