@@ -4575,8 +4575,9 @@ on six further [Photography Blog DNGs](https://www.photographyblog.com/reviews/r
 Samples 41, 42, 45, 11, 34 and 56 passed untouched import and all
 three controlled treatments at 0 EV. Sample 11 resembles sample 10
 from the earlier set. Across the other five, the detail pass reduced
-mean import ΔE00 from 0.59047 to 0.56620. These six have no +1 EV
-profile comparison.
+mean import ΔE00 from 0.59047 to 0.56620. We then repeated these six
+in reverse order with both Looks at +1 EV and ran a third batch
+in the original order for the neutral check.
 
 The same review supplied two original ISO 200 clockwise portraits,
 04 and 06. The previous renderer rejected both. Lightroom Classic
@@ -4609,9 +4610,25 @@ replay. Both ISO 500 detail renders matched too. These are rotation
 checks on existing files. The two original clockwise files are
 outside the optional replay’s ISO range.
 
-The cumulative counts are 34/34 files for untouched import and each
-0 EV treatment, and 28/28 for each +1 EV treatment. They count files
-once per treatment, including development files and similar scenes.
+On the six additional files, both +1 EV Looks repeated exactly
+within the new batch. Each file had two versions of +1 EV neutral
+across three batches. Only one version per file repeated, so we
+excluded six single exports. Import and neutral at 0 EV each had two
+repeated versions per file. All 24 of those comparisons passed.
+
+| Six additional files at +1 EV | Files passed | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest Y SSIM |
+|---|---:|---:|---:|---:|
+| Neutral | 6/6 | 0.852465 | 2.147744 | 0.998072 |
+| Adobe Color | 6/6 | 0.975780 | 2.436408 | 0.997963 |
+| Adobe Monochrome | 6/6 | 0.665555 | 2.759998 | 0.993292 |
+
+Each row had 54/54 required tiles and 460/462 additional tiles
+aligned at zero. The other two tiles on sample 34 were ambiguous.
+
+Across all 34 files, untouched import passed 34/34. Neutral, Adobe
+Color and Adobe Monochrome each passed 34/34 at 0 and +1 EV. We
+count each file once per treatment, including development files and
+similar scenes.
 The desktop app still uses Apple RAW.
 
 ### Check Q3 detail transfer on the GR III

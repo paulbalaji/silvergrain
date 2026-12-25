@@ -1483,6 +1483,21 @@ within each scene. Every pair differed in 112 to 398 of 32,294,400
 pixels. The largest channel difference was 101 RGB16 codes.
 Keep both scenes excluded from untouched scores.
 
+A wider check covered 45 untouched pairs from 12 public ISO 100
+CR3s, including A and B. All 17 batches used Lightroom Classic 16.1,
+process 15.4. We grouped by original file hash, checked recorded
+settings within each group and compared the decoded RGB16 pixels.
+None of the 90 exports repeated exactly. In 44 pairs, 68 to 583 of
+32,294,400 pixels differed. On Photography Blog sample 40 one pair
+differed at 17,005,288 pixels, by at most 48 codes per channel.
+
+Comparing every pair of exports of the same original across and
+within batches showed two scales of variation. In 318 comparisons,
+31 to 694 pixels differed. In the other 103, differences covered
+11,699,828 to 19,551,504 pixels. Four originals showed both patterns.
+These comparisons share exports. Keep all 12 files out of untouched
+scores and check controlled settings separately.
+
 In the forward and reverse sweeps on these two scenes, all 48
 pairwise comparisons with automatic lateral CA off were exact.
 All 48 with it on differed. Each count covers two orders, two
