@@ -733,7 +733,10 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
 
     // Keep the directional result for near-black and near-white detail.
     // A high ISO alone does not establish the measured sensor pedestal.
-    job.camera = canon.monoFrame(allocator, input) catch |err| switch (err) {
+    const lifted = perturbed and input.iso >= 6400;
+    const mosaic = if (lifted) allocator.alloc(u16, (w + 8) * (h + 8)) catch return 6 else null;
+    defer if (mosaic) |buf| allocator.free(buf);
+    job.camera = canon.monoFrame(allocator, input, mosaic) catch |err| switch (err) {
         error.ExpectedHighPedestal, error.UnsupportedBlack => return 0,
         else => return 5,
     };
@@ -745,7 +748,10 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     job.black = @min(1.0 / 256.0, job.ramp * black);
     const status = runProfile(job);
     if (status != 0) return status;
-    @import("canon_mono_detail.zig").finish(allocator, job.rgba, w, input.orientation, plain, perturbed and input.iso >= 6400) catch return 7;
+    @import("canon_mono_detail.zig").finish(allocator, job.rgba, w, input.orientation, plain, lifted, if (mosaic) |buf| .{
+        .raw = buf,
+        .neutral = input.neutral,
+    } else null) catch return 7;
     return 0;
 }
 

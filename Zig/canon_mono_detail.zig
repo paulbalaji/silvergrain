@@ -1,15 +1,12 @@
 //! High-ISO 5D Mark IV detail after Adobe Monochrome RGB16 encoding.
 //! Keep the three separate rounding boundaries in Scripts/mono_detail.py.
 const std = @import("std");
+const sensor_detail = @import("canon_sensor_detail.zig");
 const scene = @import("import_scene.zig");
 const detail = @import("mono_detail.zig");
 const quantize = @import("warp_probe.zig").quantize;
 
-fn retain(old: u16, candidate: f64) u16 {
-    if (old == 0 or old == 65535) return old;
-    const code = quantize(std.math.clamp(candidate, 0, 65535));
-    return if (code == 0 or code == 65535) old else code;
-}
+const retain = sensor_detail.retain;
 
 // Keep the pyramid in upright order. Its sampling origin matters on rotated inputs.
 fn pyramid(allocator: std.mem.Allocator, pixels: []const [4]u16, width: usize, gray: []u16) !void {
@@ -35,9 +32,7 @@ fn pyramid(allocator: std.mem.Allocator, pixels: []const [4]u16, width: usize, g
 
 // Reflect around the outermost sample, excluding that sample from the halo.
 fn reflect(padded: usize, extent: usize) usize {
-    if (padded < 4) return 4 - padded;
-    const i = padded - 4;
-    return if (i < extent) i else 2 * (extent - 1) - i;
+    return sensor_detail.mirror(padded, 4, extent);
 }
 
 fn boost(gray: []const u16, w: usize, x: usize, y: usize) u16 {
@@ -69,11 +64,6 @@ const blue = [_]f64{
     0.0487,  0.0962, -0.0915, -0.0036, 0.0024, 0.0104,  -0.0161,
 };
 
-fn mean(src: []const u16, i: usize, dy: usize, dx: usize) f64 {
-    const sum = @as(u32, src[i - dy - dx]) + src[i - dy + dx] + src[i + dy - dx] + src[i + dy + dx];
-    return @as(f64, @floatFromInt(sum)) / 4;
-}
-
 fn phase(src: []const u16, stride: usize, i: usize, comptime row: usize, comptime col: usize, lifted: bool) u16 {
     const weights = if (row != col) green else if (row == 0) red else blue;
     const z: f64 = @floatFromInt(src[i]);
@@ -82,12 +72,7 @@ fn phase(src: []const u16, stride: usize, i: usize, comptime row: usize, comptim
     inline for (0..5) |y| {
         inline for (0..5) |x| {
             if ((x == 0 and y == 0) or (row == col and y > x)) continue;
-            const avg = if (row == col and x != y)
-                (mean(src, i, y * stride, x) + mean(src, i, x * stride, y)) / 2
-            else if (row == 1 and col == 0)
-                mean(src, i, x * stride, y)
-            else
-                mean(src, i, y * stride, x);
+            const avg = sensor_detail.group(i, stride, src, row, col, y, x);
             delta += weights[k] * (avg - z);
             k += 1;
         }
@@ -122,7 +107,7 @@ pub fn midtones(code: u16) u16 {
     return quantize(@as(f64, @floatFromInt(code)) + rise * (3.0 / 64.0));
 }
 
-pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orientation: u16, plain: []const u16, lifted: bool) !void {
+pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orientation: u16, plain: []const u16, lifted: bool, sensor: ?sensor_detail.Sensor) !void {
     if (plain.len != pixels.len) return error.InvalidDimensions;
     if (orientation != 1 and orientation != 8) return error.InvalidOrientation;
     if (width < 32 or pixels.len % width != 0 or pixels.len / width < 32) return error.InvalidDimensions;
@@ -163,6 +148,7 @@ pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orie
             }
         }
     }
+    if (sensor) |src| try sensor_detail.refine(allocator, pixels, width, orientation, padded, src);
 }
 
 test "Canon monochrome phase distinguishes horizontal neighbours on the two greens" {
@@ -179,18 +165,18 @@ test "Canon monochrome keeps flat gray, endpoints and alpha in either orientatio
     var pixels: [33 * 32][4]u16 = @splat(flat);
     var plain: [pixels.len]u16 = @splat(23000);
     for ([_]u16{ 1, 8 }) |orientation| {
-        try finish(std.testing.allocator, &pixels, 33, orientation, &plain, false);
+        try finish(std.testing.allocator, &pixels, 33, orientation, &plain, false, null);
         for (pixels) |pixel| try std.testing.expectEqual(flat, pixel);
     }
     plain[0] = 0;
     plain[1] = 65535;
     pixels[0] = .{ 0, 0, 0, 65535 };
     pixels[1] = @splat(65535);
-    try finish(std.testing.allocator, &pixels, 33, 8, &plain, true);
+    try finish(std.testing.allocator, &pixels, 33, 8, &plain, true, null);
     try std.testing.expectEqual(@as(u16, 0), pixels[0][0]);
     try std.testing.expectEqual(@as(u16, 65535), pixels[1][0]);
-    try std.testing.expectError(error.InvalidOrientation, finish(std.testing.allocator, &pixels, 33, 6, &plain, false));
-    try std.testing.expectError(error.InvalidDimensions, finish(std.testing.allocator, &pixels, 32 + 2, 1, &plain, false));
+    try std.testing.expectError(error.InvalidOrientation, finish(std.testing.allocator, &pixels, 33, 6, &plain, false, null));
+    try std.testing.expectError(error.InvalidDimensions, finish(std.testing.allocator, &pixels, 32 + 2, 1, &plain, false, null));
 }
 
 test "directional endpoints survive both versions of each extreme" {
@@ -238,7 +224,7 @@ test "Canon high ISO midtone adjustment follows the endpoint blend in either ori
     plain[3] = 62464;
     for ([_]u16{ 1, 8 }) |orientation| {
         @memset(&pixels, pixel);
-        try finish(std.testing.allocator, &pixels, 33, orientation, &plain, true);
+        try finish(std.testing.allocator, &pixels, 33, orientation, &plain, true, null);
         for (pixels, 0..) |p, i| {
             const code: u16 = switch (i) {
                 0, 1 => plain[i],
@@ -248,5 +234,22 @@ test "Canon high ISO midtone adjustment follows the endpoint blend in either ori
             };
             try std.testing.expectEqual([4]u16{ code, code, code, pixel[3] }, p);
         }
+    }
+}
+
+test "lifted Monochrome applies sensor detail after the midtone lift" {
+    const w = 35;
+    const h = 33;
+    var raw: [(w + 8) * (h + 8)]u16 = @splat(2048);
+    raw[(16 + 4) * (w + 8) + 17 + 4] += 64;
+    const plain: [w * h]u16 = @splat(40960);
+    for ([_]u16{ 1, 8 }) |orientation| {
+        var pixels: [w * h][4]u16 = @splat(.{ 40960, 40960, 40960, 37 });
+        try finish(std.testing.allocator, &pixels, if (orientation == 8) h else w, orientation, &plain, true, .{
+            .raw = &raw,
+            .neutral = .{ 0.5, 1, 0.75 },
+        });
+        const i: usize = if (orientation == 8) (w - 1 - 16) * h + 16 else 16 * w + 16;
+        try std.testing.expectEqual([4]u16{ 41311, 41311, 41311, 37 }, pixels[i]);
     }
 }

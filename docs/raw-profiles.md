@@ -2305,10 +2305,10 @@ comparison still omits +8 Clarity.
 
 #### Check 5D Mark IV Monochrome at ISO 100 and +1 EV
 
-With the ISO 100 adjustment, the same offline comparison passes
+With the ISO 100 adjustment, the same offline comparison passed
 **seven of nine** repeatable, aligned frames. Mean ΔE00 fell from
-0.79908 to 0.74725. All seven in the original set pass. Photography
-Blog 28 and 97 still miss the Y SSIM target. The table covers the
+0.79908 to 0.74725. All seven in the original set passed. Photography
+Blog 28 and 97 still missed the Y SSIM target. The table covers the
 three affected frames. All three informed the adjustment.
 
 | Frame | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
@@ -2351,6 +2351,71 @@ within brightness bands. At 2 × 2 on dkamera 01, the band from 1/16
 to 1/8 linear Y gained two misses and 24 reversals on 1,903,868
 strong pairs. At 32 × 32, 983 had 30 reversals instead of 28 on
 51,558 strong pairs.
+
+#### Recover high ISO 5D Mark IV Monochrome detail from the mosaic
+
+At +1 EV, the offline Adobe Monochrome comparison now passes **eight
+of nine** repeatable, aligned frames. Across the nine, mean ΔE00 fell
+from 0.74725 to 0.73790. Photography Blog 97 cleared the 0.99 Y SSIM
+threshold by just 0.000015. Frame 28 still falls short. The table
+covers every changed frame. All three informed model selection.
+
+| Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dkamera 06 | 6400 | 0.68193 | 0.64328 | 1.80459 | 1.70158 | 0.990035 | 0.991686 |
+| Photography Blog 28 | 6400 | 0.70384 | 0.68482 | 1.98029 | 1.89413 | 0.984810 | 0.986878 |
+| Photography Blog 97 | 8000 | 0.66462 | 0.63815 | 1.89295 | 1.83579 | 0.987929 | 0.990015 |
+
+At ISO 6400 through 8000 on the high-pedestal path, retain the primary
+RGGB crop from the detail decode. Estimate the remaining fine detail
+from a 9 × 9 window on the mosaic and the encoded grey after the
+midtone lift. Reflect offsets across both axes, pool transposed
+offsets at red and blue and transpose the second green. Subtract the
+centre grey from each grey group mean. For sensor groups subtract the
+first mean with matching Bayer parity in row-major offset order,
+then divide by the As Shot neutral for that colour. This cancels
+the black offset. Interpolate the four estimates linearly by mean
+grey, clamping outside the outer knots.
+
+Fit the coefficients in `Zig/canon_sensor_detail.zig` on 06 and 28.
+For each Bayer phase add its row and column offsets to a grid at
+32-pixel intervals starting at (10, 10), stopping before row 4468
+and column 6708. Keep windows strictly inside grey codes 512 and
+65023 with standard deviation below 3500. Predict the centre
+Lightroom minus render difference less its local mean. Divide
+inputs and target by 2048. At each knot `k` in 8192, 24576, 40960
+and 57344, weight squared errors by
+`max(0, 1 - abs(mean - k) / 16384) / (1 + (std / 1500)²)`.
+Use ridge penalty 0.1 without an intercept and round coefficients
+to five decimal places.
+
+Add one sixteenth of the centre grey minus the local mean to the
+estimate, fading this term in from 24576 to 32768 mean grey. Limit
+the resulting change `d` to `d / (1 + (d / 2048)²)` and fade it out
+over the last 3072 codes of mean grey. To limit brightness drift,
+subtract the mean change over 33 × 33 pixels, weighted by
+`clamp(max(40960 - m, m - 57344) / 8192, 0, 1)` for original mean
+grey `m` over that window. Round to nearest even and keep the original
+black and white masks at both steps.
+
+All 27 required tiles and 229 of 231 dense tiles still aligned at
+zero. Pixels with ΔE00 ≥ 3 fell from 862,042 to 745,266 of 90,316,800.
+All 72 full-size gradient measures improved across six brightness
+bands. Reversals fell from 5,891,956 to 5,098,206 on 170,560,191
+strong pairs. On each frame, misses, reversals, false changes and
+mean absolute gradient error also fell after averaging linear Y in
+2 × 2 and 4 × 4 blocks. Absolute mean bias, MAE, RMSE and Y SSIM
+improved at full size and with block sizes 2, 4, 8, 16 and 32.
+
+Some bands had more misses after downsampling. On 97 at 2 × 2,
+the brightest band (linear Y ≥ 1/8) gained 469 misses on 10,319,050
+strong pairs. At 4 × 4 the band from 1/64 to 1/32 gained 126 misses
+on 204,338 strong pairs. On 28 the band from 1/16 to 1/8 gained
+nine misses on 302,676 strong pairs at 4 × 4. On 06 the darkest
+band gained two reversals on 260,647 strong pairs at 4 × 4.
+
+The +1 EV probe still omits +8 Clarity. The zero-exposure path,
+untouched import, Adobe Color and desktop rendering are unchanged.
 
 #### Protect 5D Mark IV Monochrome highlights at ISO 100
 
