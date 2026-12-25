@@ -9,6 +9,7 @@ import csv
 import json
 import math
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -22,29 +23,47 @@ else:
     import registration
 
 
-def _target(root, index, *, plus, monochrome):
+class Target(NamedTuple):
+    path: Path
+    settings: dict
+    identity: tuple
+
+    @property
+    def raw(self):
+        return self.identity[0]
+
+
+def targets(root, *, plus, monochrome):
+    """Validate a capture once, retaining the original frame order."""
     manifest, build = reference_run.validate(root, look_plus_one=plus)
-    frames = manifest["frames"]
-    if type(index) is not int or not 1 <= index <= len(frames):
-        raise ValueError("Expected a one-based frame number in each batch")
-    frame = frames[index - 1]
     stage, key = ("mono", "monochrome") if monochrome else ("look", "color")
     if key not in manifest:
         raise ValueError(f"Expected an explicit {key} profile in both captures")
 
-    # validate() has checked the readback and exact repeats within this batch.
     # As Shot can still resolve to different settings between captures.
     with (root / "readback.tsv").open(newline="") as stream:
         _, revision, _ = next(stream).strip().split("\t")
         rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
-        neutral = next(r for r in rows if r["stage"] == "neutral" and r["file"] == frame["file"])
-    settings = dict(lightroom=manifest["lightroom"], revision=revision, build=build,
-                    process=manifest["process"], profile=frame["profile"])
-    identity = frame["sha256"], manifest[key], neutral["Temperature"], neutral["Tint"]
-    return root / stage / Path(frame["file"]).with_suffix(".tif"), settings, identity
+        neutrals = {r["file"]: r for r in rows if r["stage"] == "neutral"}
+    result = []
+    for frame in manifest["frames"]:
+        neutral = neutrals[frame["file"]]
+        settings = dict(lightroom=manifest["lightroom"], revision=revision, build=build,
+                        process=manifest["process"], profile=frame["profile"])
+        path = root / stage / Path(frame["file"]).with_suffix(".tif")
+        identity = frame["sha256"], manifest[key], neutral["Temperature"], neutral["Tint"]
+        result.append(Target(path, settings, identity))
+    return result
 
 
-def _separate(roots, candidates):
+def _target(root, index, *, plus, monochrome):
+    frames = targets(root, plus=plus, monochrome=monochrome)
+    if type(index) is not int or not 1 <= index <= len(frames):
+        raise ValueError("Expected a one-based frame number in each batch")
+    return frames[index - 1]
+
+
+def _separate(roots, candidates=()):
     stages = reference_run.STAGES + ("look", "look_repeat", "mono", "mono_repeat", "off", "off_repeat")
     seen = set()
 
@@ -173,57 +192,70 @@ def _profile(looks, neutrals, monochrome):
     return result
 
 
-def measure(zero, plus, before, after, *, monochrome=False, neutral=None, after_neutral=None):
-    if after_neutral is not None and neutral is None:
-        raise ValueError("--after-neutral requires --neutral for the before renders")
-    low, settings, source = _target(*zero, plus=False, monochrome=monochrome)
-    high, adjusted, other = _target(*plus, plus=True, monochrome=monochrome)
-    if settings != adjusted:
-        raise ValueError("Lightroom build, process or camera profile changed")
-    if source != other:
-        raise ValueError("Expected the same RAW, Look profile and white balance")
-    _separate((zero[0], plus[0]), (*before, *after, *(neutral or ()), *(after_neutral or ())))
+class Unmatched(ValueError):
+    """Two valid Lightroom captures cannot serve as one exposure pair."""
 
-    primary = {}
 
-    def align(name, a, b):
-        tiles = registration.tiles(a, b)
-        if not reference_score.aligned(tiles):
-            raise ValueError(f"{name} requires nine aligned tiles at zero displacement")
-        primary[name] = len(tiles)
+def _align(primary, name, a, b):
+    tiles = registration.tiles(a, b)
+    if not reference_score.aligned(tiles):
+        raise Unmatched(f"{name} requires nine aligned tiles at zero displacement")
+    primary[name] = len(tiles)
 
-    def pair(files):
-        return tuple(prophoto.read_tiff(path, mmap=True) for path in files)
+
+def _pair(files):
+    return tuple(prophoto.read_tiff(path, mmap=True) for path in files)
+
+
+def references(low, high, primary, *, effects):
+    if low.settings != high.settings:
+        raise Unmatched("Lightroom build, process or camera profile changed")
+    if low.identity != high.identity:
+        raise Unmatched("Expected the same RAW, Look profile and white balance")
 
     # Within-batch repeats can agree while Lightroom resolves the same RAW
     # differently between batches. Compare each neutral at its own exposure.
     controls = []
     for index, stage in enumerate(("neutral", "perturbed")):
-        anchors = pair((zero[0] / stage / low.name, plus[0] / stage / high.name))
+        anchors = _pair(t.path.parent.parent / stage / t.path.name for t in (low, high))
         if not reference_score.identical(*anchors):
-            raise ValueError(f"Lightroom {stage} pixels changed between captures")
+            raise Unmatched(f"Lightroom {stage} pixels changed between captures")
         controls.append(anchors[index])
 
-    reference = pair((low, high))
-    align("reference", *reference)
+    reference = _pair((low.path, high.path))
+    _align(primary, "reference", *reference)
     if not reference_run.brightened(*reference):
-        raise ValueError("Expected a brighter Lightroom Look at +1 EV")
-    old, new = pair(before), pair(after)
+        raise Unmatched("Expected a brighter Lightroom Look at +1 EV")
+    if effects:
+        _align(primary, "reference_neutral", *controls)
+        for i, step in enumerate(("zero", "plus")):
+            _align(primary, "reference_effect_" + step, reference[i], controls[i])
+    return reference, controls
+
+
+def measure(zero, plus, before, after, *, monochrome=False, neutral=None, after_neutral=None):
+    if after_neutral is not None and neutral is None:
+        raise ValueError("--after-neutral requires --neutral for the before renders")
+    low = _target(*zero, plus=False, monochrome=monochrome)
+    high = _target(*plus, plus=True, monochrome=monochrome)
+    _separate((zero[0], plus[0]), (*before, *after, *(neutral or ()), *(after_neutral or ())))
+    primary = {}
+
+    reference, controls = references(low, high, primary, effects=neutral is not None)
+    old, new = _pair(before), _pair(after)
     for name, (a, b) in (("before", old), ("after", new)):
         if monochrome and not all(reference_score.identical(rgb[..., :2], rgb[..., 1:]) for rgb in (a, b)):
             raise ValueError("Expected equal-channel Monochrome renders")
-        align(name, a, b)
-        align(name + "_zero", a, reference[0])
-        align(name + "_plus", b, reference[1])
-    result = dict(**settings, zero_frame=zero[1], plus_frame=plus[1], primary=primary,
+        _align(primary, name, a, b)
+        _align(primary, name + "_zero", a, reference[0])
+        _align(primary, name + "_plus", b, reference[1])
+    result = dict(**low.settings, zero_frame=zero[1], plus_frame=plus[1], primary=primary,
                   look="Adobe Monochrome" if monochrome else "Adobe Color",
                   **_compare(reference, old, new, monochrome))
     if neutral is not None:
-        align("reference_neutral", *controls)
-
         def checked_neutral(files, name):
-            images = pair(files)
-            align(name + "_neutral", *images)
+            images = _pair(files)
+            _align(primary, name + "_neutral", *images)
             if not reference_run.brightened(*images):
                 raise ValueError("Expected a brighter native neutral at +1 EV")
             return images
@@ -231,12 +263,11 @@ def measure(zero, plus, before, after, *, monochrome=False, neutral=None, after_
         previous = checked_neutral(neutral, "native")
         current = previous if after_neutral is None else checked_neutral(after_neutral, "after")
         for i, step in enumerate(("zero", "plus")):
-            align("neutral_" + step, previous[i], controls[i])
+            _align(primary, "neutral_" + step, previous[i], controls[i])
             if after_neutral is not None:
-                align("after_neutral_" + step, current[i], controls[i])
-            align("reference_effect_" + step, reference[i], controls[i])
-            align("before_effect_" + step, old[i], previous[i])
-            align("after_effect_" + step, new[i], current[i])
+                _align(primary, "after_neutral_" + step, current[i], controls[i])
+            _align(primary, "before_effect_" + step, old[i], previous[i])
+            _align(primary, "after_effect_" + step, new[i], current[i])
         if after_neutral is not None:
             result["neutral"] = _compare(controls, previous, current, monochrome=False)
             result["worse"].extend("neutral." + key for key in result["neutral"]["worse"])

@@ -776,6 +776,29 @@ process, profile and white balance, and requires all nine registration
 tiles to align in each comparison. Use separate files for the four
 renders and keep them outside the capture directories.
 
+To find usable references before rendering, give the matcher only the
+completed private batches for the selected profile. Use `--color` for
+Adobe Color. Each list can contain one or more directories.
+
+```sh
+"$py" Scripts/exposure_pairs.py --monochrome \
+  --zero "$pair" "$older_zero" --plus "$plus" "$older_plus"
+```
+
+Each `zero` and `plus` entry gives the one-based batch number within that
+list and the one-based frame number. The report includes all combinations
+for the same original. A match requires identical settings and profile,
+identical neutral pixels across batches at **both** exposures, a brighter
+Look at +1 EV and 36 aligned tiles across the two Look renders, the two
+neutrals and each Look against its own neutral. Unmatched combinations
+include a reason. Exit 1 means no match qualified. Invalid captures or
+reused exports stop the check with exit 2.
+
+Select references before scoring candidates. Treat alternate matches of
+one original as repeated measurements. Count the original once. The
+response command rechecks the chosen pair and the candidate renders.
+Untouched imports require their own repeat check.
+
 For every pixel subtract the 0 EV L* from the +1 EV L* within each
 pair. Compare each renderer’s change with Lightroom’s. The JSON reports
 RMS and mean absolute error in L*, plus the count of absolute errors

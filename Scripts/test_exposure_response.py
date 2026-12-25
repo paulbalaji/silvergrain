@@ -12,10 +12,11 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import exposure_response, prophoto, reference_capture, reference_run
+    from . import exposure_pairs, exposure_response, prophoto, reference_capture, reference_run
     from .test_prophoto import profile
     from .test_reference_capture import COLOR, MONO
 else:
+    import exposure_pairs
     import exposure_response
     import prophoto
     import reference_capture
@@ -553,3 +554,57 @@ class ExposureResponseTests(unittest.TestCase):
         self.zero = zero
         self.before[0].unlink()
         reject("--monochrome")
+
+    def discovery(self, *plus, look="--monochrome"):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            status = exposure_pairs.main([look, "--zero", str(self.zero[0]), "--plus", *map(str, plus)])
+        self.assertNotIn(str(self.root), output.getvalue())
+        self.assertNotIn("sha256", output.getvalue())
+        return status, json.loads(output.getvalue())
+
+    def test_discovery_reports_alternatives_by_batch_and_frame_without_ranking(self):
+        other = self.capture("other_plus", True)[0]
+        for look in ("--monochrome", "--color"):
+            status, report = self.discovery(self.plus[0], other, look=look)
+            self.assertEqual(status, 0)
+            self.assertEqual(report["zero_frames"], 1)
+            self.assertEqual(report["plus_frames"], 4)
+            self.assertEqual(report["rejected"], [])
+            self.assertEqual([(m["zero"], m["plus"]) for m in report["matches"]],
+                             [([1, 1], [1, 2]), ([1, 1], [2, 2])])
+            for match in report["matches"]:
+                self.assertEqual(match["primary"], dict(reference=9, reference_neutral=9,
+                                                        reference_effect_zero=9, reference_effect_plus=9))
+
+    def test_discovery_keeps_valid_pair_when_another_capture_drifts(self):
+        good = self.capture("stable", True)[0]
+        changed = self.bright + 1000
+        changed[-1, -1, 0] += 1
+        self.write(self.plus[0] / "perturbed" / "Frame002.tif", changed)
+        status, report = self.discovery(self.plus[0])
+        self.assertEqual(status, 1)
+        self.assertEqual(report["matches"], [])
+        self.assertIn("perturbed", report["rejected"][0]["reason"])
+        status, report = self.discovery(self.plus[0], good)
+        self.assertEqual(status, 0)
+        self.assertEqual([m["plus"] for m in report["matches"]], [[2, 2]])
+        self.assertEqual([m["plus"] for m in report["rejected"]], [[1, 2]])
+
+    def test_discovery_checks_the_selected_look_and_registration(self):
+        for stage in ("mono", "mono_repeat"):
+            self.write(self.plus[0] / stage / "Frame002.tif", np.roll(self.bright, 2, axis=0))
+        status, report = self.discovery(self.plus[0])
+        self.assertEqual(status, 1)
+        self.assertIn("aligned", report["rejected"][0]["reason"])
+        self.assertEqual(self.discovery(self.plus[0], look="--color")[0], 0)
+
+    def test_discovery_rejects_reused_or_invalid_batches_without_partial_output(self):
+        for other in (self.plus[0], self.zero[0], self.root / "missing"):
+            errors, output = io.StringIO(), io.StringIO()
+            with redirect_stderr(errors), redirect_stdout(output), self.assertRaises(SystemExit) as exc:
+                exposure_pairs.main(["--color", "--zero", str(self.zero[0]), "--plus", str(self.plus[0]),
+                                     "--plus", str(other)])
+            self.assertEqual(exc.exception.code, 2)
+            self.assertNotIn(str(self.root), errors.getvalue())
+            self.assertEqual(output.getvalue(), "")
