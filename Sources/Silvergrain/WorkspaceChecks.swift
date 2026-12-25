@@ -33,6 +33,8 @@ import SwiftUI
         print("PASS packaged Zig workspace, macOS shortcuts and temporary SQLite catalogue")
         try checkBasicReset(root)
         print("PASS Basic group resets, Auto Sync, Undo and Redo")
+        try checkDetailReset(root)
+        print("PASS explicit RAW detail resets, Auto Sync, Undo and Redo")
         try checkMixers(root)
         print("PASS Color Mixer and B&W Mix targets, profile changes and resets")
         try checkSettings(root)
@@ -213,6 +215,67 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "") throws -> Phot
         undo.redo()
         guard try catalogue.load().map(\.edits) == expected else { throw Failure("Exposure match Redo") }
         undo.undo()
+    }
+}
+
+@MainActor private func checkDetailReset(_ root: URL) throws {
+    let file = root.appending(path: "DisableDetail.xmp")
+    let xml = """
+    <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+      <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/"
+        c:Sharpness="0" c:LuminanceSmoothing="0" c:ColorNoiseReduction="0"/>
+    </r:RDF>
+    """
+    try Data(xml.utf8).write(to: file)
+    guard let preset = Preset.discover(in: [file]).presets.first else { throw Failure("Detail preset") }
+    var first = try workspacePhoto(root.appending(path: "detail-a.dng"), bytes: Data([1]))
+    var second = try workspacePhoto(root.appending(path: "detail-b.nef"), bytes: Data([2]))
+    let jpeg = try workspacePhoto(root.appending(path: "detail-c.jpg"), bytes: Data([3]))
+    preset.apply(to: &first)
+    preset.apply(to: &second)
+    second.edits.exposure = 1
+    let catalogue = try Catalogue(at: root.appending(path: "Detail"))
+    try catalogue.save([first, second, jpeg])
+    let lib = try Library(catalogue: catalogue)
+    let undo = UndoManager()
+    lib.undo = undo
+    lib.select(first)
+    lib.selected = [first.id, second.id, jpeg.id]
+    lib.send(.develop)
+    lib.autoSync = true
+    let binding = Binding<FinishingEdits>(get: { lib.active?.edits.finishing ?? FinishingEdits() }, set: { value in
+        guard let photo = lib.active else { return }
+        var edits = photo.edits
+        edits.finishing = value == FinishingEdits() ? nil : value
+        lib.commit(photo, edits)
+    })
+    let controls: [(WritableKeyPath<FinishingEdits, Double>, EditGroup)] = [
+        (\.sharpen, .sharpening), (\.luminance, .luminanceNoise), (\.chroma, .colorNoise)
+    ]
+    var remaining = Set(controls.map { $0.1 })
+    guard first.edits.modifiedGroups == remaining else { throw Failure("Missing explicit RAW overrides") }
+    for (key, group) in controls {
+        func slider() -> DevelopSlider {
+            DetailPanel(value: binding, lib: lib, photo: first).amount(group.title, key)
+        }
+        let before = lib.photos.map(\.edits)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        let changed = slider().resetValue()
+        undo.endUndoGrouping()
+        remaining.remove(group)
+        let after = lib.photos.map(\.edits)
+        guard changed, lib.active?.edits.modifiedGroups == remaining,
+              lib.photos.first(where: { $0.id == second.id })?.edits.modifiedGroups == remaining.union([.exposure]),
+              lib.photos.first(where: { $0.id == jpeg.id })?.edits == jpeg.edits else {
+            throw Failure("Auto Sync reset of \(group.title)")
+        }
+        undo.groupsByEvent = true
+        guard !slider().resetValue(), undo.groupingLevel == 0 else { throw Failure("Repeated detail reset") }
+        undo.undo()
+        guard lib.photos.map(\.edits) == before else { throw Failure("Undo detail reset") }
+        undo.redo()
+        guard lib.photos.map(\.edits) == after else { throw Failure("Redo detail reset") }
     }
 }
 

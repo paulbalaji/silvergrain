@@ -41,6 +41,7 @@ struct DevelopSlider: View {
     private let scale: SliderScale
     private let colors: [Color]
     private let compact: Bool
+    private let resetWhenNeutral: Bool
     @Environment(\.self) private var environment
     @Environment(\.finishEdit) private var finishEdit
     @Environment(\.targetAdjustment) private var targetAdjustment
@@ -53,12 +54,14 @@ struct DevelopSlider: View {
     @FocusState private var focused: Bool
 
     init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = -100...100,
-         neutral: Double = 0, digits: Int = 0, colors: [Color] = [], compact: Bool = false) {
+         neutral: Double = 0, digits: Int = 0, colors: [Color] = [], compact: Bool = false,
+         resetWhenNeutral: Bool = false) {
         self.title = title
         _value = value
         self.scale = SliderScale(range, digits: digits, neutral: neutral)
         self.colors = colors
         self.compact = compact
+        self.resetWhenNeutral = resetWhenNeutral
     }
 
     private var label: String {
@@ -84,7 +87,13 @@ struct DevelopSlider: View {
 
     private func reset() {
         focused = true
-        commit(scale.neutral)
+        if resetValue() { finishEdit() }
+    }
+
+    func resetValue() -> Bool {
+        guard value != scale.neutral || resetWhenNeutral else { return false }
+        value = scale.neutral
+        return true
     }
 
     private func step(_ direction: Int, coarse: Bool = false, fine: Bool = false) {

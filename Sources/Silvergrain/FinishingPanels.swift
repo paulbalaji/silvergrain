@@ -9,6 +9,16 @@ struct DetailPanel: View {
     @ViewState private var zoom = true
     @ViewState private var noise = true
 
+    // A preset can explicitly disable RAW processing at the displayed default.
+    // Writing zero again clears that override through the amount's setter.
+    func amount(_ title: String, _ key: WritableKeyPath<FinishingEdits, Double>,
+                maximum: Double = 100, colors: [Color] = []) -> DevelopSlider {
+        var reset = value
+        reset[keyPath: key] = 0
+        return DevelopSlider(title, value: $value[dynamicMember: key], range: 0...maximum,
+                             colors: colors, resetWhenNeutral: reset != value)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button { zoom.toggle() } label: {
@@ -29,8 +39,8 @@ struct DetailPanel: View {
             PanelRule()
             PanelTitle("Sharpening")
             VStack(spacing: 0) {
-                DevelopSlider("Amount", value: $value.sharpen, range: 0...150,
-                              colors: [.gray, .gray, Color(red: 0.6, green: 0.32, blue: 0.32)])
+                amount("Amount", \.sharpen, maximum: 150,
+                       colors: [.gray, .gray, Color(red: 0.6, green: 0.32, blue: 0.32)])
                 DevelopSlider("Radius", value: $value.radius, range: 0.5...3, neutral: 1, digits: 1)
                     .available(when: value.sharpen > 0)
                 DevelopSlider("Detail", value: $value.detail, range: 0...100, neutral: 25)
@@ -48,7 +58,7 @@ struct DetailPanel: View {
             }
             if noise {
                 VStack(spacing: 0) {
-                    DevelopSlider("Luminance", value: $value.luminance, range: 0...100)
+                    amount("Luminance", \.luminance)
                     DevelopSlider("Detail", value: $value.lumaDetail, range: 0...100, neutral: 50)
                         .available(when: value.luminance > 0)
                     DevelopSlider("Contrast", value: $value.lumaContrast, range: 0...100)
@@ -56,7 +66,7 @@ struct DetailPanel: View {
                 }.adjustmentGroup("Luminance Noise Reduction")
                 PanelRule(soft: true).padding(.vertical, 4)
                 VStack(spacing: 0) {
-                    DevelopSlider("Color", value: $value.chroma, range: 0...100)
+                    amount("Color", \.chroma)
                     DevelopSlider("Detail", value: $value.chromaDetail, range: 0...100, neutral: 50)
                         .available(when: value.chroma > 0)
                     DevelopSlider("Smoothness", value: $value.smoothness, range: 0...100, neutral: 50)
