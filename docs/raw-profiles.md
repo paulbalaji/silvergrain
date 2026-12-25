@@ -2393,10 +2393,10 @@ strong pairs. At 32 × 32, 983 had 30 reversals instead of 28 on
 
 #### Recover high ISO 5D Mark IV Monochrome detail from the mosaic
 
-At +1 EV, the offline Adobe Monochrome comparison now passes **eight
+At +1 EV, the offline Adobe Monochrome comparison passed **eight
 of nine** repeatable, aligned frames. Across the nine, mean ΔE00 fell
 from 0.74725 to 0.73790. Photography Blog 97 cleared the 0.99 Y SSIM
-threshold by just 0.000015. Frame 28 still falls short. The table
+threshold by just 0.000015. Frame 28 still fell short. The table
 covers every changed frame. All three informed model selection.
 
 | Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
@@ -2455,6 +2455,88 @@ band gained two reversals on 260,647 strong pairs at 4 × 4.
 
 The +1 EV probe still omits +8 Clarity. The zero-exposure path,
 untouched import, Adobe Color and desktop rendering are unchanged.
+
+#### Check chroma-dependent 5D Mark IV detail at +1 EV
+
+With the second sensor estimate below, the offline `--5d4-sdr` Adobe
+Monochrome comparison with `--perturbed` passes **nine of nine** stable,
+aligned frames. Mean ΔE00 across the nine fell from 0.73790 to 0.72974.
+Photography Blog 28 clears the 0.99 Y SSIM threshold by only 0.000075.
+The table covers the three changed frames. The other six stayed
+pixel-identical. The same registration and repeatability exclusions
+apply to 03, 54, 96 and 99. We fitted on 06 and 28 and used all three
+for model selection. No independent high-ISO scene has been tested.
+
+| Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dkamera 06 | 6400 | 0.64328 | 0.62839 | 1.70158 | 1.62807 | 0.991686 | 0.992472 |
+| Photography Blog 28 | 6400 | 0.68482 | 0.64774 | 1.89413 | 1.79667 | 0.986878 | 0.990075 |
+| Photography Blog 97 | 8000 | 0.63815 | 0.61666 | 1.83579 | 1.74962 | 0.990015 | 0.991289 |
+
+For the same ISO 6400 through 8000 high-pedestal inputs, retain the
+first reconstruction above as the base. Compute a second estimate
+from the same grey and mosaic differences. To measure local colour
+in the 9 × 9 window, average each Bayer plane separately with a
+Gaussian of σ 1.5 pixels. Subtract the four optical black levels,
+divide by the As Shot neutral and average the two greens. Interpolate
+by `(R - B) / max(64, R + G + B)` at five knots from −0.2 through
+0.2, and by mean grey at the original four knots. Clamp both axes.
+
+Use the same training grid and residual target as above. Keep mean
+grey strictly between 1024 and 64000 with standard deviation below
+3500. Fit all 20 knot responses jointly, scaling inputs and targets
+by 1/1024 and weighting squared errors by `1 / (1 + (std / 1300)²)`
+with ridge penalty 0.2. Round to five decimal places. Approximate
+the resulting corrections on the same grid with six red, seven
+green and six blue basis rows. Minimize squared error on the original
+features. Weight by the squared 9 × 9 mean ramps (16384 to 20480
+and the last 3072 codes) and divide by `1 + (std / 2000)²`. Use ten alternating least-squares
+steps with penalty 0.02 on squared coefficient differences.
+`Zig/canon_mono_weights.zig` expands 886 fixed-point values and three
+row masks to 1,940 coefficients at compile time.
+
+Limit the new correction `d` to `d / (1 + (d / 8192)²)` with the same
+3072-code highlight fade. Add 5/32 of the average difference from the
+four immediate neighbours, limiting each difference `x` to
+`x / (1 + (x / 256)²)`. Blend from the base as the original window
+mean rises from 16384 to 20480. Round both stages to even.
+
+An earlier uncompressed trial with 1/8 sharpening passed on all nine
+frames but missed 1,011 more strong changes on 28 at 2 × 2.
+To retain local brightness, exchange
+detail in linear ProPhoto Y. For each pixel use the difference between
+the two estimates less the difference at each neighbour in a 25 × 25
+window. Multiply each pair by both base weights and average over 625
+sites. The weight rises from zero to one over base codes 16384 to
+20480 and falls back to zero over the last 2048 codes. Repeat the
+outermost sample when reflecting this window.
+
+On that result, compare each overlapping 2 × 2 mean to four adjacent
+means two pixels away. Limit each Y difference `x` to
+`x / (1 + (x / 0.002)²)` and multiply by the minimum weight in each
+of the two cells. Average over directions and over the four cells
+containing a pixel. Add one quarter of the result before encoding.
+Preserve black and white masks throughout.
+
+Across the three frames, 27/27 required tiles and 229/231 dense tiles
+still aligned at zero. Pixels at ΔE00 ≥ 3 fell from 745,266 to 583,649
+of 90,316,800. Of 72 full-resolution gradient measures, 29 improved
+and 43 tied. Reversals fell from 5,098,206 to 4,610,108 on 170,560,191
+strong pairs. Linear Y MAE, RMSE and SSIM improved at full size and
+after averaging blocks of 2, 4, 8, 16 and 32 pixels per side.
+
+Each frame had fewer misses, reversals and false changes overall
+at 2 × 2 and 4 × 4. On 28, misses fell by 156 at 2 × 2, although
+the band from 1/16 to 1/8 gained 55 misses on 1,233,368 strong
+pairs. At 16 × 16 that frame gained 36 misses overall. At 32 × 32,
+97 gained three false changes.
+
+We also divided each frame into 64 equal regions of 840 × 560 pixels.
+Y MAE, RMSE and SSIM improved in all 128 regions on 28 and 97.
+On 06, SSIM improved in 56, tied in six and fell less than 0.000001
+in two. Four regions on 06 had higher RMSE, at most 0.000214 higher.
+The probe still omits +8 Clarity. Zero exposure, untouched import,
+Adobe Color and desktop rendering are unchanged.
 
 #### Protect 5D Mark IV Monochrome highlights at ISO 100
 

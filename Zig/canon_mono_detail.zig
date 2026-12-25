@@ -247,9 +247,10 @@ test "lifted Monochrome applies sensor detail after the midtone lift" {
         var pixels: [w * h][4]u16 = @splat(.{ 40960, 40960, 40960, 37 });
         try finish(std.testing.allocator, &pixels, if (orientation == 8) h else w, orientation, &plain, true, .{
             .raw = &raw,
+            .black = @splat(2048),
             .neutral = .{ 0.5, 1, 0.75 },
         });
         const i: usize = if (orientation == 8) (w - 1 - 16) * h + 16 else 16 * w + 16;
-        try std.testing.expectEqual([4]u16{ 41311, 41311, 41311, 37 }, pixels[i]);
+        try std.testing.expectEqual([4]u16{ 41301, 41301, 41301, 37 }, pixels[i]);
     }
 }

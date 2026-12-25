@@ -4,6 +4,7 @@ const cr2 = @import("cr2_ifd.zig");
 const render = @import("cr2_render.zig");
 const frame = @import("cr2_frame.zig");
 const chroma = @import("camera_chroma.zig");
+const detail = @import("canon_sensor_detail.zig");
 const Camera = [3]u16;
 
 // cr2.parse accepts only the original orientation and a quarter turn left.
@@ -25,7 +26,7 @@ fn crop(active: []const Camera, stride: usize, out: []Camera, width: usize, heig
 
 const Reconstruction = enum { directional, mono_detail, color_detail };
 
-fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mode: Reconstruction, mosaic: ?[]u16) ![]Camera {
+fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mode: Reconstruction, mosaic: ?*detail.Sensor) ![]Camera {
     const active = try allocator.alloc(Camera, cr2.active_width * cr2.active_height);
     defer allocator.free(active);
     {
@@ -42,7 +43,8 @@ fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mode: Reconstruc
         // Copy the final crop in sensor order before freeing the decode.
         if (mosaic) |dst| {
             const start = cr2.crop_y * cr2.active_width + cr2.crop_x;
-            @import("canon_sensor_detail.zig").capture(dst, rows[start..], cr2.active_width, cr2.width, cr2.height);
+            dst.black = black;
+            detail.capture(dst.raw, rows[start..], cr2.active_width, cr2.width, cr2.height);
         }
         // The directional decoder already checked the four optical black levels.
         if (mode == .color_detail and std.mem.min(u16, &black) < 2047) return error.ExpectedHighPedestal;
@@ -53,7 +55,7 @@ fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mode: Reconstruc
 }
 
 /// Match the high-pedestal --mono-detail probe before the profile and Look.
-pub fn monoFrame(allocator: std.mem.Allocator, input: cr2.Input, mosaic: ?[]u16) ![]Camera {
+pub fn monoFrame(allocator: std.mem.Allocator, input: cr2.Input, mosaic: ?*detail.Sensor) ![]Camera {
     return uprightFrame(allocator, input, .mono_detail, mosaic);
 }
 
