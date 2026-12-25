@@ -99,8 +99,11 @@ def _compare(reference, before, after, monochrome):
                     ge3=int(tail), reversed=int(opposite), missed=int(missed))
 
     old, new = map(metrics, totals)
-    return dict(space="L*", pixels=pixels, strong=int(strong), before=old, after=new,
-                worse=[key for key in old if new[key] > old[key]])
+    # Summing the same errors in a different pixel order can change the
+    # last few bits. Keep counts exact, including single-pixel regressions.
+    worse = [key for key in old if new[key] > old[key] and
+             (key not in ("rms", "mae") or not math.isclose(old[key], new[key], rel_tol=1e-14))]
+    return dict(space="L*", pixels=pixels, strong=int(strong), before=old, after=new, worse=worse)
 
 
 def measure(zero, plus, before, after, *, monochrome=False):

@@ -136,6 +136,19 @@ class ExposureResponseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "equal-channel"):
             self.measure()
 
+    def test_permuting_identical_errors_is_a_tie(self):
+        rng = np.random.default_rng(130)
+        zero = np.tile(rng.integers(12000, 46000, (219, 111, 1), dtype=np.uint16), (1, 2, 3))
+        high = zero + 5000
+        old = high + rng.integers(0, 1500, (219, 222, 1), dtype=np.uint16)
+        new = np.roll(old, 111, axis=1)
+        for before, after in ((old, new), (new, old)):
+            result = exposure_response._compare((zero, high), (zero, before), (zero, after), True)
+            self.assertEqual(result["worse"], [])
+        new[-1, -1] += 1
+        result = exposure_response._compare((zero, high), (zero, old), (zero, new), True)
+        self.assertEqual(result["worse"], ["rms", "mae"])
+
     def test_rare_regressions_survive_lower_rms_and_partial_strips(self):
         reference = self.bright.copy()
         reference[128, 0] = 65535
