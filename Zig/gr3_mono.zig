@@ -2,6 +2,7 @@
 const std = @import("std");
 const scene = @import("import_scene.zig");
 const dng = @import("gr3_dng.zig");
+const mono_detail = @import("mono_detail.zig");
 const Pixel = [4]u16;
 const radius = 14;
 const side = 2 * radius + 1;
@@ -111,18 +112,57 @@ pub fn finish(comptime plus: bool, pixels: []Pixel, width: usize, decode: *const
     filter(if (plus) .red else .blue, pixels, width, decode, 1);
 }
 
-// Count only in-frame samples, including at the corners.
-// Only green is overwritten, after saving its membership.
-// Red and the original grey code stay immutable through the last row.
-fn filter(comptime mode: enum { red, blue, whites }, pixels: []Pixel, width: usize, decode: *const [65536]f64, strength: f64) void {
+const Mode = enum { red, blue, whites };
+
+// A neighbour can read the first or last 14 rows of this strip, including
+// green for the blue mask. Hold just those results until all strips join.
+const Border = struct {
+    codes: []u16 = &.{},
+    top: []Pixel = &.{},
+    bottom: []Pixel = &.{},
+
+    fn finish(self: Border) void {
+        if (self.top.len == 0) return;
+        for (self.top, self.codes[0..self.top.len]) |*p, grey| p.* = .{ grey, grey, grey, 65535 };
+        for (self.bottom, self.codes[self.top.len..]) |*p, grey| p.* = .{ grey, grey, grey, 65535 };
+    }
+};
+
+fn filter(comptime mode: Mode, pixels: []Pixel, width: usize, decode: *const [65536]f64, strength: f64) void {
     const height = pixels.len / width;
     std.debug.assert(width <= dng.width and width >= side and height >= side);
+    const Worker = struct {
+        fn run(frame: []Pixel, w: usize, table: *const [65536]f64, gain: f64, borders: *[mono_detail.max_workers]Border, worker: usize, first: usize, last: usize) void {
+            filterRows(mode, frame, w, table, gain, &borders[worker], first, last);
+        }
+    };
+    var borders: [mono_detail.max_workers]Border = @splat(.{});
+    const size = 2 * radius * width;
+    const parallel = !@import("builtin").single_threaded and height >= mono_detail.max_workers * side;
+    const storage = if (parallel) std.heap.page_allocator.alloc(u16, size * mono_detail.max_workers) catch null else null;
+    defer if (storage) |scratch| std.heap.page_allocator.free(scratch);
+    if (storage) |scratch| {
+        for (&borders, 0..) |*border, i| border.codes = scratch[i * size ..][0..size];
+    }
+    mono_detail.runRows(height, storage != null, Worker.run, .{ pixels, width, decode, strength, &borders });
+    for (borders) |border| border.finish();
+}
+
+// Prime the rolling window using real image rows above the strip. Only
+// the image edges reduce the sample count. Red and grey stay immutable
+// until the final projection in this strip.
+fn filterRows(comptime mode: Mode, pixels: []Pixel, width: usize, decode: *const [65536]f64, strength: f64, border: *Border, first: usize, last: usize) void {
+    const height = pixels.len / width;
+    const keep: usize = if (border.codes.len == 0) 0 else radius;
+    border.top = pixels[first * width ..][0 .. keep * width];
+    border.bottom = pixels[(last - keep) * width ..][0 .. keep * width];
+    const begin = first -| radius;
     var ring: [side][dng.width]u8 = undefined;
     var columns: [dng.width]u8 = @splat(0);
-    for (0..height + radius) |row| {
+    for (begin..last + radius) |row| {
         const slot = &ring[row % side];
         for (columns[0..width], 0..) |*col, x| {
-            if (row >= side) col.* -= slot[x];
+            if (row >= begin + side) col.* -= slot[x];
             if (row < height) {
                 const pixel = pixels[row * width + x];
                 slot[x] = switch (mode) {
@@ -133,19 +173,27 @@ fn filter(comptime mode: enum { red, blue, whites }, pixels: []Pixel, width: usi
                 col.* += slot[x];
             }
         }
-        if (row < radius) continue;
-        const start = (row - radius) * width;
-        const rows = span(row - radius, height);
+        if (row < first + radius) continue;
+        const y = row - radius;
+        const start = y * width;
+        const rows = span(y, height);
+        const saved = if (y < first + keep)
+            border.codes[(y - first) * width ..][0..width]
+        else if (y >= last - keep)
+            border.codes[(y + 2 * keep - last) * width ..][0..width]
+        else
+            null;
         var count: usize = 0;
         for (columns[0..radius]) |col| count += col;
         for (start..start + width, 0..) |i, x| {
             if (x > radius) count -= columns[x - radius - 1];
             if (x + radius < width) count += columns[x + radius];
             const samples = rows * span(x, width);
-            pixels[i][1] = if (mode == .whites) white(pixels[i], count, samples, decode, strength) else project(mode == .red, pixels, i, width, count, samples, decode);
+            const grey = if (mode == .whites) white(pixels[i], count, samples, decode, strength) else project(mode == .red, pixels, i, width, count, samples, decode);
+            if (saved) |codes| codes[x] = grey else pixels[i][1] = grey;
         }
     }
-    for (pixels) |*p| p.* = .{ p[1], p[1], p[1], 65535 };
+    for (pixels[(first + keep) * width .. (last - keep) * width]) |*p| p.* = .{ p[1], p[1], p[1], 65535 };
 }
 
 test "GR III blue support leaves isolated colours and neutral endpoints alone" {
@@ -207,6 +255,37 @@ test "GR III rolling blue coverage matches independent windows through the last 
         if (expected != original[i][3]) changed += 1;
     }
     try std.testing.expect(changed > 0);
+}
+
+test "GR III Monochrome strip borders and final partial strip match a single window pass" {
+    const width = side + 4;
+    const height = mono_detail.max_workers * (side + 8) + 5;
+    const table = try std.testing.allocator.create([65536]f64);
+    defer std.testing.allocator.destroy(table);
+    @import("sdr_profile.zig").decodeTable(table);
+    const serial = try std.testing.allocator.alloc(Pixel, width * height);
+    defer std.testing.allocator.free(serial);
+    const parallel = try std.testing.allocator.alloc(Pixel, serial.len);
+    defer std.testing.allocator.free(parallel);
+    inline for ([_]Mode{ .blue, .red, .whites }) |mode| {
+        for (serial, 0..) |*p, i| {
+            const active = (i * 7 + i / width) % 23 < 4 + i / width % 11;
+            p.* = if (!active) .{ 0, 0, 0, 30000 } else switch (mode) {
+                .blue => .{ 4096, 8192, 24576, 19000 },
+                .red => .{ 12288, 0, 0, 51000 },
+                .whites => .{ 48000, 0, 16000, 65535 },
+            };
+        }
+        @memcpy(parallel, serial);
+        var border: Border = .{};
+        filterRows(mode, serial, width, table, 1, &border, 0, height);
+        // Exercise the projection, not just copying an unmodified grey.
+        var changed: usize = 0;
+        for (serial, parallel) |result, original| changed += @intFromBool(result[0] != original[3]);
+        try std.testing.expect(changed > 0);
+        filter(mode, parallel, width, table, 1);
+        try std.testing.expectEqualSlices(Pixel, serial, parallel);
+    }
 }
 
 test "GR III flat blue stays uniform through edges and corners" {
