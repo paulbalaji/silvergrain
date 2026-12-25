@@ -12,7 +12,7 @@ struct FrameView: View {
     var cropEditor: Library?
     var sampling: ((CGPoint) -> Void)?
     @ViewState private var rendered: (request: Request, image: CGImage)?
-    @ViewState private var failure: (request: Request, reason: String)?
+    @ViewState private var failure: (request: Request, revision: Int, reason: String)?
     @ViewState private var loading: Request?
 
     private struct Request: Equatable {
@@ -33,6 +33,7 @@ struct FrameView: View {
     // changes (including switching photographs) still cancel immediately.
     private enum Work: Equatable {
         case frame(Request)
+        case retry(Request, Int)
         case exposure(Request, completed: Request?, failed: Request?)
     }
 
@@ -53,7 +54,10 @@ struct FrameView: View {
         // selections, use only the new photograph's matching filmstrip pixels.
         let retained = rendered?.request.sameSource(as: request) == true ? rendered?.image : nil
         let image = ready ?? retained ?? (edge == 640 ? nil : engine.cachedPreview(photo, edge: 640, original: before))
-        let error = failure?.request == request ? failure?.reason : nil
+        let failed = failure?.request == request ? failure : nil
+        let retry = photo.retryFailedThumbnail(edge: edge, failedAt: failed?.revision, revision: originalRevision)
+        let error = retry ? nil : failed?.reason
+        let task = retry ? Work.retry(request, originalRevision) : work(request, ready: ready != nil)
 
         // Attach the render task to a stable parent, not the changing children.
         ZStack {
@@ -94,7 +98,7 @@ struct FrameView: View {
                     .padding(4).background(.black.opacity(0.65)).help(error)
             }
         }
-        .task(id: work(request, ready: ready != nil), priority: edge == 2048 ? .userInitiated : .medium) {
+        .task(id: task, priority: edge == 2048 ? .userInitiated : .medium) {
             guard error == nil, rendered?.request != request else { return }
             loading = nil
             do {
@@ -111,7 +115,7 @@ struct FrameView: View {
                 failure = nil
                 rendered = (request, result)
             } catch {
-                if !Task.isCancelled { failure = (request, error.localizedDescription) }
+                if !Task.isCancelled { failure = (request, originalRevision, error.localizedDescription) }
             }
         }
     }

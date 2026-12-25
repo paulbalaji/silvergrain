@@ -66,6 +66,13 @@ extension Photo {
         return needsRawPreview(edge: edge) || proxyRevision(lens: lens) != nil || (isRaw && !lens)
     }
 
+    // A normally stable thumbnail can fail if both the proxy and the original
+    // are unavailable. Retry once per audit without invalidating other cells.
+    package func retryFailedThumbnail(edge: Int, failedAt: Int?, revision: Int) -> Bool {
+        guard isRaw, edge == 640, let failedAt else { return false }
+        return failedAt != revision
+    }
+
     package func needsRawPreview(edge: Int) -> Bool {
         isRaw && (edge == 2048 || edge == 512)
     }

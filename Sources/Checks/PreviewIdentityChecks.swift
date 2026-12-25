@@ -156,6 +156,11 @@ extension Checks {
         record["width"] = 4000
         record["height"] = 3000
         var unversioned = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        try expect(unversioned.retryFailedThumbnail(edge: 640, failedAt: 7, revision: 8) &&
+                   !unversioned.retryFailedThumbnail(edge: 640, failedAt: 8, revision: 8) &&
+                   !unversioned.retryFailedThumbnail(edge: 640, failedAt: nil, revision: 8) &&
+                   !photo.retryFailedThumbnail(edge: 640, failedAt: 7, revision: 8),
+                   "only failed RAW thumbnails retry after a new audit")
         unversioned.edits.lens = false
         try bytes.write(to: cache.appending(path: "\(raw.digest)-1.jpg"), options: .withoutOverwriting)
         try await expectError("a missing lens-off proxy cannot be replaced by a correctable import preview") {
@@ -391,6 +396,14 @@ extension Checks {
         try expect(try proxies() == initial, "exposed RAW previews leave the neutral JPEG cache untouched")
 
         try manager.removeItem(at: source)
+        let broken = folder.appending(path: "BrokenGrid")
+        try manager.createDirectory(at: broken, withIntermediateDirectories: false)
+        let grid = Imaging(previews: broken)
+        let damaged = broken.appending(path: "\(neutral.digest)-1.jpg")
+        try Data().write(to: damaged)
+        try await expectError("a damaged grid preview needs the original") {
+            _ = try await grid.preview(neutral, edge: 640)
+        }
         // Simulate an older RAW record without a versioned proxy.
         var lensOff = try cameraRecord(neutral, camera: neutral.camera, url: source, correctable: false)
         lensOff.edits.lens = false
@@ -424,6 +437,10 @@ extension Checks {
                        "offline RAW exposure remains visible without caching a substitute at edge \(edge)")
         }
         try bytes.write(to: source, options: .withoutOverwriting)
+        let recovered = try await grid.preview(neutral, edge: 640)
+        let originalGrid = try await engine.preview(neutral, edge: 640)
+        try expect(try matches(recovered, originalGrid) && grid.cachedPreview(neutral, edge: 640) === recovered &&
+                   !Data(contentsOf: damaged).isEmpty, "reconnected RAW restores a damaged grid preview")
         for (frame, edge) in [(unsharpened, 2048), (noColorNoise, 512)] {
             let restored = try await cold.preview(frame, edge: edge)
             let expected = try await engine.preview(frame, edge: edge)
