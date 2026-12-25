@@ -4,9 +4,9 @@
 const std = @import("std");
 const Sample = @import("import_scene.zig").DetailSample;
 const Vec = @Vector(3, f64);
-// Each worker retains a strip of these. Store three doubles without
+// Each worker retains three rows. Store three doubles without
 // the fourth lane of padding and use vectors for arithmetic only.
-const Blur = struct { lab: [3]f64, delta: f64, power: f64, square: f64 };
+pub const Blur = struct { lab: [3]f64, delta: f64, power: f64, square: f64 };
 
 fn scale(a: Vec, b: f64) Vec {
     return a * @as(Vec, @splat(b));
@@ -25,9 +25,8 @@ const weights = [_]f64{ 1, 2, 1, 2, 4, 2, 1, 2, 1 };
 
 // First separable [1 2 1]/4 blur. The second pass below estimates
 // contrast over 5x5 and chroma detail energy over 3x3.
-pub fn smooth(allocator: std.mem.Allocator, input: []const Sample, w: usize) ![]Blur {
-    const blurred = try allocator.alloc(Blur, input.len);
-    for (input, 0..) |centre, i| {
+fn smoothRow(input: []const Sample, w: usize, y: usize, out: []Blur) void {
+    for (input[y * w ..][0..w], out, y * w..) |centre, *pixel, i| {
         var mean: Vec = @splat(0);
         var delta: f64 = 0;
         var square: f64 = 0;
@@ -38,12 +37,30 @@ pub fn smooth(allocator: std.mem.Allocator, input: []const Sample, w: usize) ![]
             square += a.lab[0] * a.lab[0] * c / 16;
         }
         const e = @as(Vec, centre.lab) - mean;
-        blurred[i] = .{ .lab = mean, .delta = delta, .power = e[1] * e[1] + e[2] * e[2], .square = square };
+        pixel.* = .{ .lab = mean, .delta = delta, .power = e[1] * e[1] + e[2] * e[2], .square = square };
     }
-    return blurred;
 }
 
-pub fn adjust(input: []const Sample, blurred: []const Blur, w: usize, i: usize, rotated: bool) [3]f64 {
+const Rows = [3][]const Blur;
+
+fn slot(scratch: []Blur, w: usize, y: usize) []Blur {
+    return scratch[(y % 3) * w ..][0..w];
+}
+
+// Advance once per output row, including rows with only clipped pixels.
+// The first output row can start inside a strip with a two-row halo.
+pub fn rows(input: []const Sample, scratch: []Blur, w: usize, y: usize, first: bool) Rows {
+    const above = y -| 1;
+    const below = @min(y + 1, input.len / w - 1);
+    if (first) {
+        if (above != y) smoothRow(input, w, above, slot(scratch, w, above));
+        smoothRow(input, w, y, slot(scratch, w, y));
+    }
+    if (below != y) smoothRow(input, w, below, slot(scratch, w, below));
+    return .{ slot(scratch, w, above), slot(scratch, w, y), slot(scratch, w, below) };
+}
+
+pub fn adjust(input: []const Sample, blurred: Rows, w: usize, i: usize, rotated: bool) [3]f64 {
     const centre = input[i];
     const lab: Vec = centre.lab;
     const dl, const da, const db = centre.delta;
@@ -54,8 +71,12 @@ pub fn adjust(input: []const Sample, blurred: []const Blur, w: usize, i: usize, 
     var low: f64 = 1;
     var high: f64 = 0;
     const neighbours = indices(i, w, input.len);
-    for (neighbours, weights) |j, c| {
-        const a = blurred[j];
+    const x = i % w;
+    const columns = [3]usize{ x -| 1, x, @min(x + 1, w - 1) };
+    inline for (0..9) |tap| {
+        const j = neighbours[tap];
+        const c = weights[tap];
+        const a = blurred[tap / 3][columns[tap % 3]];
         mean += scale(a.lab, c / 16);
         wide_delta += a.delta * c / 16;
         power += a.power * c / 16;
@@ -68,8 +89,8 @@ pub fn adjust(input: []const Sample, blurred: []const Blur, w: usize, i: usize, 
     const floor = (1 + std.math.clamp(16 * (high - low) - 1, 0, 1)) / 64;
     if (low <= floor or high >= 0.9375) return lab;
     const guard = @min(1, 192 * (low - floor)) * @min(1, 8 * (0.9375 - high));
-    const narrow: Vec = blurred[i].lab;
-    const local_delta = blurred[i].delta;
+    const narrow: Vec = blurred[1][x].lab;
+    const local_delta = blurred[1][x].delta;
     const edge = lab - narrow;
     const band = narrow - mean;
     const fine = edge - band;
@@ -102,15 +123,15 @@ test "Q3 detail blur fits six doubles per pixel" {
 }
 
 test "Q3 detail preserves flat colour and protects shadow and highlight neighbourhoods" {
-    const allocator = std.testing.allocator;
     const flat = Sample{ .lab = .{ 48, 2, -3 }, .y = 0.2, .delta = @splat(0) };
     var samples: [25]Sample = @splat(flat);
-    const blur = try smooth(allocator, &samples, 5);
-    defer allocator.free(blur);
-    for (0..samples.len) |i| try std.testing.expectEqual(flat.lab, adjust(&samples, blur, 5, i, false));
+    var scratch: [3 * 5]Blur = undefined;
+    for (0..5) |y| {
+        const blur = rows(&samples, &scratch, 5, y, y == 0);
+        for (y * 5..(y + 1) * 5) |i| try std.testing.expectEqual(flat.lab, adjust(&samples, blur, 5, i, false));
+    }
     samples[12] = .{ .lab = .{ 54, 6, -7 }, .y = 0.25, .delta = .{ 0.5, -1, 2 } };
-    const changed = try smooth(allocator, &samples, 5);
-    defer allocator.free(changed);
+    const changed = rows(&samples, &scratch, 5, 2, true);
     const original = samples[12].lab;
     const result = adjust(&samples, changed, 5, 12, false);
     // The impulse has centre weights 1/4 and 36/256 in the two blurs.
@@ -127,7 +148,6 @@ test "Q3 detail preserves flat colour and protects shadow and highlight neighbou
 }
 
 test "Q3 detail follows orientation 8 at every alignment and the clamped borders" {
-    const allocator = std.testing.allocator;
     const w = 10;
     const h = 8;
     var source: [w * h]Sample = undefined;
@@ -138,13 +158,39 @@ test "Q3 detail follows orientation 8 at every alignment and the clamped borders
         p.* = .{ .lab = .{ 50 + a, b - 8, a - 5 }, .delta = .{ a / 8, 1 - b / 8, a / 4 - 1 }, .y = 0.18 + a / 128 };
         rotated[(w - 1 - i % w) * h + i / w] = p.*;
     }
-    const before = try smooth(allocator, &source, w);
-    defer allocator.free(before);
-    const after = try smooth(allocator, &rotated, h);
-    defer allocator.free(after);
-    for (0..source.len) |i| {
-        const expected = adjust(&source, before, w, i, false);
-        const actual = adjust(&rotated, after, h, (w - 1 - i % w) * h + i / w, true);
-        for (expected, actual) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-10);
+    var scratch: [3 * w]Blur = undefined;
+    var expected: [w * h][3]f64 = undefined;
+    for (0..h) |y| {
+        const row = rows(&source, &scratch, w, y, y == 0);
+        for (y * w..(y + 1) * w) |i| expected[i] = adjust(&source, row, w, i, false);
+    }
+    for (0..w) |y| {
+        const row = rows(&rotated, &scratch, h, y, y == 0);
+        for (0..h) |x| {
+            const actual = adjust(&rotated, row, h, y * h + x, true);
+            for (expected[x * w + w - 1 - y], actual) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-10);
+        }
+    }
+}
+
+test "Q3 blur rows clamp at frame edges and restart inside the strip halo" {
+    const w = 4;
+    var source: [9 * w]Sample = undefined;
+    for (&source, 0..) |*p, i| {
+        const v: f64 = @floatFromInt(i);
+        p.* = .{ .lab = .{ v, -v, v * v }, .delta = .{ v / 8, 0, 0 }, .y = 0.2 };
+    }
+    for ([_]usize{ 1, 2, 3, 9 }) |h| {
+        const input = source[0 .. h * w];
+        var expected: [9][w]Blur = undefined;
+        for (0..h) |y| smoothRow(input, w, y, &expected[y]);
+        const start: usize = if (h > 3) 2 else 0;
+        var scratch: [3 * w]Blur = undefined;
+        for (start..h) |y| {
+            const row = rows(input, &scratch, w, y, y == start);
+            try std.testing.expectEqualSlices(Blur, &expected[y -| 1], row[0]);
+            try std.testing.expectEqualSlices(Blur, &expected[y], row[1]);
+            try std.testing.expectEqualSlices(Blur, &expected[@min(y + 1, h - 1)], row[2]);
+        }
     }
 }

@@ -395,20 +395,23 @@ pub const Render = struct {
             const reference = scene.toLab(decodePixel(table, plain));
             sample.* = .{ .lab = lab, .delta = @as(@Vector(3, f64), lab) - @as(@Vector(3, f64), reference), .y = scene.luminance(linear) };
         }
-        const blurred = if (self.sensor == .q3) try q3_detail.smooth(allocator, samples, self.width) else null;
-        defer if (blurred) |buf| allocator.free(buf);
+        const scratch = if (self.sensor == .q3) try allocator.alloc(q3_detail.Blur, 3 * self.width) else null;
+        defer if (scratch) |buf| allocator.free(buf);
         const refine = self.refineRicoh();
         const from = if (refine) 0 else begin - first;
         const to = if (refine) sharp.len else end - first;
-        for (from..to) |i| {
-            const original = sharp[i];
-            const channels: @Vector(3, u16) = original;
-            if (@reduce(.Min, channels) == 0 or @reduce(.Max, channels) == 65535) continue;
-            const lab = if (blurred) |buf|
-                q3_detail.adjust(samples, buf, self.width, i, self.width < self.camera.len / self.width)
-            else
-                gr3_detail.adjust(samples, self.width, i, self.width == gr3.height, mode);
-            if (!std.mem.eql(f64, &lab, &samples[i].lab)) sharp[i] = protectedCodes(original, lab);
+        for (from / self.width..to / self.width) |y| {
+            const blurred = if (scratch) |buf| q3_detail.rows(samples, buf, self.width, y, y * self.width == from) else null;
+            for (y * self.width..(y + 1) * self.width) |i| {
+                const original = sharp[i];
+                const channels: @Vector(3, u16) = original;
+                if (@reduce(.Min, channels) == 0 or @reduce(.Max, channels) == 65535) continue;
+                const lab = if (blurred) |buf|
+                    q3_detail.adjust(samples, buf, self.width, i, self.width < self.camera.len / self.width)
+                else
+                    gr3_detail.adjust(samples, self.width, i, self.width == gr3.height, mode);
+                if (!std.mem.eql(f64, &lab, &samples[i].lab)) sharp[i] = protectedCodes(original, lab);
+            }
         }
         if (refine) {
             // Reuse the strip only after all first-pass reads finish. Keep
