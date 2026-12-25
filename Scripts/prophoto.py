@@ -114,13 +114,21 @@ def lab(rgb):
 
 def from_lab(values, original):
     """Convert D50 Lab to ProPhoto RGB16, retaining original pixels outside the gamut."""
+    return protect_endpoints(encode(linear_from_lab(values)), original)
+
+
+def linear_from_lab(values):
+    """Convert D50 Lab to linear ProPhoto before gamut handling and quantisation."""
     light, a, b = np.moveaxis(values, -1, 0)
     f = (light + 16) / 116
     xyz = np.stack((f + a / 500, f, f - b / 200), axis=-1)
     d = 6 / 29
     xyz = np.where(xyz > d, xyz**3, 3 * d * d * (xyz - 4/29)) * _WHITE
-    linear = np.einsum("...c,dc->...d", xyz, np.linalg.inv(_XYZ))
-    rgb = encode(linear)
+    return np.einsum("...c,dc->...d", xyz, np.linalg.inv(_XYZ))
+
+
+def protect_endpoints(rgb, original):
+    """Restore entire pixels at either channel limit in the supplied RGB16 output."""
     # Reject out-of-gamut changes and any edit that creates or removes
     # a channel endpoint. Scaling the encoded difference would change L*.
     endpoints = ((rgb == 0) | (rgb == 65535) | (original == 0) | (original == 65535)).any(axis=-1)

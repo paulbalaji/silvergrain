@@ -11,7 +11,7 @@ fn plane(x: usize, y: usize) usize {
 }
 
 // Two guard columns on either side of the masked sensor strip.
-fn blackLevels(raw: []const u16, stride: usize, left: usize) ![4]u16 {
+pub fn blackLevels(raw: []const u16, stride: usize, left: usize) ![4]u16 {
     var sums: [4]u64 = @splat(0);
     for (0..raw.len / stride) |y| {
         for (2..left - 2) |x| sums[plane(x, y)] += raw[y * stride + x];

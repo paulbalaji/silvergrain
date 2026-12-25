@@ -1,0 +1,164 @@
+"""Synthetic checks for the optional 5D Mark IV Adobe Color replay."""
+from importlib.util import find_spec
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
+import unittest
+
+import numpy as np
+
+if find_spec("mlx"):
+    import mlx.core as mx
+
+    if __package__:
+        from . import canon_color_replay as replay
+    else:
+        import canon_color_replay as replay
+
+
+@unittest.skipUnless(find_spec("mlx"), "optional MLX calibration environment")
+class CanonColorReplayTests(unittest.TestCase):
+    def test_detail_returns_one_lab_delta_per_pixel(self):
+        inputs = np.zeros((2, 56, 62, 6), np.float32)
+        inputs[..., 0] = 45
+        inputs[..., 5] = 1
+        inputs[1, 26, 30, 3] = .25
+        mx.random.seed(38)
+        delta = np.asarray(replay.Detail()(mx.array(inputs)))
+        self.assertEqual(delta.shape, (2, 56, 62, 3))
+        self.assertTrue(np.isfinite(delta).all())
+
+    def test_both_green_phases_signed_samples_and_exposure_inputs(self):
+        native = np.full((64, 80, 3), 24000, np.uint16)
+        cell = np.array([-.015625, .125, .375, 1.125], np.float32)
+        packed = np.tile(cell, (32, 40, 1))
+        seen = []
+
+        def model(x):
+            seen.append(np.asarray(x[0, 16:18, 16:18, 3:]))
+            sensor = x[..., 3:4]
+            return mx.concatenate((sensor, sensor, sensor), axis=-1)
+
+        for iso, plus in ((6400, False), (8000, True)):
+            with self.subTest(iso=iso, plus=plus):
+                seen.clear()
+                result, = replay._strips(model, native, packed, iso, plus)
+                np.testing.assert_array_equal(seen[0][..., 0], cell.reshape(2, 2))
+                np.testing.assert_array_equal(seen[0][..., 1], float(plus))
+                np.testing.assert_array_equal(seen[0][..., 2], iso / 6400)
+                self.assertFalse(np.array_equal(result, native))
+
+    def test_both_strip_seams_match_one_pass_including_a_two_row_tail(self):
+        rng = np.random.default_rng(97)
+        native = rng.integers(18000, 34000, (258, 80, 3), dtype=np.uint16)
+        packed = rng.uniform(-.01, .8, (129, 40, 4)).astype(np.float32)
+
+        def model(x):
+            # Match the model’s 14-site reach before the three balance passes.
+            sensor = mx.pad(x[..., 3:4], [(0, 0), (14, 14), (0, 0), (0, 0)], mode="edge")
+            value = (sensor[:, :-28] + sensor[:, 28:]) * .5
+            return mx.concatenate((value, value, value), axis=-1)
+
+        strips = list(replay._strips(model, native, packed, 6400, False))
+        self.assertEqual([len(strip) for strip in strips], [128, 128, 2])
+        actual = np.concatenate(strips)
+        self.assertEqual(actual.dtype, np.uint16)
+        self.assertEqual(actual.shape, native.shape)
+        for seam in (128, 256):
+            # Put the same seam in the interior of a single even-aligned strip.
+            start, end = seam - 48, min(seam + 48, len(native))
+            single, = replay._strips(model, native[start:end], packed[start//2:end//2], 6400, False)
+            region = actual[seam-16:seam+16]
+            self.assertFalse(np.array_equal(region, native[seam-16:seam+16]))
+            np.testing.assert_array_equal(region, single[32:64])
+
+    def test_endpoints_protect_whole_pixels_and_cannot_be_created(self):
+        native = np.full((132, 64, 3), 24000, np.uint16)
+        native[0, 8, 0] = 0
+        native[127, 21, 1] = 65535
+        native[128, 42, 2] = 0
+        native[-1, 16, 0] = 65535
+        native[60, 12] = 65534
+        original = native.copy()
+        packed = np.full((66, 32, 4), .75, np.float32)
+
+        def model(x):
+            value = x[..., 3:4] * 4
+            return mx.concatenate((value, value, value), axis=-1)
+
+        result = np.concatenate(list(replay._strips(model, native, packed, 8000, True)))
+        np.testing.assert_array_equal(native, original)
+        self.assertFalse(np.array_equal(result, original))
+        for code in (0, 65535):
+            np.testing.assert_array_equal(result == code, original == code)
+            protected = (original == code).any(axis=-1)
+            np.testing.assert_array_equal(result[protected], original[protected])
+        np.testing.assert_array_equal(result[60, 12], original[60, 12])
+
+    def test_mirrors_preserve_spatial_order_and_green_sites(self):
+        rng = np.random.default_rng(302)
+        inputs = rng.normal(size=(20, 32, 6)).astype(np.float32)
+        result = replay._predict(lambda x: x[..., 3:], inputs)
+        np.testing.assert_allclose(np.asarray(result), inputs[..., :3] + inputs[..., 3:], atol=1e-6)
+
+    def test_balance_is_symmetric_and_preserves_constant_fields(self):
+        rng = np.random.default_rng(304)
+        lab = rng.normal(size=(19, 38, 3)).astype(np.float32)
+        lab[..., 0] += 8
+        converted = np.asarray(replay._balance(mx.array(lab)))
+        flipped = replay._balance(mx.array(lab[::-1, ::-1].transpose(1, 0, 2).copy()))
+        np.testing.assert_allclose(converted, np.asarray(flipped).transpose(1, 0, 2)[::-1, ::-1], atol=1e-5)
+        lab[:] = (42, 7, -5)
+        np.testing.assert_allclose(np.asarray(replay._balance(mx.array(lab))), lab, atol=1e-5)
+
+    def test_capture_must_match_sensor_profile_and_look(self):
+        manifest = dict(frames=[dict(file="Frame002.CR2", sha256="raw", profile="Adobe Standard")],
+                        lightroom="16.1", process="15.4", look_pair="Adobe Color")
+        folder = Path("capture")
+        capture = manifest, "build"
+        paths, version = replay._target(capture, folder, "raw", "color")
+        self.assertEqual(version, ("16.1", "build", "15.4"))
+        self.assertEqual(paths, (folder / "look/Frame002.tif", folder / "look_repeat/Frame002.tif"))
+        for bad in (dict(color="another"), dict(look_pair="Adobe Monochrome"),
+                    dict(frames=manifest["frames"]*2),
+                    dict(frames=[dict(manifest["frames"][0], profile="Camera Standard")])):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "one matching CR2"):
+                replay._target((dict(manifest, **bad), "build"), folder, "raw", "color")
+        with self.assertRaisesRegex(ValueError, "one matching CR2"):
+            replay._target(capture, folder, "unrelated", "color")
+
+    def test_rejects_portrait_or_unmeasured_iso(self):
+        for orientation, iso in ((8, 6400), (1, 2500), (1, 12800)):
+            meta = SimpleNamespace(orientation=orientation, iso=iso)
+            with patch.object(replay.canon_color_probe, "read", return_value=(None, meta)):
+                with self.assertRaisesRegex(ValueError, "landscape"):
+                    replay._read(Path("test.CR2"))
+
+    def test_validate_color_before_training_or_applying_weights(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            empty = root / "example.safetensors"
+            mono = root / "mono.xmp"
+            with patch.object(replay.reference_capture, "adobe_look", side_effect=ValueError("wrong Look")) as check:
+                with self.assertRaisesRegex(ValueError, "wrong Look"):
+                    replay.train(empty, None, mono, None, [])
+                check.assert_called_once_with(mono, mono=False)
+                check.reset_mock()
+                empty.touch()
+                with self.assertRaisesRegex(ValueError, "wrong Look"):
+                    replay.replay(empty, None, None, mono, root / "out.tif", None, False)
+                check.assert_called_once_with(mono, mono=False)
+                self.assertFalse((root / "out.tif").exists())
+
+    def test_shadow_toe_keeps_dark_corrections_and_leaves_midtones_alone(self):
+        original = np.full((1, 4, 3), 18000, np.uint16)
+        original[0, 3, 1] = 0
+        lab = np.array([[[1., 0., 4.], [1., 0., 5.], [42., 3., 2.], [2., 0., 8.]]])
+        regular = replay.prophoto.from_lab(lab, original)
+        rgb = replay._encode(lab, original)
+        np.testing.assert_array_equal(regular[0, :2], original[0, :2])
+        self.assertTrue((rgb[0, :2] > 0).all())
+        self.assertTrue((rgb[0, :2] < 18000).all())
+        self.assertGreater(rgb[0, 0, 2], rgb[0, 1, 2])
+        np.testing.assert_array_equal(rgb[0, 2:], regular[0, 2:])

@@ -3618,6 +3618,92 @@ Withholding each frame in turn from this second fit reduced mean and
 p95 ΔE00 in sampled patches on all three. Some gradient counts rose
 in each refit. A new shoot is still needed to test transfer.
 
+#### Calibrate an offline 5D Mark IV Adobe Color replay
+
+This local experiment covers paired Adobe Color SDR exports at 0 and
++1 EV on upright, full-size ISO 4000 to 8000 CR2s. The desktop renderer,
+untouched import, neutral and Monochrome controls and both native Color
+commands are unchanged. Keep the captures and weights local.
+
+Use the [Q3 calibration environment](#calibrate-an-offline-q3-import-replay)
+on Apple Silicon with Zig 0.17.1 and the RenderPairs executable built
+above. Supply the 5D Mark IV Adobe Standard DCP and Adobe Color XMP.
+Each example needs a CR2 and two complete Lightroom capture directories.
+The script checks the original digest, Adobe Standard profile name, exposure,
+readback, repeats and a common Lightroom release, build and process version.
+Older 0 EV captures identify Color by name.
+The +1 EV capture must include its digest. Verify repeatability across
+export orders separately before choosing examples.
+
+For the measured run, repeat the example argument in the order dkamera 06,
+Photography Blog 28, 97 and 96. The last three are Dual Pixel primary
+images. To replay from a CR2, use the saved weights and local profiles.
+Append `--perturbed` to the raw command for +1 EV.
+
+```sh
+renderer=.build/release/RenderPairs
+weights=.build/5d4-color.safetensors
+"$py" -m Scripts.canon_color_replay train "$weights" "$dcp" "$color_xmp" \
+  --renderer "$renderer" \
+  --example "$raw06" "$zero06" "$plus06" \
+  --example "$raw28" "$zero28" "$plus28" \
+  --example "$raw97" "$zero97" "$plus97" \
+  --example "$raw96" "$zero96" "$plus96"
+"$py" -m Scripts.canon_color_replay raw "$weights" "$raw" "$dcp" "$color_xmp" \
+  .build/5d4-replay.tif --renderer "$renderer"
+```
+
+Zig measures each optical black level before cropping and packs the signed
+red, two green and blue samples. The fit uses 672 contexts per frame at
+each exposure. It predicts Lab corrections to the directional render.
+Reflecting odd windows keeps the red and blue sites in place. Average the
+eight reflected and transposed predictions before balancing weak steps.
+A smooth toe retains colour corrections near black when one predicted
+channel crosses zero. Preserve the original pixel at channel endpoints.
+
+All four originals contributed to fitting. Each row covers 30,105,600
+pixels against verified Lightroom Classic 16.1, build 202612111216,
+process 15.4 repeats. Native is `--5d4-color-detail`. Replay is the local
+fit. Retain the frame-level limits of mean ΔE00 below 1, p95 below 3
+and linear Y SSIM above 0.99.
+
+| Frame | EV | Native mean ΔE00 | Replay mean ΔE00 | Native p95 ΔE00 | Replay p95 ΔE00 | Native Y SSIM | Replay Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 06 | 0 | 1.63681 | 0.88737 | 3.94842 | 2.23721 | 0.99784 | 0.99896 |
+| 28 | 0 | 1.42387 | 0.84746 | 3.45779 | 2.15375 | 0.99638 | 0.99846 |
+| 97 | 0 | 1.76685 | 0.93974 | 4.43032 | 2.43942 | 0.99227 | 0.99875 |
+| 96 | 0 | 1.55570 | 0.69991 | 3.89160 | 1.96677 | 0.99421 | 0.99903 |
+| 06 | +1 | 2.26490 | 1.18826 | 5.86495 | 3.02260 | 0.99555 | 0.99764 |
+| 28 | +1 | 1.66899 | 0.97282 | 4.15431 | 2.58572 | 0.99348 | 0.99703 |
+| 97 | +1 | 1.86380 | 1.03886 | 4.76690 | 2.84764 | 0.99326 | 0.99729 |
+| 96 | +1 | 1.70270 | 0.75992 | 3.96578 | 2.15389 | 0.99147 | 0.99664 |
+
+Replay passed 4/4 at 0 EV and 2/4 at +1 EV. Native passed 0/4 at
+each exposure on this subset. The separate ISO 2500 pass at 0 EV is
+outside this experiment. At +1 EV, 06 still misses both colour limits
+and 97 misses the mean. Do not count 99 at +1 EV because export order
+changed its Lightroom pixels.
+
+Across the eight pairs, all 72 required registration tiles and 611 of
+616 dense tiles stayed at zero displacement. No endpoint pixel changed.
+The count at ΔE00 ≥ 3 fell from 13,230,113 to 2,473,664 at 0 EV and from
+18,960,588 to 4,499,105 at +1 EV, each out of 120,422,400 pixels. A check
+on 300 disjoint 40×40 regions per render, outside the fitting contexts
+and their 18-pixel margins, improved mean and p95 on all eight pairs.
+Those regions still come from the same four photos.
+
+Local detail is mixed. Of 384 gradient measures, 375 improved and nine
+worsened. On 97 at 0 EV the supported missed colour changes rose from
+1,288 to 1,708. At 0 EV the total 4×4 colour reversals rose from 1,117
+to 1,414 even as individual pixel reversals fell from 850,443 to
+167,716. Keep this calibration separate from native comparisons.
+
+To check transfer, we refit on 06, 97 and 96 only, then replayed both
+exposures of 28. The original had informed earlier development. With
+both exposures left out of this fit, its mean ΔE00 reached 1.10926 at
+0 EV and 1.28029 at +1 EV. The corresponding p95 values were 2.55276
+and 3.14022. Both improved on native and both still missed the limits.
+
 ### Check high-ISO 5D Mark IV import
 
 The untouched import reference for 06 uses sharpening 40 and colour
