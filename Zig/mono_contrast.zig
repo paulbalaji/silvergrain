@@ -57,6 +57,27 @@ fn weight(square: f32, comptime width: f32) f32 {
     return 1 / (d * d);
 }
 
+// At 0 EV the R6 still loses contrast on narrow bright ridges. Require
+// a drop on both sides along one axis. Limit the extra lift by the
+// smallest step in either direction to protect weak transitions.
+fn ridgeLift(light: []const f32, adjacent: [4]usize, c: f32, original: f32) f32 {
+    if (original <= 56 or c <= original) return 0;
+    const across = c - @max(light[adjacent[0]], light[adjacent[1]]);
+    const down = c - @max(light[adjacent[2]], light[adjacent[3]]);
+    const drop = @max(across, down);
+    if (drop <= 8) return 0;
+
+    var weakest: f32 = 100;
+    var relief: f32 = 0;
+    for (adjacent) |j| {
+        weakest = @min(weakest, @abs(c - light[j]));
+        relief += c - light[j];
+    }
+    if (weakest <= 1 or relief <= 0) return 0;
+    const gain = smooth(weakest - 1) * @min(0.25 * (c - original), 0.125 * weakest);
+    return gain * smooth((original - 56) / 10) * smooth(relief / 16) * smooth((drop - 8) / 8);
+}
+
 // The local contrast pass can amplify noise and obscure faint edges.
 // Smooth small variations, but maintain the weakest differences in
 // textured areas. Neither term crosses a strong luminance edge.
@@ -84,7 +105,10 @@ fn refine(light: []const f32, i: usize, width: usize, original: f32, mode: Mode)
     // The linear phone DNG already contains fine detail. Correct weak
     // gradients without increasing the gain at stronger edges.
     if (mode == .iphone) return c + 0.5 * strength * correction;
-    if (mode == .r6 or mode == .r6_plus) return c + 0.5 * r6Weight(original, mode) * strength * correction;
+    if (mode == .r6 or mode == .r6_plus) {
+        const base = c + 0.5 * r6Weight(original, mode) * strength * correction;
+        return if (mode == .r6) base + ridgeLift(light, adjacent, c, original) else base;
+    }
     const low: f32 = if (mode == .gr3_plus) 50 else 46;
     const adjusted = c + smooth((original - low) / 12) * strength * correction;
     // A bright sample next to a much darker one can sit well above
@@ -139,9 +163,30 @@ fn encode(pixels: []Pixel, light: []const f32, table: []const f32, width: usize,
     }
 }
 
+test "R6 ridge lift is symmetric, bounded and limited to 0 EV" {
+    const horizontal = [_]f32{ 0, 52, 0, 68, 70, 73, 0, 54, 0 };
+    const vertical = [_]f32{ 0, 68, 0, 52, 70, 54, 0, 73, 0 };
+    // At 66 both exposures have unit weight. The two-unit step limits
+    // the extra lift to 0.25 even though the existing lift is four.
+    for ([_][9]f32{ horizontal, vertical }) |light| {
+        const plus = refine(&light, 4, 3, 66, .r6_plus);
+        try std.testing.expectApproxEqAbs(@as(f32, 70), plus, 0.0001);
+        try std.testing.expectEqual(plus + 0.25, refine(&light, 4, 3, 66, .r6));
+    }
+}
+
+test "R6 ridge lift preserves slopes, weak transitions and shadows" {
+    const sides = [4]usize{ 0, 1, 2, 3 };
+    try std.testing.expectEqual(0, ridgeLift(&.{ 50, 80, 50, 80 }, sides, 70, 66));
+    try std.testing.expectEqual(0, ridgeLift(&.{ 50, 50, 69, 74 }, sides, 70, 66));
+    try std.testing.expectEqual(0, ridgeLift(&.{ 60, 60, 90, 90 }, sides, 70, 66));
+    try std.testing.expectEqual(0, ridgeLift(&.{ 30, 30, 40, 40 }, sides, 57, 56));
+    try std.testing.expectEqual(0, ridgeLift(&.{ 50, 50, 60, 60 }, sides, 70, 70));
+}
+
 test "Monochrome strip encoding matches serial refinement across uneven rows in every mode" {
     const width = 67;
-    const height = 75; // Nine rows per strip and three extra rows in the last.
+    const height = 75; // Uneven split with a longer final strip.
     var original: [width * height]Pixel = undefined;
     for (&original, 0..) |*p, i| {
         const code: u16 = switch (i % 47) {
