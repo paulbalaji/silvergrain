@@ -271,6 +271,7 @@ pub const Render = struct {
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
     gr3_mono_pass: bool = false,
+    gr3_hue: bool = false,
     gr3_whites: ?headroom.PatchShoulder = null,
 
     // The R6 strip still holds the original filtered samples here.
@@ -594,6 +595,16 @@ pub const Render = struct {
                             break :blk r6Recover(code, pair[1], proPhoto(scene.luminance(neutral)), self.r6_hue_weight);
                         } else code;
                         out.* = .{ code, recovered, code, 65535 };
+                        continue;
+                    }
+                    if (self.gr3_hue) {
+                        const look = self.look.?;
+                        const mapped = look.map(plain.linearPixel(i) catch return);
+                        const early = look.finish(@splat(profile.lookup(self.response, maps.chartGray(mapped))))[0];
+                        const late = look.finish(curves.applyTone(mapped, self.response, profile.lookup));
+                        const plus = self.sensor == .gr3_shoulder;
+                        const code = gr3_mono.iso500(if (plus) gr3MonoLuminance(late) else scene.luminance(late), early, plus);
+                        out.* = .{ code, code, code, 65535 };
                         continue;
                     }
                     if (self.hue_projection) {
@@ -1555,6 +1566,7 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
             .{ .gr3 = if (detail_import) .detail else if (!iso500) .standard else if (replay_only) .replay else .iso500 },
         .import_iso = iso,
         .gr3_mono_pass = mono_pass,
+        .gr3_hue = look != null and gr3_detail.supported(mono_iso, input.black, input.white),
         .gr3_whites = if (mono_iso == 200 and !perturbed and look != null and ramp > 1 and input.black == 64 and input.white == 16312)
             gr3Shoulder(transform.neutral, ramp, .prophoto, 0, false) catch return 4
         else

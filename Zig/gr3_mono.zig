@@ -1,4 +1,4 @@
-// Controlled GR III Adobe Monochrome at ISO 100 and 200.
+// Controlled GR III Adobe Monochrome at ISO 100, 200 and 500.
 const std = @import("std");
 const scene = @import("import_scene.zig");
 const dng = @import("gr3_dng.zig");
@@ -6,6 +6,57 @@ const mono_detail = @import("mono_detail.zig");
 const Pixel = [4]u16;
 const radius = 14;
 const side = 2 * radius + 1;
+
+// Integrate the hue weight along the actual change in linear light.
+// The slope rises from 1/2 at 1/8 to 1 at 1/4. Since it stays in [0,1],
+// increasing either projection cannot reverse the blended tone.
+fn hueIntegral(y: f64) f64 {
+    if (y <= 0.125) return 0.5 * y;
+    if (y >= 0.25) return y - 3.0 / 32.0;
+    const t = y - 0.125;
+    return 0.5 * y + 2 * t * t;
+}
+
+pub fn iso500(late: f64, early: f64, plus: bool) u16 {
+    const shoulder: f64 = if (plus) 15.0 / 16.0 else 13.0 / 16.0;
+    if (late <= 0 or late >= shoulder) return scene.proPhoto(late);
+    // Preserve the black mask even where a positive input rounds to zero.
+    if (late < 1.0 / 65535.0 and scene.proPhoto(late) == 0) return 0;
+    const limit = 0.875 * @min(late, shoulder - late);
+    const target = late + std.math.clamp(early - late, -limit, limit);
+    const y = late + (hueIntegral(target) - hueIntegral(late));
+    // Small reset-only lift below quarter grey, tapering to zero at black.
+    return @max(1, scene.proPhoto(if (plus) y else y + @max(0, @min(y, 0.25 - y)) / 128));
+}
+
+test "GR III ISO 500 preserves tone order, black and the upper shoulder" {
+    for ([_]bool{ false, true }) |plus| {
+        const shoulder: f64 = if (plus) 0.9375 else 0.8125;
+        for (0..128) |i| {
+            const y = @as(f64, @floatFromInt(i)) * 1e-11;
+            try std.testing.expectEqual(scene.proPhoto(y) == 0, iso500(y, 0, plus) == 0);
+            try std.testing.expectEqual(scene.proPhoto(y) == 0, iso500(y, 1, plus) == 0);
+        }
+        for ([_]f64{ 0, 0.0625, 0.125, 0.25, 0.5, shoulder, 1 }) |fixed| {
+            try std.testing.expectEqual(0, iso500(0, fixed, plus));
+            try std.testing.expectEqual(scene.proPhoto(shoulder), iso500(shoulder, fixed, plus));
+            try std.testing.expectEqual(65535, iso500(1, fixed, plus));
+            var last_late: u16 = 0;
+            var last_early: u16 = 0;
+            for (0..1025) |i| {
+                const y = @as(f64, @floatFromInt(i)) / 1024;
+                const late = iso500(y, fixed, plus);
+                const early = iso500(fixed, y, plus);
+                try std.testing.expect(late >= last_late and early >= last_early);
+                last_late = late;
+                last_early = early;
+            }
+        }
+    }
+    try std.testing.expectEqual(scene.proPhoto(0.09375), iso500(0.125, 0.0625, true));
+    try std.testing.expect(iso500(0.125, 0.125, false) > iso500(0.125, 0.125, true));
+    try std.testing.expectEqual(scene.proPhoto(0.375), iso500(0.25, 0.375, false));
+}
 
 // Keep the ordinary grey code exact even when the linear Look channels
 // need rounding. Alpha is restored after the neighbourhood pass.

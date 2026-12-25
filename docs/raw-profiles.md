@@ -6894,6 +6894,35 @@ The other ten ISO 100 originals retained identical RGB16 pixels.
 None had a comparable area of saturated blue. This leaves transfer to
 an independent shoot with similar blues unverified.
 
+#### GR III Adobe Monochrome at ISO 500
+
+For full-size controlled Monochrome on the two supported ISO 500
+black and white level pairs (256/15867 and 512/15355), project the
+mapped colour to grey both before and after the tone curve. Integrate
+the weight between those projections in linear light before the
+existing local contrast pass. This preserves tone order as either
+projection increases. Keep the +1 EV blue response and both clipping
+masks. Untouched import, neutral, Adobe Color and replay are unchanged.
+
+Compared with `8af6697`, both public Photography Blog originals improved
+against Lightroom Classic 16.1, process 15.4. Use the matched reset and
++1 EV pair for each scene. Sample 44's later reset has different neutral
+controls and only supports a separate absolute comparison.
+
+| Sample | EV | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 02 | 0 | 0.27657 | 0.23348 | 0.83741 | 0.72965 |
+| 02 | +1 | 0.36151 | 0.29559 | 1.06023 | 0.85090 |
+| 44 | 0 | 0.54552 | 0.50695 | 1.39015 | 1.22034 |
+| 44 | +1 | 0.67106 | 0.57837 | 1.73719 | 1.38547 |
+
+The absolute error in the 0 to +1 EV change reached 3 L* or more
+at 6,436 of 24 million sites on sample 02 (previously 11,808) and
+1,493 of 24 million on sample 44 (previously 392,781). Across the four
+exports, 417 of 480 gradient checks improved and 63 tied. Neither
+scene regressed on the signed profile effect against neutral. Both
+scenes informed the change. Independent ISO 500 coverage remains open.
+
 #### Ten GR III scenes at ISO 100 to 500
 
 We added nine public DNGs from the [Photography Blog GR III review](https://www.photographyblog.com/reviews/ricoh_gr_iii_review)
