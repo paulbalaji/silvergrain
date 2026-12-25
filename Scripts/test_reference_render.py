@@ -350,23 +350,23 @@ class SDRTests(unittest.TestCase):
     def test_q3_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.check_sdr_inputs(b"Expected a supported full-size Q3 DNG")
 
-    def test_r6_sdr_requires_a_converted_dng_and_zero_ev(self):
+    def test_r6_sdr_requires_a_converted_dng_and_rejects_import(self):
         self.command[-1] = "--r6-import"
-        self.assertIn(b"--r6-sdr at 0 EV only", self.reject())
+        self.assertIn(b"--r6-sdr at 0 or +1 EV only", self.reject())
         self.command[-1] = "--r6-sdr"
         raw, cr3, dcp, look = (self.root / name for name in ("bad.dng", "bad.CR3", "bad.dcp", "look.xmp"))
         for path in (raw, cr3, dcp):
             path.write_bytes(b"invalid")
         args = [raw, dcp, self.output]
-        usage = b"--r6-sdr CONVERTED.DNG PROFILE.dcp NEW.tif [LOOK.xmp]"
+        usage = b"--r6-sdr CONVERTED.DNG PROFILE.dcp NEW.tif [LOOK.xmp] [--perturbed]"
         self.assertIn(usage, self.reject(cr3, dcp, self.output))
         self.assertIn(usage, self.reject(*args, "--mono-neutral"))
-        self.assertIn(usage, self.reject(*args, "--perturbed"))
+        self.assertIn(usage, self.reject(*args, "--perturbed", "--perturbed"))
         self.assertIn(usage, self.reject(*args, look, look))
         self.assertIn(b"R6 Mark III DNG", self.reject(*args))
         for xml in (COLOR, MONO):
             look.write_text(xml)
-            self.assertIn(usage, self.reject(*args, look, "--perturbed"))
+            self.assertIn(b"R6 Mark III DNG", self.reject(*args, look, "--perturbed"))
             self.assertIn(b"R6 Mark III DNG", self.reject(*args, look))
         self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg")))
         self.output.write_bytes(b"keep")
@@ -782,8 +782,7 @@ class SDRTests(unittest.TestCase):
 
         neutral = render(self.output)
         self.assertFalse(identical(neutral[..., 0], neutral[..., 1]))
-        if camera != "R6":
-            plus = check_exposure(neutral)
+        plus = check_exposure(neutral)
         for variable in (f"{camera}_COLOR_XMP", f"{camera}_MONO_XMP"):
             with self.subTest(look=variable):
                 if not os.getenv(variable):
@@ -797,19 +796,18 @@ class SDRTests(unittest.TestCase):
                     self.assertTrue(identical(rgb[..., 1], rgb[..., 2]))
                 else:
                     self.assertFalse(identical(rgb[..., 0], rgb[..., 1]))
-                if camera != "R6":
-                    brighter = check_exposure(rgb, os.environ[variable])
-                    self.assertFalse(identical(brighter, plus))
-                    gray = variable == f"{camera}_MONO_XMP"
-                    self.assertEqual(identical(brighter[..., 0], brighter[..., 1]), gray)
-                    if gray:
-                        self.assertTrue(identical(brighter[..., 1], brighter[..., 2]))
-                    if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "IPHONE"):
-                        full = render(self.root / "import.tif", os.environ[variable], imported=True)
-                        self.assertEqual(full.shape, rgb.shape)
-                        self.assertFalse(identical(full, rgb))
-                        self.assertFalse(identical(full[..., 0], full[..., 1]))
-                        del full
+                brighter = check_exposure(rgb, os.environ[variable])
+                self.assertFalse(identical(brighter, plus))
+                gray = variable == f"{camera}_MONO_XMP"
+                self.assertEqual(identical(brighter[..., 0], brighter[..., 1]), gray)
+                if gray:
+                    self.assertTrue(identical(brighter[..., 1], brighter[..., 2]))
+                if variable == f"{camera}_COLOR_XMP" and camera not in ("A7IV", "IPHONE", "R6"):
+                    full = render(self.root / "import.tif", os.environ[variable], imported=True)
+                    self.assertEqual(full.shape, rgb.shape)
+                    self.assertFalse(identical(full, rgb))
+                    self.assertFalse(identical(full[..., 0], full[..., 1]))
+                    del full
                 del rgb
                 output.unlink()
 

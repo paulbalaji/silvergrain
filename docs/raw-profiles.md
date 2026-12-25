@@ -828,7 +828,7 @@ Scripts/zig.sh render -- --r6-sdr "$dng" "$canon_dcp" color.tif "$color_xmp"
 Scripts/zig.sh render -- --r6-sdr "$dng" "$canon_dcp" mono.tif "$mono_xmp"
 ```
 
-The Zig decoder reads the 7144 × 4760 RGGB mosaic. It keeps four columns and two rows outside the active area for relative interpolation. Red and blue gains come from AsShotNeutral. It applies the mandatory per-channel warp, uses the DNG calibration and exposure offset and writes the 6960 × 4640 crop in 16-bit ProPhoto RGB. The app and RenderPairs share this path. Neither needs LibRaw for these DNGs. Direct CR3 profile TIFFs, optional distortion and shading, Develop edits and +1 EV are outside this command. Monochrome omits +8 Clarity.
+The Zig decoder reads the 7144 × 4760 RGGB mosaic. It keeps four columns and two rows outside the active area for relative interpolation. Red and blue gains come from AsShotNeutral. It applies the mandatory per-channel warp, uses the DNG calibration and exposure offset and writes the 6960 × 4640 crop in 16-bit ProPhoto RGB. The app and RenderPairs share this path. Neither needs LibRaw for these DNGs. Direct CR3 profile TIFFs, optional distortion and shading and other Develop edits are outside this command. Monochrome omits +8 Clarity.
 
 On twelve public ISO 100 conversions from the three tested lenses, all 36 controlled renders passed against matching, repeatable Lightroom Classic 16.1 exports at process 15.4. The prior column uses the offline DHT/DCB reconstruction below on the same frames. Each value averages twelve full-frame measurements. Lower ΔE00 is better.
 
@@ -839,6 +839,10 @@ On twelve public ISO 100 conversions from the three tested lenses, all 36 contro
 | Adobe Monochrome | 0.429 | 0.416 | 1.173 | 1.133 |
 
 Every frame improved on both colour measures, linear luminance RMSE and luminance SSIM. All 324 required tiles aligned at zero displacement. Of 2,772 additional tiles, 2,770 aligned and two remained inconclusive. These are the same development frames as the offline comparison. The untouched imports had inconsistent repeats and are excluded.
+
+Append `--perturbed` to a RenderPairs command above to compare +1 EV. It doubles the scene gain before the existing R6 highlight correction. The desktop TIFF command stays at 0 EV.
+
+At +1 EV, eleven eligible frames passed in each Adobe profile. With relative interpolation, average frame mean ΔE00 fell from 0.696 to 0.523 for Adobe Color and from 0.509 to 0.497 for Adobe Monochrome compared with the offline DHT/DCB controls. The five neutral controls with matching baseline scores also passed. All 243 required tiles aligned. Six of 2,079 additional tiles were inconclusive. One scene was excluded because the reference changed across batches and one required tile was ambiguous.
 
 ### Render a converted R6 Mark III DNG
 

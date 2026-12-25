@@ -47,7 +47,7 @@ fn expand(pixels: [][4]u16) void {
     }
 }
 
-export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool) c_int {
+export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool) c_int {
     if (w != camera.width or h != camera.height) return 1;
     const data = bytes[0..len];
     const g = geometry.read(data) catch return 1;
@@ -60,7 +60,7 @@ export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: u
         break :blk camera.prepare(allocator, rgb, output[0..count], g.planes, g.radius, cal.neutral) catch return 5;
     };
     var info: [8]f64 = undefined;
-    const result = sg_r6_render(output, count, &g.planes, g.radius, floor, &cal.neutral, &cal.diagonal, cal.signature, cal.baseline, dcp, dcp_len, "Adobe Standard", table, table_len, points, points_len, false, mono, g.wide, &info);
+    const result = sg_r6_render(output, count, &g.planes, g.radius, floor, &cal.neutral, &cal.diagonal, cal.signature, cal.baseline, dcp, dcp_len, "Adobe Standard", table, table_len, points, points_len, perturbed, mono, g.wide, &info);
     switch (result) {
         0 => {},
         2 => return 4,
@@ -82,7 +82,7 @@ test "R6 expands packed ProPhoto RGB in the same buffer" {
 test "R6 rejects unrelated files before touching output" {
     var pixel: [4]u16 = @splat(37);
     try std.testing.expect(!sg_r6_supported("cr3", 3));
-    try std.testing.expectEqual(@as(c_int, 1), sg_r6_sdr("cr3", 3, "", 0, @ptrCast(&pixel), camera.width, camera.height, null, 0, null, 0, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_r6_sdr("cr3", 3, "", 0, @ptrCast(&pixel), camera.width, camera.height, null, 0, null, 0, false, true));
     try std.testing.expectEqual([4]u16{ 37, 37, 37, 37 }, pixel);
 }
 

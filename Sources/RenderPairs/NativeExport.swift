@@ -70,9 +70,9 @@ enum NativeExport {
                 throw Failure("Expected --iphone-import ORIGINAL.DNG NEW.tif")
             }
         } else if mode == .r6SDR {
-            guard !perturbed, (3...4).contains(arguments.count), !arguments.contains(where: { $0.hasPrefix("--") }),
+            guard (3...4).contains(arguments.count), !arguments.contains(where: { $0.hasPrefix("--") }),
                   URL(fileURLWithPath: arguments[0]).pathExtension.lowercased() == "dng" else {
-                throw Failure("Expected --r6-sdr CONVERTED.DNG PROFILE.dcp NEW.tif [LOOK.xmp]")
+                throw Failure("Expected --r6-sdr CONVERTED.DNG PROFILE.dcp NEW.tif [LOOK.xmp] [--perturbed]")
             }
         } else if mode.isA7IVImport {
             guard arguments.count == 5 && !arguments.contains("--perturbed") else {

@@ -133,8 +133,8 @@ extension Imaging {
                     throw Failure("Expected a supported full-size 5D Mark IV CR2.")
                 }
             case .r6:
-                guard !imported, !detail, !perturbed, !monoNeutral else {
-                    throw Failure("R6 Mark III DNG export supports controlled profiles at 0 EV only.")
+                guard !imported, !detail, !monoNeutral else {
+                    throw Failure("R6 Mark III DNG export supports controlled profiles only.")
                 }
                 (width, height) = (6960, 4640)
             case .q3:
@@ -167,7 +167,7 @@ extension Imaging {
                                                   imported, perturbed, detail)
                             case .r6:
                                 return sg_r6_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                                 table.baseAddress, table.count, points, curve.count, mono)
+                                                 table.baseAddress, table.count, points, curve.count, mono, perturbed)
                             case .q3:
                                 return sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                  table.baseAddress, table.count, points, curve.count, mono,
