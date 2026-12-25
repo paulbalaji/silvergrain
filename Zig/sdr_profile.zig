@@ -1066,7 +1066,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     // camera buffers have been released. Replays supply their own pass.
     if (job.canon_mono_pass) {
         @import("mono_contrast.zig").finish(allocator, job.rgba, w, .canon5d4) catch return 7;
-        if (job.canon_projection != null) canon_mono.finishProjection(job.rgba, w);
+        if (job.canon_projection) |plus| canon_mono.finishProjection(job.rgba, w, plus);
         return 0;
     }
     if (color_detail) {

@@ -398,6 +398,20 @@ test "5D IV chart projection preserves grays and hue sector boundaries" {
         try std.testing.expectEqual(factor / 128, chartGray(rgb));
 }
 
+fn windowSpan(center: usize, size: usize, radius: usize) usize {
+    return @min(size, center + radius + 1) - (center -| radius);
+}
+
+fn neighbors(i: usize, width: usize, len: usize) [4]usize {
+    const x = i % width;
+    return .{
+        if (i < width) i else i - width,
+        if (i + width >= len) i else i + width,
+        if (x == 0) i else i - 1,
+        if (x + 1 == width) i else i + 1,
+    };
+}
+
 // Count strong signals over a square, clipping the window to the frame.
 // Only alpha is read, so output RGB can be updated in place.
 fn Coverage(comptime radius: usize, comptime threshold: u16) type {
@@ -409,7 +423,7 @@ fn Coverage(comptime radius: usize, comptime threshold: u16) type {
         fn startRow(self: *@This(), pixels: []const [4]u16, width: usize, y: usize) void {
             const height = pixels.len / width;
             const end = @min(height, y + radius + 1);
-            self.rows = end - (y -| radius);
+            self.rows = windowSpan(y, height, radius);
             if (y > radius) {
                 const first = (y - radius - 1) * width;
                 for (self.columns[0..width], pixels[first..][0..width]) |*n, px| n.* -= @intFromBool(px[3] > threshold);
@@ -428,20 +442,22 @@ fn Coverage(comptime radius: usize, comptime threshold: u16) type {
         }
 
         fn fraction(self: *const @This(), width: usize, x: usize) f64 {
-            const samples = self.rows * (@min(width, x + radius + 1) - (x -| radius));
+            const samples = self.rows * windowSpan(x, width, radius);
             return @as(f64, @floatFromInt(self.count)) / @as(f64, @floatFromInt(samples));
         }
     };
 }
 
+const core_radius = 64;
+
 // A broad patch must support the lift. The four adjacent sites balance
 // Bayer phases. Limit the change to 1024 codes, with up to 1024 more
 // when a majority of the smaller patch needs a large correction.
-pub fn finishProjection(pixels: [][4]u16, width: usize) void {
+pub fn finishProjection(pixels: [][4]u16, width: usize, plus: bool) void {
     std.debug.assert(width > 0 and width <= 6720 and pixels.len % width == 0);
     const height = pixels.len / width;
     var broad = Coverage(128, 256){};
-    var core = Coverage(64, 1536){};
+    var core = Coverage(core_radius, 1536){};
     for (0..height) |y| {
         broad.startRow(pixels, width, y);
         core.startRow(pixels, width, y);
@@ -450,23 +466,65 @@ pub fn finishProjection(pixels: [][4]u16, width: usize) void {
             core.advance(width, x);
             const i = y * width + x;
             const p = &pixels[i];
+            // Blue stores the in-frame count for the second pass.
+            p[2] = 0;
             const d = p[3];
             if (d <= 128 or p[0] == 0) continue;
             const gate = @min(1.0, 4 * broad.fraction(width, x) - 1);
             if (gate <= 0) continue;
             const weight = smooth(@as(f64, @floatFromInt(d - 128)) / 384);
-            const cross = 4 * @as(u32, d) + pixels[if (y == 0) i else i - width][3] +
-                pixels[if (y + 1 == height) i else i + width][3] + pixels[if (x == 0) i else i - 1][3] +
-                pixels[if (x + 1 == width) i else i + 1][3];
+            var cross = 4 * @as(u32, d);
+            for (neighbors(i, width, pixels.len)) |j| cross += pixels[j][3];
             const signal = @as(f64, @floatFromInt(cross)) / 8;
             const lift = 1024 * signal / @sqrt(signal * signal + 1024 * 1024);
             const extra = 1024 * smooth(2 * core.fraction(width, x) - 1);
             const step = @import("warp_probe.zig").quantize((lift + extra) * weight * gate);
             const code = p[0] +| step;
-            if (code < 65535) p[0..3].* = @splat(code);
+            if (code >= 65535 or step == 0) continue;
+            p[0] = code;
+            p[1] = code;
+            if (plus and d > 512) p[2] = @intCast(core.count);
         }
     }
-    for (pixels) |*p| p[3] = 65535;
+    // Red stays immutable while green receives the final gray.
+    if (plus) {
+        for (pixels, 0..) |*p, i| {
+            if (p[2] != 0) p[1] = exposedGray(pixels, width, i);
+        }
+    }
+    for (pixels) |*p| p.* = .{ p[1], p[1], p[1], 65535 };
+}
+
+fn linearGray(code: u16) f64 {
+    return std.math.pow(f64, @as(f64, @floatFromInt(code)) / 65535, 461.0 / 256.0);
+}
+
+// At +1 EV, add light in linear Y so the lift itself preserves contrast.
+// Halve the extra light in dense cores already lifted by both windows.
+// Pull isolated extrema toward the four neighbours, giving the inner
+// pair a quarter of the weight to soften single-site outliers.
+fn exposedGray(pixels: []const [4]u16, width: usize, i: usize) u16 {
+    const px = pixels[i];
+    const x = i % width;
+    const y = i / width;
+    const height = pixels.len / width;
+    const samples = windowSpan(x, width, core_radius) * windowSpan(y, height, core_radius);
+    const coverage = @as(f64, @floatFromInt(px[2])) / @as(f64, @floatFromInt(samples));
+    const weight = (1 - 0.5 * smooth(2 * coverage - 1)) * smooth(2 * coverage) * smooth(@as(f64, @floatFromInt(px[3] - 512)) / 1024);
+    const center = linearGray(px[0]);
+    var adjacent: [4]u16 = undefined;
+    for (&adjacent, neighbors(i, width, pixels.len)) |*v, j| v.* = pixels[j][0];
+    std.mem.sortUnstable(u16, &adjacent, {}, std.sort.asc(u16));
+    const low = linearGray(adjacent[0]);
+    const a = linearGray(adjacent[1]);
+    const b = linearGray(adjacent[2]);
+    const high = linearGray(adjacent[3]);
+    const mean = (low + a + b + high) / 4;
+    const detail = (center - mean) / 2 + 0.75 * (std.math.clamp(center, low, high) - center) +
+        0.25 * (std.math.clamp(center, a, b) - center);
+    const adjust = std.math.clamp(detail, -0.004, 0.004) * smooth((high - low) / 0.004) / 4;
+    const code = scene.proPhoto(center + weight * (1.0 / 64.0 + adjust));
+    return if (code == 65535) px[0] else code;
 }
 
 test "lift clamps the cross, softens small signals and protects endpoints" {
@@ -474,7 +532,7 @@ test "lift clamps the cross, softens small signals and protects endpoints" {
     for (&pixels, [_]u16{ 1024, 32, 1024, 0, 6000, 6000, 6000 }) |*p, d| p.* = .{ 100, 100, 100, d };
     pixels[4][0..3].* = @splat(0);
     pixels[5][0..3].* = @splat(65000);
-    finishProjection(&pixels, 7);
+    finishProjection(&pixels, 7, false);
     for (pixels, [_]u16{ 776, 100, 716, 100, 0, 65000, 1109 }) |p, y|
         try std.testing.expectEqual([4]u16{ y, y, y, 65535 }, p);
 }
@@ -482,7 +540,7 @@ test "lift clamps the cross, softens small signals and protects endpoints" {
 test "lift requires more than a quarter of in-frame sites above 256" {
     var pixels: [4][4]u16 = @splat(.{ 40, 40, 40, 256 });
     pixels[0][3] = 512;
-    finishProjection(&pixels, 2);
+    finishProjection(&pixels, 2, true);
     for (pixels) |p| try std.testing.expectEqual([4]u16{ 40, 40, 40, 65535 }, p);
 }
 
@@ -507,6 +565,20 @@ test "5D IV projection counts only in-frame sites as the window moves" {
         }
     }
     @memset(&pixels, .{ 100, 100, 100, 2048 });
-    finishProjection(&pixels, 5);
+    finishProjection(&pixels, 5, false);
     for (pixels) |px| try std.testing.expectEqual([4]u16{ 2040, 2040, 2040, 65535 }, px);
+}
+
+test "5D IV exposed gray halves the lift in dense patches and protects white" {
+    var pixels: [4][4]u16 = @splat(.{ 32768, 0, 4, 2048 });
+    const y = linearGray(32768);
+    try std.testing.expectEqual(scene.proPhoto(y + 1.0 / 128.0), exposedGray(&pixels, 2, 0));
+    pixels[0][2] = 2;
+    try std.testing.expectEqual(scene.proPhoto(y + 1.0 / 64.0), exposedGray(&pixels, 2, 0));
+    pixels[0][0] = 65534;
+    try std.testing.expectEqual(65534, exposedGray(&pixels, 2, 0));
+    @memset(&pixels, .{ 100, 100, 100, 2048 });
+    finishProjection(&pixels, 2, true);
+    const expected = scene.proPhoto(linearGray(2040) + 1.0 / 128.0);
+    for (pixels) |px| try std.testing.expectEqual([4]u16{ expected, expected, expected, 65535 }, px);
 }

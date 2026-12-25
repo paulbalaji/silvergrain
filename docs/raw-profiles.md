@@ -3132,6 +3132,30 @@ original had only a repeatable reset comparison. These are calibration
 results for profile TIFFs. Import, Adobe Color and the calibrated
 replay keep their previous processing.
 
+#### Preserve local contrast in the 5D Mark IV +1 EV lift
+
+The two +1 EV frames still showed a strong lightness deficit in
+saturated areas. Adding a uniform offset in linear Y reduced large
+errors but introduced missed and reversed edges. Adjust the offset
+using the four neighbouring gray values. Give less weight to a lone
+extreme than to a change supported by its neighbours. Where the
+smaller window already supplied its full correction, halve the extra
+light. Without that reduction, the standard CR2 gained 8,700 missed
+changes in the Monochrome response relative to neutral.
+
+Compared with the preceding two-window correction, the number of
+pixels at ΔE00 ≥ 3 fell from 36,392 to 20,105 across 60,211,200 pixels.
+Mean and p95 ΔE00 and linear Y RMS error fell on both originals.
+Y SSIM rose on each. Both had fewer missed, reversed and spurious
+edges and identical black and white masks. The six other repeatable
++1 EV frames and all 14 reset frames remained unchanged.
+
+On the single eligible changed pair, errors of at least 3 L* in the
+exposure response fell from 44,501 to 23,031 across 30,105,600 pixels.
+Relative to neutral they fell from 37,813 to 18,206. Both changed
+files are from the same shoot. Check further saturated colours in
+other lighting before extending the correction to more inputs.
+
 #### Check textured 5D Mark IV imports at ISO 100
 
 Run `--5d4-import` above against the untouched Lightroom Classic 16.1
