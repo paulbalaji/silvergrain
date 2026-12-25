@@ -4304,8 +4304,10 @@ Black endpoint disagreements on Sony rose by 47 of 32,741,376 pixels. White disa
 The [desktop profile export](../README.md#export-a-nikon-zr-profile-tiff)
 shares the 0 EV Adobe Color and Adobe Monochrome renderer below. It
 checks the original against the import digest and verifies the lossless
-layout, embedded correction data and ISO 100 before rendering. Other
-ISOs, neutral, +1 EV and untouched import remain separate comparisons.
+layout, embedded correction data and ISO 100 before rendering. Choose
+[Adobe Color with Import Detail](#export-adobe-color-with-import-detail)
+for the untouched import approximation. Neutral and +1 EV remain separate
+comparisons.
 
 For the tested upright lossless layout, RenderPairs reads the original
 14-bit NEF directly. Supply a matching local Nikon ZR Adobe Standard DCP
@@ -4617,7 +4619,8 @@ available targets. The highest alternate p95 fell from 2.99888 to
 and colour gradient checks on the primary references, 48 improved
 and 240 tied. All six scenes came from one shoot with one zoom lens
 and were used to tune the correction. This comparison only covers
-`--zr-import`. The desktop exports and controlled profiles are separate.
+`--zr-import`, shared by the desktop Adobe Color with Import Detail export.
+The controlled profiles are separate.
 
 ### Replay the projected ZR lens map
 
@@ -5100,7 +5103,8 @@ for untouched imports. Desktop editing remains open.
 The [GR III TIFF export](../README.md#export-a-gr-iii-profile-tiff) in the
 File menu runs the same 0 EV Adobe Color and Adobe Monochrome paths.
 It reads the profiles from the local Lightroom Classic installation.
-The neutral, untouched import and +1 EV comparisons remain in RenderPairs.
+With a valid EXIF ISO, [Adobe Color with Import Detail](#export-adobe-color-with-import-detail)
+also runs the `--gr3-import` path. Neutral and +1 EV remain in RenderPairs.
 
 On 34 public GR III DNGs at ISO 100 to 500, all 68 desktop TIFFs matched
 the corresponding RenderPairs RGB16 pixels exactly. Exposure and a square
