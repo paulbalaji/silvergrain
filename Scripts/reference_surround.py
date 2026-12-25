@@ -3,6 +3,7 @@
 Supply two independent, repeated ProPhoto RGB16 exports per scene. Verify
 the sensor samples, metadata and Lightroom readbacks separately. Only the
 supplied output rectangle is used for registration and curve estimation.
+Use a second batch to check the effect on the same shadow pixels.
 """
 
 import argparse
@@ -72,28 +73,58 @@ def measure(before, after):
                 shadow_mean_l=float(shift[shadows].mean()) if shadows.any() else None)
 
 
-def compare(paths, box):
-    if len(paths) != 4 or any(p.samefile(q) for i, p in enumerate(paths) for q in paths[:i]):
-        raise ValueError("Supply four separate exports")
-    a, b, c, d = (prophoto.read_tiff(path, mmap=True) for path in paths)
-    if a.shape != b.shape or a.shape != c.shape or a.shape != d.shape:
+def _rerun(original, changed, second, second_changed):
+    """Keep shadow membership fixed even when the new control gets darker."""
+    count = 0
+    total = np.zeros(3)
+    squared = 0.
+    for y in range(0, len(original), 128):
+        a, b, c, d = (prophoto.lab(image[y:y+128])[..., 0]
+                      for image in (original, changed, second, second_changed))
+        shadows = (a >= 5) & (a < 10)
+        count += int(shadows.sum())
+        first = (b - a)[shadows]
+        later = (d - c)[shadows]
+        total += [first.sum(), later.sum(), (c - a)[shadows].sum()]
+        squared += float(np.square(later - first).sum())
+    if not count:
+        return None
+    before, after, drift = (total / count).tolist()
+    return dict(shadow_pixels=count, control_shift_l=drift, first_effect_l=before,
+                second_effect_l=after, effect_change_l=after - before,
+                effect_change_rms_l=(squared / count)**.5)
+
+
+def compare(paths, box, *, rerun=None):
+    if len(paths) != 4 or (rerun is not None and len(rerun) != 4):
+        raise ValueError("Supply four separate exports per run")
+    exports = [*paths, *rerun] if rerun is not None else paths
+    if any(p.samefile(q) for i, p in enumerate(exports) for q in exports[:i]):
+        raise ValueError("Supply separate exports for all pairs")
+    images = [prophoto.read_tiff(p, mmap=True) for p in exports]
+    if any(image.shape != images[0].shape for image in images[1:]):
         raise ValueError("Image dimensions differ")
-    if not reference_score.identical(a, b) or not reference_score.identical(c, d):
+    if any(not reference_score.identical(a, b) for a, b in zip(images[::2], images[1::2])):
         raise ValueError("Reference repeat pixels differ")
     x, y, w, h = box
-    if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > a.shape[1] or y + h > a.shape[0]:
+    if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > images[0].shape[1] or y + h > images[0].shape[0]:
         raise ValueError("Expected a rectangle inside the image")
-    original, changed = (image[y:y+h, x:x+w] for image in (a, c))
-    tiles = registration.tiles(original, changed)
-    if not reference_score.aligned(tiles):
+    regions = [image[y:y+h, x:x+w] for image in images[::2]]
+    tiles = [registration.tiles(regions[0], region) for region in regions[1:]]
+    if not all(reference_score.aligned(group) for group in tiles):
         raise ValueError("Protected regions are not reliably aligned")
-    return dict(box=box, tiles=tiles, **measure(original, changed))
+    result = dict(box=box, tiles=tiles[0], **measure(*regions[:2]))
+    if rerun is not None:
+        result.update(rerun_tiles=tiles[1:], rerun=_rerun(*regions))
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exports", type=Path, nargs=4, metavar="TIFF",
                         help="Original, repeat, changed surround, repeat")
+    parser.add_argument("--rerun", type=Path, nargs=4, metavar="TIFF",
+                        help="Second batch in the same order, evaluated on the first original's shadows")
     parser.add_argument("--box", type=int, nargs=4, required=True, metavar=("X", "Y", "WIDTH", "HEIGHT"))
     args = parser.parse_args()
-    print(json.dumps(compare(args.exports, args.box), indent=2))
+    print(json.dumps(compare(args.exports, args.box, rerun=args.rerun), indent=2))

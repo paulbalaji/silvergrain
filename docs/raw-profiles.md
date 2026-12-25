@@ -8430,6 +8430,48 @@ Silvergrain adjustment brightened them by 0.075 L*. Test the scene
 estimate before tuning local detail. These interventions do not add
 independent originals or change desktop rendering.
 
+#### Check whether the surround effect repeats
+
+A pair can repeat exactly within a batch and still differ from an
+earlier export. Repeat both pairs with fresh input copies and the same
+settings. Pass all eight exports in the same order across batches.
+
+```sh
+.build/metrics-env/bin/python Scripts/reference_surround.py \
+  "$original" "$original_repeat" "$changed" "$changed_repeat" \
+  --rerun "$next_original" "$next_original_repeat" "$next_changed" "$next_changed_repeat" \
+  --box 2896 2098 3728 2140
+```
+
+Each pair must match pixel for pixel across the full frame. Register
+the other three regions to the first original. The `rerun` result uses
+only sites where that original has L* in [5, 10). It is null if there
+are none. Control drift is the second original minus the first. The
+effect within each batch is the changed export minus its own original.
+Report both the mean and the RMS of the pixelwise change in effect.
+The RMS catches changes of opposite signs that cancel in the mean.
+
+For a fixed-area check on D and E, re-encode the original as above.
+Set a 224 × 224 square starting at sensor (1648, 1474) to the black
+code 512. The two batches used identical decoded samples for each
+input. Only the raw identifiers differed between corresponding copies.
+All eight pairs in each batch repeated exactly. The 108
+registration tiles aligned. Lightroom Classic 16.1, process 15.4,
+same catalogue and protected rectangle as above. All changes are in L*.
+
+| Frame | Treatment | Shadow pixels | Control drift | First effect | Second effect | Change in effect | RMS change |
+|---|---|---:|---:|---:|---:|---:|---:|
+| D | Import | 1,195,538 | 0.0000 | 1.2033 | 1.1931 | -0.0102 | 0.0138 |
+| D | Neutral | 987,083 | 0.0000 | 1.2904 | 1.2503 | -0.0401 | 0.0511 |
+| E | Import | 1,598,291 | -0.0201 | 0.4797 | 0.4859 | 0.0062 | 0.0173 |
+| E | Neutral | 2,088,704 | -0.0506 | 0.5279 | 0.5289 | 0.0010 | 0.0248 |
+
+On E neutral the control shifted by −0.0506 L*, yet the mean response
+to the square changed by only 0.0010 L*. On D neutral the control
+repeated exactly while the response moved by −0.0401 L*. Compare
+the paired responses before attributing small changes to a renderer.
+These diagnostics add no new originals to the camera counts.
+
 ### Replay Q3 detail residuals
 
 This offline experiment keeps the normal low-ISO correction as a starting

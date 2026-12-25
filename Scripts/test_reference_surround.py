@@ -94,6 +94,60 @@ class SurroundExportTests(unittest.TestCase):
         for path in paths:
             tifffile.imwrite(path, rgb, photometric="rgb", iccprofile=profile(), metadata=None)
 
+    def test_rerun_freezes_shadow_sites_and_subtracts_control_drift(self):
+        # Both groups switch membership on the second export.
+        rng = np.random.default_rng(21)
+        levels = rng.choice([7., 11., 34.], self.rgb.shape[:2])
+        lab = np.zeros_like(self.rgb, dtype=float)
+        extra = [p.with_name("again" + p.name) for p in self.paths]
+        for paths, drift, effect in ((self.paths, 0, 1), (extra, 1, 3)):
+            lab[..., 0] = levels + drift * np.where(levels == 7, 5, -3)
+            self.write_exports(paths[:2], prophoto.encode(prophoto.linear_from_lab(lab)))
+            lab[..., 0] += np.where(levels == 7, effect, 0)
+            self.write_exports(paths[2:], prophoto.encode(prophoto.linear_from_lab(lab)))
+        result = compare(self.paths, self.box, rerun=extra)
+        self.assertEqual(len(result["rerun_tiles"]), 2)
+        row = result["rerun"]
+        self.assertEqual(row["shadow_pixels"], int((levels[8:228, 4:220] == 7).sum()))
+        for key, value in (("first_effect_l", 1), ("second_effect_l", 3), ("control_shift_l", 5),
+                           ("effect_change_l", 2), ("effect_change_rms_l", 2)):
+            self.assertAlmostEqual(row[key], value, delta=.005)
+
+    def test_rerun_detects_cancelling_shifts(self):
+        extra = [p.with_name("again" + p.name) for p in self.paths]
+        rng = np.random.default_rng(19)
+        lab = np.zeros_like(self.rgb, dtype=float)
+        lab[..., 0] = rng.uniform(5.5, 9.5, size=lab.shape[:2])
+        self.write_exports(self.paths + extra[:2], prophoto.encode(prophoto.linear_from_lab(lab)))
+        lab[:, ::2, 0] += .25
+        lab[:, 1::2, 0] -= .25
+        self.write_exports(extra[2:], prophoto.encode(prophoto.linear_from_lab(lab)))
+        row = compare(self.paths, self.box, rerun=extra)["rerun"]
+        self.assertAlmostEqual(row["effect_change_l"], 0, delta=.001)
+        self.assertAlmostEqual(row["effect_change_rms_l"], .25, delta=.001)
+
+    def test_rerun_without_shadows_reports_no_effect_estimate(self):
+        bright = self.rgb + 20000
+        extra = [p.with_name("again" + p.name) for p in self.paths]
+        self.write_exports(self.paths + extra, bright)
+        result = compare(self.paths, self.box, rerun=extra)
+        self.assertEqual(result["shadow_pixels"], 0)
+        self.assertIsNone(result["rerun"])
+
+    def test_rerun_validates_all_exports(self):
+        extra = [p.with_name("again" + p.name) for p in self.paths]
+        self.write_exports(self.paths[2:] + extra, self.rgb)
+        for bad in ([], self.paths, extra[:3] + self.paths[:1]):
+            with self.assertRaisesRegex(ValueError, "separate"):
+                compare(self.paths, self.box, rerun=bad)
+        self.write_exports(extra[2:], np.roll(self.rgb, 1, axis=1))
+        with self.assertRaisesRegex(ValueError, "aligned"):
+            compare(self.paths, self.box, rerun=extra)
+        self.rgb[0, 0] += 1
+        self.write_exports(extra[:1], self.rgb)
+        with self.assertRaisesRegex(ValueError, "repeat"):
+            compare(self.paths, self.box, rerun=extra)
+
     def test_only_score_registered_rectangle(self):
         changed = self.rgb.copy()
         changed[:8] = 0
