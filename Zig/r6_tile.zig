@@ -16,9 +16,10 @@ pub fn decode(jpeg: []const u8, pixels: []u16) !void {
         if (rest.len < 5 or !std.mem.startsWith(u8, rest, "\xff\xc4") or rest[4] != id)
             return error.UnsupportedJpeg;
         // DHT length includes the two length bytes, table ID, sixteen
-        // code counts and the 7 to 16 categories present in this tile.
+        // code counts and one byte per category. A flat component
+        // can use just the initial 15-bit difference and subsequent zeros.
         const len: usize = std.mem.readInt(u16, rest[2..4], .big);
-        if (len < 26 or len > 35 or rest.len < len + 2) return error.InvalidTable;
+        if (len < 20 or len > 35 or rest.len < len + 2) return error.InvalidTable;
         table.* = rest[5 .. len + 2];
         rest = rest[len + 2 ..];
     }
@@ -45,6 +46,19 @@ test "R6 tile predicts each component from its own left or first sample above" {
     try std.testing.expectEqualSlices(u16, &.{ 1, 2, 1, 3, 1, 3 }, pixels[0..6]);
     try std.testing.expectEqualSlices(u16, &.{ 1, 3, 1, 2, 1, 2 }, pixels[254..260]);
     try std.testing.expectEqualSlices(u16, &.{ 1, 2 }, pixels[pixels.len - 2 ..]);
+}
+
+test "R6 flat component uses only two difference categories" {
+    const flat = "\xff\xc4\x00\x15\x00" ++
+        "\x01\x01" ++ @as([14]u8, @splat(0)) ++ "\x00\x0f";
+    const sparse = frame ++ flat ++ second ++ scan ++ tile[header.len..];
+    var pixels: [256 * 256]u16 = undefined;
+    try decode(sparse, &pixels);
+    for (0..pixels.len / 2) |i| try std.testing.expectEqual(@as(u16, 1), pixels[2 * i]);
+
+    var malformed = sparse.*;
+    malformed[frame.len + flat.len - 1] = 0;
+    try std.testing.expectError(error.InvalidTable, decode(&malformed, &pixels));
 }
 
 test "R6 tile rejects malformed markers, unsupported tables and bad padding" {
