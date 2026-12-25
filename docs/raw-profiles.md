@@ -3643,7 +3643,7 @@ Append `--perturbed` to the raw command for +1 EV.
 ```sh
 renderer=.build/release/RenderPairs
 weights=.build/5d4-color.safetensors
-"$py" -m Scripts.canon_color_replay train "$weights" "$dcp" "$color_xmp" \
+"$py" -m Scripts.canon_color_replay train "$weights" "$dcp" "$color_xmp" --refine \
   --renderer "$renderer" \
   --example "$raw06" "$zero06" "$plus06" \
   --example "$raw28" "$zero28" "$plus28" \
@@ -3654,55 +3654,65 @@ weights=.build/5d4-color.safetensors
 ```
 
 Zig measures each optical black level before cropping and packs the signed
-red, two green and blue samples. The fit uses 672 contexts per frame at
-each exposure. It predicts Lab corrections to the directional render.
-Reflecting odd windows keeps the red and blue sites in place. Average the
-eight reflected and transposed predictions before balancing weak steps.
-A smooth toe retains colour corrections near black when one predicted
-channel crosses zero. Preserve the original pixel at channel endpoints.
+red, two green and blue samples. The model predicts Lab corrections to
+the directional render. Start with 672 contexts of 57×57 sites per frame
+and exposure. Omit `--refine` to stop there. With the flag, train on
+1,536 contexts. Add nonoverlapping windows in the least sampled areas.
+Each of 384 cells reserves a 40×40 check and
+18 sites of surrounding context on every side. Both exposures use the
+same locations.
+
+Reflecting odd windows keeps red and blue on their original phases.
+During refinement, average the predictions for each window and its
+transpose before measuring error. This adds 70 epochs to training and
+keeps the same model size. Replay still averages eight reflected and transposed predictions before balancing weak steps.
+A smooth toe retains colour corrections near black. Preserve the original
+pixel at channel endpoints. Earlier weights still replay unchanged.
 
 All four originals contributed to fitting. Each row covers 30,105,600
 pixels against verified Lightroom Classic 16.1, build 202612111216,
-process 15.4 repeats. Native is `--5d4-color-detail`. Replay is the local
-fit. Retain the frame-level limits of mean ΔE00 below 1, p95 below 3
-and linear Y SSIM above 0.99.
+process 15.4 repeats. Native is `--5d4-color-detail`. Replay uses the
+refined local weights. Require mean ΔE00 below 1, p95 below 3 and
+linear Y SSIM above 0.99 per frame.
 
 | Frame | EV | Native mean ΔE00 | Replay mean ΔE00 | Native p95 ΔE00 | Replay p95 ΔE00 | Native Y SSIM | Replay Y SSIM |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 06 | 0 | 1.63681 | 0.88737 | 3.94842 | 2.23721 | 0.99784 | 0.99896 |
-| 28 | 0 | 1.42387 | 0.84746 | 3.45779 | 2.15375 | 0.99638 | 0.99846 |
-| 97 | 0 | 1.76685 | 0.93974 | 4.43032 | 2.43942 | 0.99227 | 0.99875 |
-| 96 | 0 | 1.55570 | 0.69991 | 3.89160 | 1.96677 | 0.99421 | 0.99903 |
-| 06 | +1 | 2.26490 | 1.18826 | 5.86495 | 3.02260 | 0.99555 | 0.99764 |
-| 28 | +1 | 1.66899 | 0.97282 | 4.15431 | 2.58572 | 0.99348 | 0.99703 |
-| 97 | +1 | 1.86380 | 1.03886 | 4.76690 | 2.84764 | 0.99326 | 0.99729 |
-| 96 | +1 | 1.70270 | 0.75992 | 3.96578 | 2.15389 | 0.99147 | 0.99664 |
+| 06 | 0 | 1.63681 | 0.74792 | 3.94842 | 1.87515 | 0.99784 | 0.99915 |
+| 28 | 0 | 1.42387 | 0.69610 | 3.45779 | 1.76579 | 0.99638 | 0.99884 |
+| 97 | 0 | 1.76685 | 0.76807 | 4.43032 | 1.99996 | 0.99227 | 0.99904 |
+| 96 | 0 | 1.55570 | 0.57720 | 3.89160 | 1.62926 | 0.99421 | 0.99913 |
+| 06 | +1 | 2.26490 | 0.99268 | 5.86495 | 2.50694 | 0.99555 | 0.99799 |
+| 28 | +1 | 1.66899 | 0.78987 | 4.15431 | 2.10002 | 0.99348 | 0.99783 |
+| 97 | +1 | 1.86380 | 0.86113 | 4.76690 | 2.36704 | 0.99326 | 0.99790 |
+| 96 | +1 | 1.70270 | 0.62951 | 3.96578 | 1.77747 | 0.99147 | 0.99699 |
 
-Replay passed 4/4 at 0 EV and 2/4 at +1 EV. Native passed 0/4 at
-each exposure on this subset. The separate ISO 2500 pass at 0 EV is
-outside this experiment. At +1 EV, 06 still misses both colour limits
-and 97 misses the mean. Do not count 99 at +1 EV because export order
-changed its Lightroom pixels.
+The default fit passed 4/4 at 0 EV and 2/4 at +1 EV. After refinement
+both exposures passed 4/4. Native passed 0/4 at each exposure on this
+subset. The separate ISO 2500 pass at 0 EV is outside this experiment.
+Exclude 99 at +1 EV because export order changed its Lightroom pixels.
 
-Across the eight pairs, all 72 required registration tiles and 611 of
-616 dense tiles stayed at zero displacement. No endpoint pixel changed.
-The count at ΔE00 ≥ 3 fell from 13,230,113 to 2,473,664 at 0 EV and from
-18,960,588 to 4,499,105 at +1 EV, each out of 120,422,400 pixels. A check
-on 300 disjoint 40×40 regions per render, outside the fitting contexts
-and their 18-pixel margins, improved mean and p95 on all eight pairs.
-Those regions still come from the same four photos.
+Compared with the default fit, the count at ΔE00 ≥ 3 fell from
+2,473,664 to 1,437,145 at 0 EV and from 4,499,105 to 2,667,934 at +1 EV, each
+out of 120,422,400 pixels. All 72 required registration tiles and 611
+of 616 dense tiles stayed at zero displacement. The reserved regions
+come from the same four photos and cannot establish transfer.
 
-Local detail is mixed. Of 384 gradient measures, 375 improved and nine
-worsened. On 97 at 0 EV the supported missed colour changes rose from
-1,288 to 1,708. At 0 EV the total 4×4 colour reversals rose from 1,117
-to 1,414 even as individual pixel reversals fell from 850,443 to
-167,716. Keep this calibration separate from native comparisons.
+Local detail remains mixed. Relative to the default fit, 368 of 384
+gradient measures improved, one stayed unchanged and 15 worsened.
+On 06 at 0 EV, supported missed colour transitions rose from 1,919 to
+2,232. Spurious transitions on 06 rose from 105,716 to 115,662 at 0 EV
+and from 238,091 to 246,504 at +1 EV. Across all eight renders the
+spurious count fell from 741,952 to 677,640. In shadows below 0.01
+linear Y it rose from 284,728 to 314,180 out of 2,972,703 flat reference
+pairs. This is one reason to keep refinement optional.
 
-To check transfer, we refit on 06, 97 and 96 only, then replayed both
-exposures of 28. The original had informed earlier development. With
-both exposures left out of this fit, its mean ΔE00 reached 1.10926 at
-0 EV and 1.28029 at +1 EV. The corresponding p95 values were 2.55276
-and 3.14022. Both improved on native and both still missed the limits.
+To check transfer, refit on 06, 97 and 96 only, then replay both
+exposures of 28. That photo informed earlier development. Its mean ΔE00
+fell from 1.10926 and 1.28029 to 1.00222 and 1.17215 at 0 and +1 EV
+respectively. Its p95 fell from 2.55276 and 3.14022 to
+2.25302 and 2.84707. Both exposures still miss the mean limit.
+This checks sensitivity to removing one original. Transfer to a new
+shoot remains unverified.
 
 ### Check high-ISO 5D Mark IV import
 

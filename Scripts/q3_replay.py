@@ -80,7 +80,11 @@ def _perceptual(model, batch):
     # Include one packed pair of partial context around the fully
     # supported centre. The edge pass excludes that perimeter.
     margin = 12 if model.extended else 8
-    error = (model(x) + x[..., :3] - target)[:, margin:-margin, margin:-margin]
+    return _perceptual_loss(model(x) + x[..., :3], target, margin)
+
+
+def _perceptual_loss(prediction, target, margin):
+    error = (prediction - target)[:, margin:-margin, margin:-margin]
     lab = target[:, margin:-margin, margin:-margin]
     light, a, b = (lab[..., k] for k in range(3))
     dl, da, db = (error[..., k] for k in range(3))

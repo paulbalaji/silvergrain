@@ -88,10 +88,46 @@ def _target(capture, folder, checksum, look):
     return (folder / "look" / name, folder / "look_repeat" / name), version
 
 
-def _samples(source, target, mosaic, iso, plus):
+def _origins():
+    # Retain the initial fit exactly, then spread additional contexts over
+    # the full frame. Even origins preserve the red and blue phases.
     rng = np.random.default_rng(839)
-    side, count = 57, 672
-    y, x = [2 * rng.integers(0, (n - side)//2, count) for n in mosaic.shape]
+    used = np.zeros((4480, 6720), bool)
+    y, x = [2 * rng.integers(0, (n - 57) // 2, 672) for n in used.shape]
+    origins = list(zip(y, x))
+    for i, j in origins:
+        used[i:i+57, j:j+57] = True
+
+    def place(cell, side):
+        row, col = divmod(cell, 24)
+        for _ in range(500):
+            i, j = 2 * rng.integers(140, size=2) - side // 2
+            i += 280 * row
+            j += 280 * col
+            if i < 0 or j < 0 or i + side > 4480 or j + side > 6720:
+                continue
+            area = used[i:i+side, j:j+side]
+            if not area.any():
+                area[:] = True
+                return i, j
+        raise RuntimeError("No free Canon calibration window")
+
+    # Reserve a 40×40 check with 18 sites of context on every side in
+    # each 280×280 cell. Fill the least populated cells first.
+    checks = np.array([place(cell, 76) for cell in rng.permutation(384)]) + 18
+    cells = ((y + 28) // 280) * 24 + (x + 28) // 280
+    counts = np.bincount(cells, minlength=384)
+    for level in range(4):
+        for cell in rng.permutation(np.flatnonzero(counts <= level)):
+            origins.append(place(cell, 57))
+            if len(origins) == 1536:
+                return np.array(origins).T, checks.T
+    raise RuntimeError("Incomplete Canon calibration grid")
+
+
+def _samples(source, target, mosaic, iso, plus, origins):
+    y, x = origins
+    side, count = 57, len(y)
     rows = y[:, None, None] + np.arange(side)[None, :, None]
     cols = x[:, None, None] + np.arange(side)[None, None, :]
     samples = np.empty((count, side, side, 9), np.float32)
@@ -105,7 +141,17 @@ def _samples(source, target, mosaic, iso, plus):
     return mx.array(samples)
 
 
-def train(weights, dcp, color, renderer, examples):
+def _views(model, x):
+    return model(x) + model(x.transpose(0, 2, 1, 3)).transpose(0, 2, 1, 3)
+
+
+def _paired(model, batch):
+    # Average the aligned predictions before measuring error, as in replay.
+    prediction = .5 * _views(model, batch[..., :6]) + batch[..., :3]
+    return detail._perceptual_loss(prediction, batch[..., 6:], 12)
+
+
+def train(weights, dcp, color, renderer, examples, *, refine=False):
     if weights.suffix != ".safetensors":
         raise ValueError("Expected a .safetensors destination")
     if weights.exists():
@@ -113,6 +159,9 @@ def train(weights, dcp, color, renderer, examples):
     look, _ = reference_capture.adobe_look(color, mono=False)
     captures, seen = {}, set()
     version = None
+    origins, _ = _origins()
+    if not refine:
+        origins = origins[:, :672]
     batches = []
     for raw, zero, high in examples:
         checksum = reference_run.digest(raw)
@@ -140,12 +189,20 @@ def train(weights, dcp, color, renderer, examples):
                 if (not report["eligible"] or source.shape != (4480, 6720, 3)
                         or reference_score.identical(source, target)):
                     raise ValueError("Expected distinct registered full-size Adobe Color controls")
-                batches.append(_samples(source, target, mosaic, iso, plus))
-    samples = mx.concatenate(batches)
+                batches.append(_samples(source, target, mosaic, iso, plus, origins))
+        del packed, mosaic, source, target
+    samples = mx.concatenate([batch[:672] for batch in batches])
     mx.random.seed(38)
     model = Detail()
     detail._fit(model, samples, detail._perceptual, 38, 60, .001, .00015, reflect=True)
     detail._fit(model, samples, detail._edges, 39, 16, .00018, .00005, reflect=True)
+    if refine:
+        samples = mx.concatenate(batches)
+        del batches
+        detail._fit(model, samples, _paired, 41, 10, .00016, .00005, reflect=True)
+        detail._fit(model, samples, _paired, 42, 20, .00018, .00004, reflect=True)
+        detail._fit(model, samples, _paired, 43, 20, .00012, .00004, reflect=True)
+        detail._fit(model, samples, _paired, 45, 20, .00018, .000035, reflect=True)
     detail._save(model, weights)
 
 
@@ -197,7 +254,7 @@ def _predict(model, inputs):
     total = 0
     for rows, cols in ((False, False), (False, True), (True, False), (True, True)):
         view = detail._reflect(x, rows, cols)
-        both = model(view) + model(view.transpose(0, 2, 1, 3)).transpose(0, 2, 1, 3)
+        both = _views(model, view)
         # The flipped views omitted the first site of the padded input
         # where the original view omitted the last.
         change = both[0, 1:, 1:]
@@ -279,6 +336,7 @@ def main():
     for name in ("weights", "dcp", "color"):
         fit.add_argument(name, type=Path)
     fit.add_argument("--renderer", type=Path, required=True)
+    fit.add_argument("--refine", action="store_true", help="Add 70 epochs of paired-view calibration")
     fit.add_argument("--example", nargs=3, action="append", type=Path, required=True,
                      metavar=("CR2", "ZERO_CAPTURE", "PLUS_CAPTURE"))
     raw = commands.add_parser("raw", help="Apply local weights to a CR2 with Adobe Color")
@@ -288,7 +346,7 @@ def main():
     raw.add_argument("--perturbed", action="store_true", help="Use +1 EV")
     args = parser.parse_args()
     if args.command == "train":
-        train(args.weights, args.dcp, args.color, args.renderer, args.example)
+        train(args.weights, args.dcp, args.color, args.renderer, args.example, refine=args.refine)
     else:
         replay(args.weights, args.raw, args.dcp, args.color, args.output, args.renderer, args.perturbed)
 

@@ -19,6 +19,58 @@ if find_spec("mlx"):
 
 @unittest.skipUnless(find_spec("mlx"), "optional MLX calibration environment")
 class CanonColorReplayTests(unittest.TestCase):
+    def test_refinement_requires_an_explicit_training_request(self):
+        args = ["canon_color_replay", "train", "out.safetensors", "profile.dcp", "color.xmp",
+                "--renderer", "RenderPairs", "--example", "frame.CR2", "zero", "plus"]
+        for extra in ([], ["--refine"]):
+            with self.subTest(extra=extra), patch("sys.argv", args + extra), patch.object(replay, "train") as fit:
+                replay.main()
+                fit.assert_called_once_with(Path("out.safetensors"), Path("profile.dcp"), Path("color.xmp"),
+                                            Path("RenderPairs"), [[Path("frame.CR2"), Path("zero"), Path("plus")]],
+                                            refine=bool(extra))
+
+    def test_training_origins_repeat_and_preserve_the_original_windows(self):
+        (y, x), checks = replay._origins()
+        again, repeated = replay._origins()
+        np.testing.assert_array_equal((y, x), again)
+        np.testing.assert_array_equal(checks, repeated)
+        rng = np.random.default_rng(839)
+        for axis, size in ((y, 4480), (x, 6720)):
+            self.assertEqual(axis.shape, (1536,))
+            self.assertTrue(np.issubdtype(axis.dtype, np.integer))
+            self.assertTrue(((axis >= 0) & (axis <= size - 57) & (axis % 2 == 0)).all())
+            original = 2 * rng.integers(0, (size - 57) // 2, 672)
+            np.testing.assert_array_equal(axis[:672], original)
+
+    def test_added_training_windows_avoid_all_earlier_contexts(self):
+        (y, x), checks = replay._origins()
+        for i in range(672, len(y)):
+            overlap = (np.abs(y[:i] - y[i]) < 57) & (np.abs(x[:i] - x[i]) < 57)
+            self.assertFalse(overlap.any(), f"Overlap at training window {i}")
+
+        # The check is 40 pixels wide with 18 pixels of context per side.
+        self.assertEqual(checks.shape, (2, 384))
+        cy, cx = checks
+        cells = ((cy + 20) // 280) * 24 + (cx + 20) // 280
+        np.testing.assert_array_equal(np.sort(cells), np.arange(384))
+        for axis, size in ((cy, 4480), (cx, 6720)):
+            self.assertTrue(((axis >= 18) & (axis <= size - 58) & (axis % 2 == 0)).all())
+        for i, j in checks.T:
+            overlap = (y < i+58) & (x < j+58) & (y+57 > i-18) & (x+57 > j-18)
+            self.assertFalse(overlap.any(), "Training leaked into validation context")
+
+    def test_paired_loss_is_transpose_invariant_and_differentiable(self):
+        rng = np.random.default_rng(139)
+        batch = mx.array(rng.random((2, 56, 56, 9), dtype=np.float32))
+        mx.random.seed(38)
+        model = replay.Detail()
+        loss, gradients = replay.nn.value_and_grad(model, replay._paired)(model, batch)
+        swapped = replay._paired(model, batch.transpose(0, 2, 1, 3))
+        self.assertAlmostEqual(loss.item(), swapped.item(), places=5)
+        weights = np.asarray(gradients["first"]["weight"])
+        self.assertTrue(np.isfinite(weights).all())
+        self.assertGreater(np.abs(weights).max(), 0)
+
     def test_detail_returns_one_lab_delta_per_pixel(self):
         inputs = np.zeros((2, 56, 62, 6), np.float32)
         inputs[..., 0] = 45
