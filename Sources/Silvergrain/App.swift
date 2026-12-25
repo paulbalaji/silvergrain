@@ -57,6 +57,12 @@ struct Silvergrain: App {
                     .disabled(library?.job != nil || library?.presenting == true || library?.current == nil)
                 Button("Export Unedited ProRAW TIFF…") { library?.exportUneditedProRAW() }
                     .disabled(projects.busy || library?.proRAWSelection == nil)
+                Menu("Export GR III TIFF") {
+                    ForEach(RicohProfile.allCases, id: \.self) { profile in
+                        Button("\(profile.rawValue)…") { library?.exportGR3(profile) }
+                    }
+                }
+                .disabled(projects.busy || library?.gr3Selection == nil)
             }
             CommandMenu("Settings") {
                 Button("Copy Settings…") { library?.beginSettings(.copySettings) }

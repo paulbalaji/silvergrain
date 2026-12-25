@@ -16,6 +16,10 @@ extension Imaging {
     package func exportUneditedProRAW(_ photo: Photo, to destination: URL) throws {
         try Task.checkCancellation()
         guard photo.proRAWCandidate else { throw Failure("Select one 48 MP iPhone 18 Pro DNG.") }
+        try exportOriginalTIFF(photo, to: destination, render: Self.renderProRAW)
+    }
+
+    func exportOriginalTIFF(_ photo: Photo, to destination: URL, render: (Data) throws -> CGImage) throws {
         guard ["tif", "tiff"].contains(destination.pathExtension.lowercased()) else {
             throw Failure("Choose a TIFF file.")
         }
@@ -26,7 +30,8 @@ extension Imaging {
             let raw = try Self.readCameraFile(photo.url, limit: 256 << 20)
             let digest = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
             guard digest == photo.digest else { throw Failure("Original changed since import. Export skipped.") }
-            return try Self.renderProRAW(raw)
+            try Task.checkCancellation()
+            return try render(raw)
         }
         try Task.checkCancellation()
         try writeRenderedTIFF(image, to: destination)

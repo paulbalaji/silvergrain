@@ -169,6 +169,10 @@ enum NativeExport {
         let raw = try Imaging.readCameraFile(URL(fileURLWithPath: original), limit: 256 << 20)
         guard let profile else { return (try Imaging.renderProRAW(raw), nil) }
         let dcp = try Imaging.readCameraFile(URL(fileURLWithPath: profile), limit: 64 << 20)
+        if mode.isGR3 {
+            return (try Imaging.renderGR3(raw, dcp: dcp, look: look, imported: mode.isImport,
+                                          detail: mode == .gr3ImportDetail, perturbed: perturbed), nil)
+        }
         let shading = try lens.map(SonyShading.init)
         return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
@@ -183,10 +187,6 @@ enum NativeExport {
                 (width, height) = (6048, 4032)
             } else if mode.isPhone {
                 (width, height) = (6048, 8064)
-            } else if mode.isGR3 {
-                guard sg_gr3_dimensions(source, bytes.count, &width, &height) else {
-                    throw Failure("Expected a supported full-size GR III DNG.")
-                }
             } else {
                 var geometry = [Double](repeating: 0, count: 17)
                 guard sg_q3_geometry(source, bytes.count, &geometry) else {
@@ -233,11 +233,6 @@ enum NativeExport {
                                 return sg_iphone_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                      table.baseAddress, table.count, points, curve.count, mono, perturbed, monoNeutral)
                             }
-                            if mode.isGR3 {
-                                return sg_gr3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                                  table.baseAddress, table.count, points, curve.count, mono,
-                                                  mode.isImport, mode == .gr3ImportDetail, perturbed)
-                            }
                             if mode.is5D4 {
                                 return sg_5d4_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                   table.baseAddress, table.count, points, curve.count, mono,
@@ -259,9 +254,6 @@ enum NativeExport {
                 if status == 10 { throw Failure("Invalid or mismatched Sony RAW lens profile.") }
                 if status == 9 && mode == .eos5d4ColorDetail {
                     throw Failure("5D Mark IV color detail requires ISO 2500–8000 and high optical black levels.")
-                }
-                if status == 9 && mode == .gr3ImportDetail {
-                    throw Failure("GR III detail requires a supported ISO 500 DNG.")
                 }
                 if status == 9 && mode == .q3ImportDetail {
                     throw Failure("Q3 import detail requires ISO 100 to 500 or 3200 to 12500.")

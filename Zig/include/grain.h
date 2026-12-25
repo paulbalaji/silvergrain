@@ -72,6 +72,7 @@ int32_t sg_iphone_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                       const uint8_t *table, size_t table_len, const uint8_t *points,
                       size_t points_len, bool monochrome, bool perturbed, bool mono_neutral);
 
+// The desktop GR III TIFF export and RenderPairs share these two calls.
 // Same SDR layout and Look inputs. Query the oriented GR III crop first.
 bool sg_gr3_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);
 // Detail import requires the measured ISO 500 layout and Adobe Color.

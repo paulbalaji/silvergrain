@@ -1,20 +1,19 @@
 import Foundation
-import Grain
 import zlib
 
-// Fixed SDR Looks for the native diagnostics. The caller supplies the XMP.
+// Fixed SDR Looks for original-file TIFF exports. The caller supplies the XMP.
 // Zig's enhanced_profile.init validates the unpacked table and builds the spline.
-struct SDRLook {
-    let name: String
-    let table: [UInt8]
-    let points: [Float]
-    var monochrome: Bool { name == "Adobe Monochrome" }
+package struct SDRLook: Sendable {
+    package let name: String
+    package let table: [UInt8]
+    package let points: [Float]
+    package var monochrome: Bool { name == "Adobe Monochrome" }
 
     private static let crs = "http://ns.adobe.com/camera-raw-settings/1.0/"
     private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
     private static let invalid = Failure("Invalid or unsupported fixed SDR Look.")
 
-    init(_ data: Data) throws {
+    package init(_ data: Data) throws {
         let invalid = Self.invalid
         guard data.count <= 1 << 20, !data.contains(0), let xml = String(data: data, encoding: .utf8),
               !xml.contains("<!DOCTYPE"), !xml.contains("<!ENTITY") else { throw invalid }

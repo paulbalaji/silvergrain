@@ -4177,7 +4177,7 @@ The next test kept the measured response and changed only the green interpolatio
 
 ### Directional interpolation on the Ricoh GR III
 
-Use an upright, full-size GR III mosaic DNG and a matching local profile. Set the paths as in [the camera comparison](#compare-the-additional-cameras). The desktop app still uses Apple RAW.
+Use an upright, full-size GR III mosaic DNG and a matching local profile. Set the paths as in [the camera comparison](#compare-the-additional-cameras). Develop and JPEG export still use Apple RAW.
 
 ```sh
 LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh "$raw" "$dcp" auto --output "$frame" --gr3-directional
@@ -4516,6 +4516,30 @@ for untouched imports. Desktop editing remains open.
 
 ### Render a GR III SDR comparison
 
+The [GR III TIFF export](../README.md#export-a-gr-iii-profile-tiff) in the
+File menu runs the same 0 EV Adobe Color and Adobe Monochrome paths.
+It reads the profiles from the local Lightroom Classic installation.
+The neutral, untouched import and +1 EV comparisons remain in RenderPairs.
+
+On 34 public GR III DNGs at ISO 100 to 500, all 68 desktop TIFFs matched
+the corresponding RenderPairs RGB16 pixels exactly. Exposure and a square
+crop were set in the catalogue. Repeating both exports on four of the files
+without those edits produced identical pixels.
+
+The comparison uses repeated Lightroom Classic 16.1 exports at 0 EV.
+One portrait had two stable reference versions per profile, giving 35
+targets for each Look. The columns show the worst value of each metric
+independently. All 630 required tiles aligned. Of 5,390 additional tiles,
+11 were ambiguous and the rest aligned.
+
+| Profile | Targets passed | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest linear Y SSIM |
+|---|---:|---:|---:|---:|
+| Adobe Color | 35/35 | 0.86568 | 2.82886 | 0.997339 |
+| Adobe Monochrome | 35/35 | 0.77539 | 2.51215 | 0.994220 |
+
+These results reuse the [34-file set](#check-clockwise-gr-iii-portraits),
+including similar scenes. They cover the controlled profiles only.
+
 RenderPairs can decode the [GR III sensor layout](#directional-interpolation-on-the-ricoh-gr-iii)
 directly in Zig. Supply an original 14-bit, single-strip lossless DNG,
 the matching local Adobe Standard DCP and, for the Looks, the local
@@ -4539,7 +4563,7 @@ SDR response. Controlled Monochrome keeps B&W Mix at zero and omits
 the Look’s +8 Clarity. Import requires a valid EXIF ISO, filters colour
 noise before Adobe Color and sharpens all three channels at unit
 BaselineSharpness. The Q3 import restores the original chroma after
-sharpening. The desktop app still uses Apple RAW.
+sharpening. Develop and JPEG export still use Apple RAW.
 
 With the original directional interpolation on one public ISO 100
 scene, all 24,839,168 decoded sensor samples
@@ -4893,7 +4917,7 @@ Keep the [offline Q3 replay](#replay-gr-iii-imports-at-iso-400-and-500)
 separate. Feed it the default import. Using the original directional Adobe Color input, applying it to the
 detail output raised the count of pixels at ΔE00 ≥ 3 on sample 02 by 5,361 compared
 with replay on the default import. It also worsened one colour gradient
-check per frame. The desktop app still uses Apple RAW.
+check per frame. Develop and JPEG export still use Apple RAW.
 
 #### Compare default GR III detail on 26 scenes
 
@@ -4948,7 +4972,7 @@ with the optional detail mode, sample 44 had 8,164 more pixels at
 Controlled neutral, Adobe Color and Adobe Monochrome each passed
 26/26 at 0 EV and 26/26 at +1 EV. All 156 controlled renders and
 both optional detail renders kept identical RGB16 pixels. These
-results cover native RenderPairs. The desktop app still uses Apple RAW.
+results cover native RenderPairs. Develop and JPEG export still use Apple RAW.
 
 #### Check clockwise GR III portraits
 
@@ -5016,7 +5040,7 @@ Across all 34 files, untouched import passed 34/34. Neutral, Adobe
 Color and Adobe Monochrome each passed 34/34 at 0 and +1 EV. We
 count each file once per treatment, including development files and
 similar scenes.
-The desktop app still uses Apple RAW.
+Develop and JPEG export still use Apple RAW.
 
 ### Check Q3 detail transfer on the GR III
 
@@ -5133,7 +5157,7 @@ mean ΔE00 from 0.874479 to 0.830381. Linear Y RMSE rose from 0.008404
 to 0.008449. Spurious colour changes among the 11,284,230 brightest-band
 pairs rose from 11,048 to 11,223. Both renders repeated exactly.
 Keep the native import at ISO 320. Across all ten scenes the native
-import passed 8/10. The desktop app still uses Apple RAW.
+import passed 8/10. Develop and JPEG export still use Apple RAW.
 
 ### Six-camera offline comparison
 

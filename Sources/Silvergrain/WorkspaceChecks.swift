@@ -33,7 +33,7 @@ import SwiftUI
         print("PASS packaged Zig workspace, macOS shortcuts and temporary SQLite catalogue")
         try checkBasicReset(root)
         print("PASS Basic group resets, Auto Sync, Undo and Redo")
-        try checkProRAWSelection(root)
+        try checkOriginalTIFFSelection(root)
         print("PASS single-photo ProRAW TIFF selection")
         try checkDetailReset(root)
         print("PASS explicit RAW detail resets, Auto Sync, Undo and Redo")
@@ -220,7 +220,7 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     }
 }
 
-@MainActor private func checkProRAWSelection(_ root: URL) throws {
+@MainActor private func checkOriginalTIFFSelection(_ root: URL) throws {
     let camera = "iPhone 18 Pro"
     let dng = try workspacePhoto(root.appending(path: "phone.DNG"), bytes: Data([4]), camera: camera)
     var first = try workspacePhoto(dng.url, bytes: Data([4]), camera: camera, width: 8064, height: 6048)
@@ -231,10 +231,18 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
         throw Failure("ProRAW camera, dimensions or extension")
     }
     let catalogue = try Catalogue(at: root.appending(path: "ProRAW"))
-    try catalogue.save([first, jpeg])
+    let ricoh = try workspacePhoto(root.appending(path: "ricoh.DNG"), bytes: Data([6]), camera: "RICOH GR III       ")
+    let other = try workspacePhoto(root.appending(path: "other.DNG"), bytes: Data([7]), camera: "RICOH GR IIIx")
+    try catalogue.save([first, jpeg, ricoh, other])
     let lib = try Library(catalogue: catalogue)
+    lib.select(ricoh)
+    guard lib.gr3Selection?.id == ricoh.id, lib.proRAWSelection == nil else { throw Failure("GR III selection") }
+    lib.selected.insert(other.id)
+    guard lib.gr3Selection == nil else { throw Failure("Multiple GR III selection") }
+    lib.select(other)
+    guard lib.gr3Selection == nil else { throw Failure("GR IIIx selected for GR III export") }
     lib.select(first)
-    guard lib.proRAWSelection?.id == first.id else { throw Failure("Selected ProRAW missing") }
+    guard lib.gr3Selection == nil, lib.proRAWSelection?.id == first.id else { throw Failure("Selected ProRAW missing") }
     lib.selected.insert(jpeg.id)
     guard lib.proRAWSelection == nil else { throw Failure("Multiple ProRAW selection") }
     lib.select(jpeg)

@@ -735,10 +735,34 @@ final class Library {
         }
     }
 
-    var proRAWSelection: Photo? {
-        guard selected.count == 1, let photo = active, selected.contains(photo.id),
-              photo.proRAWCandidate else { return nil }
+    private var selectedOriginal: Photo? {
+        guard selected.count == 1, let photo = active, selected.contains(photo.id) else { return nil }
         return photo
+    }
+
+    var proRAWSelection: Photo? { selectedOriginal.flatMap { $0.proRAWCandidate ? $0 : nil } }
+    var gr3Selection: Photo? { selectedOriginal.flatMap { $0.gr3Candidate ? $0 : nil } }
+
+    func exportGR3(_ profile: RicohProfile) {
+        guard job == nil, !presenting, draft == nil, let photo = gr3Selection else { return }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.adobe.LightroomClassicCC7"),
+              let resources = Bundle(url: app)?.resourceURL else {
+            error = "GR III profile export requires a local installation of Lightroom Classic."
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "Export GR III TIFF"
+        panel.message = "Use Lightroom Classic’s local \(profile.rawValue) profile at 0 EV with As Shot white balance. " +
+            "The full-size 16-bit ProPhoto RGB TIFF skips edits and crops. " +
+            (profile == .monochrome ? "Monochrome omits +8 Clarity. " : "") + "Choose a new filename."
+        panel.allowedContentTypes = [.tiff]
+        panel.nameFieldStringValue = photo.url.deletingPathExtension().lastPathComponent + "-\(profile.rawValue).tif"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        run { [self] in
+            status = "Rendering \(profile.rawValue) TIFF…"
+            try await worker.exportGR3(photo, profile: profile, resources: resources, to: url)
+            status = "Exported " + url.lastPathComponent
+        }
     }
 
     func exportUneditedProRAW() {
