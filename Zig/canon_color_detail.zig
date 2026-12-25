@@ -112,12 +112,8 @@ const Frame = struct {
             for (0..count + 4) |y| {
                 for (0..pitch) |x| {
                     const i = (y + 4) * stride + x + 4;
-                    const l = src[i][0];
-                    // The fitted residual models noise and fine detail. Fade
-                    // it out across isolated high-contrast luminance steps.
-                    const step = @max(@abs(l - src[i - 1][0]), @abs(l - src[i + 1][0]), @abs(l - src[i - stride][0]), @abs(l - src[i + stride][0]));
-                    const weight = unit((48 - step) / 24);
-                    const delta = @import("canon_color_residual.zig").predict(src, stride, i, y & 1, x & 1);
+                    const weight = residualWeight(src, stride, i, f.perturbed);
+                    const delta = @import("canon_color_residual.zig").predict(src, stride, i, y & 1, x & 1, f.perturbed);
                     field[y * pitch + x] = .{
                         src[i][0] + weight * 0.75 * delta[0],
                         src[i][1] + weight * 0.625 * delta[1],
@@ -129,10 +125,13 @@ const Frame = struct {
                 for (0..f.width) |x| {
                     const dst = &pixels[f.index(x, first + y)];
                     const i = (y + 2) * pitch + x + 2;
-                    dst[0..3].* = encode(restore(field, i, pitch), dst[0..3].*);
+                    const weight = if (f.perturbed) 1 else residualWeight(src, stride, (y + 6) * stride + x + 6, false);
+                    dst[0..3].* = encode(restore(field, i, pitch, weight, f.perturbed), dst[0..3].*);
                 }
             }
         }
+
+        if (!f.perturbed) return;
 
         // Return each overlapping 2x2 change to its four sites. The
         // preceding row plus the last pair suffice for the rolling sum.
@@ -202,12 +201,29 @@ fn weakChroma(p: Lab, q: Lab) [2]f64 {
     return .{ a / limit, b / limit };
 }
 
-fn restore(src: []const Lab, i: usize, pitch: usize) Lab {
-    var lab = src[i];
+// Fade across isolated high-contrast steps. At zero exposure also
+// preserve even-lightness colour boundaries and smooth gradients.
+fn residualWeight(src: []const Lab, stride: usize, i: usize, perturbed: bool) f64 {
+    const l = src[i][0];
+    const step = @max(@abs(l - src[i - 1][0]), @abs(l - src[i + 1][0]), @abs(l - src[i - stride][0]), @abs(l - src[i + stride][0]));
+    const limit = unit((48 - step) / 24);
+    return if (perturbed) limit else limit * unit((step - 0.25) * 4);
+}
+
+fn restore(src: []const Lab, i: usize, pitch: usize, weight: f64, perturbed: bool) Lab {
+    const center = src[i];
+    var lab = center;
+    // Suppress small colour reversals near black at zero exposure.
+    // Taper the damping from L* 8 to 20, retaining strong boundaries.
+    const shadow = if (perturbed) 0 else (3.0 / 64.0) * unit((20 - lab[0]) / 12);
     for ([_]usize{ i - pitch, i + pitch, i - 1, i + 1 }) |j| {
-        const v = weakChroma(src[i], src[j]);
-        lab[1] += v[0];
-        lab[2] += v[1];
+        const other = src[j];
+        const v = weakChroma(center, other);
+        const a = center[1] - other[1];
+        const b = center[2] - other[2];
+        const damp = shadow / (1 + sq((sq(a) + sq(b)) / 16));
+        lab[1] += weight * (v[0] - damp * a);
+        lab[2] += weight * (v[1] - damp * b);
     }
     return lab;
 }
@@ -312,7 +328,7 @@ fn process(allocator: std.mem.Allocator, input: anytype, output: anytype, width:
         .table = table,
     };
     try f.run(allocator, input[0 .. width * height], output[0 .. width * height]);
-    if (perturbed and iso >= 6400 and iso <= 8000) try f.refine(allocator, output[0 .. width * height]);
+    if (iso >= 6400 and iso <= 8000) try f.refine(allocator, output[0 .. width * height]);
 }
 
 /// Apply the same correction to upright ProPhoto RGBA16, leaving alpha intact.
@@ -322,8 +338,8 @@ pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orie
 }
 
 // Disjoint, contiguous ProPhoto RGB16 buffers in upright order.
-pub export fn sg_canon_color_detail(input: [*]const Pixel, output: [*]Pixel, width: usize, height: usize, orientation: u16) c_int {
-    process(std.heap.page_allocator, input, output, width, height, orientation, false, 0) catch |err| return if (err == error.OutOfMemory) 2 else 1;
+pub export fn sg_canon_color_detail(input: [*]const Pixel, output: [*]Pixel, width: usize, height: usize, orientation: u16, iso: u16) c_int {
+    process(std.heap.page_allocator, input, output, width, height, orientation, false, iso) catch |err| return if (err == error.OutOfMemory) 2 else 1;
     return 0;
 }
 
@@ -347,14 +363,16 @@ test "5D IV Color in-place RGBA matches disjoint RGB across strips and a one-row
     var expected: [input.len]Pixel = undefined;
     var pixels: [input.len][4]u16 = undefined;
     for ([_]u16{ 1, 8 }) |orientation| {
-        const width: usize = if (orientation == 8) h else w;
-        for (&pixels, input, 0..) |*p, rgb, i| p.* = .{ rgb[0], rgb[1], rgb[2], @intCast(i) };
-        try std.testing.expectEqual(@as(c_int, 0), sg_canon_color_detail(&input, &expected, width, input.len / width, orientation));
-        try std.testing.expect(!std.mem.eql(Pixel, &input, &expected));
-        try finish(std.testing.allocator, &pixels, width, orientation, false, 0);
-        for (pixels, expected, 0..) |p, rgb, i| {
-            try std.testing.expectEqual(rgb, p[0..3].*);
-            try std.testing.expectEqual(@as(u16, @intCast(i)), p[3]);
+        for ([_]u16{ 4000, 6400, 8000 }) |iso| {
+            const width: usize = if (orientation == 8) h else w;
+            for (&pixels, input, 0..) |*p, rgb, i| p.* = .{ rgb[0], rgb[1], rgb[2], @intCast(i) };
+            try std.testing.expectEqual(@as(c_int, 0), sg_canon_color_detail(&input, &expected, width, input.len / width, orientation, iso));
+            try std.testing.expect(!std.mem.eql(Pixel, &input, &expected));
+            try finish(std.testing.allocator, &pixels, width, orientation, false, iso);
+            for (pixels, expected, 0..) |p, rgb, i| {
+                try std.testing.expectEqual(rgb, p[0..3].*);
+                try std.testing.expectEqual(@as(u16, @intCast(i)), p[3]);
+            }
         }
     }
 }

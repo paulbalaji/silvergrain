@@ -562,7 +562,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             from . import canon_phase
         else:
             import canon_phase
-        corrected = canon_phase.color(frame, meta["orientation"])
+        corrected = canon_phase.color(frame, meta["orientation"], meta["iso"])
         lens["canonColorDetail"] = True
         for y in range(0, len(frame), 128):
             yield corrected[y:y+128]

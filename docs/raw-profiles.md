@@ -3282,8 +3282,9 @@ remained ambiguous at (672, 3360) and is excluded. All 45 required
 tiles on the scored frames aligned. Of 385 dense tiles, 383 aligned
 and the same two were ambiguous throughout.
 
-The table compares the same option at `37363d8` with the new
-cross-channel correction. For the directional control, omit
+The table compares the same option at `37363d8` with the first
+cross-channel correction, before the
+[second pass at zero exposure](#recover-5d-mark-iv-adobe-color-detail-at-zero-exposure). For the directional control, omit
 `--canon-color-detail`. Its frame averages were 2.59327 mean ΔE00,
 5.64465 p95 ΔE00 and 0.977111 Y SSIM.
 
@@ -3334,7 +3335,8 @@ Scripts/zig.sh render -- --5d4-color-detail "$raw" "$dcp" .build/5d4-detail.tif 
 Scripts/zig.sh render -- --5d4-color-detail "$raw" "$dcp" .build/5d4-detail-plus.tif "$color_xmp" --perturbed
 ```
 
-At zero user exposure all six RGB16 results matched the earlier
+Before the [second pass at zero exposure](#recover-5d-mark-iv-adobe-color-detail-at-zero-exposure),
+all six zero-exposure RGB16 results matched the earlier
 `--canon-color-detail` probe pixel for pixel, including rotated frame 54.
 The +1 EV results below precede the
 [second pass at ISO 6400 to 8000](#recover-5d-mark-iv-adobe-color-detail-at-1-ev).
@@ -3421,8 +3423,8 @@ For ISO 6400 through 8000, the optional `--5d4-color-detail` probe with
 `--perturbed` now refines the preceding RGB16 result. On the same four
 stable, aligned Adobe Color pairs, all four clear 0.99 Y SSIM, up from
 two. **None meets either ΔE00 threshold.** Frame 96 at ISO 4000 stays
-unchanged. The same exclusions apply to 54 and 99. The default SDR
-comparison, zero exposure, untouched import and desktop renderer are
+unchanged. The same exclusions apply to 54 and 99. The +1 EV correction
+leaves the default SDR comparison, untouched import and desktop renderer
 unchanged.
 
 | Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
@@ -3501,6 +3503,78 @@ Use L* after both Y adjustments. Add the sum at full strength below
 16, fading to zero at 36. Reflect at image borders without duplicating
 the outermost sample. At each RGB16 step preserve pixels with any channel at either
 endpoint and reject changes that would introduce a new endpoint.
+
+#### Recover 5D Mark IV Adobe Color detail at zero exposure
+
+The optional `--5d4-color-detail` and `--canon-color-detail` probes now
+share a second pass at ISO 6400 through 8000. This comparison uses
+the same five stable [controlled 0 EV pairs](#check-high-iso-5d-mark-iv-adobe-color).
+Only 99 meets all three thresholds. Keep the second pass experimental.
+The directional control, untouched import, desktop renderer, Monochrome
+and +1 EV renders are unchanged.
+
+| Frame | ISO | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dkamera 06 | 6400 | 1.74798 | 1.63681 | 4.27088 | 3.94842 | 0.997233 | 0.997843 |
+| Photography Blog 28 | 6400 | 1.59445 | 1.42387 | 3.76960 | 3.45779 | 0.994635 | 0.996382 |
+| Photography Blog 97 | 8000 | 1.88257 | 1.76685 | 4.75321 | 4.43032 | 0.991005 | 0.992266 |
+
+Use the same [phase groups, sampling and fit](#recover-5d-mark-iv-adobe-color-detail-at-1-ev)
+as at +1 EV, starting with the first pass and target at zero exposure.
+Fit the three outputs jointly on 06 and 28. Frame 97 was held out of
+this fit but informed filter selection. Frame 54 remains excluded for
+registration. Frames 96 and 99 at ISO 4000 and 2500 are unchanged.
+
+Transferring the +1 EV coefficients and both passes directly reduced
+mean ΔE00 but worsened six native gradient measures and striped all
+24 synthetic equal-lightness colour steps. Use the separate 0 EV
+coefficients instead. Scale the predicted L* change by 3/4 and each
+chroma change by 5/8. For the largest axial L* step, ramp the weight
+from zero at 0.25 to full at 0.5, then fade from full at 24 to zero
+at 48. This leaves even-lightness boundaries alone.
+
+After applying the weighted prediction, take the four axial chroma
+differences from each neighbour to the centre. For each difference
+`v`, add the following contribution multiplied by the same weight.
+Use the corrected centre L* for the shadow fade.
+
+```text
+s = clamp((20 − L*) / 12, 0, 1)
+W(v) − s × (3/64) × v / (1 + (|v| / 4)⁴)
+```
+
+Use the same W, reflected borders and RGB16 endpoint rules as at
++1 EV. Finish here, skipping the additional luminance adjustment.
+Applying the Python-bound filter to directional RGB16 matched the
+CR2 pipeline pixel for pixel on all six frames, including the
+rotated file excluded from scoring.
+
+Across all five frames the mean of frame means fell from 1.55308
+to 1.47359 ΔE00. Pixels with ΔE00 ≥ 3 fell from 15,915,717 to
+13,921,206 of 150,528,000. All 45 required tiles and 383 of 385 dense
+tiles stayed aligned. All 144 native gradient measures improved on
+the three changed frames. Supported colour reversals fell from
+826,416 to 632,476 on 102,255,275 coherent changes.
+
+The correction reduces local colour contrast. Gain on supported
+changes fell from 0.931 to 0.886 on 06, from 0.957 to 0.908 on 28 and
+from 0.915 to 0.856 on 97. Group supported changes by the length of
+the reference (a*, b*) step, using boundaries at 1, 2, 4, 8, 16 and 32.
+Mean colour gradient error fell in each band up to 16 and rose in
+both stronger bands on all three frames. For example, on 97 between
+16 and 32 it rose from 4.640 to 4.967 across 3,670,573 changes.
+
+Y RMSE and SSIM improved in all 192 native
+regions. Mean ΔE00 improved in 191. It rose from 1.9162 to 1.9198 in
+the top left region on 97. On that frame false brightness changes
+between adjacent black reference pixels rose from 1,556 to 1,562
+of 6,723. At 2 × 2 and 4 × 4 pooling, 130 of 144 luminance gradient
+checks improved, four tied and ten worsened. On 28 the RMS error of
+16 × 16 mean L* rose from 0.34609 to 0.34640.
+
+Withholding each frame in turn from this second fit reduced mean and
+p95 ΔE00 in sampled patches on all three. Some gradient counts rose
+in each refit. A new shoot is still needed to test transfer.
 
 ### Check high-ISO 5D Mark IV import
 

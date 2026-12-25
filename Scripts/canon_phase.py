@@ -46,7 +46,7 @@ def correct(block, weights, limit):
     return result
 
 
-def color(rgb, orientation):
+def color(rgb, orientation, iso):
     """Correct upright ProPhoto RGB16 in sensor coordinates."""
     if orientation not in (1, 8):
         raise ValueError("Expected 5D Mark IV orientation 1 or 8")
@@ -55,11 +55,11 @@ def color(rgb, orientation):
     kernel = profile_render._library("canon_color_detail.zig").sg_canon_color_detail
     kernel.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"),
                        np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
-                       ct.c_size_t, ct.c_size_t, ct.c_uint16]
+                       ct.c_size_t, ct.c_size_t, ct.c_uint16, ct.c_uint16]
     kernel.restype = ct.c_int
     result = np.empty(rgb.shape, dtype=np.uint16)
     source = np.require(rgb, dtype=np.uint16, requirements=["C", "A"])
-    status = kernel(source, result, rgb.shape[1], rgb.shape[0], orientation)
+    status = kernel(source, result, rgb.shape[1], rgb.shape[0], orientation, iso)
     if status == 1:
         raise ValueError("Invalid 5D Mark IV colour detail dimensions")
     if status:
