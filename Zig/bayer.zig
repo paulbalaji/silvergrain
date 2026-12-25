@@ -79,8 +79,8 @@ pub fn gr3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neut
     return interpolate(.{ .black = black, .white = white, .allow_zero = true }, raw, width, height, output, neutral, .{});
 }
 
-/// Controlled GR III interpolation retains additive chroma and blends only missing green.
-pub fn gr3Controlled(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, comptime black: u16, comptime white: u16) !void {
+/// GR III edge interpolation retains additive chroma and blends only missing green.
+pub fn gr3EdgeGreen(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, comptime black: u16, comptime white: u16) !void {
     return interpolate(.{ .black = black, .white = white, .allow_zero = true, .edge_green = true }, raw, width, height, output, neutral, .{});
 }
 

@@ -3916,8 +3916,10 @@ still expects the upright 64/16314 layout.
 
 For controlled SDR, `--gr3-sdr` uses the [same missing-green blend](#compare-the-gr-iii-at-1-ev)
 at 0 and +1 EV. The input DNG and As Shot gains are the same. Only
-exposure and the later profile steps depend on the edit. Both import
-modes and the LibRaw probe retain the original directional interpolation.
+exposure and the later profile steps depend on the edit. At this stage both
+import modes and the LibRaw probe used directional interpolation.
+The [later import comparison](#compare-gr-iii-imports-at-iso-100-to-400)
+covers the default at ISO 100 to 400.
 The desktop renderer is unchanged.
 
 We compared the two reconstructions on the ten scenes above and
@@ -3997,12 +3999,48 @@ nine-scene Monochrome detail trial above, changing the neutral input
 reduced mean ΔE00 from 0.31816 to 0.30869 and reversals from 2,697,270
 to 2,677,249. Samples 12 and 44 regressed on both mean and p95 ΔE00.
 
-Untouched Adobe Color import passed 15/18. Of the eight added DNGs,
+Before the import change, untouched Adobe Color import passed 15/18. Of the eight added DNGs,
 two were ISO 100 and six were ISO 200. All eight imports matched
 their Lightroom repeats within the batch. Seven passed. All 72
 required tiles aligned, as did 614 of 616 additional tiles. Sample
 17 missed at mean ΔE00 1.11910 and p95 3.38184. The two original ISO
-500 misses remain. Neither controlled change affects the import path.
+500 misses remained.
+
+#### Compare GR III imports at ISO 100 to 400
+
+The default `--gr3-import` now passes 16 of 18 untouched imports.
+At ISO 100 to 400, when the 0 EV highlight curve is available, the
+renderer blends missing green and recovers highlights before colour
+noise reduction. It still sharpens all three channels. It skips the
+controlled 3 × 3 colour detail pass. Other imports keep directional
+interpolation, including both [ISO 500 modes](#compare-native-gr-iii-detail-at-iso-500).
+
+These comparisons use the same 18 Lightroom imports and their repeats.
+The two ISO 500 files are included in each row. The middle row adds
+only highlight recovery and compression to the directional rendering.
+The last row also changes green interpolation.
+
+| Import | Passed | Mean ΔE00 | Mean frame p95 ΔE00 | Mean Y SSIM | Pixels at ΔE00 ≥ 3 | White disagreements |
+|---|---:|---:|---:|---:|---:|---:|
+| Directional | 15/18 | 0.81097 | 2.02394 | 0.994381 | 6,545,720 | 287,486 |
+| With highlight recovery | 15/18 | 0.79471 | 1.99383 | 0.994351 | 6,049,429 | 82,319 |
+| With both changes | 16/18 | 0.78149 | 1.93458 | 0.994645 | 5,263,143 | 82,315 |
+
+Each row covers 432 million pixels. On sample 17 mean ΔE00 fell from
+1.11910 to 1.02398 with highlight recovery and to 0.99403 with both
+changes. Its p95 reached 2.77305. In the same 320 × 320 crop as the
+controlled test, import p95 rose from 5.852 to 6.422.
+
+Compared with the directional baseline, all 16 changed imports had
+fewer reversed and spurious Y gradients. Reversals fell from 20,276,144
+to 18,087,615 of 617,542,881 strong pairs. Nine scenes missed more
+gradients. Mean ΔE00 rose on samples 21, 24 and 25. The largest increase
+was 0.02060 on 25, where highlights got darker. Y SSIM fell on 25 and
+32. Only sample 21 regressed on p95, by 0.00595.
+
+Both ISO 500 imports still miss. The measured ISO values below 500
+were 100, 200, 320 and 400. All scenes informed this comparison.
+The desktop renderer is unchanged.
 
 #### Compare the GR III at +1 EV
 
@@ -4241,6 +4279,9 @@ as the Adobe Color input and the same native import, all three replays
 still passed. Mean ΔE00 was 0.85604 on sample 33, 0.99468 on 02 and
 0.98283 on 44. After [0 EV highlight recovery](#recover-gr-iii-highlights-at-0-ev),
 all three still passed at 0.86450, 0.99475 and 0.98266 respectively.
+Using the [updated import](#compare-gr-iii-imports-at-iso-100-to-400)
+on sample 33 lowered replay mean ΔE00 to 0.82393. The two ISO 500
+inputs stayed the same.
 The table below uses the original directional input.
 
 The calibration below includes an initial ISO 320 trial on sample 27.

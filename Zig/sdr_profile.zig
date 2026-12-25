@@ -325,8 +325,8 @@ pub const Render = struct {
             // Ricoh and Canon keep the full RGB result at unit sharpness.
             const code = switch (self.sensor) {
                 .q3, .a7iv, .zr => sharpenLightness(table, original, sharp),
-                .iphone, .gr3_shoulder, .r6 => unreachable,
-                .gr3, .canon5d4 => sharp,
+                .iphone, .r6 => unreachable,
+                .gr3, .gr3_shoulder, .canon5d4 => sharp,
             };
             dst.* = .{ code[0], code[1], code[2], 65535 };
         }
@@ -849,8 +849,12 @@ pub export fn sg_gr3_dimensions(bytes: [*]const u8, len: usize, width: *usize, h
     return true;
 }
 
-fn gr3Shoulder(neutral: RGB, ramp: f64, treatment: Treatment, perturbed: bool) !?headroom.PatchShoulder {
-    if (treatment == .imported or (!perturbed and treatment != .prophoto)) return null;
+fn gr3Shoulder(neutral: RGB, ramp: f64, treatment: Treatment, iso: u16, perturbed: bool) !?headroom.PatchShoulder {
+    if (treatment == .imported) {
+        // Keep higher sensitivities on the directional path, including
+        // both ISO 500 modes with their paired black estimate.
+        if (iso < 100 or iso > 400) return null;
+    } else if (!perturbed and treatment != .prophoto) return null;
     // Cap only the lookup. At 0 EV retain the original rendering below
     // the first measured knot. The +1 EV probe still requires a shoulder.
     const limit = 4 * @min(neutral[0], neutral[1], neutral[2]);
@@ -864,13 +868,17 @@ test "GR III shares the calibrated shoulder across colour exposures and preserve
     const wb = RGB{ 0.5, 1, 0.625 };
     const first = try headroom.PatchShoulder.init(wb, 0.75);
     const last = try headroom.PatchShoulder.init(wb, 2);
-    try std.testing.expectEqual(first, (try gr3Shoulder(wb, 0.75, .prophoto, false)).?);
-    try std.testing.expectEqual(last, (try gr3Shoulder(wb, 3, .prophoto, true)).?);
-    try std.testing.expectEqual(last, (try gr3Shoulder(wb, 2, .monochrome, true)).?);
-    try std.testing.expect(try gr3Shoulder(wb, 1, .monochrome, false) == null);
-    try std.testing.expect(try gr3Shoulder(wb, 1, .imported, false) == null);
-    try std.testing.expect(try gr3Shoulder(wb, 0.74, .prophoto, false) == null);
-    try std.testing.expectError(error.UnsupportedGain, gr3Shoulder(wb, 0.74, .prophoto, true));
+    try std.testing.expectEqual(first, (try gr3Shoulder(wb, 0.75, .prophoto, 0, false)).?);
+    try std.testing.expectEqual(last, (try gr3Shoulder(wb, 3, .prophoto, 0, true)).?);
+    try std.testing.expectEqual(last, (try gr3Shoulder(wb, 2, .monochrome, 0, true)).?);
+    try std.testing.expect(try gr3Shoulder(wb, 1, .monochrome, 0, false) == null);
+    for ([_]u16{ 100, 200, 320, 400 }) |iso|
+        try std.testing.expectEqual(first, (try gr3Shoulder(wb, 0.75, .imported, iso, false)).?);
+    for ([_]u16{ 99, 401, 500, 3200 }) |iso|
+        try std.testing.expect(try gr3Shoulder(wb, 1, .imported, iso, false) == null);
+    try std.testing.expect(try gr3Shoulder(wb, 0.74, .imported, 100, false) == null);
+    try std.testing.expect(try gr3Shoulder(wb, 0.74, .prophoto, 0, false) == null);
+    try std.testing.expectError(error.UnsupportedGain, gr3Shoulder(wb, 0.74, .prophoto, 0, true));
 }
 
 pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, detail_import: bool, perturbed: bool) c_int {
@@ -892,10 +900,10 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     const transform = Transform.init(p, "RICOH GR III", 0, input.neutral) catch return 4;
     const ramp = @exp2(ev);
     const treatment: Treatment = if (imported) .imported else if (mono) .monochrome else .prophoto;
-    const patch = gr3Shoulder(transform.neutral, ramp, treatment, perturbed) catch return 4;
+    const patch = gr3Shoulder(transform.neutral, ramp, treatment, iso, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
-    // Use the same sensor reconstruction at both controlled exposures.
-    const frame = ricoh.cameraFrame(allocator, input, if (imported) .imported else .controlled) catch return 5;
+    const interpolation: ricoh.Interpolation = if (imported and patch == null) .directional else .edge_green;
+    const frame = ricoh.cameraFrame(allocator, input, interpolation) catch return 5;
     defer allocator.free(frame);
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
@@ -1329,7 +1337,7 @@ test "imports at both sharpening radii match one continuous pass across every wo
     }
     try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&plain), std.mem.asBytes(&expected)));
     const patch = job.sensor.q3;
-    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3 = .standard }, .{ .gr3 = .detail }, .{ .canon5d4 = null } }) |sensor| {
+    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .detail }, .{ .canon5d4 = null } }) |sensor| {
         job.sensor = sensor;
         job.ramp = if (sensor == .gr3) @exp2(-0.5) else 1;
         job.import_iso = 100;

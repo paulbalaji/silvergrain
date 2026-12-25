@@ -131,7 +131,9 @@ enum NativeExport {
         case .q3SDR, .q3Import, .q3ImportPair: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
-        case .q3Profile, .gr3SDR, .gr3Import, .eos5d4SDR, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
+        case .gr3SDR: "edge-aware green"
+        case .gr3Import: "Bayer"
+        case .q3Profile, .eos5d4SDR, .eos5d4Import, .a7ivSDR, .a7ivImport: "directional"
         }
         let exposure = perturbed ? " · +1 EV" : ""
         let treatment = sdr ? "ProPhoto RGB · " + (look?.name ?? "neutral") : "sRGB"
