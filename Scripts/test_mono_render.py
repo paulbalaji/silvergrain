@@ -1,4 +1,5 @@
 """Check the offline Monochrome renderer without a Lightroom export of the subject."""
+from io import StringIO
 import os
 from pathlib import Path
 import subprocess
@@ -100,6 +101,66 @@ class MonoRenderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "NEF"):
             self.render()
 
+    def test_only_converted_r6_files_can_skip_renderpairs(self):
+        self.options.pop("renderer")
+        self.source("LEICA Q3")
+        argv = [str(self.raw), str(self.dcp), str(self.profile), str(self.out),
+                "--hue-chart", str(self.options["hue_chart"]), "--measured-tone", str(self.options["measured_tone"])]
+        with patch("sys.stderr", new_callable=StringIO) as errors, self.assertRaises(SystemExit) as exit_code:
+            mono_render.main(argv)
+        self.assertEqual(exit_code.exception.code, 2)
+        self.assertIn("Supply --renderer", errors.getvalue())
+        self.source("Canon EOS R6 Mark III")
+        with self.assertRaisesRegex(ValueError, "DNG"):
+            self.render()
+
+    def test_r6_uses_one_conversion_and_the_hue_chart_profile(self):
+        self.source("Canon EOS R6 Mark III", dng=True)
+        self.profile.write_text(MONO)
+        self.options.pop("renderer")
+        chart = self.options["hue_chart"]
+        frame = self.raw.parent / "camera"
+        argv = [str(self.raw), str(self.dcp), str(self.profile), str(self.out),
+                "--hue-chart", str(chart), "--measured-tone", str(self.options["measured_tone"])]
+        with patch.object(mono_render.profile_render, "_kernel"), \
+             patch.object(mono_render.mono_response, "calibrate", return_value=("weights", ("16", "15", "1"))), \
+             patch.object(mono_render.baseline_metrics, "measured_response", return_value="samples"), \
+             patch.object(mono_render.prophoto, "reference_icc", return_value=b"chart") as icc, \
+             patch.object(mono_render.profile_render, "r6_frame") as probe, \
+             patch.object(mono_render.profile_render, "render") as render, \
+             patch.object(mono_render.look_replay, "replay") as replay, \
+             patch.object(mono_render.mono_detail, "render") as detail:
+            probe.return_value.__enter__.return_value = (frame, True)
+            for ev in (False, True):
+                probe.reset_mock()
+                render.reset_mock()
+                mono_render.main(argv + (["--perturbed"] if ev else []))
+                probe.assert_called_once_with(self.raw, require_lens=True)
+                icc.assert_called_with(chart / "neutral" / "Frame001.tif", (512, 2880, 3))
+                neutral, hue = replay.call_args.args[:2]
+                native = detail.call_args.kwargs["linear"]
+                settings = dict(_r6_source=self.raw, _r6_wide=True, camera_warp=True, bicubic=True,
+                                fitted_tone=True, auto_black=True, patch_shoulder=True, early_shoulder=True,
+                                recover_green=True, cross_chroma=True, green_detail=True,
+                                prophoto_reference=b"chart", perturbed=ev)
+                self.assertEqual(render.call_args_list, [
+                    call(frame, self.dcp, neutral, r6_detail=True, **settings),
+                    call(frame, self.dcp, native, monochrome_profile=self.profile, **settings),
+                ])
+                self.assertEqual(len({neutral, native, hue}), 3)
+                detail.assert_called_with(hue, self.out, replay=True, linear=native, shadows=False, zr=False, r6=True)
+                self.assertFalse(neutral.parent.exists())
+
+            replay.reset_mock()
+            detail.reset_mock()
+            render.side_effect = [None, ValueError("bad profile")]
+            with self.assertRaisesRegex(ValueError, "bad profile"):
+                self.render()
+            replay.assert_not_called()
+            detail.assert_not_called()
+            self.assertFalse(render.call_args.args[2].parent.exists())
+            self.assertFalse(self.out.exists())
+
     def test_rejects_color_profile(self):
         self.source("iPhone 18 Pro")
         self.profile.write_text(COLOR)
@@ -141,7 +202,7 @@ class MonoRenderTests(unittest.TestCase):
                     ])
                     replay.assert_called_with(neutral, hue, args, "samples", monochrome=True, weights="weights")
                     detail.assert_called_with(hue, self.out, replay=True, linear=native,
-                                              shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr")
+                                              shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr", r6=False)
 
             replay.reset_mock()
             detail.reset_mock()

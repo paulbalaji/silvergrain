@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import tifffile
@@ -181,6 +182,44 @@ class MonoDetailTests(unittest.TestCase):
                 for endpoint in (0, 65535):
                     np.testing.assert_array_equal(actual == endpoint, linear == endpoint)
                 self.output.unlink()
+
+    def test_r6_tapers_only_shadow_darkening_and_preserves_native_endpoints(self):
+        levels = np.array([10., 20., 30., 40., 50.])
+        codes = prophoto.encode(((levels + 16) / 116)**3)
+        hue = np.tile(codes[None, :, None], (130, 8, 3))
+        self.write(hue)
+        native = hue.copy()
+        native[0, 0] = 0
+        native[0, 1] = 65535
+        path = self.source.with_name("native.tif")
+        tifffile.imwrite(path, native, photometric="rgb", iccprofile=self.icc, metadata=None)
+
+        def contrast(light, size, width, height):
+            light[::2] -= 4
+            light[1::2] += 4
+            return 0
+
+        with patch.object(mono_detail.profile_render, "_library") as library:
+            library.return_value.sg_mono_replay_detail.side_effect = contrast
+            mono_detail.render(self.source, self.output, replay=True, linear=path, r6=True)
+        result = prophoto.read_tiff(self.output)
+        # The last two rows are beyond the reach of the native endpoint changes.
+        dark, bright = prophoto.lab(result[-2:, :5])[..., 0]
+        np.testing.assert_allclose(dark, levels - [1, 1, 2.5, 4, 4], atol=.003)
+        np.testing.assert_allclose(bright, levels + 4, atol=.003)
+        for code in (0, 65535):
+            np.testing.assert_array_equal(result == code, native == code)
+
+    def test_r6_requires_a_paired_replay_without_other_camera_corrections(self):
+        self.write(np.full((32, 32, 3), 19000, dtype=np.uint16))
+        options = dict(replay=True, linear=self.source, r6=True)
+        with patch.object(mono_detail.profile_render, "_library") as library:
+            for change in (dict(linear=None), dict(replay=False), dict(shadows=True),
+                           dict(zr=True), dict(canon_orientation=1)):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    mono_detail.render(self.source, self.output, **(options | change))
+            library.assert_not_called()
+        self.assertFalse(self.output.exists())
 
     def test_zr_hue_detail_matches_full_frame_and_native_endpoints(self):
         def smooth(pixels):

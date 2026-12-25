@@ -12,11 +12,13 @@ import numpy as np
 
 if __package__:
     from . import dng_reference, profile_render, r6_detail, r6_lens
+    from .test_prophoto import profile as prophoto_profile
 else:
     import dng_reference
     import profile_render
     import r6_detail
     import r6_lens
+    from test_prophoto import profile as prophoto_profile
 
 
 class Tags(dict):
@@ -50,6 +52,11 @@ class R6DngTests(unittest.TestCase):
                                          self.source, frame], check=True)
             render.assert_called_once_with(frame, _r6_source=self.source, **self.options)
             self.assertFalse(frame.parent.exists())
+
+            render.side_effect = ValueError("render failed")
+            with self.assertRaisesRegex(ValueError, "render failed"):
+                self.run_conversion()
+            self.assertFalse(render.call_args.args[0].parent.exists())
 
     def test_rejects_conflicting_calibration_and_geometry(self):
         for change in (dict(reference_dng=Path("other.dng")), dict(kelvin=4000), dict(camera_warp=False),
@@ -161,17 +168,42 @@ class R6DngTests(unittest.TestCase):
                 profile_render.render(root, dcp, reference_dng=self.source, **options)
             self.assertEqual({p.name for p in root.iterdir()}, {"test.dcp", "meta.json"})
 
+    def controlled_inputs(self, root):
+        dcp = root / "test.dcp"
+        dcp.write_bytes(b"DCP")
+        meta = dict(model=r6_lens.MODEL, decoder="lossless_dng_load_raw()", width=6986, height=4664,
+                    crop=[14, 12, 6960, 4640], orientation=1)
+        (root / "meta.json").write_text(json.dumps(meta))
+        ref = dict(crop=meta["crop"], baseline=.26, diagonal=[1, 1, 1], signature="test", scale=1)
+        pixels = np.full((3, 4, 3), 19000, np.uint16)
+        return dcp, ref, (pixels, r6_lens.MODEL.encode(), np.ones(3))
+
+    def test_rejects_invalid_chart_icc_and_wrong_size_subject_tiff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dcp, ref, frame = self.controlled_inputs(root)
+            subject = root / "subject.tif"
+            profile_render.tifffile.imwrite(subject, frame[0][:2], photometric="rgb", iccprofile=prophoto_profile())
+            with patch.object(dng_reference, "read_reference", return_value=ref), \
+                 patch.object(profile_render, "_frame", return_value=frame), \
+                 patch.object(r6_detail, "geometry"), patch.object(profile_render, "_library") as library:
+                for source, reason in ((prophoto_profile(460), "gamma"), (subject, "dimensions")):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        profile_render.render(root, dcp, root / "out.tif", _r6_source=self.source, r6_detail=True,
+                                              camera_warp=True, bicubic=True, fitted_tone=True, auto_black=True,
+                                              cross_chroma=True, green_detail=True, patch_shoulder=True,
+                                              early_shoulder=True, recover_green=True, prophoto_reference=source)
+                library.assert_not_called()
+                self.assertFalse((root / "out.tif").exists())
+
     def test_controlled_profile_dispatch_preserves_crop_and_treatment(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            dcp = root / "test.dcp"
-            dcp.write_bytes(b"DCP")
-            meta = dict(model=r6_lens.MODEL, decoder="lossless_dng_load_raw()", width=6986, height=4664,
-                        crop=[14, 12, 6960, 4640], orientation=1)
-            (root / "meta.json").write_text(json.dumps(meta))
-            ref = dict(crop=meta["crop"], baseline=.26, diagonal=[1, 1, 1], signature="test", scale=1)
-            pixels = np.full((3, 4, 3), 19000, np.uint16)
-            frame = pixels, r6_lens.MODEL.encode(), np.ones(3)
+            dcp, ref, frame = self.controlled_inputs(root)
+            pixels = frame[0]
+            icc = prophoto_profile()
+            subject = root / "subject.tif"
+            profile_render.tifffile.imwrite(subject, pixels, photometric="rgb", iccprofile=icc)
 
             def render(*args):
                 args[-1][:] = [5200, .25, 0, 1, 1, 0, 1, .0002]
@@ -186,14 +218,13 @@ class R6DngTests(unittest.TestCase):
                 with patch.object(dng_reference, "read_reference", return_value=ref), \
                         patch.object(profile_render, "_frame", return_value=frame) as read, \
                         patch.object(profile_render, "_look", return_value=(look, table)) as load_look, \
-                        patch.object(profile_render.prophoto, "reference_icc", return_value=None), \
                         patch.object(r6_detail, "geometry") as geometry, patch.object(profile_render, "_library"), \
                         patch.object(r6_detail, "prepare", return_value=(pixels, .0002)), \
                         patch.object(r6_detail, "render", side_effect=render) as native:
                     result = profile_render.render(
                         root, dcp, output, _r6_source=self.source, r6_detail=not mono,
                         monochrome_profile=profile if mono else None, enhanced_profile=None if mono else profile,
-                        prophoto_reference=self.source, perturbed=plus,
+                        prophoto_reference=subject if name == "Adobe Color" else icc, perturbed=plus,
                         camera_warp=True, bicubic=True, fitted_tone=True, auto_black=True,
                         cross_chroma=True, green_detail=True, patch_shoulder=True,
                         early_shoulder=True, recover_green=True)
@@ -211,4 +242,5 @@ class R6DngTests(unittest.TestCase):
                 self.assertEqual(result.get("r6Detail", False), not mono)
                 self.assertEqual(read.call_args.args[1]["crop"], [0, 0, 6986, 4664])
                 self.assertEqual(native.call_args.args[-3], mono)
+                self.assertEqual(profile_render.prophoto.reference_icc(output, pixels.shape), icc)
                 np.testing.assert_array_equal(profile_render.tifffile.imread(output), pixels)

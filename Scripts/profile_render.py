@@ -1,5 +1,6 @@
 """Render a local camera.bin export through a matching DCP, optionally testing an SDR XMP Look."""
 import argparse
+from contextlib import contextmanager
 import ctypes as ct
 import json
 import os
@@ -410,7 +411,13 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
     if prophoto_reference is not None:
         if linear:
             raise ValueError("ProPhoto reference requires TIFF output")
-        icc = prophoto.reference_icc(prophoto_reference, rgb.shape)
+        if native_r6 and isinstance(prophoto_reference, bytes):
+            # Paired replay already has the synthetic chart's ICC. Only a
+            # subject reference TIFF needs to match the camera dimensions.
+            prophoto._validate(prophoto_reference)
+            icc = prophoto_reference
+        else:
+            icc = prophoto.reference_icc(prophoto_reference, rgb.shape)
     lens = {}
     if monochrome_profile is not None:
         lens["omittedAdjustments"] = look["adjustments"]
@@ -680,6 +687,17 @@ def render_r6_dng(folder, **options):
     if (options.pop("reference_dng", None) is not None or options.get("kelvin")
             or not options.get("camera_warp") or not options.get("bicubic")):
         raise ValueError("Use --camera-warp --bicubic with the R6 DNG as the only RAW input")
+    require_lens = options.get("r6_detail") or options.get("perturbed")
+    with r6_frame(folder, require_lens=require_lens) as (frame, wide):
+        if require_lens:
+            options["_r6_wide"] = wide
+        return render(frame, _r6_source=folder, **options)
+
+
+@contextmanager
+def r6_frame(folder, *, require_lens):
+    """Validate and decode a conversion once for one or more controlled renders."""
+    wide = False
     with tifffile.TiffFile(folder) as tif:
         main, = tif.pages
         raw, = (page for page in (main, *(main.pages or ())) if page.photometric == 32803)
@@ -694,11 +712,11 @@ def render_r6_dng(folder, **options):
                 or raw.tags.valueof(50829) != (98, 162, 4760, 7144)
                 or any(code in raw.tags for code in (50830, 51008, 51009))):
             raise ValueError("Expected an upright full-size lossless ISO 100 EOS R6 Mark III DNG")
-        if options.get("r6_detail") or options.get("perturbed"):
+        if require_lens:
             lens = exif.get("LensModel")
             if lens not in ("RF20mm F1.4 L VCM", "RF45mm F1.2 STM", "RF50mm F1.4 L VCM"):
                 raise ValueError("R6 detail or +1 EV requires a tested RF20mm, RF45mm or RF50mm lens")
-            options["_r6_wide"] = lens == "RF20mm F1.4 L VCM"
+            wide = lens == "RF20mm F1.4 L VCM"
         # Compression 7 also covers lossy JPEG. These conversions put the
         # 16-bit lossless frame header immediately after SOI in every tile.
         for offset, size in zip(raw.dataoffsets, raw.databytecounts):
@@ -708,7 +726,7 @@ def render_r6_dng(folder, **options):
     with tempfile.TemporaryDirectory() as tmp:
         frame = Path(tmp) / "camera"
         subprocess.run([ROOT / "Scripts/profile-probe.sh", "--r6-dng", folder, frame], check=True)
-        return render(frame, _r6_source=folder, **options)
+        yield frame, wide
 
 
 if __name__ == "__main__":

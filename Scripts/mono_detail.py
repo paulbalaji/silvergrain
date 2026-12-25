@@ -109,7 +109,9 @@ def _zr_strips(hue, native, table):
         yield np.repeat(grey[..., None], 3, axis=-1).tobytes()
 
 
-def render(source, output, *, replay=False, canon_orientation=None, linear=None, shadows=False, zr=False):
+def render(source, output, *, replay=False, canon_orientation=None, linear=None, shadows=False, zr=False, r6=False):
+    if r6 and (linear is None or shadows or zr):
+        raise ValueError("R6 detail requires a paired replay without other camera corrections")
     if zr and (linear is None or shadows):
         raise ValueError("ZR detail requires a native baseline without shadow weighting")
     if shadows and linear is None:
@@ -150,6 +152,12 @@ def render(source, output, *, replay=False, canon_orientation=None, linear=None,
             rows = slice(max(0, y - int(canon)), end + int(canon))
             lab = np.zeros(rgb[rows].shape, dtype=np.float64)
             lab[..., 0] = light[rows]
+            if r6:
+                # Full replay contrast pushes the R6 shadows too dark. Keep
+                # a quarter of the darkening below L* 20, all above L* 40.
+                hue = table[rgb[rows, :, 0]]
+                fade = np.clip((40 - hue) / 20, 0, 1)
+                lab[..., 0] += 0.75 * fade * np.maximum(0, hue - lab[..., 0])
             pixels = prophoto.from_lab(lab, rgb[rows])
             if linear is not None:
                 # Keep hue detail, adjusting only broad brightness. Use the

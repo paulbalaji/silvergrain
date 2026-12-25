@@ -1007,7 +1007,8 @@ We rejected the shadow change. Keep the replay experimental.
 Use this offline SDR experiment with the [hue chart](#measure-monochrome-by-hue-before-tone)
 and measured tone ramp from the same Lightroom release, process and build.
 The subject needs no Lightroom export. Supply a matching local Adobe
-Standard DCP for the GR III, Nikon ZR, Sony ILCE-7M4 or iPhone rear module. Use
+Standard DCP for the GR III, EOS R6 Mark III, Nikon ZR, Sony ILCE-7M4
+or iPhone rear module. Use
 Adobe Standard v2 for the Q3. Use the calibration’s Adobe Monochrome XMP
 and choose a new TIFF path.
 
@@ -1016,7 +1017,11 @@ Nikon ZR NEF at ISO 100 or an upright full-size Sony α7 IV ARW. For Sony
 the script accepts lossless ISO 100 and compressed ARW2 at ISO 250. The [ISO 12800 calibration](raw-profiles.md#calibrate-an-offline-sony-monochrome-replay)
 is a separate experiment.
 
-To build RenderPairs, run the neutral command for the
+For a [converted EOS R6 Mark III DNG](#compare-monochrome-on-converted-r6-mark-iii-files),
+use the LibRaw command below instead. It reads the mosaic and calibration
+from the same file.
+
+To build RenderPairs for the other five cameras, run the neutral command for the
 [Q3](raw-profiles.md#render-a-q3-sdr-comparison),
 [GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison),
 [Nikon ZR](raw-profiles.md#render-a-nikon-zr-sdr-comparison),
@@ -1032,10 +1037,10 @@ renders its own inputs and needs a separate output path.
 
 Add `--perturbed` for +1 EV. Both native renders use that exposure.
 The script keeps intermediate TIFFs in a temporary directory and writes
-a grayscale ProPhoto RGB16 TIFF. The Q3, GR III and α7 IV use the
+a grayscale ProPhoto RGB16 TIFF. The Q3, GR III, R6 Mark III and α7 IV use the
 paired replay above. The iPhone 18 Pro linear DNG path also adjusts smooth
 shadows. The [Nikon ZR](#compare-fine-detail-on-the-nikon-zr) keeps
-its native contrast and adjusts fine detail. All five approximate
+its native contrast and adjusts fine detail. All six approximate
 the profile’s +8 Clarity. The app and import paths are unchanged.
 
 On iPhone, the extra correction applies where the smoothed hue projection
@@ -1153,6 +1158,60 @@ The compressed frame's neutral exports varied slightly across batches.
 We measured each profile change against neutral from its own batch.
 The Monochrome repeats matched exactly. These results cover six originals
 and do not establish performance at other sensitivities.
+
+#### Compare Monochrome on converted R6 Mark III files
+
+Use an [upright, lossless conversion](raw-profiles.md#render-a-converted-r6-mark-iii-dng)
+of a full-size EOS R6 Mark III CR3 at ISO 100. We tested the RF20mm F1.4 L VCM,
+RF45mm F1.2 STM and RF50mm F1.4 L VCM. Build [LibRaw](raw-profiles.md#run-the-camera-space-probe)
+and use the local Adobe Standard DCP for this camera. Use the same XMP,
+hue chart, tone ramp and new output path as above.
+
+```sh
+LIBRAW_ROOT="$PWD/.build/LibRaw" "$py" Scripts/mono_render.py \
+  "$converted" "$dcp" "$mono_xmp" "$output" \
+  --measured-tone "$ramp" --hue-chart "$chart"
+```
+
+Add `--perturbed` for +1 EV. The script decodes the conversion once and
+uses the same calibration, crop and warp for neutral and Monochrome.
+Only neutral uses the extra Bayer detail correction. The validated hue
+chart supplies the ProPhoto ICC profile. No TIFF of the subject is needed.
+
+On one 0 EV frame the usual paired replay darkened smooth shadows too
+much. Mean ΔE00 rose from 0.541 to 0.583. We kept a quarter of the local
+contrast darkening below hue L\* 20 and increased it linearly to full
+strength at 40. Brightening, the broad brightness correction and the fade
+near clipping are unchanged. Mean ΔE00 on that frame fell to 0.531.
+The shadow error remained visible in the measurements. In smooth 8×8
+blocks with Lightroom mean L\* below 40 and standard deviation below 1,
+mean ΔE00 was 0.570 on native, 0.672 with the ordinary replay and 0.607
+after the adjustment.
+
+We used twelve public ISO 100 photographs for development and evaluation.
+Each comparison covers 32,294,400 pixels at the original crop size.
+At +1 EV one scene had an ambiguous registration tile and two different
+Lightroom results across batches. We excluded it. Each included comparison
+had identical repeated Lightroom pixels and passed all nine alignment
+checks. The table averages the frame scores at each exposure.
+
+| EV | Eligible | Mean ΔE00 native | Replay | Mean frame p95 native | Replay | Y SSIM native | Replay |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 12/12 | 0.42875 | 0.33059 | 1.17269 | 0.90559 | 0.996658 | 0.997937 |
+| +1 | 11/12 | 0.50911 | 0.36712 | 1.44891 | 0.99669 | 0.994960 | 0.997310 |
+
+All 23 passed before and after. Each improved on those three measures,
+linear Y RMSE and RMS error in the change from neutral. Pixels at ΔE00
+of 3 or more fell from 1,772,850 to 528,735 across 742,771,200 pixels.
+The native black and white masks stayed unchanged.
+
+Mean error rose in 59 of 1,472 regions on an 8×8 grid per frame.
+One 0 EV frame missed 8,693 more strong changes from neutral, while
+reversing 97,242 fewer. Whole-frame gradient error, misses, reversals
+and false edges fell on every frame at pixel and 4×4 scales. Across
+populated brightness bands, 952 of 1,056 checks improved, 98 tied and
+six worsened. These results apply to controlled Develop comparisons.
+Untouched imports and desktop rendering remain separate.
 
 #### Compare fine detail on the Nikon ZR
 

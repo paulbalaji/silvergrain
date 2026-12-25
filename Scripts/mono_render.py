@@ -8,19 +8,26 @@ import tifffile
 from PIL import TiffImagePlugin, TiffTags
 
 if __package__:
-    from . import baseline_metrics, look_replay, mono_detail, mono_response, profile_render
+    from . import baseline_metrics, look_replay, mono_detail, mono_response, profile_render, prophoto
 else:
     import baseline_metrics
     import look_replay
     import mono_detail
     import mono_response
     import profile_render
+    import prophoto
+
+
+class _MissingRenderer(ValueError):
+    """A camera that uses RenderPairs needs its executable path."""
 
 
 def _mode(raw):
     with tifffile.TiffFile(raw) as image:
         root = image.pages[0] if image.pages else None
         model = root.tags.valueof(272) if root is not None else None
+        if model == profile_render.canon.MODEL and 50706 in root.tags:
+            return "--r6-dng"
         if model == "NIKON ZR":
             # The native contrast pass requires a single SHORT. tifffile
             # returns the same Python integer for a LONG with value 100.
@@ -49,11 +56,23 @@ def _mode(raw):
         "iPhone 18 Pro": "--iphone-sdr",
     }.get(model)
     if mode is None:
-        raise ValueError("Expected a Q3, GR III or iPhone 18 Pro DNG, Sony α7 IV ARW or Nikon ZR NEF")
+        raise ValueError("Expected a Q3, GR III, R6 Mark III or iPhone 18 Pro DNG, Sony α7 IV ARW or Nikon ZR NEF")
     return mode
 
 
-def render(raw, dcp, profile, output, *, renderer, measured_tone, hue_chart, perturbed=False):
+def _r6_pair(raw, dcp, profile, hue_chart, neutral, native, perturbed):
+    icc = prophoto.reference_icc(hue_chart / "neutral" / "Frame001.tif",
+                                 (mono_response.HEIGHT, mono_response.WIDTH, 3))
+    with profile_render.r6_frame(raw, require_lens=True) as (frame, wide):
+        settings = dict(_r6_source=raw, _r6_wide=wide, camera_warp=True, bicubic=True,
+                        fitted_tone=True, auto_black=True, patch_shoulder=True, early_shoulder=True,
+                        recover_green=True, cross_chroma=True, green_detail=True,
+                        prophoto_reference=icc, perturbed=perturbed)
+        profile_render.render(frame, dcp, neutral, r6_detail=True, **settings)
+        profile_render.render(frame, dcp, native, monochrome_profile=profile, **settings)
+
+
+def render(raw, dcp, profile, output, *, renderer=None, measured_tone, hue_chart, perturbed=False):
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     if output.suffix.lower() not in (".tif", ".tiff"):
@@ -61,6 +80,8 @@ def render(raw, dcp, profile, output, *, renderer, measured_tone, hue_chart, per
     if not raw.is_file():
         raise ValueError("Expected a regular DNG, ARW or NEF file")
     mode = _mode(raw)
+    if mode != "--r6-dng" and renderer is None:
+        raise _MissingRenderer("Supply --renderer for this camera")
 
     if not profile.is_file():
         raise ValueError("Expected a regular Monochrome profile")
@@ -70,29 +91,36 @@ def render(raw, dcp, profile, output, *, renderer, measured_tone, hue_chart, per
 
     with tempfile.TemporaryDirectory() as folder:
         neutral, native, hue = (Path(folder) / name for name in ("neutral.tif", "native.tif", "hue.tif"))
-        command = [renderer.resolve(), mode, raw, dcp]
-        exposure = ["--perturbed"] if perturbed else []
-        subprocess.run([*command, neutral, *exposure], check=True)
-        subprocess.run([*command, native, profile, *exposure], check=True)
+        if mode == "--r6-dng":
+            _r6_pair(raw, dcp, profile, hue_chart, neutral, native, perturbed)
+        else:
+            command = [renderer.resolve(), mode, raw, dcp]
+            exposure = ["--perturbed"] if perturbed else []
+            subprocess.run([*command, neutral, *exposure], check=True)
+            subprocess.run([*command, native, profile, *exposure], check=True)
         look_replay.replay(neutral, hue, args, samples, monochrome=True, weights=weights)
         mono_detail.render(hue, output, replay=True, linear=native,
-                           shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr")
+                           shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr", r6=mode == "--r6-dng")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("raw", type=Path, help="Q3, GR III or iPhone 18 Pro DNG, upright lossless ISO 100 Nikon ZR NEF, "
+    parser.add_argument("raw", type=Path, help="Q3, GR III or iPhone 18 Pro DNG, converted EOS R6 Mark III "
+                                              "ISO 100 DNG, upright lossless ISO 100 Nikon ZR NEF, "
                                               "or α7 IV ARW "
                                               "(lossless ISO 100 or compressed ISO 250)")
     parser.add_argument("dcp", type=Path)
     parser.add_argument("profile", type=Path, help="Local Adobe Monochrome XMP")
     parser.add_argument("output", type=Path, help="New ProPhoto RGB16 TIFF")
-    parser.add_argument("--renderer", type=Path, required=True, help="Built RenderPairs executable")
+    parser.add_argument("--renderer", type=Path,
+                        help="Built RenderPairs executable, required except for R6 Mark III (uses LIBRAW_ROOT)")
     parser.add_argument("--measured-tone", type=Path, required=True, help="Verified tone ramp capture")
     parser.add_argument("--hue-chart", type=Path, required=True, help="Matching Monochrome hue chart capture")
     parser.add_argument("--perturbed", action="store_true", help="Render at +1 EV")
     try:
         render(**vars(parser.parse_args(argv)))
+    except _MissingRenderer as exc:
+        parser.error(str(exc))
     except FileExistsError:
         parser.error("Destination already exists")
     except (OSError, subprocess.CalledProcessError):
