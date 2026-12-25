@@ -3,6 +3,7 @@ const std = @import("std");
 const dcp = @import("dcp.zig");
 const probe = @import("profile_probe.zig");
 const maps = @import("dcp_map.zig");
+const colour_response = @import("colour_tone.zig");
 const curves = @import("dcp_curve.zig");
 const RGB = probe.RGB;
 const enhanced = @import("enhanced_profile.zig");
@@ -55,6 +56,20 @@ test "fitted SDR curve preserves endpoints and increases through every join" {
     for (samples[0..4096], samples[1..]) |a, b| try std.testing.expect(a < b);
     try std.testing.expectApproxEqAbs(0.25183, samples[512], 0.0001);
     try std.testing.expectApproxEqAbs(0.80298, samples[2048], 0.0001);
+}
+
+test "doubling dark fitted neutral inputs preserves channel direction" {
+    var samples: Response = undefined;
+    sg_fitted_response(&samples);
+    for ([_]f64{ 64, 128, 256 }) |peak| {
+        for (0..65) |i| for (0..65) |j| {
+            const r = @as(f64, @floatFromInt(i)) * peak / 64;
+            const g = @as(f64, @floatFromInt(j)) * peak / 64;
+            const a = colour_response.fittedNeutral(.{ r / 65536, g / 65536, peak / 65536 }, @as(*const Response, &samples), lookup);
+            const b = colour_response.fittedNeutral(.{ r / 32768, g / 32768, peak / 32768 }, @as(*const Response, &samples), lookup);
+            for (a, b) |low, high| try std.testing.expect(high >= low);
+        };
+    }
 }
 
 pub fn lookup(samples: *const Response, x: f64) f64 {
@@ -217,6 +232,7 @@ export fn sg_profile_render(
     points: ?[*]const u8,
     size: usize,
     import_iso: u16,
+    fitted_neutral: bool,
 ) c_int {
     if (width == 0 or count == 0 or count % width != 0 or count > std.math.maxInt(usize) / @sizeOf(RGB) or stage_id > @backingInt(Stage.colour_tone)) return 4;
     const colour_tone = stage_id == @backingInt(Stage.colour_tone);
@@ -318,8 +334,10 @@ export fn sg_profile_render(
         if (stage == .tone) {
             if (curve != null or (ev < 0 and !linear_gain)) rgb = curves.applyTone(rgb, tone, Tone.evaluate);
             if (response) |samples| {
-                rgb = if (colour_tone)
-                    @import("colour_tone.zig").apply(rgb, samples, lookup)
+                rgb = if (colour_tone and fitted_neutral)
+                    colour_response.fittedNeutral(rgb, samples, lookup)
+                else if (colour_tone)
+                    colour_response.apply(rgb, samples, lookup)
                 else
                     curves.applyTone(rgb, samples, lookup);
             }

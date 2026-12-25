@@ -483,6 +483,7 @@ class ProfileRenderTests(unittest.TestCase):
 
         self.write_profile([tag for tag in self.tags if tag[0] != 50940])
         camera = np.memmap(self.root / "camera.bin", mode="r+", dtype="<u2", shape=(4, 5, 3))
+        camera[2, 1] = [21, 63, 42]  # Near-black grey after white balance.
         camera[1, 1] = [4369, 32768, 39321]
         camera.flush()
         del camera
@@ -491,9 +492,25 @@ class ProfileRenderTests(unittest.TestCase):
         info = render(self.root, self.profile, output, **args)
         self.assertEqual(info["stage"], "colour-tone")
         old, new = np.load(plain), np.load(output)
-        np.testing.assert_allclose(old[:, 0], new[:, 0], atol=2e-6)
+        np.testing.assert_allclose(old[1:, 0], new[1:, 0], atol=2e-6)
+        np.testing.assert_allclose(old[0, 0], .00060, atol=1e-5)
+        np.testing.assert_allclose(new[0, 0], .00050, atol=1e-5)
         self.assertGreater(np.max(np.abs(new[0, 1] - old[0, 1])), .01)
         self.assertTrue(np.all((0 <= new) & (new <= 1)))
+
+        # Preserve the original fit for a Look or a scene black estimate.
+        scene = self.root / "scene.npy"
+        with patch(render.__module__ + "._camera_black", return_value=0.0):
+            render(self.root, self.profile, scene, auto_black=True, **args)
+        np.testing.assert_allclose(np.load(scene)[0, 0], old[0, 0], atol=2e-6)
+        look = self.root / "local.xmp"
+        look.write_text(fixture.XML.replace('crs:Clarity2012="+3"', '').replace("128, 120", "128, 128"))
+        self.write_profile([tag for tag in self.tags if tag[0] != 50940] + [(50936, "s", 0, "Synthetic", False)])
+        for stage in ("tone", "colour-tone"):
+            render(self.root, self.profile, self.root / (stage + ".npy"), enhanced_profile=look,
+                   stage=stage, fitted_tone=True, baseline=.5)
+        np.testing.assert_allclose(np.load(self.root / "colour-tone.npy")[0, 0],
+                                   np.load(self.root / "tone.npy")[0, 0], atol=2e-6)
 
     def test_measured_tone_requires_missing_curve_and_default_black(self):
         output = self.root / "measured.npy"

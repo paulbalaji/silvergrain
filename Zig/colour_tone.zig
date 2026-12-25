@@ -13,6 +13,24 @@ fn inverseBlack(x: f64) f64 {
     return 0.995 * x + 0.005 * (1 - v * v);
 }
 
+// On dark, constant patches the tone-only fit is linear after black.
+// Sampling the combined ramp at 1/4096 intervals can reverse the weakest
+// channel when exposure rises. Use the analytic response for the whole
+// pixel, then blend into the inset curve over one stop of peak intensity.
+pub fn fittedNeutral(rgb: RGB, samples: anytype, comptime lookup: fn (@TypeOf(samples), f64) f64) RGB {
+    const peak = @max(rgb[0], rgb[1], rgb[2]);
+    if (peak >= 1.0 / 128.0) return apply(rgb, samples, lookup);
+
+    var shadow: RGB = undefined;
+    for (&shadow, rgb) |*v, x| v.* = 0.8 * black(x);
+    if (peak <= 1.0 / 256.0) return shadow;
+
+    const t = 256 * peak - 1;
+    const weight = t * t * (3 - 2 * t);
+    for (&shadow, apply(rgb, samples, lookup)) |*v, y| v.* += weight * (y - v.*);
+    return shadow;
+}
+
 pub fn apply(rgb: RGB, samples: anytype, comptime lookup: fn (@TypeOf(samples), f64) f64) RGB {
     const lo = @min(rgb[0], rgb[1], rgb[2]);
     const hi = @max(rgb[0], rgb[1], rgb[2]);

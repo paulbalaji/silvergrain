@@ -61,6 +61,55 @@ def _black(x):
     return np.where(x <= (1 + b) / 2, toe, (x - b)/(1 - b))
 
 
+def _shadow_codes():
+    """Empirical RGB16 export levels through code 2075, independent of the ICC decoder."""
+    index = np.arange(132)
+    # Join the measured slope of 32 to gamma 1.8 with a cubic Hermite segment.
+    # Set the join at twice the intersection of the line and power law.
+    join = 2 * 32**(-1.8 / .8)
+    x = index / 65535
+    t = x / join
+    power = join**(1 / 1.8)
+    toe = 32 * x * (1 - t)**2 + power * t**2 * (3 - 2*t - (1 - t)/1.8)
+    return np.rint(65535 * np.where(x < join, toe, x**(1 / 1.8))).astype(np.uint16)
+
+
+def _shadow_slope(neither, tone, levels):
+    # Use whole patches with linear indices below 64. Fit through
+    # the origin in linear index units, with each channel weighted equally.
+    source = prophoto.encode(neither)
+    keep = np.max(source, axis=1) <= levels[63]
+    x, y = source[keep], prophoto.encode(tone[keep])
+    result = dict(patches=len(x))
+    if not np.any(x) or not np.isin(x, levels).all() or not np.isin(y, levels).all():
+        return result
+    a, b = (np.searchsorted(levels, v).astype(float) for v in (x, y))
+    result["slope"] = float(np.sum(a * b) / np.sum(a * a))
+    return result
+
+
+def _shadow_black(neither, black, levels):
+    # Select by the identity export alone. A median between two codes need
+    # not be representable. Report such cases instead of snapping them.
+    source = prophoto.encode(neither)
+    dark = source <= levels[-1]
+    indices = np.searchsorted(levels, source[dark])
+    missing = int(np.count_nonzero(levels[indices] != source[dark]))
+    result = dict(channels=len(indices), off_grid=missing)
+    if not len(indices) or missing:
+        return result
+    target = prophoto.encode(black[dark])
+
+    def error(codes):
+        delta = np.abs(codes.astype(int) - target)
+        return dict(mean_codes=float(delta.mean()), p95_codes=float(np.percentile(delta, 95)),
+                    max_codes=int(delta.max()), zero_disagreements=int(np.count_nonzero((codes == 0) != (target == 0))))
+
+    latent = np.rint(65535 * _black(indices / 65535)).astype(int)
+    result.update(icc=error(prophoto.encode(_black(neither[dark]))), quantized=error(levels[latent]))
+    return result
+
+
 def _fraction(source, target):
     """Supply the two measured output extremes. Only predict the middle channel."""
     low = source.min(axis=1, keepdims=True)
@@ -117,6 +166,8 @@ def measure(root, *, render=False):
         if len(balances) != 1:
             raise ValueError("Different white balances across tone charts")
     samples = []
+    levels = _shadow_codes()
+    histogram = np.zeros(65536, dtype=np.int64)
     with tempfile.TemporaryDirectory() as tmp:
         for frame, (path, profile) in zip(frames, charts(Path(tmp))):
             if frame["profile"] != profile or frame["sha256"] != reference_capture.digest(path):
@@ -125,6 +176,7 @@ def measure(root, *, render=False):
             a, b = (prophoto.read_tiff(root / stage / name, mmap=True) for stage in ("neutral", "repeat"))
             if not np.array_equal(a, b):
                 raise ValueError("Tone chart repeat changed")
+            histogram += np.bincount(a.ravel(), minlength=65536)
             samples.append(_samples(a))
     for (first, _), (second, _) in itertools.combinations(samples, 2):
         if np.array_equal(first, second):
@@ -144,9 +196,15 @@ def measure(root, *, render=False):
     def compare(extremes, sources):
         return {name: _error(_fraction(p, extremes), target) for name, p in sources.items()}
 
+    shadow_count = int(histogram[:int(levels[-1]) + 1].sum())
     result = dict(
         lightroom=manifest["lightroom"], build=build, process=manifest["process"],
         total=len(mask), measured=int(mask.sum()),
+        shadows=dict(max_code=int(levels[-1]), samples=shadow_count,
+                     off_grid=shadow_count - int(histogram[levels].sum()),
+                     levels_seen=int(np.count_nonzero(histogram[levels])),
+                     tone_only=_shadow_slope(neither, tone, levels),
+                     black_only=_shadow_black(neither, black, levels)),
         black_only=dict(per_channel=_error(predicted, k), fitted=_error(fitted, k),
                         preserve_fraction=_error(_fraction(n, predicted), k)),
         both_given_extrema=compare(target, dict(neither=n, tone=t, black=k, black_from_ramp=predicted,

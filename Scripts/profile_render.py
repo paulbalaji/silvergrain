@@ -52,7 +52,8 @@ def _kernel():
                        ct.c_uint8, ct.c_double, np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"),
                        ct.c_size_t, ct.c_size_t, np.ctypeslib.ndpointer(np.float64, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
                        np.ctypeslib.ndpointer(np.float64, shape=(8,), flags="C_CONTIGUOUS,WRITEABLE"),
-                       ct.c_bool, ct.POINTER(ct.c_double), ct.c_uint8, ct.c_double, ct.c_char_p, *look_args, ct.c_uint16]
+                       ct.c_bool, ct.POINTER(ct.c_double), ct.c_uint8, ct.c_double, ct.c_char_p, *look_args,
+                       ct.c_uint16, ct.c_bool]
     smooth.argtypes = [np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS"), ct.c_size_t,
                        np.ctypeslib.ndpointer(np.uint16, ndim=3, flags="C_CONTIGUOUS,WRITEABLE"),
                        ct.c_size_t, ct.c_size_t, ct.c_size_t,
@@ -476,7 +477,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             dst = np.empty(src.shape, np.float64)
             code = kernel(data, len(data), model, kelvin, neutral, signature, diagonal, index, baseline,
                           src, src.size // 3, src.shape[1], dst, info, linear_gain, response,
-                          highlight_mode, camera_black, base, *args, import_iso or 0)
+                          highlight_mode, camera_black, base, *args, import_iso or 0,
+                          fitted_tone and not auto_black and enhanced_profile is None)
             if code:
                 raise ValueError({1: "Invalid DCP", 2: "Camera model mismatch",
                                   3: "Unsupported calibration or curve", 4: "Invalid input",

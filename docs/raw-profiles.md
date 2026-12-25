@@ -447,6 +447,47 @@ full render exactly before the change. The candidate reduced mean
 ΔE00 on all four samples, but p95 rose on three. H4 also lost 71
 more individual colour transitions. We kept the renderer unchanged.
 
+#### Measure the darkest export levels
+
+The `shadows` report uses the four repeated neutral exports. All
+8,680,748 channel samples at or below RGB16 code 2,075 lay on the
+same 132 levels, starting at 0, 32, 64, 95 and 126. Even the identity
+profile showed these steps. They can change the apparent black response
+when reading back an export.
+
+To reproduce the levels, take linear inputs `i/65535` for integers
+0 through 131. Join a slope of 32 at zero to `x^(1/1.8)` at
+`x = 2^(-10.25)` with a cubic Hermite segment. Round the result to
+RGB16. This is an empirical model of the exported codes. Keep using
+the embedded ICC gamma of 461/256 to score render differences.
+
+For the 1,154 patch channels in that range on the identity export,
+predict the black-only export with the same fitted black function as
+above. The first row decodes and encodes with the ICC gamma. The second
+recovers the linear index and rounds the black response to a linear
+index before looking up the output code.
+
+| Method | Mean absolute error (codes) | p95 (codes) | Maximum (codes) | Zero disagreements (channels) |
+|---|---:|---:|---:|---:|
+| ICC gamma | 46.48 | 114 | 121 | 49 |
+| Measured levels | 8.15 | 30 | 32 | 0 |
+
+We checked 24 additional controlled exports from public RAWs with
+exact Lightroom repeats. We used Adobe Color and Adobe Monochrome
+on one Q3 frame at zero EV, one frame each from the R6 Mark III,
+ZR, 5D Mark IV, α7 IV and GR III at +1 EV, and three iPhone 18 Pro
+linear DNGs at both exposures. All 18,891,782 channel samples through
+code 2,075 matched the same levels. Three of the iPhone +1 EV exports
+contained no samples in that range. This checks the exported codes
+only. Requantising a Q3 Adobe Color render increased false colour
+transitions on a high ISO sample, so we kept the RGB16 writer unchanged.
+
+The tone-only profile gives a separate estimate of the slope at black.
+Use the 233 patches with all three identity indices below 64. Fit the
+tone-only indices against the identity indices through the origin with
+equal weight per channel. The slope was 0.79928. At +1 EV the same
+test gave 0.80149 on 131 patches. The +1 EV controls lack repeats.
+
 #### Test an alternative default tone response
 
 For a controlled neutral or Adobe Color comparison, try `--stage colour-tone`
@@ -455,9 +496,18 @@ settings fixed. This optional [Zig stage](../Zig/colour_tone.zig) runs
 in the offline camera-space probe. It leaves the default `tone` stage,
 import, Monochrome, RenderPairs and desktop rendering unchanged.
 
+For controlled neutral with `--fitted-tone` and no `--auto-black`,
+use the rounded slope 0.8 times the fitted black response on each
+channel while the brightest input is at or below 1/256. Blend the
+whole pixel back to the inset estimate below with a cubic smoothstep
+from peak 1/256 to 1/128. Evaluating the dark response directly avoids
+a reversal in the weakest channel when interpolating sparse ramp
+samples. A measured curve, a scene black estimate or a separate
+enhanced Look keeps the previous response.
+
 The grey ramp already includes automatic black. Apply the fitted black
 response above to the input channels, then sort them as `l ≤ m ≤ h`.
-For grey, use the original combined response directly. Otherwise let
+For grey in the inset estimate, use the original combined response directly. Otherwise let
 `t = (m − l)/(h − l)` and `w = t(1 − t)/2`. Sample at
 `l + w(h − m)` and `h − w(m − l)`. Undo the fitted black response at
 each sample before looking it up on the combined ramp. Extend the line
@@ -476,14 +526,23 @@ channel reaches that endpoint.
 
 | Metric across all 1,152 synthetic patches | `tone` | `colour-tone` |
 |---|---:|---:|
-| Mean ΔE00 | 0.29810 | 0.14981 |
-| p95 ΔE00 | 1.11784 | 0.45954 |
+| Mean ΔE00 | 0.29810 | 0.12373 |
+| p95 ΔE00 | 1.11784 | 0.35409 |
 | Maximum RGB16 error (codes) | 7,717 | 2,392 |
 | Black disagreements (patches) | 67 | 59 |
 | White disagreements (patches) | 9 | 0 |
 
-These patches informed the model. An experimental application of the
-same rule in the Q3 Adobe Color path improved sampled mean ΔE00 and
+The previous colour fit gave mean ΔE00 0.14981 and p95 0.45954 on
+these patches. Refining the shadows kept the maximum and both
+endpoint counts unchanged. On 11 separate Q3 synthetic charts of 384
+patches each, mean ΔE00 fell on all seven supported white balances
+and two dark clipping charts. Two brighter clipping charts were
+unchanged. No chart had a higher p95, maximum code error or endpoint
+disagreement count. We excluded the unity-gain white balance that
+both runs of the patch shoulder reject.
+
+These patches informed the model. An earlier experimental application
+of the original colour fit in the Q3 Adobe Color path improved sampled mean ΔE00 and
 linear Y SSIM on Q6, H1, H4 and H5. Each sample covered 768 interiors
 of 32×32 pixels. Three p95 values rose and all four samples missed
 more individual colour transitions.

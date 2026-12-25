@@ -50,6 +50,29 @@ class ToneOrderTests(unittest.TestCase):
             self.assertEqual(scores["tone"]["max_code_error"], 0)
             self.assertEqual(scores["colour-tone"]["white_disagreements"], 1)
 
+    def test_shadow_grid_and_black(self):
+        levels = order._shadow_codes()
+        np.testing.assert_array_equal(levels[:8], [0, 32, 64, 95, 126, 157, 187, 218])
+        self.assertTrue(np.all(levels[1:] > levels[:-1]))
+        self.assertEqual(levels[-1], 2075)
+
+        def compare(a, b):
+            return order._shadow_black(*(order.prophoto._linear(np.array(v, np.uint16)) for v in (a, b)), levels)
+
+        result = compare([[0, 32, 64], [95, 126, 2076]], [[0, 0, 0], [0, 32, 0]])
+        self.assertEqual(result["channels"], 5)
+        self.assertEqual(result["quantized"]["max_codes"], 0)
+        self.assertGreater(result["icc"]["max_codes"], 0)
+        self.assertEqual(compare([[31, 32, 65535]], [[0, 0, 0]]), dict(channels=2, off_grid=1))
+        self.assertEqual(compare([[3000]*3], [[0]*3]), dict(channels=0, off_grid=0))
+
+    def test_shadow_slope_uses_whole_patches(self):
+        levels = order._shadow_codes()
+        source = order.prophoto._linear(levels[[[5, 10, 15], [1, 64, 2]]])
+        tone = order.prophoto._linear(levels[[[4, 8, 12], [0, 0, 0]]])
+        self.assertEqual(order._shadow_slope(source, tone, levels), dict(patches=1, slope=.8))
+        self.assertEqual(order._shadow_slope(tone * 0, tone, levels), dict(patches=2))
+
     def test_black_inverse(self):
         z = np.linspace(0, 1, 4097)
         x = .995*z + .005*(1 - np.maximum(1 - np.sqrt(2*z), 0)**2)
