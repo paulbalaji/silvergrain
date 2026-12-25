@@ -112,7 +112,7 @@ def _report(totals, pixels, strong, space):
 
 
 def _profile(looks, neutrals, monochrome):
-    """Compare signed Look changes with the same native neutral for both trials."""
+    """Compare signed Look changes against the corresponding neutral pairs."""
     height, width = looks[0][0].shape[:2]
     totals = np.zeros((3, 2, 5))
     strong = np.zeros(3, dtype=int)

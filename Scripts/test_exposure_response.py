@@ -168,16 +168,23 @@ class ExposureResponseTests(unittest.TestCase):
         high[..., 1] += 3000
         neutral = self.neutrals(self.base + 1000, self.bright + 1000)
         next_pair = self.root / "new_n0.tif", self.root / "new_n1.tif"
+        updated = low.copy(), high.copy()
+        updated[0][..., 0] += 2000
+        updated[1][..., 1] += 4000
         for i, rgb in enumerate((low, high)):
             self.write(self.before[i], rgb)
-            self.write(self.after[i], rgb)
+            self.write(self.after[i], updated[i])
             offset = (self.base if i == 0 else self.bright) + 1000
             offset[..., 2] += 5000 if i == 0 else 1000
             self.write(next_pair[i], offset)
         result = exposure_response.measure(self.zero, self.plus, self.before, self.after,
                                            neutral=neutral, after_neutral=next_pair)
         a, b = (prophoto.lab(prophoto.read_tiff(path)) for path in next_pair)
-        error = (b - prophoto.lab(self.bright + 1000)) - (a - prophoto.lab(self.base + 1000))
+        reset = prophoto.lab(updated[0]) - a - (prophoto.lab(low) - prophoto.lab(self.base + 1000))
+        plus = prophoto.lab(updated[1]) - b - (prophoto.lab(high) - prophoto.lab(self.bright + 1000))
+        self.assertAlmostEqual(result["effects"]["plus"]["after"]["mae"],
+                               np.linalg.norm(plus, axis=-1).mean())
+        error = plus - reset
         score = result["effects"]["response"]
         self.assertEqual(score["before"]["rms"], 0)
         self.assertAlmostEqual(score["after"]["rms"], np.sqrt((error**2).sum(axis=-1).mean()))
