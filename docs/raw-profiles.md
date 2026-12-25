@@ -5016,11 +5016,13 @@ Scripts/zig.sh render -- --gr3-import "$raw" "$dcp" .build/gr3-import.tif "$colo
 
 The comparison uses As Shot white balance, the DNG baseline plus the
 profile exposure offset, automatic black estimation and the fitted
-SDR response. Controlled Monochrome keeps B&W Mix at zero. At 0 EV
-and ISO 320 to 500 it approximates the Look’s +8 Clarity. It omits
-that adjustment at other ISO values, with missing ISO and at +1 EV.
-Append `--replay-source` to the 0 EV Monochrome command to reproduce
-the input to the [offline replay](reference-rendering.md#render-a-monochrome-tiff-from-one-raw-file).
+SDR response. Controlled Monochrome keeps B&W Mix at zero. At ISO 320
+to 500 it approximates the Look’s +8 Clarity at both exposures. Other
+ISO values and missing ISO skip this adjustment. For the +1 EV
+comparison, append `--perturbed` to the SDR command. The desktop
+export stays at 0 EV. For the [offline replay](reference-rendering.md#render-a-monochrome-tiff-from-one-raw-file),
+add `--replay-source` after the Monochrome XMP and before any
+`--perturbed` flag.
 
 We reused five public files from the set above at ISO 320, 400 and
 500. A direct transfer of the Q3 adjustment brightened some midtones
@@ -5044,6 +5046,32 @@ flat reference pairs. Of 120 gradient checks across six brightness
 ranges, 20 improved and 100 tied. Black and white masks stayed
 identical, including 163,915 extra whites. These development scenes
 still need an independent check.
+
+At +1 EV, lift moderate positive contrast and protect steep edges and
+near-white highlights. The same five public files each improved on
+mean and p95 ΔE00, severe errors, Y SSIM, Y RMSE and all four gradient
+measures. Twenty brightness-band checks improved and 100 tied.
+Endpoint masks stayed identical, including 106,522 extra white pixels.
+
+| Monochrome at +1 EV | Before | After |
+|---|---:|---:|
+| Targets passed | 5/5 | 5/5 |
+| Mean ΔE00 | 0.576955 | 0.566812 |
+| Mean frame p95 ΔE00 | 1.533558 | 1.517174 |
+| Mean linear Y SSIM | 0.994645 | 0.994709 |
+| Pixels at ΔE00 ≥ 3 | 582,358 | 552,989 |
+| Spurious Y gradients | 1,645,408 | 1,599,164 |
+| Neutral to Monochrome RMS error in L* | 0.914668 | 0.900418 |
+
+Across 120 million pixels, RMS error in the L* change from 0 to
++1 EV fell from 0.558390 to 0.553323. Each file improved. Errors of
+at least 3 L* fell from 553,292 to 541,533. The mean signed error
+rose from +0.00456 to +0.02234 L*. Two files had higher mean absolute
+response error. Reversals stayed at 57,145 among 119,086,634 strong
+changes, 14 above the original count before either exposure changed.
+Each Monochrome reference repeated exactly. Two files had neutral
+drift between capture batches. On the three with identical controls,
+response RMS fell from 0.537264 to 0.534523 L*.
 
 Import requires a valid EXIF ISO, filters colour
 noise before Adobe Color and sharpens all three channels at unit

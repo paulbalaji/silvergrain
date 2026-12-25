@@ -9,7 +9,7 @@ fn smooth(t: f32) f32 {
     return x * x * (3 - 2 * x);
 }
 
-pub const Mode = enum { q3, q3_plus, gr3, r6, r6_plus };
+pub const Mode = enum { q3, q3_plus, gr3, gr3_plus, r6, r6_plus };
 
 fn r6Weight(light: f32, mode: Mode) f32 {
     // The same midtones sit closer to white at +1 EV.
@@ -29,6 +29,14 @@ fn contrast(light: f32, signal: f32, mode: Mode) f32 {
         else
             0.06 * smooth((light - 30) / 20) * smooth((-signal - threshold) / 10);
         return light + signal * strength * r6Weight(light, mode);
+    }
+    // At +1 EV lift only moderate positive contrast on the Ricoh.
+    // Roll off strong edges before the final near-white blend.
+    if (mode == .gr3_plus) {
+        if (signal <= 0) return light;
+        const s = signal / 7;
+        const lift = 0.02 * signal * @exp(-0.5 * s * s);
+        return light + lift * smooth((light - 50) / 6) * smooth((102 - light) / 12);
     }
     // On the Ricoh, taper earlier to avoid over-brightening highlights.
     if (mode == .gr3) {
@@ -74,11 +82,17 @@ fn refine(light: []const f32, i: usize, width: usize, original: f32, mode: Mode)
     }
     const strength = energy / (energy + 4 * 0.0007 * 0.0007);
     if (mode == .r6 or mode == .r6_plus) return c + 0.5 * r6Weight(original, mode) * strength * correction;
-    const adjusted = c + smooth((original - 46) / 12) * strength * correction;
+    const low: f32 = if (mode == .gr3_plus) 50 else 46;
+    const adjusted = c + smooth((original - low) / 12) * strength * correction;
     // A bright sample next to a much darker one can sit well above
     // the surrounding shadows. Fade the whole adjustment at that edge.
-    const guard: f32 = if (mode == .gr3) 1 else 0.7;
-    const blend = smooth((original - 46 - guard * largest) / 8);
+    const guard: f32 = switch (mode) {
+        .gr3 => 1,
+        .gr3_plus => 1.5,
+        else => 0.7,
+    };
+    const shoulder: f32 = if (mode == .gr3_plus) smooth((100 - original) / 4) else 1;
+    const blend = smooth((original - low - guard * largest) / 8) * shoulder;
     return original + blend * (adjusted - original);
 }
 
@@ -176,7 +190,7 @@ test "Monochrome adds edge contrast while preserving channels, alpha and endpoin
         p.* = .{ code, code, code, @intCast(i) };
     }
     const before = frame;
-    for ([_]Mode{ .q3, .q3_plus, .gr3, .r6, .r6_plus }) |mode| {
+    for ([_]Mode{ .q3, .q3_plus, .gr3, .gr3_plus, .r6, .r6_plus }) |mode| {
         frame = before;
         try finish(std.testing.allocator, &frame, width, mode);
         for (frame, before) |p, q| {
@@ -202,6 +216,16 @@ test "GR III contrast treats both sides symmetrically and fades earlier" {
     const lift = contrast(58, 10, .gr3) - 58;
     try std.testing.expect(lift > 0);
     try std.testing.expectEqual(lift, 58 - contrast(58, -10, .gr3));
+}
+
+test "GR III at +1 EV protects steep edges and rolls off near white" {
+    try std.testing.expectEqual(@as(f32, 50), contrast(50, 7, .gr3_plus));
+    try std.testing.expectEqual(@as(f32, 70), contrast(70, -7, .gr3_plus));
+    try std.testing.expect(contrast(70, 7, .gr3_plus) > contrast(70, 21, .gr3_plus));
+    const step = [_]f32{ 51, 58.1, 58.1 };
+    try std.testing.expectEqual(@as(f32, 58), refine(&step, 1, 3, 58, .gr3_plus));
+    const near_white = [_]f32{ 98.125, 98.125, 98.125 };
+    try std.testing.expectEqual(@as(f32, 98.0625), refine(&near_white, 1, 3, 98, .gr3_plus));
 }
 
 test "R6 preserves weak negative contrast and fades both gains near endpoints" {

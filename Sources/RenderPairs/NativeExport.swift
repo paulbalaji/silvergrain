@@ -72,8 +72,7 @@ enum NativeExport {
             }
         } else if replaySource || arguments.contains("--replay-source") {
             let validCount = switch mode {
-            case .q3SDR, .a7ivSDR: arguments.count == 4
-            case .gr3SDR: !perturbed && arguments.count == 4
+            case .q3SDR, .gr3SDR, .a7ivSDR: arguments.count == 4
             case .eos5d4SDR: (3...4).contains(arguments.count)
             default: false
             }
@@ -81,7 +80,7 @@ enum NativeExport {
                 throw Failure("Expected --5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source [--perturbed] or " +
                               "--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed] or " +
                               "--a7iv-sdr ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed] or " +
-                              "--gr3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source")
+                              "--gr3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]")
             }
         } else if monoNeutral {
             guard arguments.count == 4 && !arguments.contains("--perturbed") else {
@@ -202,7 +201,7 @@ enum NativeExport {
             note = " · approximates +8 Clarity at ISO 100–500"
         } else if mode == .a7ivSDR && !replaySource {
             note = " · approximates +8 Clarity on compressed ISO 250 only"
-        } else if mode == .gr3SDR && !perturbed && !replaySource {
+        } else if mode == .gr3SDR && !replaySource {
             note = " · approximates +8 Clarity at ISO 320–500"
         } else if mode == .zrSDR || (mode == .r6SDR && !replaySource) {
             note = " · approximates +8 Clarity at ISO 100"

@@ -1047,14 +1047,14 @@ pub export fn sg_gr3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
 }
 
 // The calibrated hue replay supplies its own local contrast.
-pub export fn sg_gr3_sdr_replay(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
+pub export fn sg_gr3_sdr_replay(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, perturbed: bool) c_int {
     const look = (readLook(table, table_len, points, points_len, true) catch return 8) orelse return 8;
     defer look.deinit();
-    return renderGr3(bytes[0..len], dcp[0..dcp_len], rgba, w, h, .monochrome, look, false, false, true);
+    return renderGr3(bytes[0..len], dcp[0..dcp_len], rgba, w, h, .monochrome, look, false, perturbed, true);
 }
 
 fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look, detail_import: bool, perturbed: bool, replay_only: bool) c_int {
-    std.debug.assert(!replay_only or (treatment == .monochrome and !perturbed));
+    std.debug.assert(!replay_only or treatment == .monochrome);
     const imported = treatment == .imported;
     const input = gr3.parse(data) catch return 1;
     const width, const height = gr3.dimensions(input.orientation);
@@ -1096,11 +1096,11 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
     });
     allocator.free(frame);
     if (status != 0) return status;
-    if (treatment == .monochrome and !perturbed and !replay_only) {
+    if (treatment == .monochrome and !replay_only) {
         // Keep the controlled black estimate independent of import defaults.
         const mono_iso = gr3.importIso(data) catch 0;
         if (mono_iso >= 320 and mono_iso <= 500) {
-            @import("mono_contrast.zig").finish(allocator, rgba[0 .. w * h], w, .gr3) catch return 7;
+            @import("mono_contrast.zig").finish(allocator, rgba[0 .. w * h], w, if (perturbed) .gr3_plus else .gr3) catch return 7;
         }
     }
     if (input.orientation == 6) std.mem.reverse([4]u16, rgba[0 .. w * h]);
@@ -1122,8 +1122,8 @@ test "GR III SDR rejects wrong dimensions, invalid inputs and missing Looks befo
     try std.testing.expectEqual(@as(c_int, 1), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, false, false, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true, false, false, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, false, true, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr_replay("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0));
-    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr_replay("", 0, "", 0, &pixel, 6000, 4000, "x", 1, null, 0));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr_replay("", 0, "", 0, &pixel, 6000, 4000, null, 0, null, 0, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_gr3_sdr_replay("", 0, "", 0, &pixel, 6000, 4000, "x", 1, null, 0, false));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 

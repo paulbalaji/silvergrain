@@ -1145,9 +1145,9 @@ the script also passes `--replay-source` for Monochrome at both exposures.
 This bypasses native local contrast to avoid applying it twice.
 
 For the [GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison),
-the script requests `--replay-source` only for Monochrome at 0 EV.
-This preserves its calibrated input at ISO 320 to 500. The +1 EV
-command already omits local contrast and rejects this switch.
+the script requests `--replay-source` for Monochrome at both exposures.
+At +1 EV, put it before `--perturbed`. This keeps the native local
+contrast pass out of the calibrated replay at ISO 320 to 500.
 
 The Q3 check at 0 EV used seven public originals from two shoots at
 ISO 100 to 250. All seven Lightroom pairs repeated exactly within one

@@ -105,8 +105,8 @@ def render(raw, dcp, profile, output, *, renderer, measured_tone, hue_chart, per
         # The iPhone hue replay was calibrated with the fixed shoulder used by native Monochrome.
         control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
         subprocess.run([*command, neutral, *control, *flags], check=True)
-        # Use pre-contrast pixels for calibration. GR III already omits local contrast at +1 EV.
-        if mode in ("--q3-sdr", "--a7iv-sdr", "--r6-sdr") or (mode == "--gr3-sdr" and not perturbed):
+        # The calibrated replay supplies its own local contrast at both exposures.
+        if mode in ("--q3-sdr", "--gr3-sdr", "--a7iv-sdr", "--r6-sdr"):
             flags.insert(0, "--replay-source")
         subprocess.run([*command, native, profile, *flags], check=True)
         neutrals = None
