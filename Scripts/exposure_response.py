@@ -126,6 +126,13 @@ def measure(zero, plus, before, after, *, monochrome=False):
     def pair(files):
         return tuple(prophoto.read_tiff(path, mmap=True) for path in files)
 
+    # Within-batch repeats can agree while Lightroom resolves the same RAW
+    # differently between batches. Compare each neutral at its own exposure.
+    for stage in ("neutral", "perturbed"):
+        anchors = pair((zero[0] / stage / low.name, plus[0] / stage / high.name))
+        if not reference_score.identical(*anchors):
+            raise ValueError(f"Lightroom {stage} pixels changed between captures")
+
     reference = pair((low, high))
     align("reference", *reference)
     if not reference_run.brightened(*reference):

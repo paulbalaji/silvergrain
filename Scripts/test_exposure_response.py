@@ -229,6 +229,22 @@ class ExposureResponseTests(unittest.TestCase):
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     self.measure(mono=key == "monochrome")
 
+    def test_rejects_changed_neutral_anchors_despite_valid_repeats(self):
+        root = self.plus[0]
+        for stage, source in (("neutral", self.base), ("perturbed", self.bright)):
+            stages = ("neutral", "repeat") if stage == "neutral" else (stage,)
+            exact = source + 1000
+            changed = exact.copy()
+            changed[-1, -1, 2] += 1
+            for name in stages:
+                self.write(root / name / "Frame002.tif", changed)
+            reference_run.validate(root, look_plus_one=True)
+            for mono in (False, True):
+                with self.subTest(stage=stage, mono=mono), self.assertRaisesRegex(ValueError, stage):
+                    self.measure(mono)
+            for name in stages:
+                self.write(root / name / "Frame002.tif", exact)
+
     def test_cross_batch_settings_must_match_even_when_each_run_is_valid(self):
         root = self.plus[0]
         originals = {p: p.read_text() for p in [root / "manifest.json", *root.glob("*.tsv")]}

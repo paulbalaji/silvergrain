@@ -751,6 +751,12 @@ must record the selected XMP digest. For Adobe Color, supply `--color`
 when preparing **both** captures. A zero-exposure run that records
 only the Look name cannot establish that the profile versions match.
 
+Each batch contains neutral exports at both exposures. For the selected
+original the two `neutral` TIFFs must agree pixel for pixel across batches,
+as must the two `perturbed` TIFFs. A mismatch exits with status 2 even
+when the Looks repeat within each batch. Recapture the affected original
+and recheck both exposures before comparing the renderers.
+
 Supply the capture directories and one-based frame numbers. Here the
 same original is frame 4 at zero and frame 5 at +1 EV. Give each
 renderer’s two standalone ProPhoto RGB16 TIFFs in exposure order.
