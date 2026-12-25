@@ -70,12 +70,12 @@ int32_t sg_q3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   const uint8_t *table, size_t table_len, const uint8_t *points,
                   size_t points_len, bool monochrome, bool imported, bool perturbed);
 
-// Zero EV Monochrome input for calibrated replay. Requires a Look and
+// Monochrome input for calibrated replay at 0 or +1 EV. Requires a Look and
 // skips the local contrast applied to native ISO 100 to 500 Monochrome.
 int32_t sg_q3_sdr_replay(const uint8_t *bytes, size_t len, const uint8_t *profile,
                          size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                          const uint8_t *table, size_t table_len, const uint8_t *points,
-                         size_t points_len);
+                         size_t points_len, bool perturbed);
 
 // Two disjoint, equally sized ProPhoto RGBA16 outputs. The plain image
 // shares the Q3 import's camera processing and skips noise reduction and sharpening.

@@ -166,8 +166,9 @@ including in the shadows.
 
 At 0 EV and ISO 100 to 500, the Q3 TIFF export and RenderPairs
 approximate the local contrast of Adobe Monochrome’s +8 Clarity.
-The adjustment preserves the black and white masks. It does not
-run at +1 EV or higher ISO.
+The adjustment preserves the black and white masks. RenderPairs
+uses a separate [response at +1 EV](#compare-the-q3-at-1-ev). Neither
+adjustment runs above ISO 500.
 
 We compared 14 public 60 MP DNGs against repeat Lightroom Classic
 16.1 exports at 0 EV with As Shot white balance and Adobe Standard v2.
@@ -199,8 +200,8 @@ error in that change fell from 0.01284 to 0.01024 on E and from
 
 To reproduce the earlier Monochrome result below, append
 `--replay-source` after `"$mono_xmp"` in the last command.
-On the Q3 this option requires Adobe Monochrome at 0 EV and skips
-the local contrast adjustment.
+On the Q3 this option requires Adobe Monochrome and skips the
+local contrast adjustment. At +1 EV, use it before `--perturbed`.
 
 Each row covers the same seven public exposures, 422,231,040 pixels,
 including one portrait frame. All seven used the Adobe Standard v2
@@ -264,6 +265,12 @@ Scripts/zig.sh render -- --q3-sdr "$raw" "$dcp" "$color_plus" "$color_xmp" --per
 Scripts/zig.sh render -- --q3-sdr "$raw" "$dcp" "$mono_plus" "$mono_xmp" --perturbed
 ```
 
+At ISO 100 to 500, the +1 EV Monochrome comparison lifts the brighter
+side of midtone edges. In a trial on sampled patches at +1 EV,
+using the 0 EV gain on the dark side increased the count of pixels
+with ΔE00 ≥ 3 on one frame. The +1 EV pass
+keeps the same fine detail filter and leaves both endpoint masks intact.
+
 Two Lightroom Classic 16.1 runs used the same seven 60 MP DNGs at ISO 100
 to 250, including one portrait frame. Both used Adobe Standard v2 and
 process 15.4. Each Adobe Look repeated exactly within each run. Five
@@ -275,8 +282,17 @@ versions. Each row averages frame scores over the same 422,231,040 pixels.
 |---|---|---:|---:|---:|---:|
 | Adobe Color | First | 7/7 | 0.604184 | 1.805698 | 0.999286 |
 | Adobe Color | Second | 7/7 | 0.604123 | 1.805551 | 0.999286 |
-| Adobe Monochrome | First | 7/7 | 0.506601 | 1.590217 | 0.996863 |
-| Adobe Monochrome | Second | 7/7 | 0.506474 | 1.590224 | 0.996864 |
+| Monochrome before local contrast | First | 7/7 | 0.506601 | 1.590217 | 0.996863 |
+| Adobe Monochrome | First | 7/7 | 0.463421 | 1.513715 | 0.997315 |
+| Monochrome before local contrast | Second | 7/7 | 0.506474 | 1.590224 | 0.996864 |
+| Adobe Monochrome | Second | 7/7 | 0.463294 | 1.513712 | 0.997316 |
+
+To reproduce the earlier output, insert `--replay-source` before
+`--perturbed` in the Monochrome command. Across both reference runs,
+each scene had lower mean and p95 ΔE00, fewer pixels at ΔE00 ≥ 3,
+higher Y SSIM and lower Y RMSE. Missed, reversed and spurious
+gradients and mean absolute gradient error improved or tied in each
+of the six brightness bands. These seven scenes informed the change.
 
 All nine required tiles aligned on each frame. The denser check found
 536 of 539 tiles at zero displacement per Look in each run. Neutral has
@@ -290,7 +306,8 @@ over 301,593,600 pixels. The RMS error in the Adobe Color Lab change
 fell from 2.45408 with no Look to 0.38272 with the Look. For Monochrome
 the lightness error fell from 2.54247 to 0.94645. Of 189,149,227 Lightroom
 lightness changes larger than one L* unit, 4,157,346 reversed direction.
-The renderer still omits the profile’s +8 Clarity.
+The change-from-neutral measurements used the original Monochrome
+output without the profile’s local contrast.
 
 In the first run we also doubled scene gain while holding the highlight
 curve at 0 EV. Advancing the curve reduced white disagreements from

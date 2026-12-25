@@ -512,10 +512,10 @@ pub export fn sg_q3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
 }
 
 // The calibrated hue replay supplies its own local contrast.
-pub export fn sg_q3_sdr_replay(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
+pub export fn sg_q3_sdr_replay(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, perturbed: bool) c_int {
     const look = (readLook(table, table_len, points, points_len, true) catch return 8) orelse return 8;
     defer look.deinit();
-    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .mono_replay, w, h, .monochrome, look, false);
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .mono_replay, w, h, .monochrome, look, perturbed);
 }
 
 pub export fn sg_q3_import_pair(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, plain: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
@@ -1085,8 +1085,8 @@ test "Q3 Monochrome sensor response fades in and leaves white fixed" {
 
 const Q3Output = union(enum) { standard, mono_replay, pair: [*][4]u16, detail };
 
-fn q3MonoContrast(output: Q3Output, treatment: Treatment, iso: u16, perturbed: bool) bool {
-    return output == .standard and treatment == .monochrome and !perturbed and iso >= 100 and iso <= 500;
+fn q3MonoContrast(output: Q3Output, treatment: Treatment, iso: u16) bool {
+    return output == .standard and treatment == .monochrome and iso >= 100 and iso <= 500;
 }
 
 fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3Output, w: usize, h: usize, treatment: Treatment, look: ?enhanced.Look, perturbed: bool) c_int {
@@ -1132,8 +1132,8 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     });
     allocator.free(camera);
     if (result != 0) return result;
-    if (q3MonoContrast(output, treatment, noise.iso, perturbed)) {
-        @import("q3_mono.zig").finish(allocator, rgba[0 .. w * h], w) catch return 7;
+    if (q3MonoContrast(output, treatment, noise.iso)) {
+        @import("q3_mono.zig").finish(allocator, rgba[0 .. w * h], w, perturbed) catch return 7;
     }
     return 0;
 }
@@ -1524,28 +1524,27 @@ test "ProPhoto codes round trip across the entire transfer and clamp at both end
     try std.testing.expectEqual(@as(u16, 65535), proPhoto(4));
 }
 
-test "Q3 local contrast requires native ISO 100 to 500 Monochrome at zero EV" {
+test "Q3 local contrast requires native ISO 100 to 500 Monochrome" {
     for ([_]u16{ 100, 250, 500 }) |iso| {
-        try std.testing.expect(q3MonoContrast(.standard, .monochrome, iso, false));
-        try std.testing.expect(!q3MonoContrast(.mono_replay, .monochrome, iso, false));
-        try std.testing.expect(!q3MonoContrast(.standard, .monochrome, iso, true));
-        try std.testing.expect(!q3MonoContrast(.standard, .prophoto, iso, false));
-        try std.testing.expect(!q3MonoContrast(.standard, .imported, iso, false));
+        try std.testing.expect(q3MonoContrast(.standard, .monochrome, iso));
+        try std.testing.expect(!q3MonoContrast(.mono_replay, .monochrome, iso));
+        try std.testing.expect(!q3MonoContrast(.standard, .prophoto, iso));
+        try std.testing.expect(!q3MonoContrast(.standard, .imported, iso));
     }
     for ([_]u16{ 0, 99, 501, 8000 }) |iso| {
-        try std.testing.expect(!q3MonoContrast(.standard, .monochrome, iso, false));
+        try std.testing.expect(!q3MonoContrast(.standard, .monochrome, iso));
     }
 }
 
 test "SDR rejects missing Look data for monochrome and partial Look data for colour" {
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
     try std.testing.expectEqual(@as(c_int, 8), sg_q3_import_detail("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0));
-    try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr_replay("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0));
-    try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr_replay("", 0, "", 0, &pixel, 1, 1, "x", 1, null, 0));
     for ([_]bool{ false, true }) |mono| {
         try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, mono, true, false));
     }
     for ([_]bool{ false, true }) |perturbed| {
+        try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr_replay("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, perturbed));
+        try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr_replay("", 0, "", 0, &pixel, 1, 1, "x", 1, null, 0, perturbed));
         try std.testing.expectEqual(@as(c_int, 1), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, false, false, perturbed));
         try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, null, 0, null, 0, true, false, perturbed));
         try std.testing.expectEqual(@as(c_int, 8), sg_q3_sdr("", 0, "", 0, &pixel, 1, 1, "x", 1, null, 0, false, false, perturbed));

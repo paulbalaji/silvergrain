@@ -257,13 +257,12 @@ class MonoRenderTests(unittest.TestCase):
                     self.assertFalse(neutral.parent.exists())
                     base = [self.options["renderer"].resolve(), mode, self.raw, self.dcp]
                     control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
+                    exposure = ["--perturbed"] if ev else []
                     neutral_flags = ["--replay-source"] if mode == "--5d4-sdr" else []
-                    mono_flags = ["--replay-source"] if mode in ("--5d4-sdr", "--q3-sdr") else []
-                    if ev:
-                        neutral_flags = mono_flags = neutral_flags + ["--perturbed"]
+                    mono_flags = ["--replay-source"] if mode == "--q3-sdr" else neutral_flags
                     self.assertEqual(run.call_args_list, [
-                        call([*base, neutral, *control, *neutral_flags], check=True),
-                        call([*base, native, self.profile, *mono_flags], check=True),
+                        call([*base, neutral, *control, *neutral_flags, *exposure], check=True),
+                        call([*base, native, self.profile, *mono_flags, *exposure], check=True),
                     ])
                     replay.assert_called_with(neutral, hue, args, "samples", monochrome=True, weights="weights")
                     detail.assert_called_with(hue, self.out, replay=True, linear=native,

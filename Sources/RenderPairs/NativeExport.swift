@@ -66,13 +66,13 @@ enum NativeExport {
         let monoNeutral = mode == .iphoneSDR && arguments.last == "--mono-neutral"
         if replaySource || arguments.contains("--replay-source") {
             let validCount = switch mode {
-            case .q3SDR: !perturbed && arguments.count == 4
+            case .q3SDR: arguments.count == 4
             case .eos5d4SDR: (3...4).contains(arguments.count)
             default: false
             }
             guard replaySource, validCount, !arguments.contains(where: { $0.hasPrefix("--") }) else {
                 throw Failure("Expected --5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source [--perturbed] or " +
-                              "--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source")
+                              "--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]")
             }
         } else if monoNeutral {
             guard arguments.count == 4 && !arguments.contains("--perturbed") else {
@@ -193,7 +193,7 @@ enum NativeExport {
             note = " · untouched import"
         } else if look?.monochrome != true {
             note = ""
-        } else if mode == .q3SDR && !perturbed && !replaySource {
+        } else if mode == .q3SDR && !replaySource {
             note = " · approximates +8 Clarity at ISO 100–500"
         } else if mode == .zrSDR {
             note = " · approximates +8 Clarity at ISO 100"
