@@ -2899,6 +2899,71 @@ directional render, p95 and Y RMSE remain higher on 983 and 980.
 Mean ΔE00 and false colour transitions also remain higher on 983.
 Desktop rendering, the native comparison and untouched import are unchanged.
 
+#### Compare ISO 100 5D Mark IV Color and neutral at +1 EV
+
+Use the same upright full-size directional probe and Adobe Standard DCP
+as the [0 EV experiment](#test-iso-100-adobe-color-at-fine-transitions).
+The reference supplies only the dimensions and ProPhoto ICC profile.
+Omit the XMP and request neutral explicitly for the paired control.
+
+```sh
+"$py" Scripts/canon_color.py "$frame" "$dcp" "$color_xmp" "$controlled" .build/5d-color-plus.tif --perturbed
+"$py" Scripts/canon_color.py "$frame" "$dcp" "$controlled" .build/5d-neutral-plus.tif --perturbed --neutral
+"$py" Scripts/reference_score.py .build/5d-color-plus.tif "$look_plus" "$look_repeat_plus" --gradients
+"$py" Scripts/reference_score.py .build/5d-neutral-plus.tif "$neutral_plus" "$neutral_repeat_plus" --gradients
+"$py" Scripts/look_effect.py --neutral .build/5d-neutral-plus.tif "$neutral_plus" "$neutral_repeat_plus" \
+    --look .build/5d-color-plus.tif "$look_plus" "$look_repeat_plus"
+```
+
+Both treatments double the scene gain and black adjustment before tone
+mapping. The highlight curve still uses the baseline sensor gain. In the
+last 1,024 output codes, isolated bright points get more lift when the
+other camera channels support them. Broad highlights retain headroom
+where green saturates or the output channels diverge. The two treatments
+blend as the share of recoverable samples rises from 0.75% to 1.25%.
+The Bayer correction gives the fitted chroma term more weight at edges
+and keeps the two-unit Lab cap.
+
+Use the [paired +1 EV exports](#compare-5d-mark-iv-profiles-at-1-ev)
+from Lightroom Classic 16.1, process 15.4. Standard 983, Dual Pixel
+primary 980 and dkamera 01, 02, 04 and 05 repeated across both capture
+orders. Exclude dkamera 03 because Adobe Color changed. All six photos
+informed this experiment. The native comparison uses `--5d4-sdr` with
+`--perturbed`. Only three native neutrals aligned at all nine required
+tiles, so the neutral rows below compare those same three files.
+
+| Measure at +1 EV | Native | Offline replay |
+| --- | ---: | ---: |
+| Adobe Color passes | 4/6 | 6/6 |
+| Mean frame ΔE00 | 1.01088 | 0.66644 |
+| Mean frame p95 ΔE00 | 2.41124 | 1.97442 |
+| Mean frame Y SSIM | 0.995686 | 0.998651 |
+| Pixels at ΔE00 ≥ 3 of 180,633,600 | 5,257,864 | 3,475,129 |
+| Extra high pixels of 180,633,600 | 2,079,988 | 192,918 |
+| Registered neutral passes | 2/3 | 3/3 |
+| Neutral mean frame ΔE00 | 1.04962 | 0.57454 |
+| Neutral mean frame p95 ΔE00 | 2.16531 | 1.51705 |
+| Mean neutral to Color residual RMS in Lab, three pairs | 0.69785 | 0.42078 |
+| Reversed profile changes of 70,228,768 strong changes | 12,536 | 2,481 |
+| Suppressed profile changes of 70,228,768 strong changes | 473,977 | 208 |
+
+All six offline neutrals passed, with mean ΔE00 of 0.61118. All 108
+required tiles aligned. One of 924 additional tiles was ambiguous on
+dkamera 05 neutral. All other tiles aligned at zero displacement.
+
+Count an extra high pixel when at least one output channel reaches
+65535 and no reference channel does. The replay kept every clipped
+reference channel in both treatments. In Adobe Color it introduced no
+new false high channels relative to native. Dkamera 05 still accounts
+for 188,358 extra high pixels in Color.
+
+Each registered comparison improved all eight whole-frame Y and colour
+gradient measures. Shadows remain a limitation. Below linear Y of 1/32,
+missed brightness changes in Color rose from 158,058 to 166,150 of
+16,483,808 strong pairs. In the three comparable neutrals, misses rose
+from 51,763 to 53,758 of 8,137,707. This is an optional offline test.
+Desktop rendering, native comparisons and untouched import are unchanged.
+
 #### Compare ISO 100 import sharpening
 
 The DNG converted from public 983 reports BaselineSharpness 1.20.

@@ -829,6 +829,62 @@ class ProfileRenderTests(unittest.TestCase):
         self.assertTrue(np.all(curve[1:] >= curve[:-1]))
         np.testing.assert_array_equal(curve, 65535 - curve[::-1])
 
+    def canon_plus_one_fixture(self):
+        meta = dict(self.meta, model="Canon EOS 5D Mark IV", decoder="silvergrain-cr2", demosaic="5d4-directional",
+                    iso=100, black=[512, 511, 511, 512], white=16383, crop=[12, 12, 6720, 4480], orientation=1)
+        (self.root / "meta.json").write_text(json.dumps(meta))
+        self.tags = [t for t in self.tags if t[0] != 50708] + [(50708, "s", 0, meta["model"], False)]
+        args = self.import_fixture((9, 26, 3))
+        args.update(baseline=.25, auto_black=True, patch_shoulder=True, early_shoulder=True, recover_green=True)
+        return meta, args
+
+    def test_5d4_plus_one_rejects_other_probes_and_recipes(self):
+        meta, args = self.canon_plus_one_fixture()
+        dest = self.root / "invalid.tif"
+        for changes, options in (
+                (dict(iso=6400), {}), (dict(orientation=8), {}), (dict(demosaic="5d4-relative"), {}),
+                ({}, dict(auto_black=False)), ({}, dict(early_shoulder=False)), ({}, dict(recover_green=False)),
+                ({}, dict(neutralize_white=True)), ({}, dict(import_iso=100)), ({}, dict(prophoto_reference=None)),
+                ({}, dict(enhanced_profile=None, monochrome_profile=self.root / "mono.xmp"))):
+            with self.subTest(changes=changes, options=options):
+                (self.root / "meta.json").write_text(json.dumps(meta | changes))
+                with self.assertRaisesRegex(ValueError, "ISO 100"):
+                    render(self.root, self.profile, dest, _canon_plus_one=True, **(args | options))
+                self.assertFalse(dest.exists())
+
+    def test_5d4_plus_one_preserves_the_sensor_shoulder_for_neutral_and_color(self):
+        meta, args = self.canon_plus_one_fixture()
+
+        def run(pixels, output, **options):
+            frame = pixels, meta["model"].encode(), np.array(meta["neutral"])
+            with patch(f"{render.__module__}._frame", return_value=frame):
+                return render(self.root, self.profile, output, **(args | options))
+
+        # Use a small crop after validating the probe. The two black samples
+        # differ, and the lighter patch crosses the shoulder only at +1 EV.
+        camera = np.full((9, 26, 3), (3000, 9000, 6000), dtype=np.uint16)
+        camera[8, 8] = (100, 300, 200)
+        dest = self.root / "invalid.tif"
+        with self.assertRaisesRegex(ValueError, "Adobe Color"):
+            run(camera, dest, _canon_plus_one=True)
+        self.assertFalse(dest.exists())
+        # Raising the sensor baseline itself would exceed the patch fit.
+        with self.assertRaisesRegex(ValueError, "maximum channel gain"):
+            run(camera, dest, enhanced_profile=None, baseline=1.25)
+        self.assertFalse(dest.exists())
+        look = args["enhanced_profile"]
+        look.write_text(look.read_text().replace("Fixture", "Adobe Color"))
+        for name, color in (("neutral", None), ("color", look)):
+            with self.subTest(profile=name):
+                actual, expected = (self.root / f"{name}-{i}.tif" for i in range(2))
+                info = run(camera, actual, _canon_plus_one=True, enhanced_profile=color)
+                plain = run(2 * camera, expected, enhanced_profile=color)
+                self.assertEqual((info["baselineEV"], info["exposureEV"]), (.25, 1))
+                self.assertNotIn("exposureEV", plain)
+                self.assertGreater(info["shadowBlack"], 0)
+                self.assertAlmostEqual(plain["shadowBlack"], info["shadowBlack"])
+                np.testing.assert_array_equal(prophoto.read_tiff(actual), prophoto.read_tiff(expected))
+
     def test_5d4_color_detail_rejects_other_recipes(self):
         canon = dict(self.meta, model="Canon EOS 5D Mark IV", decoder="silvergrain-cr2",
                      demosaic="5d4-directional", black=[2048]*4, orientation=1, crop=[12, 12, 6720, 4480], iso=6400)

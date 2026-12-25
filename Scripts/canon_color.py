@@ -1,4 +1,4 @@
-"""Compare the ISO 100 EOS 5D Mark IV directional probe with controlled Adobe Color."""
+"""Compare the ISO 100 EOS 5D Mark IV directional probe with controlled Adobe Color or +1 EV neutral."""
 
 import argparse
 import json
@@ -55,7 +55,7 @@ _PHASE = np.array([
 ])
 
 
-def _correct(lab):
+def _correct(lab, *, perturbed=False):
     """Correct one even-aligned strip with three rows and columns of context."""
     centre = lab[2:-2, 2:-2]
     h, w = centre.shape[:2]
@@ -98,6 +98,10 @@ def _correct(lab):
     ab = centre[..., 1:] + residual[..., 1:]
     mean = (ab[:-2, 1:-1] + ab[2:, 1:-1] + ab[1:-1, :-2] + ab[1:-1, 2:]) / 4
     update = residual[core]
+    if perturbed:
+        # At +1 EV the fitted phase term underestimates chroma at edges.
+        # Keep the original axial estimate, spatial average and Lab cap.
+        update[..., 1:] *= 1 + .625 * length[core][..., None]
     update[..., 1:] = (.5 * (update[..., 1:] + axis * gain[..., None])
                        + .125 * weight[core][..., None] * (mean - ab[core]))
     update *= 2 / np.maximum(2, np.linalg.norm(update, axis=-1, keepdims=True))
@@ -113,27 +117,87 @@ def _correct(lab):
     return centre[core] + update
 
 
-def soften(rgb):
+def _highlight_scene(camera, white):
+    # Sample the same grid as canon_mono.needsShoulder. A clipped
+    # triplet has no surviving channel detail to recover.
+    grid = camera[8::17, 8::17]
+    balanced = grid / 65535 / white
+    recoverable = (balanced.max(axis=-1) > 1) & (grid.min(axis=-1) < 65530)
+    # Blend around 1% so crossing the boundary does not switch the
+    # entire frame. Average a narrow band around the 99.95th percentile
+    # of the weakest balanced channel to limit sensitivity to outliers.
+    broad = np.clip((recoverable.mean() - .0075) / .005, 0, 1)
+    diffuse = np.sort(balanced.min(axis=-1).ravel())
+    count = max(1, round(len(diffuse) / 4000))
+    tail = diffuse[-3*count:-count] if len(diffuse) > 1 else diffuse
+    return broad, np.clip(2 * tail.mean(), .75, 1.25)
+
+
+def _highlights(rgb, camera, white, scene):
+    # Fade in over the final 1024 ProPhoto codes. Move the channels
+    # together so a near-white colour keeps its differences until clip.
+    peak = rgb.max(axis=-1)
+    bright = peak > 64511
+    if not bright.any():
+        return rgb
+    values = rgb[bright].astype(np.float64)
+    minimum = values.min(axis=-1)
+    sensor = camera[bright].astype(np.float64)
+    broad, limit = scene
+    shift = np.zeros_like(minimum)
+    if broad > 0:
+        # In broad highlights keep some headroom when green saturates
+        # but another plane can still supply detail.
+        green = np.clip((sensor[:, 1] - 57344) / 8191, 0, 1)
+        detail = np.clip((45056 - sensor.min(axis=-1)) / 12288, 0, 1)
+        # A separated highlight can hit the output gamut even before
+        # green saturates. Exclude near-neutral whites from this term.
+        separated = np.clip((peak[bright] - minimum - 256) / 512, 0, 1)
+        shift = -128 * broad * np.maximum(green, separated) * detail
+    if broad < 1:
+        # A lone hot channel is weaker evidence of white than a peak
+        # supported by all three channels.
+        balanced = sensor / white / 65535
+        peak_gain = np.clip(1 + 4 * (balanced.max(axis=-1) - limit), 0, 1)
+        # Allow a small lift proportional to the colour separation for
+        # partial highlights with a weak third channel.
+        spread = (peak[bright] - minimum) / 32768
+        support = np.clip(1.5 + 4 * (balanced.min(axis=-1) - limit), spread, 1)
+        shift += 4096 * (1 - broad) * peak_gain * support
+    # Taper the adjustment for saturated colours and preserve zeros.
+    shift *= np.minimum(1, minimum / 32768)
+    shift *= (peak[bright] - 64511) / 1024
+    result = rgb.copy()
+    result[bright] = np.rint(np.clip(values + shift[:, None], 0, 65535))
+    return result
+
+
+def soften(rgb, *, camera=None, neutral=None):
     """Use real context across strips and replicate only the crop edges."""
+    if camera is not None:
+        white = neutral / neutral.max()
+        scene = _highlight_scene(camera, white)
     for y in range(0, len(rgb), 128):
-        end = min(y + 128, len(rgb))
-        lab = prophoto.lab(rgb[max(y - 3, 0):end + 3])
+        start, end = max(y - 3, 0), min(y + 128, len(rgb))
+        strip = rgb[start:end + 3]
+        if camera is not None:
+            strip = _highlights(strip, camera[start:end + 3], white, scene)
+        lab = prophoto.lab(strip)
         pad = ((max(0, 3 - y), max(0, end + 3 - len(rgb))), (3, 3), (0, 0))
-        corrected = _correct(np.pad(lab, pad, mode="edge"))
-        yield prophoto.from_lab(corrected, rgb[y:end]).tobytes()
+        corrected = _correct(np.pad(lab, pad, mode="edge"), perturbed=camera is not None)
+        yield prophoto.from_lab(corrected, strip[y-start:end-start]).tobytes()
 
 
-def render(folder, profile, color, reference, output):
+def render(folder, profile, color, reference, output, *, perturbed=False):
+    if color is None and not perturbed:
+        raise ValueError("Neutral requires --perturbed")
     if output.suffix.lower() not in (".tif", ".tiff"):
         raise ValueError("Expected a new TIFF")
     if output.exists():
         raise FileExistsError(output)
     meta = json.loads((folder / "meta.json").read_text())
-    if (meta.get("model") != "Canon EOS 5D Mark IV" or meta.get("decoder") != "silvergrain-cr2"
-            or meta.get("demosaic") != "5d4-directional" or meta.get("iso") != 100
-            or meta.get("black") != [512, 511, 511, 512] or meta.get("white") != 16383
-            or meta.get("crop") != [12, 12, 6720, 4480] or meta.get("orientation") != 1):
-        raise ValueError("Expected the upright ISO 100 5D Mark IV directional probe")
+    profile_render._check_canon_iso100(meta)
+    camera = neutral = None
     # Compare the white span from the matched DNG of sample 983 while
     # retaining the original mosaic levels and As Shot balance.
     ev = .13 + math.log2((16383 - 511) / (14008 - 512))
@@ -141,14 +205,18 @@ def render(folder, profile, color, reference, output):
         source = Path(tmp) / "color.tif"
         result = profile_render.render(folder, profile, source, baseline=ev, fitted_tone=True,
                                        enhanced_profile=color, prophoto_reference=reference, auto_black=True,
-                                       patch_shoulder=True, early_shoulder=True, recover_green=True)
-        if result["enhancedProfile"] != "Adobe Color":
+                                       patch_shoulder=True, early_shoulder=True, recover_green=True,
+                                       _canon_plus_one=perturbed)
+        if color is not None and result["enhancedProfile"] != "Adobe Color":
             raise ValueError("Expected Adobe Color")
+        if perturbed:
+            camera, _, neutral = profile_render._frame(folder, meta)
         rgb = prophoto.read_tiff(source, mmap=True)
         icc = prophoto.reference_icc(source, rgb.shape)
         with output.open("xb") as stream:
             try:
-                tifffile.imwrite(stream, soften(rgb), shape=rgb.shape, dtype=np.uint16, rowsperstrip=128,
+                strips = soften(rgb, camera=camera, neutral=neutral)
+                tifffile.imwrite(stream, strips, shape=rgb.shape, dtype=np.uint16, rowsperstrip=128,
                                  photometric="rgb", iccprofile=icc, metadata=None)
             except BaseException:
                 output.unlink(missing_ok=True)
@@ -157,6 +225,14 @@ def render(folder, profile, color, reference, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("folder", "profile", "color", "reference", "output"):
-        parser.add_argument(name, type=Path)
-    render(**vars(parser.parse_args()))
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("profile", type=Path)
+    parser.add_argument("color", type=Path, nargs="?", help="Adobe Color XMP, omit with --neutral")
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--perturbed", action="store_true", help="apply +1 EV before the tone response")
+    parser.add_argument("--neutral", action="store_true", help="omit the Look at +1 EV")
+    args = parser.parse_args()
+    if args.neutral != (args.color is None) or (args.neutral and not args.perturbed):
+        parser.error("provide Adobe Color or use --perturbed --neutral without an XMP")
+    render(args.folder, args.profile, args.color, args.reference, args.output, perturbed=args.perturbed)

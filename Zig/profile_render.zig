@@ -11,7 +11,7 @@ const headroom = @import("profile_headroom.zig");
 const scene = @import("import_scene.zig");
 const wb = @import("dcp_neutral.zig");
 const Stage = enum(u8) { matrix, map, look, tone, colour_tone };
-const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover, early_white };
+const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover, early_white, canon_plus_one };
 
 pub const Response = [4097]f64;
 
@@ -257,7 +257,12 @@ export fn sg_profile_render(
     var transform = probe.Transform.init(profile, std.mem.span(model), temperature, neutral.*) catch |err| {
         return if (err == error.WrongModel) 2 else 3;
     };
-    const ev = baseline + profile.exposure_offset;
+    if (highlight_mode > @backingInt(Highlights.canon_plus_one)) return 7;
+    const mode: Highlights = @fromBackingInt(highlight_mode);
+    const canon_plus_one = mode == .canon_plus_one;
+    if (canon_plus_one and (stage != .tone or colour_tone or import_iso != 0 or
+        !std.mem.eql(u8, std.mem.span(model), "Canon EOS 5D Mark IV"))) return 7;
+    const ev = (if (canon_plus_one) baseline + 1 else baseline) + profile.exposure_offset;
     if (!std.math.isFinite(ev) or @abs(ev) > 32) return 4;
     // The measured ramp includes the black treatment of the default chart.
     // An explicit profile curve or a different black policy needs its own control.
@@ -266,12 +271,10 @@ export fn sg_profile_render(
         if (!validResponse(samples)) return 4;
     }
     if (!std.math.isFinite(camera_black) or camera_black < 0 or (camera_black > 0 and response == null)) return 4;
-    if (highlight_mode > @backingInt(Highlights.early_white)) return 7;
-    const mode: Highlights = @fromBackingInt(highlight_mode);
     const preserve = mode != .none;
     const white = mode == .early_white;
-    const recover = mode == .patch_recover or mode == .early_recover or white;
-    const early = mode == .early or mode == .early_recover or white;
+    const recover = mode == .patch_recover or mode == .early_recover or white or canon_plus_one;
+    const early = mode == .early or mode == .early_recover or white or canon_plus_one;
     if (preserve and (response == null or ev < 0 or linear_gain)) return 7;
     const look = if (blob) |bytes_look| blk: {
         // A negative offset can precede the Look as a linear gain.
@@ -286,7 +289,10 @@ export fn sg_profile_render(
     if (import_iso != 0 and (look == null or import_iso == 65535)) return 9;
     const ramp = @exp2(if (linear_gain) ev else @max(0, ev));
     const black = @min(1.0 / 256.0, ramp * camera_black);
-    const patch = if (preserve and mode != .fixed) headroom.PatchShoulder.init(transform.neutral, ramp) catch return 8 else null;
+    // The 5D IV patch fit describes sensor headroom at baseline. Apply the
+    // extra stop to the scene and black point but leave its lookup unchanged.
+    const patch_ramp = if (canon_plus_one) ramp * 0.5 else ramp;
+    const patch = if (preserve and mode != .fixed) headroom.PatchShoulder.init(transform.neutral, patch_ramp) catch return 8 else null;
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)
         curves.Curve.init(allocator, profile.curve.?) catch return 3

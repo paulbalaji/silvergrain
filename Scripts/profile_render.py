@@ -238,6 +238,14 @@ def _sony_mono_contrast(gray):
     return np.rint(65535 * (z + .08 * z * (1 - z) * (2 * z - 1))).astype(np.uint16)
 
 
+def _check_canon_iso100(meta):
+    if (meta.get("model") != "Canon EOS 5D Mark IV" or meta.get("decoder") != "silvergrain-cr2"
+            or meta.get("demosaic") != "5d4-directional" or meta.get("iso") != 100
+            or meta.get("black") != [512, 511, 511, 512] or meta.get("white") != 16383
+            or meta.get("crop") != [12, 12, 6720, 4480] or meta.get("orientation") != 1):
+        raise ValueError("Expected the upright ISO 100 5D Mark IV directional probe")
+
+
 def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, reference_dng=None,
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
@@ -245,7 +253,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
            auto_black=False, green_detail=False, sony_distortion=False, sony_vignette=None, nikon_vignette=False,
            fitted_tone=False, *, import_detail=False, dng_gain_map=False, import_iso=None, neutralize_white=False,
            zr_detail=False, monochrome_profile=None, r6_lens=False, canon_color_detail=False,
-           r6_detail=False, _r6_source=None, _r6_wide=False, perturbed=False):
+           r6_detail=False, _r6_source=None, _r6_wide=False, perturbed=False, _canon_plus_one=False):
     """Write a new upright sRGB16 or ProPhoto RGB16 TIFF or linear ProPhoto float32 NumPy array."""
     if stage == "colour-tone":
         if not fitted_tone and measured_tone is None:
@@ -291,6 +299,13 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         # The general Monochrome path also accepts off-centre warps.
         geometry = detail.geometry(reference_dng, required=r6_detail or perturbed)
         native_r6 = geometry is not None
+    if _canon_plus_one:
+        _check_canon_iso100(meta)
+        if (stage != "tone" or kelvin or not fitted_tone or not auto_black or prophoto_reference is None
+                or not patch_shoulder or not early_shoulder or not recover_green or neutralize_white
+                or reference_dng is not None or linear_gain or smooth_chroma or cross_chroma
+                or import_detail or import_iso is not None or monochrome_profile is not None):
+            raise ValueError("5D Mark IV +1 EV requires the controlled ISO 100 ProPhoto neutral or Adobe Color recipe")
     if canon_color_detail:
         if (meta["model"] != "Canon EOS 5D Mark IV" or meta.get("decoder") != "silvergrain-cr2"
                 or meta.get("demosaic") != "5d4-directional" or not 2500 <= meta.get("iso", 0) <= 8000
@@ -363,6 +378,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         if not (early_shoulder and recover_green):
             raise ValueError("White neutralization requires early shoulder and green recovery")
         highlight_mode = 6
+    if _canon_plus_one:
+        highlight_mode = 7
     # Lossless ZR probes keep the full 14-bit sensor range. For this
     # path the matched DNG white is applied to camera RGB after warp
     # and shading, before the shoulder.
@@ -403,6 +420,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
             raise ValueError("R6 colour detail requires Adobe Color")
         if canon_color_detail and look["name"] != "Adobe Color":
             raise ValueError("5D Mark IV colour detail requires Adobe Color")
+        if _canon_plus_one and look["name"] != "Adobe Color":
+            raise ValueError("5D Mark IV +1 EV requires Adobe Color or neutral")
         base = look["camera_profile"].encode()
     linear = output.suffix.lower() == ".npy"
     if not linear and output.suffix.lower() not in (".tif", ".tiff"):
@@ -419,6 +438,8 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         else:
             icc = prophoto.reference_icc(prophoto_reference, rgb.shape)
     lens = {}
+    if _canon_plus_one:
+        lens["exposureEV"] = 1.0
     if monochrome_profile is not None:
         lens["omittedAdjustments"] = look["adjustments"]
         if sony_mono:

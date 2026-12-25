@@ -95,6 +95,53 @@ class CanonColorTests(unittest.TestCase):
         self.assertGreater(np.ptp(prophoto.lab(rgb)[..., 2]), 70)
         np.testing.assert_array_equal(self.render(rgb), rgb)
 
+    def test_perturbed_highlights_distinguish_isolated_peaks_from_green_clipping(self):
+        white = np.array([.5, 1., .625])
+        camera = np.full((170, 170, 3), 10000, np.uint16)
+        # 100 sample sites. Completely clipped pixels supply no evidence.
+        scene = canon_color._highlight_scene(camera, white)
+        self.assertEqual(scene, (0, .75))
+        camera[8, 8] = 65535
+        self.assertEqual(canon_color._highlight_scene(camera, white), scene)
+        camera[8, 8] = (36000, 65535, 36000)
+        self.assertAlmostEqual(canon_color._highlight_scene(camera, white)[0], .5)
+        rgb = np.array([[[64511]*3, [65000]*3, [65000]*3, [65535]*3]], np.uint16)
+        planes = np.array([[[65535]*3, [40000]*3, [10000]*3, [65535]*3]], np.uint16)
+        lifted = canon_color._highlights(rgb, planes, white, scene)
+        np.testing.assert_array_equal(lifted[0, 1], 65535)
+        np.testing.assert_array_equal(lifted[0, [0, 2, 3]], rgb[0, [0, 2, 3]])
+        planes[0, 1] = (30000, 65535, 38000)
+        compressed = canon_color._highlights(rgb, planes, white, (1, .75))
+        np.testing.assert_array_equal(compressed[0, 1], 64939)
+        np.testing.assert_array_equal(compressed[0, [0, 3]], rgb[0, [0, 3]])
+        self.assertTrue(np.all(rgb[0, 1] == 65000))
+
+    def test_highlight_shifts_preserve_zero_and_never_create_black(self):
+        camera = np.array([[[25000, 65535, 25000]] * 2], np.uint16)
+        rgb = np.array([[[65535, 0, 45000], [65535, 24, 45000]]], np.uint16)
+        for scene in ((0, .75), (1, .75)):
+            actual = canon_color._highlights(rgb, camera, np.ones(3), scene)
+            np.testing.assert_array_equal(actual[0, 0], rgb[0, 0])
+            self.assertGreater(actual.min(axis=-1)[0, 1], 0)
+
+    def test_perturbed_highlights_use_same_context_across_strip_boundaries(self):
+        rng = np.random.default_rng(116)
+        rgb = rng.integers(18000, 25000, (257, 19, 3), dtype=np.uint16)
+        rgb[127:130] = (65000, 65300, 65535)
+        camera = np.full_like(rgb, (20000, 65535, 45000))
+        neutral = np.array([.5, 1., .625])
+        source = canon_color._highlights(rgb, camera, neutral, (1, .75))
+        lab = np.pad(prophoto.lab(source), ((3, 3), (3, 3), (0, 0)), mode="edge")
+        expected = prophoto.from_lab(canon_color._correct(lab, perturbed=True), source)
+        strips = canon_color.soften(rgb, camera=camera, neutral=neutral)
+        self.assertEqual(b"".join(strips), expected.tobytes())
+        self.assertTrue(np.all(expected[127:130, :, 2] < 65535))
+        self.assertFalse(np.array_equal(expected[:120], self.render(rgb)[:120]))
+
+    def test_neutral_requires_a_perturbed_control(self):
+        with self.assertRaisesRegex(ValueError, "perturbed"):
+            canon_color.render(Path("."), Path("in.dcp"), None, Path("ref.tif"), Path("new.tif"))
+
     def test_rejects_other_controls_and_existing_files(self):
         meta = dict(model="Canon EOS 5D Mark IV", decoder="silvergrain-cr2", demosaic="5d4-directional",
                     iso=100, black=[512, 511, 511, 512], white=16383, crop=[12, 12, 6720, 4480], orientation=1)
