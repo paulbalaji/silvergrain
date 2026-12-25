@@ -5,11 +5,25 @@ import GrainZig
 package enum ProfileCamera: String, Sendable {
     case gr3 = "GR III"
     case zr = "Nikon ZR"
+    case iphone = "iPhone"
 
-    var dcpModel: String {
+    func dcpModel(for raw: Data) throws -> String {
         switch self {
-        case .gr3: "RICOH GR III"
-        case .zr: "Nikon ZR"
+        case .gr3: return "RICOH GR III"
+        case .zr:
+            let supported = raw.withUnsafeBytes { bytes in
+                sg_zr_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            }
+            guard supported else { throw Failure("Expected a supported upright lossless Nikon ZR NEF at ISO 100.") }
+            return "Nikon ZR"
+        case .iphone:
+            return try raw.withUnsafeBytes { bytes in
+                guard let source = bytes.bindMemory(to: UInt8.self).baseAddress,
+                      let model = sg_iphone_profile_model(source, bytes.count) else {
+                    throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
+                }
+                return "Apple " + String(cString: model)
+            }
         }
     }
 }
@@ -18,8 +32,9 @@ package enum ExportProfile: String, CaseIterable, Sendable {
     case color = "Adobe Color"
     case monochrome = "Adobe Monochrome"
 
-    func read(for camera: ProfileCamera, from resources: URL) throws -> (Data, SDRLook) {
-        let standard = resources.appending(path: "CameraProfiles/Adobe Standard/\(camera.dcpModel) Adobe Standard.dcp")
+    func read(for camera: ProfileCamera, raw: Data, from resources: URL) throws -> (Data, SDRLook) {
+        let model = try camera.dcpModel(for: raw)
+        let standard = resources.appending(path: "CameraProfiles/Adobe Standard/\(model) Adobe Standard.dcp")
         let xmp = resources.appending(path: "Settings/Adobe/Profiles/Adobe Raw/\(rawValue).xmp")
         do {
             let dcp = try Imaging.readCameraFile(standard, limit: 64 << 20)
@@ -37,6 +52,7 @@ extension Photo {
     package var profileCamera: ProfileCamera? {
         switch (format, camera.trimmingCharacters(in: .whitespacesAndNewlines)) {
         case ("DNG", "RICOH GR III"): .gr3
+        case _ where proRAWCandidate: .iphone
         case ("NEF", "NIKON ZR") where cameraSettings.iso == 100: .zr
         default: nil
         }
@@ -46,15 +62,9 @@ extension Photo {
 extension Imaging {
     package func exportProfileTIFF(_ photo: Photo, profile: ExportProfile, resources: URL, to destination: URL) throws {
         try Task.checkCancellation()
-        guard let camera = photo.profileCamera else { throw Failure("Select one supported GR III DNG or Nikon ZR NEF.") }
+        guard let camera = photo.profileCamera else { throw Failure("Select one supported GR III DNG, Nikon ZR NEF or iPhone 18 Pro DNG.") }
         try exportOriginalTIFF(photo, to: destination) { raw in
-            if camera == .zr {
-                let supported = raw.withUnsafeBytes { bytes in
-                    sg_zr_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
-                }
-                guard supported else { throw Failure("Expected a supported upright lossless Nikon ZR NEF at ISO 100.") }
-            }
-            let (dcp, look) = try profile.read(for: camera, from: resources)
+            let (dcp, look) = try profile.read(for: camera, raw: raw, from: resources)
             return try Self.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look)
         }
     }
@@ -63,7 +73,7 @@ extension Imaging {
     // import and a one-stop adjustment with these decoders.
     package static func renderProfileTIFF(_ raw: Data, camera: ProfileCamera, dcp: Data, look: SDRLook?,
                                           imported: Bool = false, detail: Bool = false,
-                                          perturbed: Bool = false) throws -> CGImage {
+                                          perturbed: Bool = false, monoNeutral: Bool = false) throws -> CGImage {
         try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
             var width = 0, height = 0
@@ -74,6 +84,8 @@ extension Imaging {
                 }
             case .zr:
                 (width, height) = (6048, 4032)
+            case .iphone:
+                (width, height) = (6048, 8064)
             }
             try Task.checkCancellation()
             var pixels = Data(count: width * height * 8)
@@ -90,6 +102,10 @@ extension Imaging {
                                 return sg_gr3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                   table.baseAddress, table.count, points, curve.count, mono,
                                                   imported, detail, perturbed)
+                            case .iphone:
+                                return sg_iphone_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                     table.baseAddress, table.count, points, curve.count, mono,
+                                                     perturbed, monoNeutral)
                             case .zr:
                                 return sg_zr_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                  table.baseAddress, table.count, points, curve.count, mono,
@@ -101,6 +117,7 @@ extension Imaging {
             }
             switch status {
             case 0: break
+            case 1 where camera == .iphone: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
             case 1 where camera == .zr: throw Failure("Expected a supported upright lossless Nikon ZR NEF.")
             case 4: throw Failure("Unsupported or mismatched \(camera.rawValue) camera profile.")
             case 8: throw Failure("Unsupported Look or mismatched base profile.")

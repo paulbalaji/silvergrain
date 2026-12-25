@@ -169,10 +169,16 @@ enum NativeExport {
         let raw = try Imaging.readCameraFile(URL(fileURLWithPath: original), limit: 256 << 20)
         guard let profile else { return (try Imaging.renderProRAW(raw), nil) }
         let dcp = try Imaging.readCameraFile(URL(fileURLWithPath: profile), limit: 64 << 20)
-        if mode.isGR3 || mode.isZR {
-            let camera: ProfileCamera = mode.isGR3 ? .gr3 : .zr
+        let camera: ProfileCamera? = switch mode {
+        case .gr3SDR, .gr3Import, .gr3ImportDetail: .gr3
+        case .zrSDR, .zrImport: .zr
+        case .iphoneSDR: .iphone
+        default: nil
+        }
+        if let camera {
             return (try Imaging.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look, imported: mode.isImport,
-                                                  detail: mode == .gr3ImportDetail, perturbed: perturbed), nil)
+                                                  detail: mode == .gr3ImportDetail, perturbed: perturbed,
+                                                  monoNeutral: monoNeutral), nil)
         }
         let shading = try lens.map(SonyShading.init)
         return try raw.withUnsafeBytes { bytes in
@@ -184,8 +190,6 @@ enum NativeExport {
                 }
             } else if mode.isA7IV {
                 (width, height) = (7008, 4672)
-            } else if mode.isPhone {
-                (width, height) = (6048, 8064)
             } else {
                 var geometry = [Double](repeating: 0, count: 17)
                 guard sg_q3_geometry(source, bytes.count, &geometry) else {
@@ -227,10 +231,6 @@ enum NativeExport {
                                                    table.baseAddress, table.count, points, curve.count, mono,
                                                    mode.signedSony, shading?.samples,
                                                    (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false, perturbed)
-                            }
-                            if mode == .iphoneSDR {
-                                return sg_iphone_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                                     table.baseAddress, table.count, points, curve.count, mono, perturbed, monoNeutral)
                             }
                             if mode.is5D4 {
                                 return sg_5d4_sdr(source, bytes.count, profile, input.count, rgba, width, height,

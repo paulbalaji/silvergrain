@@ -67,6 +67,8 @@ int32_t sg_q3_import_detail(const uint8_t *bytes, size_t len, const uint8_t *pro
                             size_t points_len);
 
 // Controlled linear iPhone 18 Pro DNG, orientation 6, 6048 x 8064 upright.
+// Static NUL-terminated rear camera model, or NULL for unsupported input.
+const char *sg_iphone_profile_model(const uint8_t *bytes, size_t len);
 int32_t sg_iphone_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                       size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                       const uint8_t *table, size_t table_len, const uint8_t *points,

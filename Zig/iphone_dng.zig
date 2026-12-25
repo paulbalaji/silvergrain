@@ -6,7 +6,7 @@ const Ifd = dng.Ifd;
 const models = @import("dcp_neutral.zig").iphone_models;
 
 pub const Input = struct {
-    model: []const u8,
+    model: [:0]const u8,
     first: [9]f64,
     second: [9]f64,
     analog: [3]f64,
@@ -19,7 +19,7 @@ fn long(ifd: Ifd, tag: u16) !u32 {
     return dng.word(try ifd.read(tag, 4, 1), .big);
 }
 
-fn module(root: Ifd) ![]const u8 {
+fn module(root: Ifd) ![:0]const u8 {
     inline for (models) |name| {
         if (root.read(50708, 2, name.len + 1)) |text| {
             if (std.mem.eql(u8, text, name[0 .. name.len + 1])) return name;
@@ -63,6 +63,13 @@ pub fn linearImage(root: Ifd) !Ifd {
         else => return error.UnsupportedDng,
     };
     return raw;
+}
+
+// Only return a static name from the supported rear modules, never a
+// string borrowed from the file. The host uses it to locate Adobe Standard.
+pub export fn sg_iphone_profile_model(bytes: [*]const u8, len: usize) ?[*:0]const u8 {
+    const input = parse(bytes[0..len]) catch return null;
+    return input.model.ptr;
 }
 
 pub fn parse(data: []const u8) !Input {
@@ -191,6 +198,7 @@ test "iPhone rear modules preserve signed calibration and all 48 sensor-order ti
         // A valid linear image alone lacks the embedded gain map and tone curve.
         try std.testing.expectEqual(@as(c_int, 3), @import("iphone_import.zig").sg_iphone_import_check(&data, data.len));
         try std.testing.expectEqualStrings(name, input.model);
+        try std.testing.expectEqualStrings(name, std.mem.span(sg_iphone_profile_model(&data, data.len).?));
         try std.testing.expectEqual(-1, input.first[1]);
         try std.testing.expectEqual(2, input.second[8]);
         try std.testing.expectEqual([3]f64{ 2, 1, 3 }, input.analog);
@@ -202,7 +210,10 @@ test "iPhone rear modules preserve signed calibration and all 48 sensor-order ti
 }
 
 test "iPhone rejects other modules, transforms, invalid calibration and non-increasing linearization" {
-    try std.testing.expectError(error.UnsupportedDng, parse(&fixture("iPhone19,2 front camera")));
+    const front = fixture("iPhone19,2 front camera");
+    try std.testing.expectError(error.UnsupportedDng, parse(&front));
+    try std.testing.expect(sg_iphone_profile_model(&front, front.len) == null);
+    try std.testing.expect(sg_iphone_profile_model("", 0) == null);
     const valid = fixture(models[0]);
     for ([_]usize{ 55, 519, 671, 683, 711, 713, 719, 725, 733, 2777 }) |index| {
         var data = valid;

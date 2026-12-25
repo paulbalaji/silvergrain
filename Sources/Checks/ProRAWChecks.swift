@@ -37,6 +37,15 @@ extension Checks {
         try await expectError("ProRAW export rejects a misleading catalogue record") {
             try await engine.exportUneditedProRAW(fake, to: output)
         }
+        try expect(fake.profileCamera == .iphone, "iPhone profile export recognises a 48 MP DNG record")
+        do {
+            try await engine.exportProfileTIFF(fake, profile: .color, resources: root, to: output)
+            throw Failure("Accepted mislabeled iPhone DNG")
+        } catch {
+            let message = error.localizedDescription
+            try expect(message.contains("iPhone 18 Pro") && message.contains("DNG"),
+                       "iPhone profile export checks verified camera bytes before loading profiles")
+        }
         try Data([1]).write(to: invalid)
         do {
             try await engine.exportUneditedProRAW(fake, to: output)

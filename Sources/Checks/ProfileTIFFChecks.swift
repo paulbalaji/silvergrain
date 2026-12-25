@@ -5,8 +5,8 @@ import ImageIO
 
 extension Checks {
     static func profileTIFFChecks(_ jpeg: Photo, engine: Imaging, root: URL) async throws {
-        let output = root.appending(path: "ricoh.tif")
-        try await expectError("GR III export rejects ordinary images") {
+        let output = root.appending(path: "profile.tif")
+        try await expectError("profile export rejects ordinary images") {
             try await engine.exportProfileTIFF(jpeg, profile: .color, resources: root, to: output)
         }
         let input = root.appending(path: "ricoh.dng")
@@ -55,6 +55,9 @@ extension Checks {
         if let path = env["ZR_NEF"], let resources = env["ZR_PROFILE_RESOURCES"] {
             try await checkProfileTIFF(.zr, path: path, resources: resources, engine: engine, output: output)
         }
+        if let path = env["IPHONE_DNG"], let resources = env["IPHONE_PROFILE_RESOURCES"] {
+            try await checkProfileTIFF(.iphone, path: path, resources: resources, engine: engine, output: output)
+        }
     }
 
     private static func checkProfileTIFF(_ camera: ProfileCamera, path: String, resources: String,
@@ -77,15 +80,21 @@ extension Checks {
         var renders = Set<Data>()
         for profile in ExportProfile.allCases {
             try await engine.exportProfileTIFF(photo, profile: profile, resources: profiles, to: output)
-            guard let file = CGImageSourceCreateWithURL(output as CFURL, nil),
-                  let image = CGImageSourceCreateImageAtIndex(file, 0, nil) else { throw Failure("Missing \(camera.rawValue) TIFF") }
-            let fullSize = camera == .zr ? image.width == 6048 && image.height == 4032 :
-                min(image.width, image.height) == 4000 && max(image.width, image.height) == 6000
-            try expect(fullSize &&
-                       image.bitsPerComponent == 16 && image.colorSpace?.copyICCData() != nil,
-                       "\(camera.rawValue) \(profile.rawValue) exports tagged full-size RGB16 despite crop")
-            guard let pixels = image.dataProvider?.data else { throw Failure("Missing \(camera.rawValue) pixels") }
-            renders.insert(Data(SHA256.hash(data: pixels as Data)))
+            let digest = try autoreleasepool {
+                guard let file = CGImageSourceCreateWithURL(output as CFURL, nil),
+                      let image = CGImageSourceCreateImageAtIndex(file, 0, nil),
+                      let pixels = image.dataProvider?.data else { throw Failure("Missing \(camera.rawValue) TIFF pixels") }
+                let fullSize = switch camera {
+                case .gr3: min(image.width, image.height) == 4000 && max(image.width, image.height) == 6000
+                case .zr: image.width == 6048 && image.height == 4032
+                case .iphone: image.width == 6048 && image.height == 8064
+                }
+                try expect(fullSize && image.bitsPerComponent == 16 && image.colorSpace?.model == .rgb &&
+                           image.colorSpace?.copyICCData() != nil,
+                           "\(camera.rawValue) \(profile.rawValue) exports tagged full-size RGB16 despite crop")
+                return Data(SHA256.hash(data: pixels as Data))
+            }
+            renders.insert(digest)
             try await expectError("\(camera.rawValue) export preserves an existing TIFF") {
                 try await engine.exportProfileTIFF(photo, profile: profile, resources: profiles, to: output)
             }

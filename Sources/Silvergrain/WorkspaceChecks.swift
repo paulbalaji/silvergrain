@@ -226,7 +226,7 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     var first = try workspacePhoto(dng.url, bytes: Data([4]), camera: camera, width: 8064, height: 6048)
     first.edits.exposure = 1
     let jpeg = try workspacePhoto(root.appending(path: "phone.jpg"), bytes: Data([5]), camera: camera, width: 6048, height: 8064)
-    guard first.proRAWCandidate, !dng.proRAWCandidate,
+    guard first.proRAWCandidate, !dng.proRAWCandidate, dng.profileCamera == nil,
           !jpeg.proRAWCandidate else {
         throw Failure("ProRAW camera, dimensions or extension")
     }
@@ -255,11 +255,12 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     lib.select(other)
     guard lib.profileSelection == nil else { throw Failure("GR IIIx selected for GR III export") }
     lib.select(first)
-    guard lib.profileSelection == nil, lib.proRAWSelection?.id == first.id else { throw Failure("Selected ProRAW missing") }
+    guard lib.profileSelection?.id == first.id, lib.profileExportTitle == "Export iPhone TIFF",
+          lib.proRAWSelection?.id == first.id else { throw Failure("iPhone TIFF selection") }
     lib.selected.insert(jpeg.id)
-    guard lib.proRAWSelection == nil else { throw Failure("Multiple ProRAW selection") }
+    guard lib.profileSelection == nil, lib.proRAWSelection == nil else { throw Failure("Multiple iPhone selection") }
     lib.select(jpeg)
-    guard lib.proRAWSelection == nil else { throw Failure("JPEG selected for ProRAW export") }
+    guard lib.profileSelection == nil, lib.proRAWSelection == nil else { throw Failure("JPEG selected for iPhone export") }
 }
 
 @MainActor private func checkDetailReset(_ root: URL) throws {
