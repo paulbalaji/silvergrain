@@ -161,22 +161,23 @@ def _symmetric(model, x):
 def _strips(model, layers, step=128, *, symmetric=False):
     detail, native, plain = layers
     h, w = detail.shape[:2]
-    # Four sweeps of four nearest-neighbour passes need up to 16 rows of
-    # context. Keep every origin even to preserve phase and the pair schedule.
+    # Only the two vertical passes per sweep can cross a strip boundary.
+    # Eight rows cover all four sweeps and preserve the even pair schedule.
     for y in range(0, h, step):
-        first = max(0, y - 16)
-        last = min(h, y + step + 16)
+        first = max(0, y - 8)
+        last = min(h, y + step + 8)
         rows = np.clip(np.arange(first - 6, last + 6), 0, h - 1)
 
-        def padded(image):
-            lab = prophoto.lab(image[rows]).astype(np.float32)
-            return np.pad(lab, ((0, 0), (6, 6), (0, 0)), mode="edge")[None]
+        def padded(lab):
+            return np.pad(lab.astype(np.float32), ((0, 0), (6, 6), (0, 0)), mode="edge")[None]
 
-        x = _features(padded(detail), padded(native), padded(plain), h > w)
+        detail_lab = prophoto.lab(detail[rows])
+        base = detail_lab[6:-6]
+        x = _features(padded(detail_lab), padded(prophoto.lab(native[rows])),
+                      padded(prophoto.lab(plain[rows])), h > w)
         features = mx.array(x)
         delta = np.asarray(_symmetric(model, features) if symmetric else model(features))[0]
         source = detail[first:last]
-        base = prophoto.lab(source)
         # Project the actual RGB16 proposal so the correction respects the
         # original channel endpoints even when a prediction leaves the gamut.
         proposal = prophoto.lab(prophoto.from_lab(base + delta, source))
