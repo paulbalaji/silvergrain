@@ -78,6 +78,13 @@ fn ridgeLift(light: []const f32, adjacent: [4]usize, c: f32, original: f32) f32 
     return gain * smooth((original - 56) / 10) * smooth(relief / 16) * smooth((drop - 8) / 8);
 }
 
+// The linear phone DNGs run slightly bright just below white at both
+// exposures. Leave headroom on either side of this narrow shoulder.
+fn phoneTone(light: f32) f32 {
+    const shoulder = smooth((light - 91) / 3) * smooth((98 - light) / 3);
+    return light - 0.1 * shoulder;
+}
+
 // The local contrast pass can amplify noise and obscure faint edges.
 // Smooth small variations, but maintain the weakest differences in
 // textured areas. Neither term crosses a strong luminance edge.
@@ -102,9 +109,21 @@ fn refine(light: []const f32, i: usize, width: usize, original: f32, mode: Mode)
         correction += (light[j] - c) * (0.20 * weight(square, 0.00125) - 0.75 * weight(square, 0.00036));
     }
     const strength = energy / (energy + 4 * 0.0007 * 0.0007);
-    // The linear phone DNG already contains fine detail. Correct weak
-    // gradients without increasing the gain at stronger edges.
-    if (mode == .iphone) return c + 0.5 * strength * correction;
+    if (mode == .iphone) {
+        const base = c + 0.5 * strength * correction;
+        if (base <= 89) return base;
+        // Reinforce weak steps around the shoulder. Keep each pixel on
+        // its own side of the midpoint between distinct highlights.
+        const texture = smooth((base - 89) / 3) * smooth((100 - base) / 2);
+        var adjusted = base + texture * 0.5 * correction;
+        for (adjacent) |j| {
+            const v = light[j];
+            const midpoint = (c + v) * 0.5;
+            if (v < c) adjusted = @max(adjusted, midpoint);
+            if (v > c) adjusted = @min(adjusted, midpoint);
+        }
+        return phoneTone(adjusted);
+    }
     if (mode == .r6 or mode == .r6_plus) {
         const base = c + 0.5 * r6Weight(original, mode) * strength * correction;
         return if (mode == .r6) base + ridgeLift(light, adjacent, c, original) else base;
@@ -242,13 +261,41 @@ test "Monochrome refinement ignores row wraps and separates weak and medium step
     try std.testing.expectEqual(@as(f32, 59), refine(&light, 3, 3, 59, .q3));
 }
 
-test "Q3 and iPhone Monochrome exports leave constant fields unchanged" {
-    for ([_]u16{ 12000, 35000, 60000 }) |code| {
+test "iPhone highlight response is monotone and tapers before white" {
+    var last: f32 = 0;
+    for (1..10001) |i| {
+        const l = @as(f32, @floatFromInt(i)) / 100;
+        const adjusted = phoneTone(l);
+        try std.testing.expect(adjusted > last);
+        try std.testing.expect(adjusted <= l and l - adjusted <= 0.10001);
+        if (l <= 91 or l >= 98) try std.testing.expectEqual(l, adjusted);
+        last = adjusted;
+    }
+    try std.testing.expectEqual(@as(f32, 94.4), phoneTone(94.5));
+}
+
+test "iPhone highlight refinement preserves the direction of a one-code step" {
+    var light: [4]f32 = undefined;
+    for (&light, [_]u16{ 59994, 60000, 60001, 60007 }) |*v, code| {
+        const y = std.math.pow(f64, @as(f64, @floatFromInt(code)) / 65535, 461.0 / 256.0);
+        v.* = @floatCast(scene.toLab(@splat(y))[0]);
+    }
+    const left = refine(&light, 1, 4, light[1], .iphone);
+    const right = refine(&light, 2, 4, light[2], .iphone);
+    try std.testing.expect(left <= right);
+    std.mem.reverse(f32, &light);
+    try std.testing.expect(refine(&light, 1, 4, light[1], .iphone) >= refine(&light, 2, 4, light[2], .iphone));
+}
+
+test "Q3 and iPhone Monochrome apply only the tone response to constant fields" {
+    for ([_]u16{ 12000, 35000, 56000, 60000, 65534 }) |code| {
         const pixel: Pixel = .{ code, code, code, 212 };
         for ([_]Mode{ .q3, .iphone }) |mode| {
             var frame: [65 * 67]Pixel = @splat(pixel);
             try finish(std.testing.allocator, &frame, 65, mode);
-            for (frame) |p| try std.testing.expectEqual(pixel, p);
+            // 60000 is on the flat 0.1 L* portion of the phone shoulder.
+            const expected: Pixel = if (mode == .iphone and code == 60000) .{ 59909, 59909, 59909, pixel[3] } else pixel;
+            for (frame) |p| try std.testing.expectEqual(expected, p);
         }
     }
 }

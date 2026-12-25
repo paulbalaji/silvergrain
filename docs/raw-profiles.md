@@ -4953,6 +4953,33 @@ units, while the Main removed 149. Repeat on an independent shoot
 before extending this result to other scenes. Untouched import,
 Develop and unedited ProRAW exports are separate.
 
+On the same six exports, a follow-up lowered the highlights
+by up to 0.1 L* between L* 91 and 98. It reinforced weak detail over
+a wider range, limiting each adjustment at the midpoint between
+neighbours. Flat patches follow the same tone curve. The peak lands
+at L* 94 to 95 and the curve returns to the original white point.
+
+| iPhone Monochrome, three rear cameras | Before | After |
+|---|---:|---:|
+| Mean ΔE00 across six frames | 0.682833 | 0.680516 |
+| Mean linear Y SSIM | 0.997453 | 0.997536 |
+| Missed gradients | 604,267 | 597,770 |
+| Reversed gradients | 230,187 | 230,062 |
+| Spurious gradients | 3,829,916 | 3,815,398 |
+| RMS error in profile change from neutral (L*) | 0.843867 | 0.843100 |
+| One-stop RMS error (L*) | 0.961354 | 0.951896 |
+| One-stop errors ≥ 3 L* across 146,313,216 pixels | 5,502 | 5,488 |
+
+The six frames kept identical black and white masks and the same
+87,207 pixels at ΔE00 ≥ 3. Individual gradients still changed in
+both directions. For example, 7,920 missed gradients recovered and
+1,423 new misses appeared. Above L* 98, the RMS error in the change
+from neutral rose by 0.000020 L* across 6,880,708 pixels.
+
+All three one-stop comparisons used
+matching neutral captures at both exposures. This is a development
+set from one shoot. We have yet to verify other lighting and scenes.
+
 #### Check iPhone neutral at +1 EV
 
 The reference capture already exports a neutral frame with
