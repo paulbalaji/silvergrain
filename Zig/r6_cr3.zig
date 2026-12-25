@@ -10,6 +10,7 @@ pub const Frame = struct {
     cal: mosaic.Calibration,
     geometry: Geometry,
     planes: crx.Planes,
+    lens: []align(1) const u16,
 };
 
 pub fn read(data: []const u8) !Frame {
@@ -19,6 +20,7 @@ pub fn read(data: []const u8) !Frame {
         .cal = try calibration(camera.neutral, std.mem.bytesAsSlice(u16, boxes.color)),
         .geometry = try optics(camera.focal, std.mem.bytesAsSlice(u16, boxes.lens)),
         .planes = try crx.parse(boxes.raw),
+        .lens = std.mem.bytesAsSlice(u16, boxes.lens),
     };
 }
 

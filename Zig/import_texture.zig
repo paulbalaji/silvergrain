@@ -3,7 +3,7 @@ const std = @import("std");
 const Lab = [3]f64;
 const V = @Vector(3, f64);
 
-pub const Mode = enum { zr, a7iv };
+pub const Mode = enum { zr, a7iv, r6 };
 
 fn half(value: V) V {
     return value * @as(V, @splat(0.5));
@@ -15,6 +15,30 @@ fn square(value: f64) f64 {
 
 fn weak(delta: f64) f64 {
     return delta / (1 + 4 * square(delta));
+}
+
+// The second R6 lens resampling leaves a deficit at intermediate
+// frequencies. B is the separable [1, 2, 1] / 4 blur. B - B² vanishes
+// both on uniform areas and at axial Nyquist. Limit the lift to 2 L*.
+fn lensLightness(lab: []const Lab, width: usize, i: usize) Lab {
+    const x = i % width;
+    const y = i / width;
+    const height = lab.len / width;
+    const narrow = [5]f64{ 0, 1, 2, 1, 0 };
+    const wide = [5]f64{ 1, 4, 6, 4, 1 };
+    var band: f64 = 0;
+    for (0..5) |j| {
+        const row = @min((y + j) -| 2, height - 1) * width;
+        for (0..5) |k| {
+            const col = @min((x + k) -| 2, width - 1);
+            const weight = 16 * narrow[j] * narrow[k] - wide[j] * wide[k];
+            band += weight * (lab[row + col][0] - lab[i][0]);
+        }
+    }
+    const delta = band / 512;
+    var result = lab[i];
+    result[0] += delta / @sqrt(1 + square(delta / 2));
+    return result;
 }
 
 // Strips contain the entire crop width and two extra rows on each side,
@@ -35,6 +59,7 @@ pub fn adjust(lab: []const Lab, width: usize, i: usize, first_row: usize, mode: 
     const light = center[0];
     const low = @min(light, up[0], down[0], left[0], right[0]);
     switch (mode) {
+        .r6 => return lensLightness(lab, width, i),
         .zr => if (low <= 50 or light >= 92) return lab[i],
         .a7iv => if (low <= 56 or light >= 97) return lab[i],
     }
@@ -91,6 +116,20 @@ pub fn adjust(lab: []const Lab, width: usize, i: usize, first_row: usize, mode: 
         result[k] += chroma * (-14 * near[k] + 4 * far[k] + 8 * phase[k] + 6 * colour[k]) / 64;
     }
     return result;
+}
+
+test "R6 lens detail restores mid frequencies without shifting chroma or one-pixel stripes" {
+    var pixels: [25]Lab = @splat(.{ 40, 3, -5 });
+    try std.testing.expectEqual(pixels[0], adjust(&pixels, 5, 0, 0, .r6));
+    for (&pixels, 0..) |*pixel, i| pixel[0] = if ((i % 5) % 2 == 0) 64 else 32;
+    try std.testing.expectEqual(pixels[12], adjust(&pixels, 5, 12, 0, .r6));
+    @memset(&pixels, .{ 40, 3, -5 });
+    pixels[12][0] = 56;
+    // Impulse gain (4/16 - 36/256) / 2 before rolloff.
+    const delta: f64 = 0.875;
+    const result = adjust(&pixels, 5, 12, 0, .r6);
+    try std.testing.expectApproxEqAbs(56 + delta / @sqrt(1 + square(delta / 2)), result[0], 1e-12);
+    try std.testing.expectEqualSlices(f64, pixels[12][1..], result[1..]);
 }
 
 test "ZR detail respects both axes and the original row phase" {

@@ -52,6 +52,76 @@ fn reconstruct(allocator: std.mem.Allocator, raw: []u16, neutral: RGB) ![]Pixel 
     return rgb;
 }
 
+const Transform = @import("profile_probe.zig").Transform;
+fn cameraTransform(p: @import("dcp.zig").Profile, neutral: RGB, diagonal: RGB, signature: []const u8) !Transform {
+    if (!std.mem.eql(u8, p.calibration_signature, signature) or p.curve != null or p.disable_black)
+        return error.InvalidProfile;
+    var reference: RGB = undefined;
+    for (&reference, neutral, diagonal) |*n, v, factor| {
+        if (!std.math.isFinite(factor) or factor <= 0) return error.InvalidProfile;
+        n.* = v / factor;
+    }
+    const temperature = try @import("dcp_neutral.zig").infer(p, reference);
+    return Transform.init(p, "Canon EOS R6 Mark III", temperature, neutral);
+}
+
+// Edited lens-on controls, automatic CA off. A Color Look selects the
+// default sharpening and colour noise settings. Neutral has both at zero.
+export fn sg_r6_lens(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
+    if (w != camera.width or h != camera.height) return 1;
+    const file = cr3.read(bytes[0..len]) catch return 1;
+    const lens = @import("r6_lens.zig").fit(file.lens) catch return 1;
+    const cal = file.cal;
+    const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 4;
+    if (!sdr.supportsLook(p.name)) return 4;
+    const transform = cameraTransform(p, cal.neutral, cal.diagonal, cal.signature) catch return 4;
+    const ev = cal.baseline + p.exposure_offset;
+    if (!(ev >= 0 and ev <= 32)) return 4;
+    const ramp = @exp2(ev);
+    const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
+    const look = sdr.readLook(table, table_len, points, points_len, false) catch return 8;
+    defer if (look) |l| l.deinit();
+
+    const allocator = std.heap.page_allocator;
+    const filtered = allocator.alloc(Pixel, count) catch return 5;
+    defer allocator.free(filtered);
+    const floor = blk: {
+        const pixels = allocator.alloc(Pixel, count) catch return 5;
+        defer allocator.free(pixels);
+        {
+            const raw = crx.decode(allocator, file.planes) catch return 1;
+            const rgb = reconstruct(allocator, raw, cal.neutral) catch return 1;
+            defer allocator.free(rgb);
+            camera.correct(allocator, rgb, pixels, file.geometry.planes, file.geometry.radius, lens) catch return 5;
+        }
+        const black = sdr.estimateBlack(allocator, pixels, w, cal.neutral) catch return 5;
+        @import("camera_chroma.zig").cross(pixels, filtered, w, 0, transform.neutral, true) catch return 5;
+        break :blk black;
+    };
+    var response: profile.Response = undefined;
+    profile.sg_fitted_response(&response);
+    const decode = if (look != null) allocator.create([65536]f64) catch return 5 else null;
+    defer if (decode) |t| allocator.destroy(t);
+    if (decode) |t| sdr.decodeTable(t);
+    const job = sdr.Render{
+        .sensor = .{ .r6 = patch },
+        .treatment = if (look != null) .imported else .prophoto,
+        .import_iso = 100,
+        .texture = if (look != null) .r6 else null,
+        .look = look,
+        .camera = filtered,
+        .rgba = rgba[0..count],
+        .width = w,
+        .transform = transform,
+        .ramp = ramp,
+        .response = &response,
+        .black = @min(1.0 / 256.0, floor * ramp),
+        .decode = decode,
+    };
+    job.render() catch return 5;
+    return 0;
+}
+
 fn expand(pixels: [][4]u16) void {
     // Expand backwards so no unread RGB values are overwritten.
     const packed_rgb: [*]const Pixel = @ptrCast(pixels.ptr);
@@ -165,17 +235,9 @@ export fn sg_r6_render(
     if (output_count != count or !(floor >= 0 and std.math.isFinite(floor)) or
         !std.mem.eql(f64, &planes[1], &.{ 1, 0, 0, 0 })) return 1;
     const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 2;
-    if (!std.mem.eql(u8, p.calibration_signature, std.mem.span(signature)) or
-        p.curve != null or p.disable_black) return 2;
-    var reference: RGB = undefined;
-    for (&reference, neutral.*, diagonal.*) |*n, v, factor| {
-        if (!std.math.isFinite(factor) or factor <= 0) return 2;
-        n.* = v / factor;
-    }
+    const transform = cameraTransform(p, neutral.*, diagonal.*, std.mem.span(signature)) catch return 2;
     const ev = baseline + p.exposure_offset;
     if (!(ev >= 0 and ev <= 32)) return 2;
-    const temperature = @import("dcp_neutral.zig").infer(p, reference) catch return 2;
-    const transform = @import("profile_probe.zig").Transform.init(p, "Canon EOS R6 Mark III", temperature, neutral.*) catch return 2;
     const ramp = @exp2(ev + @as(f64, if (perturbed) 1 else 0));
     const look = sdr.readLook(table, table_len, points, points_len, mono) catch return 3;
     defer if (look) |l| l.deinit();
@@ -378,4 +440,12 @@ test "R6 Color bounds the post-detail change and preserves channel order" {
     try std.testing.expectEqual(@as(Pixel, @splat(65519)), pixels[2]);
     try std.testing.expectEqual(Pixel{ 65518, 65519, 65519 }, pixels[3]);
     try std.testing.expectEqual(Pixel{ 0, 61440, 65279 }, pixels[4]);
+}
+
+test "R6 lens controls reject invalid dimensions and non-CR3 data before writing" {
+    var pixel: [4]u16 = @splat(42);
+    for ([_]usize{ 0, camera.width }) |w| {
+        try std.testing.expectEqual(@as(c_int, 1), sg_r6_lens("II", 2, "", 0, @ptrCast(&pixel), w, camera.height, null, 0, null, 0));
+    }
+    try std.testing.expectEqual([4]u16{ 42, 42, 42, 42 }, pixel);
 }

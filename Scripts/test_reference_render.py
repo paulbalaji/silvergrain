@@ -395,6 +395,26 @@ class SDRTests(unittest.TestCase):
     def test_q3_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.check_sdr_inputs(b"Expected a supported full-size Q3 DNG")
 
+    def test_r6_lens_requires_an_original_and_neutral_or_color_at_zero(self):
+        self.command[-1] = "--r6-lens"
+        raw, dcp, look = (self.root / name for name in ("bad.CR3", "bad.dcp", "look.xmp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, self.output]
+        usage = b"--r6-lens ORIGINAL.CR3 PROFILE.dcp NEW.tif [COLOR.xmp]"
+        self.assertIn(usage, self.reject(raw.with_suffix(".dng"), dcp, self.output))
+        for extra in (("--perturbed",), (look, "--perturbed"), (look, "--replay-source"), (look, look), ("--import",)):
+            self.assertIn(usage, self.reject(*args, *extra))
+        look.write_text(MONO)
+        self.assertIn(b"only neutral or Adobe Color", self.reject(*args, look))
+        look.write_text(COLOR)
+        for extra in ((), (look,)):
+            self.assertIn(b"R6 Mark III CR3 with a supported RF lens table", self.reject(*args, *extra))
+        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg")))
+        self.output.write_bytes(b"keep")
+        self.assertIn(b"already exists", self.reject(*args))
+        self.assertEqual(self.output.read_bytes(), b"keep")
+
     def test_r6_sdr_requires_cr3_or_converted_dng_and_rejects_import(self):
         for mode in ("--r6-import", "--r6-probe"):
             self.command[-1] = mode

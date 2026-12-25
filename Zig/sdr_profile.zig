@@ -329,7 +329,12 @@ pub const Render = struct {
         // The converted 5D Mark IV reports 1.20. Use the wider kernel
         // only for the second import pass, restoring pre-sharpen chroma.
         const canon_detail = self.sensor == .canon5d4 and self.sensor.canon5d4 != null;
-        const sharpness: f64 = if (self.sensor == .a7iv) 1.33 else if (canon_detail) 1.20 else 1;
+        const sharpness: f64 = switch (self.sensor) {
+            .a7iv => 1.33,
+            .r6 => 1.25, // BaselineSharpness on the paired ISO 100 conversions.
+            .canon5d4 => if (canon_detail) 1.20 else 1,
+            else => 1,
+        };
         const halo = w * @as(usize, if (sharpness > 1) 4 else 2);
         const first = start -| halo;
         const last = @min(self.camera.len, end + halo);
@@ -389,8 +394,8 @@ pub const Render = struct {
         }
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
             const code = switch (self.sensor) {
-                .q3, .a7iv, .zr => sharpenLightness(table, original, sharp),
-                .iphone, .r6 => unreachable,
+                .q3, .a7iv, .zr, .r6 => sharpenLightness(table, original, sharp),
+                .iphone => unreachable,
                 .canon5d4 => if (canon_detail) sharpenLightness(table, original, sharp) else sharp,
                 .gr3, .gr3_shoulder => sharp,
             };
@@ -1773,11 +1778,12 @@ test "imports at both sharpening radii match one continuous pass across every wo
     try std.testing.expectEqualSlices([4]u16, &expected, &actual);
     job.q3_detail_pass = false;
     const patch = job.sensor.q3;
-    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .iso500 }, .{ .gr3 = .replay }, .{ .gr3 = .detail }, .{ .canon5d4 = null }, .{ .canon5d4 = patch } }) |sensor| {
+    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .r6 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .iso500 }, .{ .gr3 = .replay }, .{ .gr3 = .detail }, .{ .canon5d4 = null }, .{ .canon5d4 = patch } }) |sensor| {
         job.sensor = sensor;
         job.texture = switch (sensor) {
             .a7iv => .a7iv,
             .zr => .zr,
+            .r6 => .r6,
             else => null,
         };
         job.ramp = if (sensor == .gr3) @exp2(-0.5) else 1;

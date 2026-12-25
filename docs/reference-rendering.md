@@ -1960,6 +1960,15 @@ within batches showed two scales of variation. In 318 comparisons,
 These comparisons share exports. Keep all 12 files out of untouched
 scores and check controlled settings separately.
 
+Converting the original to a lossless DNG did not restore repeatability.
+We ran A, B and Photography Blog 40 as alternating CR3 and verified
+conversion pairs in one batch with matching readbacks. Untouched repeats
+differed at 258, 259 and 109 pixels on the originals and 333, 184 and
+120 pixels on the conversions, respectively, out of 32,294,400 per frame.
+Peak change was 101 RGB16 codes. All six neutral pairs repeated exactly.
+Neutral also matched across file formats on all three scenes. Keep the
+[edited lens comparison](raw-profiles.md#correct-r6-lens-distortion-and-shading-from-the-cr3) separate.
+
 In the forward and reverse sweeps on these two scenes, all 48
 pairwise comparisons with automatic lateral CA off were exact.
 All 48 with it on differed. Each count covers two orders, two

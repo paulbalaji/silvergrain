@@ -908,7 +908,7 @@ Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" color.tif "$color_xmp"
 Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" mono.tif "$mono_xmp"
 ```
 
-The app and RenderPairs decode both formats in Zig without LibRaw. They retain four columns and two rows outside the active area for relative Bayer interpolation, apply the per-channel warp and write the 6960 × 4640 crop in 16-bit ProPhoto RGB. The DNG supplies AsShotNeutral, calibration and the exposure offset. The [original CR3 path](#compare-an-original-r6-mark-iii-cr3) uses Canon metadata. Both skip optional distortion and shading corrections and Develop edits. When a conversion retains the recognized Canon MakerNote layout, conflicting body, quality or RF lens identifiers rule it out. Missing private data does not rule out a conversion. C-RAW remains unsupported.
+The app and RenderPairs decode both formats in Zig without LibRaw. They retain four columns and two rows outside the active area for relative Bayer interpolation, apply the per-channel warp and write the 6960 × 4640 crop in 16-bit ProPhoto RGB. The DNG supplies AsShotNeutral, calibration and the exposure offset. The [original CR3 path](#compare-an-original-r6-mark-iii-cr3) uses Canon metadata. These commands skip optional distortion and shading corrections and Develop edits. Use [the separate lens comparison](#correct-r6-lens-distortion-and-shading-from-the-cr3) on an original CR3 to test distortion and shading. When a conversion retains the recognized Canon MakerNote layout, conflicting body, quality or RF lens identifiers rule it out. Missing private data does not rule out a conversion. C-RAW remains unsupported.
 
 Native Monochrome [approximates +8 Clarity at 0 and +1 EV](#check-r6-mark-iii-monochrome-contrast). Append `--replay-source` to the Monochrome command for the earlier comparison below. Put it before `--perturbed` for the +1 EV replay. Both replay commands skip native local contrast.
 
@@ -1704,9 +1704,79 @@ camera RGB before warping. All 390,992,448 samples agreed. This check
 leaves the two interpolated channels per site untested. The decoder
 does not read CR3 files or change desktop import.
 
+### Correct R6 lens distortion and shading from the CR3
+
+Use RenderPairs on the same upright, full-size ISO 100 RAW CR3s as
+[`--r6-sdr`](#export-a-controlled-r6-mark-iii-tiff). Supply the local
+Adobe Standard DCP for this camera. Adding the local Adobe Color XMP
+also selects default detail. Both commands write a new 6960 × 4640
+ProPhoto RGB16 TIFF at 0 EV.
+
+```sh
+Scripts/zig.sh render -- --r6-lens "$cr3" "$canon_dcp" neutral-lens.tif
+Scripts/zig.sh render -- --r6-lens "$cr3" "$canon_dcp" color-lens.tif "$color_xmp"
+```
+
+These are edited controls with lens profile correction on and automatic
+lateral CA off. Compare against `N10` (neutral) and `I10` (Adobe Color,
+sharpening 40, luminance noise reduction 0, colour noise reduction 25)
+in the [lens sweep](reference-rendering.md#diagnose-lens-repeatability).
+Check that each triplicate repeats exactly before scoring. Use a separate
+comparison for each sweep order. Monochrome, exposure changes and DNG
+input remain available through `--r6-sdr` with optional lens correction off.
+
+The [lens reader](../Zig/r6_lens.zig) fits radial displacement at the
+original Canon sample radii. It applies the corner scale before converting
+the four rounded coefficients to units of the crop half-diagonal. For
+shading it uses the running minimum illumination and keeps the full
+segment enclosing the mapped corner. Retained illumination must be at
+least 1/8. The four coefficients and all retained knots agreed with the
+six-decimal embedded models on 15 paired conversions across the RF20mm,
+RF45mm and RF50mm. The command needs only the CR3 and local profiles.
+
+The first warp corrects the colour planes and retains two real pixels
+beyond each crop edge. The second warp applies distortion and shading
+before black estimation. A first Adobe Color trial lost luminance detail
+on three of the four RF20mm scenes. On samples from A, B and 40, the
+largest contrast deficit was at intermediate spatial frequencies. After
+sharpening, add half the difference between one and two passes of the
+separable [1, 2, 1] / 4 blur on D50 L*. Limit the adjustment smoothly
+to two L* units, retain a* and b* and protect RGB16 endpoints.
+
+We checked six public scenes in Lightroom Classic 16.1, process 15.4.
+A and B are the RF50mm and RF45mm examples below. Photography Blog
+40, 37, 32 and 33 use the RF20mm. All 24 triplicates repeated exactly.
+Five forward and reverse pairs also matched across runs, leaving 19
+distinct targets. These are historical controls. The Look files were
+not hashed at capture.
+
+The earlier DHT/DCB path used paired DNG metadata, measured tone for
+A and B neutral, and fitted tone for the other ten outputs. The CR3
+path uses relative Bayer reconstruction and fitted tone throughout.
+This comparison covers the complete recipes. Both passed all 24
+comparisons. Each treatment includes six scenes in two switch orders
+with 32,294,400 pixels per comparison.
+
+| Full-frame measure | Earlier neutral | CR3 neutral | Earlier Adobe Color | CR3 Adobe Color |
+|---|---:|---:|---:|---:|
+| Average mean ΔE00 | 0.696106 | 0.473683 | 0.670652 | 0.609778 |
+| Highest p95 ΔE00 | 2.061335 | 1.693341 | 2.362911 | 1.987880 |
+| Pixels at ΔE00 ≥ 3 across 12 comparisons | 5,591,415 | 2,540,893 | 5,928,587 | 3,706,635 |
+| Lowest linear Y SSIM | 0.998378 | 0.998706 | 0.995148 | 0.996398 |
+| Highest linear Y RMSE | 0.008605 | 0.008529 | 0.010192 | 0.008993 |
+
+All five measures improved on each full-frame comparison. All 216
+required tiles and 1,846 of 1,848 extra tiles aligned at zero. One
+extra tile on 40 remained ambiguous in both Adobe Color runs. Local
+errors remain. In the reverse run, the top-right 512 × 512 box on
+40 improved from p95 3.4841 to 3.3896. Its bottom-left box had
+205 pixels at ΔE00 ≥ 3, up from 179. The centre box on B had mean
+ΔE00 1.2093 in the forward run. This remains an offline comparison.
+[Untouched repeats still differ](reference-rendering.md#check-both-r6-mark-iii-reference-states).
+
 ### Read embedded R6 Mark III lens corrections
 
-The offline renderer can apply distortion and shading from the matching
+The Python renderer in `Scripts/profile_render.py` can apply distortion and shading from the matching
 converted DNG with `--r6-lens`. The original tests used CR3 camera samples.
 This was checked on two upright, full-size EOS R6 Mark III frames.
 A used the RF50mm F1.4 L VCM at f/7.1 and B the RF45mm F1.2 STM at

@@ -12,28 +12,45 @@ pub fn prepare(allocator: std.mem.Allocator, camera: []const Camera, pixels: []C
 }
 
 fn prepareCrop(allocator: std.mem.Allocator, camera: []const Camera, pixels: []Camera, comptime w: usize, comptime h: usize, planes: [3][4]f64, radius: f64, neutral: [3]f64) !f64 {
+    try warpCrop(allocator, camera, pixels, w, h, 0, planes, radius);
+    return sdr.estimateBlack(allocator, pixels, w, neutral);
+}
+
+// The second, common-plane warp needs two actual neighbours beyond each crop edge.
+pub fn correct(allocator: std.mem.Allocator, camera: []const Camera, pixels: []Camera, planes: [3][4]f64, radius: f64, lens: @import("r6_lens.zig").Lens) !void {
+    if (pixels.len != width * height) return error.InvalidDimensions;
+    const padded = try allocator.alloc(Camera, (width + 4) * (height + 4));
+    defer allocator.free(padded);
+    try warpCrop(allocator, camera, padded, width, height, 2, planes, radius);
+    const r = std.math.hypot(@as(f64, width / 2), height / 2);
+    if (@import("sony_ca.zig").sg_lens_profile(padded.ptr, width, height, pixels.ptr, 0, height, width / 2, height / 2, r, &lens.radial, null, &lens.points, lens.count) != 0)
+        return error.InvalidWarp;
+}
+
+fn warpCrop(allocator: std.mem.Allocator, camera: []const Camera, pixels: []Camera, comptime w: usize, comptime h: usize, comptime margin: usize, planes: [3][4]f64, radius: f64) !void {
     // The crop has 10 active pixels above and left, 12 below and right.
     // DHT/DCB used another four columns and two rows outside ActiveArea.
     const origin = 10;
     const aw = w + origin + 12;
     const ah = h + origin + 12;
     const stride = aw + 4;
-    if (pixels.len != w * h or camera.len != stride * (ah + 2)) return error.InvalidDimensions;
+    const cols = w + 2 * margin;
+    const rows = h + 2 * margin;
+    if (pixels.len != cols * rows or camera.len != stride * (ah + 2)) return error.InvalidDimensions;
 
     // Limit the cubic footprint to ActiveArea while retaining the original stride.
     const active = camera[2 * stride + 4 ..];
-    const row = try allocator.alloc([3]f32, w);
+    const row = try allocator.alloc([3]f32, cols);
     defer allocator.free(row);
     const cx: f64 = @floatFromInt(origin + w / 2);
     const cy: f64 = @floatFromInt(origin + h / 2);
-    for (0..h) |y| {
-        if (warp.warpCameraStrided(active.ptr, aw, ah, stride, row.ptr, origin, origin + y, w, 1, cx, cy, radius, &planes) != 0)
+    for (0..rows) |y| {
+        if (warp.warpCameraStrided(active.ptr, aw, ah, stride, row.ptr, origin - margin, origin - margin + y, cols, 1, cx, cy, radius, &planes) != 0)
             return error.InvalidWarp;
-        for (pixels[y * w ..][0..w], row) |*pixel, codes| {
+        for (pixels[y * cols ..][0..cols], row) |*pixel, codes| {
             inline for (0..3) |c| pixel[c] = warp.quantize(std.math.clamp(codes[c], 0, 65535));
         }
     }
-    return sdr.estimateBlack(allocator, pixels, w, neutral);
 }
 
 const identity: [3][4]f64 = @splat(.{ 1, 0, 0, 0 });
@@ -73,4 +90,22 @@ test "R6 cubic rounds ties to even and clamps overshoot before camera filtering"
     try std.testing.expectEqual(Camera{ 65535, 0, 0 }, pixels[3]);
     planes[0][0] = 6;
     try std.testing.expectError(error.InvalidWarp, prepareCrop(alloc, &input, &pixels, 4, 4, planes, 20, @splat(1)));
+}
+
+test "R6 common warp reads real margins without moving the optical centre" {
+    const stride = 52;
+    var input: [stride * 34]Camera = undefined;
+    for (&input, 0..) |*p, i| p.* = @splat(@intCast(i));
+    var crop: [26 * 10]Camera = undefined;
+    var padded: [30 * 14]Camera = undefined;
+    var planes = identity;
+    planes[0][0] = 1.05;
+    planes[2][1] = -0.01;
+    try warpCrop(std.testing.allocator, &input, &crop, 26, 10, 0, planes, 32);
+    try warpCrop(std.testing.allocator, &input, &padded, 26, 10, 2, planes, 32);
+    for (0..10) |row| {
+        try std.testing.expectEqualSlices(Camera, crop[26 * row ..][0..26], padded[30 * (row + 2) + 2 ..][0..26]);
+    }
+    try std.testing.expectEqual(input[10 * stride + 12][1], padded[0][1]);
+    try std.testing.expectEqual(input[23 * stride + 41][1], padded[padded.len - 1][1]);
 }

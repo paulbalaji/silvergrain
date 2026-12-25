@@ -58,7 +58,7 @@ import Grain
             return
         }
         if CommandLine.arguments.dropFirst().first?.hasPrefix("--r6-") == true {
-            FileHandle.standardError.write(Data("R6 Mark III supports --r6-sdr at 0 or +1 EV only.\n".utf8))
+            FileHandle.standardError.write(Data("R6 Mark III supports --r6-sdr at 0 or +1 EV only, or --r6-lens at 0 EV.\n".utf8))
             exit(1)
         }
         if let mode = CommandLine.arguments.dropFirst().first, mode == "--find-original" || mode == "--relink" {

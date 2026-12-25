@@ -17,6 +17,7 @@ enum NativeExport {
         case gr3Import = "--gr3-import"
         case gr3ImportDetail = "--gr3-import-detail"
         case r6SDR = "--r6-sdr"
+        case r6Lens = "--r6-lens"
         case eos5d4SDR = "--5d4-sdr"
         case eos5d4ColorDetail = "--5d4-color-detail"
         case eos5d4Import = "--5d4-import"
@@ -41,7 +42,7 @@ enum NativeExport {
                 isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport
         }
         var camera: String {
-            if self == .r6SDR { return ProfileCamera.r6.rawValue }
+            if self == .r6SDR || self == .r6Lens { return ProfileCamera.r6.rawValue }
             if isPhone { return "iPhone 18 Pro" }
             if isZR { return "Nikon ZR" }
             if is5D4 { return "5D Mark IV" }
@@ -65,7 +66,13 @@ enum NativeExport {
         let replaySource = inputs.last == "--replay-source"
         let arguments = inputs.dropLast(replaySource ? 1 : 0)
         let monoNeutral = mode == .iphoneSDR && arguments.last == "--mono-neutral"
-        if mode == .r6SDR {
+        if mode == .r6Lens {
+            guard !replaySource, !perturbed, (3...4).contains(arguments.count),
+                  !arguments.contains(where: { $0.hasPrefix("--") }),
+                  URL(fileURLWithPath: arguments[0]).pathExtension.lowercased() == "cr3" else {
+                throw Failure("Expected --r6-lens ORIGINAL.CR3 PROFILE.dcp NEW.tif [COLOR.xmp]")
+            }
+        } else if mode == .r6SDR {
             guard arguments.count == 4 || (!replaySource && arguments.count == 3),
                   !arguments.contains(where: { $0.hasPrefix("--") }),
                   ["cr3", "dng"].contains(URL(fileURLWithPath: arguments[0]).pathExtension.lowercased()) else {
@@ -151,7 +158,7 @@ enum NativeExport {
         if mode == .eos5d4ColorDetail && look?.name != "Adobe Color" {
             throw Failure("\(mode.rawValue) requires Adobe Color.")
         }
-        if mode == .a7ivSDRNoise, let look, look.name != "Adobe Color" {
+        if mode == .a7ivSDRNoise || mode == .r6Lens, let look, look.name != "Adobe Color" {
             throw Failure("\(mode.rawValue) accepts only neutral or Adobe Color.")
         }
         if mode == .a7ivMonoNoise && look?.monochrome != true {
@@ -183,6 +190,7 @@ enum NativeExport {
         case .q3ImportDetail: "relative + import detail"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
+        case .r6Lens: "relative + lens profile · automatic CA off"
         case .q3SDR, .r6SDR: replaySource ? "relative replay source" : "relative"
         case .eos5d4SDR where replaySource, .a7ivSDR where replaySource: "directional replay source"
         case .eos5d4SDR, .eos5d4Import: "directional (adaptive on qualifying upright ISO 100 scenes)"
@@ -232,7 +240,7 @@ enum NativeExport {
         let dcp = try Imaging.readCameraFile(URL(fileURLWithPath: profile), limit: 64 << 20)
         let camera: ProfileCamera? = switch mode {
         case .eos5d4SDR, .eos5d4Import, .eos5d4ColorDetail: .canon5d4
-        case .r6SDR: .r6
+        case .r6SDR, .r6Lens: .r6
         case .gr3SDR, .gr3Import, .gr3ImportDetail: .gr3
         case .a7ivSDR, .a7ivImport: .a7iv
         case .zrSDR, .zrImport: .zr
@@ -244,7 +252,7 @@ enum NativeExport {
         if let camera {
             return (try Imaging.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look, imported: mode.isImport,
                                                   detail: mode == .gr3ImportDetail || mode == .eos5d4ColorDetail,
-                                                  perturbed: perturbed,
+                                                  perturbed: perturbed, r6Lens: mode == .r6Lens,
                                                   monoNeutral: monoNeutral, replaySource: replaySource,
                                                   sonyShading: shading), nil, nil)
         }

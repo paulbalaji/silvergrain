@@ -151,8 +151,11 @@ extension Imaging {
     // and a one-stop adjustment with these decoders.
     package static func renderProfileTIFF(_ raw: Data, camera: ProfileCamera, dcp: Data, look: SDRLook?,
                                           imported: Bool = false, detail: Bool = false,
-                                          perturbed: Bool = false, monoNeutral: Bool = false,
+                                          perturbed: Bool = false, r6Lens: Bool = false, monoNeutral: Bool = false,
                                           replaySource: Bool = false, sonyShading: SonyShading? = nil) throws -> CGImage {
+        if r6Lens && (camera != .r6 || perturbed || replaySource || (look != nil && look?.name != "Adobe Color")) {
+            throw Failure("R6 Mark III lens correction requires neutral or Adobe Color at 0 EV.")
+        }
         if imported && !camera.supportsImportDetail {
             throw ExportProfile.importUnavailable
         }
@@ -219,6 +222,10 @@ extension Imaging {
                                                   table.baseAddress, table.count, points, curve.count, mono,
                                                   imported, perturbed, detail, replaySource)
                             case .r6:
+                                if r6Lens {
+                                    return sg_r6_lens(source, bytes.count, profile, input.count, rgba, width, height,
+                                                      table.baseAddress, table.count, points, curve.count)
+                                }
                                 return sg_r6_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                  table.baseAddress, table.count, points, curve.count, mono, perturbed, replaySource)
                             case .q3:
@@ -261,6 +268,7 @@ extension Imaging {
             }
             switch status {
             case 0: break
+            case 1 where r6Lens: throw Failure("Expected an upright ISO 100 R6 Mark III CR3 with a supported RF lens table.")
             case 1 where camera == .r6: throw ProfileCamera.invalidR6
             case 1 where camera == .iphone: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
             case 1 where camera == .a7iv: throw Failure("Expected a supported upright full-size α7 IV ARW.")
