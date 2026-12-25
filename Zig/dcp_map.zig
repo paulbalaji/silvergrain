@@ -88,7 +88,7 @@ pub fn applyDual(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: 
     return applyMap(first, second, weightFirst, rgb, .standard);
 }
 
-pub const LookMode = enum { standard, iphone, iphone_plus_one, zr };
+pub const LookMode = enum { standard, iphone, iphone_plus_one, zr, zr_plus_one };
 
 pub fn applyLook(table: anytype, rgb: [3]f64, mode: LookMode) [3]f64 {
     return applyMap(table, table, 1, rgb, mode);
@@ -140,7 +140,11 @@ fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f6
             var weight = (11.0 / 16.0) * fade((value - 0.01) / 0.015) * (1 - 15 * value) * extra;
             // The ZR controls lose weak colour edges close to black and
             // gray. Ramp up over one saturation cell and half a value cell.
-            if (mode == .zr) weight *= @min(1, 15 * sat) * @min(1, 30 * value);
+            const zr = mode == .zr or mode == .zr_plus_one;
+            if (zr) weight *= @min(1, 15 * sat) * @min(1, 30 * value);
+            // At +1 EV a given value comes from half the sensor signal.
+            // Delay the correction so lifted near-black colours stay stable.
+            if (mode == .zr_plus_one) weight *= fade((value - 0.025) / 0.025);
             const delta = @abs(hue * 60 - 185);
             var distance = @min(delta, 360 - delta) / 12.5;
             if (mode == .iphone_plus_one) {
@@ -154,7 +158,7 @@ fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f6
             adjustment[0] += weight * fade(distance) * (axis[0] - adjacent[0]);
             const before = unit(sat * adjustment[1]);
             adjustment[1] += weight * (axis[1] - adjacent[1]);
-            if (mode == .zr) {
+            if (zr) {
                 // Reducing saturation at fixed peak brightens these shadows.
                 // Preserve the midpoint of the RGB range, V * (2 - S) / 2.
                 adjustment[2] *= (2 - before) / (2 - unit(sat * adjustment[1]));
@@ -213,7 +217,7 @@ test "iPhone Color extends only the dark neutral node of the linear Look" {
     const rise = 0.002 * (1 - share);
     try expectRGB(.{ 0.04, 0.04 - rise, 0.04 - rise * (0.5 + 2 * share) }, applyLook(table, dim, .iphone));
     for ([_][3]f64{ @splat(0), @splat(0.02), .{ 0.01, 0.0095, 0.0095 }, .{ 0.1, 0.095, 0.095 }, .{ 0.02, 0.04, 0.02 }, .{ 0.04, 0.035, 0.035 } }) |rgb|
-        for ([_]LookMode{ .iphone, .iphone_plus_one, .zr }) |mode| try expectRGB(apply(table, rgb), applyLook(table, rgb, mode));
+        for ([_]LookMode{ .iphone, .iphone_plus_one, .zr, .zr_plus_one }) |mode| try expectRGB(apply(table, rgb), applyLook(table, rgb, mode));
 }
 
 test "iPhone Color at +1 EV limits the extra rotation in dim weak chroma" {
@@ -324,13 +328,22 @@ test "ZR weak colour correction preserves the RGB midpoint through the first sha
     // At V=0.02 and S=0.03 both ramps apply. The extra weight is
     // 0.01908722 on top of the ordinary neutral-node weight of 0.385.
     try expectRGB(.{ 0.019994222187064186, 0.01992565522184778, 0.019636777812935814 }, applyLook(table, .{ 0.02, 0.0194, 0.0194 }, .zr));
-    for ([_]f64{ 0.02, 0.04 }) |value| {
+    for ([_]f64{ 0.02, 0.025, 0.04, 0.05 }) |value| {
         for ([_]f64{ 0.03, 0.08 }) |sat| {
             const rgb = [3]f64{ value, value * (1 - sat), value * (1 - sat) };
             const plain = apply(table, rgb);
             const corrected = applyLook(table, rgb, .zr);
             const a: @Vector(3, f64) = plain;
             const b: @Vector(3, f64) = corrected;
+            const lifted = applyLook(table, rgb, .zr_plus_one);
+            if (value <= 0.025) {
+                try expectRGB(plain, lifted);
+            } else if (value >= 0.05) {
+                try expectRGB(corrected, lifted);
+            } else {
+                const v: @Vector(3, f64) = lifted;
+                try std.testing.expect(@reduce(.Max, v) < @reduce(.Max, a) and @reduce(.Max, v) > @reduce(.Max, b));
+            }
             try std.testing.expect(@reduce(.Max, b) < @reduce(.Max, a));
             try std.testing.expectApproxEqAbs(@reduce(.Max, a) + @reduce(.Min, a), @reduce(.Max, b) + @reduce(.Min, b), 1e-12);
         }

@@ -425,8 +425,12 @@ pub const Render = struct {
                 }
                 const mode: detail.Mode = if (self.sensor == .gr3_shoulder)
                     .gr3
-                else if (self.look != null and self.look.?.mode == .zr)
-                    .zr
+                else if (self.look) |look|
+                    switch (look.mode) {
+                        .zr => .zr,
+                        .zr_plus_one => .zr_plus_one,
+                        else => .standard,
+                    }
                 else
                     .standard;
                 if (detail.render(input, output, self.width, (start - first) / self.width, mode) != 0) return;
@@ -697,8 +701,8 @@ pub export fn sg_zr_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     defer if (look) |l| l.deinit();
     const input = zr.parse(bytes[0..len]) catch return 1;
     if (look) |*l| {
-        // Only the controlled 0 EV Color pairs support the ZR shadow pass.
-        if (!mono and !imported and !perturbed and (dng.importIso(input.root) catch 0) == 100) l.mode = .zr;
+        if (!mono and !imported and (dng.importIso(input.root) catch 0) == 100)
+            l.mode = if (perturbed) .zr_plus_one else .zr;
     }
     const iso = if (imported) dng.importIso(input.root) catch return 9 else 0;
     const p = profiles.parse(dcp[0..dcp_len]) catch return 4;

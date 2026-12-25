@@ -4215,7 +4215,7 @@ one band.
 
 All six scenes informed the tuning. They share a shoot and zoom lens.
 Keep independent shoots, other ISOs and other lenses open. Untouched
-import, neutral, Adobe Monochrome and +1 EV use the previous paths.
+import, neutral and Adobe Monochrome use separate paths.
 
 #### Compare Nikon ZR at +1 EV
 
@@ -4245,7 +4245,7 @@ pixel for pixel on five frames across runs. On the first frame,
 differed. Both runs passed separately for each profile on that frame.
 Count it once.
 
-The following results predate the [ISO 100 Monochrome correction](#check-local-contrast-on-zr-monochrome).
+The following results predate the [Color shadow correction at +1 EV](#check-zr-shadow-colour-at-plus-one-ev) and the [ISO 100 Monochrome correction](#check-local-contrast-on-zr-monochrome).
 Each row averages per-frame scores, including the per-frame p95.
 Each comparison covers 24,385,536 pixels. All 9 required and 77
 additional alignment tiles matched.
@@ -4292,6 +4292,47 @@ The final Monochrome score hides some local differences. Among
 72,864,411 pixels where Lightroom changed lightness by more than one
 L* unit, Silvergrain moved 1,946,093 in the opposite direction and
 changed 1,254,185 by less than 0.25 L*. These counts can overlap.
+
+#### Check ZR shadow colour at plus one EV
+
+The offline Adobe Color comparison on lossless ISO 100 NEFs uses the
+[zero-exposure correction](#check-zr-shadow-colour-at-iso-100) with
+two extra fades. At +1 EV the same value comes from half the sensor
+signal. Ramp up the Look correction between 0.025 and 0.05, where
+the original near-black fade ends before and after the lift. Fade in
+the extra detail between L* 16 and 24. Desktop export stays at 0 EV.
+
+All six frames passed before and after against both Lightroom runs.
+Each row averages the six frame metrics from the first run. All six
+improved on each measure, as did the alternate first frame from the
+second run. Clipping disagreement counts stayed fixed.
+
+| +1 EV Adobe Color | Mean ΔE00 | Average p95 ΔE00 | Linear Y SSIM | Linear Y RMSE |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 0.773535 | 2.335539 | 0.998384 | 0.004821 |
+| After | 0.769614 | 2.320223 | 0.998387 | 0.004820 |
+
+Over 292,565,952 adjacent pairs, missed colour transitions fell from
+323,785 to 322,106, reversed from 1,102,845 to 1,099,242 and spurious
+from 368,022 to 364,910. Across brightness bands 187 of 288 gradient
+measures improved, 74 tied and 27 worsened. The largest count increase
+was 13 missed colour transitions in one band.
+
+On the five stable neutral pairs the Adobe Color change residual fell
+from 0.340672 to 0.330590 Lab RMS. Among 95,180,046 strong changes,
+reversals fell from 2,844 to 1,618. The same 262 changes were missed.
+
+Four frames also shared identical Lightroom neutral pixels at 0 EV
+between the two exposure studies. Compare the change from neutral at
++1 EV minus the change from neutral at 0 EV. Across 97,542,144 pixels
+the residual fell from 0.526284 to 0.523958 Lab RMS. Applying the full
+0 EV correction at both exposures increased missed changes from 1,959
+to 2,152. With the fades the count was 1,960. The additional miss was
+already reversed. One blue code moved it closer to Lightroom while
+reducing the predicted change from 0.25238 to 0.24999 Lab units,
+just below the 0.25 cutoff. Reversals fell from 29,513 to 29,274.
+These Color references come from separate batches and all six scenes
+informed tuning.
 
 #### Check local contrast on ZR Monochrome
 

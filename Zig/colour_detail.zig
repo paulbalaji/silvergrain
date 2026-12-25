@@ -30,7 +30,7 @@ fn bounded(src: Pixel, dst: Pixel) Pixel {
     return result;
 }
 
-pub const Mode = enum { standard, gr3, zr };
+pub const Mode = enum { standard, gr3, zr, zr_plus_one };
 
 fn adjust(lab: []const Pixel, linear: []const Pixel, width: usize, i: usize, mode: Mode) Pixel {
     const src = linear[i];
@@ -82,7 +82,7 @@ fn adjust(lab: []const Pixel, linear: []const Pixel, width: usize, i: usize, mod
     // A flat centre beside an edge gets no correction from its neighbours.
     const strength = contrast * contrast / (contrast * contrast + 4);
     const pull = switch (mode) {
-        .standard, .zr => 0.2 * v / (v + 16),
+        .standard, .zr, .zr_plus_one => 0.2 * v / (v + 16),
         .gr3 => 0.5 * strength,
     };
     const delta = shift + d * @as(Pair, @splat(pull));
@@ -92,7 +92,7 @@ fn adjust(lab: []const Pixel, linear: []const Pixel, width: usize, i: usize, mod
     const weight = if (mode == .gr3) gate * strength else gate;
     const gain = weight * sq(c) / (sq(c) + sq(d) + 4) / (1 + sq(delta) / scale);
     var out = c + delta * @as(Pair, @splat(gain));
-    if (mode == .zr and point[0] < 42) {
+    if ((mode == .zr or mode == .zr_plus_one) and point[0] < 42) {
         // Weak chroma differences can disappear under the ZR shadow Look.
         // Restore them between immediate neighbours. At larger distances
         // in a*, b* the regularised pull towards the local mean dominates.
@@ -109,7 +109,10 @@ fn adjust(lab: []const Pixel, linear: []const Pixel, width: usize, i: usize, mod
         // on the standard detail pass, especially at strong mixed edges.
         // As for the standard pass, do not tint a neutral centre.
         const chroma = sq(c) / (sq(c) + 0.125);
-        const amount = gate * chroma * @min(1, (42 - point[0]) / 10) / 32;
+        // Limit noise enhancement when lifting weak shadows by one stop.
+        const t = @min(1, @max(0, (point[0] - 16) / 8));
+        const signal = if (mode == .zr_plus_one) t * t * (3 - 2 * t) else 1;
+        const amount = signal * gate * chroma * @min(1, (42 - point[0]) / 10) / 32;
         out += (weak - u * @as(Pair, @splat(pullback))) * @as(Pair, @splat(amount));
     }
     return bounded(src, scene.fromLab(.{ point[0], out[0], out[1] }));
@@ -159,6 +162,7 @@ test "ZR restores faint shadow colour differences and leaves midtones alone" {
     const regular = adjust(&lab, &linear, 3, 4, .standard);
     const shadow = adjust(&lab, &linear, 3, 4, .zr);
     try std.testing.expect(scene.toLab(shadow)[1] > scene.toLab(regular)[1]);
+    try std.testing.expectEqual(shadow, adjust(&lab, &linear, 3, 4, .zr_plus_one));
     try std.testing.expectApproxEqAbs(scene.luminance(regular), scene.luminance(shadow), 1e-12);
     for (&linear, &lab) |*p, *v| {
         v[0] = 42;
@@ -176,4 +180,20 @@ test "ZR leaves a neutral centre untinted between mixed colours" {
     var linear: [9]Pixel = undefined;
     for (&linear, lab) |*p, v| p.* = scene.fromLab(v);
     try std.testing.expectEqual(adjust(&lab, &linear, 3, 4, .standard), adjust(&lab, &linear, 3, 4, .zr));
+}
+
+test "lifted ZR detail fades in above the deepest shadows" {
+    for ([_]f64{ 16, 20, 24 }) |light| {
+        var lab: [9]Pixel = @splat(.{ light, 0, 0 });
+        lab[4][1] = 0.16;
+        lab[0][2] = 0.3;
+        lab[8][2] = -0.3;
+        var linear: [9]Pixel = undefined;
+        for (&linear, lab) |*p, v| p.* = scene.fromLab(v);
+        const plain = scene.toLab(adjust(&lab, &linear, 3, 4, .standard))[1];
+        const full = scene.toLab(adjust(&lab, &linear, 3, 4, .zr))[1];
+        const lifted = scene.toLab(adjust(&lab, &linear, 3, 4, .zr_plus_one))[1];
+        try std.testing.expect(full > plain);
+        try std.testing.expectApproxEqAbs(plain + (full - plain) * (light - 16) / 8, lifted, 1e-10);
+    }
 }
