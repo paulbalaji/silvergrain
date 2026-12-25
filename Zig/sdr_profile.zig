@@ -131,6 +131,38 @@ fn r6Hue(late: u16, early: u16, weight: u32) u16 {
     return if (late < early) late + offset else late - offset;
 }
 
+// In saturated colours the early projection can be much brighter.
+// Recover only the excess that still leaves a darkening relative to
+// the tone-mapped neutral. The smooth minimum keeps both bounds.
+const r6_excess = 1536;
+fn r6Recover(base: u16, early: u16, neutral: u16, weight: u32) u16 {
+    const excess = (early -| base) -| r6_excess;
+    const room = @min(base, r6_start -| base, (neutral -| base) -| 1024);
+    if (room == 0 or excess == 0) return base;
+    const lift = 0.75 * @as(f64, @floatFromInt(excess));
+    const limit: f64 = @floatFromInt(room);
+    const bounded = lift * limit / @sqrt(lift * lift + limit * limit);
+    const fade = @as(f64, @floatFromInt(@min(weight, 128))) / 128;
+    return base + @as(u16, @intFromFloat(@round(bounded * fade)));
+}
+
+test "R6 hue recovery is monotone, stays below neutral and protects endpoints" {
+    try std.testing.expectEqual(20000, r6Recover(20000, 21536, 30000, 4096));
+    try std.testing.expectEqual(20000, r6Recover(20000, 25536, 21024, 4096));
+    try std.testing.expectEqual(20000, r6Recover(20000, 25536, 25024, 0));
+    try std.testing.expectEqual(21200, r6Recover(20000, 25536, 25024, 64));
+    try std.testing.expectEqual(22400, r6Recover(20000, 25536, 25024, 4096));
+    var previous: u16 = 0;
+    for (0..65536) |i| {
+        const base: u16 = @intCast(i);
+        const code = r6Recover(base, 65535, 60000, 4096);
+        try std.testing.expect(code >= previous and code >= base);
+        if (code != base) try std.testing.expect(base != 0 and code <= 60000 - 1024);
+        previous = code;
+    }
+    try std.testing.expectEqual(r6_start, r6Recover(r6_start, 65535, 65535, 4096));
+}
+
 test "R6 hue blend is bounded, symmetric and preserves clipped sites" {
     try std.testing.expectEqual(21000, r6Hue(20000, 24000, 4096));
     try std.testing.expectEqual(19000, r6Hue(20000, 16000, 4096));
@@ -542,12 +574,19 @@ pub const Render = struct {
             } else {
                 for (self.rgba[start..end], start..) |*out, i| {
                     if (self.r6_hue_weight != 0) {
-                        const pair = mono_projection.pack(self.look.?, self.response, plain.linearPixel(i) catch return);
+                        const source = plain.linearPixel(i) catch return;
+                        const pair = mono_projection.pack(self.look.?, self.response, source);
                         const code = if (r6_mono and pair[0] > r6_start)
                             r6MonoHighlight(pair[0], proPhoto(scene.luminance(self.develop(i) catch return)))
                         else
                             r6Hue(pair[0], pair[1], self.r6_hue_weight);
-                        out.* = .{ code, code, code, 65535 };
+                        // Keep the contrast guide in red and pass the recovered
+                        // projection in green until mono_contrast.finish.
+                        const recovered = if (pair[1] -| code > r6_excess and code < r6_start) blk: {
+                            const neutral = curves.applyTone(source, self.response, profile.lookup);
+                            break :blk r6Recover(code, pair[1], proPhoto(scene.luminance(neutral)), self.r6_hue_weight);
+                        } else code;
+                        out.* = .{ code, recovered, code, 65535 };
                         continue;
                     }
                     if (self.hue_projection) {

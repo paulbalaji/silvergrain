@@ -78,19 +78,23 @@ fn ridgeLift(light: []const f32, adjacent: [4]usize, c: f32, original: f32) f32 
     return gain * smooth((original - 56) / 10) * smooth(relief / 16) * smooth((drop - 8) / 8);
 }
 
+fn neighbours(i: usize, width: usize, len: usize) [4]usize {
+    const x = i % width;
+    return .{
+        if (x == 0) i else i - 1,
+        if (x + 1 == width) i else i + 1,
+        if (i < width) i else i - width,
+        if (i + width >= len) i else i + width,
+    };
+}
+
 // The local contrast pass can amplify noise and obscure faint edges.
 // Smooth small variations, but maintain the weakest differences in
 // textured areas. Neither term crosses a strong luminance edge.
 fn refine(light: []const f32, i: usize, width: usize, original: f32, mode: Mode) f32 {
     const c = light[i];
     const y = luminance(c);
-    const x = i % width;
-    const adjacent = [_]usize{
-        if (x == 0) i else i - 1,
-        if (x + 1 == width) i else i + 1,
-        if (i < width) i else i - width,
-        if (i + width >= light.len) i else i + width,
-    };
+    const adjacent = neighbours(i, width, light.len);
     var energy: f32 = 0;
     var correction: f32 = 0;
     var largest: f32 = 0;
@@ -120,6 +124,45 @@ fn refine(light: []const f32, i: usize, width: usize, original: f32, mode: Mode)
     return original + blend * (adjusted - original);
 }
 
+// Reject isolated hue corrections on steep edges. Read only the
+// original projection in red so a neighbour never sees a partial edit.
+fn r6Guide(pixels: []Pixel, light: []f32, table: []const f32, width: usize) void {
+    for (pixels, light, 0..) |*p, *v, i| {
+        const base = p[0];
+        v.* = table[base];
+        if (p[1] == base) continue;
+        const adjacent = neighbours(i, width, pixels.len);
+        var step: u32 = 0;
+        for (adjacent) |j| {
+            const other = pixels[j][0];
+            step = @max(step, @max(base, other) - @min(base, other));
+        }
+        const gain: u32 = @min(4096, 8192 -| step);
+        p[1] = base + @as(u16, @intCast(((p[1] - base) * gain + 2048) / 4096));
+    }
+    // The pyramid uses the original lightness. Refinement and encoding
+    // use the recovered grey, including pixels skipped by encode.
+    for (pixels) |*p| {
+        if (p[1] != p[0]) p.* = .{ p[1], p[1], p[1], p[3] };
+    }
+}
+
+test "R6 recovery preserves the contrast guide, row boundaries and alpha" {
+    const table = try std.testing.allocator.alloc(f32, 65536);
+    defer std.testing.allocator.free(table);
+    for (table, 0..) |*v, i| v.* = @floatFromInt(i);
+    var pixels: [6]Pixel = undefined;
+    for (&pixels, [_]u16{ 10000, 16144, 20000, 10000, 18192, 20000 }) |*p, code| {
+        p.* = .{ code, code + 500, code, 17 };
+    }
+    var light: [6]f32 = undefined;
+    r6Guide(&pixels, &light, table, 3);
+    try std.testing.expectEqual([6]f32{ 10000, 16144, 20000, 10000, 18192, 20000 }, light);
+    for (pixels, [_]u16{ 10250, 16394, 20500, 10000, 18192, 20500 }) |p, code| {
+        try std.testing.expectEqual(Pixel{ code, code, code, 17 }, p);
+    }
+}
+
 pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode: Mode) !void {
     return finishFrame(allocator, pixels, width, mode, pixels.len >= 256 * 1024);
 }
@@ -133,7 +176,11 @@ fn finishFrame(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, mode
     }
     const light = try allocator.alloc(f32, pixels.len);
     defer allocator.free(light);
-    for (pixels, light) |p, *v| v.* = table[p[0]];
+    if (mode == .r6 or mode == .r6_plus) {
+        r6Guide(pixels, light, table, width);
+    } else {
+        for (pixels, light) |p, *v| v.* = table[p[0]];
+    }
     if (mode == .canon5d4) {
         try detail.canon5d4(light, width);
     } else {
@@ -206,6 +253,15 @@ test "R6 ridge lift preserves slopes, weak transitions and shadows" {
     try std.testing.expectEqual(0, ridgeLift(&.{ 60, 60, 90, 90 }, sides, 70, 66));
     try std.testing.expectEqual(0, ridgeLift(&.{ 30, 30, 40, 40 }, sides, 57, 56));
     try std.testing.expectEqual(0, ridgeLift(&.{ 50, 50, 60, 60 }, sides, 70, 70));
+}
+
+test "R6 finishes the recovered grey even when encoding skips shadows" {
+    const width = 65;
+    for ([_]Mode{ .r6, .r6_plus }) |mode| {
+        var frame: [width * width]Pixel = @splat(.{ 1000, 1200, 1000, 17 });
+        try finish(std.testing.allocator, &frame, width, mode);
+        for (frame) |p| try std.testing.expectEqual(Pixel{ 1200, 1200, 1200, 17 }, p);
+    }
 }
 
 test "Monochrome strip weighting and encoding match serial passes across uneven rows in every mode" {

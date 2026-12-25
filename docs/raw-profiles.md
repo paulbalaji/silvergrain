@@ -1072,6 +1072,47 @@ comparison and 35 remained unregistered. Check the gain range on
 another shoot before widening it. This test excludes untouched
 import and Develop.
 
+#### Recover saturated R6 Monochrome tones
+
+The early hue projection can be much brighter than the mix above,
+especially in blues. Using that brighter value to build the local
+contrast pyramid also changed nearby pixels where the projection
+needed no correction. The renderer now builds the pyramid from
+the original mix and applies its contrast signal to the recovered
+grey before fine detail refinement.
+
+Recovery starts when the early projection exceeds the mix by
+1,536 ProPhoto codes. It preserves at least 1,024 codes of darkening
+relative to the tone-mapped neutral wherever it lifts the mix.
+It fades out on steep edges and at the existing white balance
+boundary. These limits come from the same development shoot.
+
+We compared public ISO 100 samples 04, 16, 32 and 33 at 0 and +1 EV
+with repeated Lightroom Classic 16.1 Monochrome exports at process
+15.4. Two fresh batches disagreed on the neutral anchors for 04
+and 16. For those two samples we paired the new 0 EV exports with
+archived +1 EV exports of the same originals. Both neutral exposures
+then matched exactly across batches. All four pairs registered.
+
+| Eight full-size renders | Before | After |
+|---|---:|---:|
+| Average frame mean ΔE00 | 0.39255 | 0.38975 |
+| Average frame p95 ΔE00 | 1.21164 | 1.20701 |
+| Pixels with ΔE00 ≥ 3 of 258,355,200 | 519,517 | 265,634 |
+| RMS error in the signed change from neutral, L* | 0.68847 | 0.67758 |
+| RMS error in the one-stop change over 129,177,600 pairs, L* | 0.57368 | 0.56181 |
+
+Both exposures of 04 and the +1 EV renders of 32 and 33 improved
+on all nine whole-frame measures above. The other four renders
+stayed identical. Of the 253,883 severe errors removed, 250,472
+were on 04 at +1 EV. No new pixel crossed that threshold. Black
+and white masks stayed identical. No brightness band lost ground
+on Y gradient error or missed, reversed or spurious edge counts.
+After linear 4×4 pooling, mean absolute Y gradient error on the
+four changed renders fell from 0.000883 to 0.000872 across
+16,135,600 adjacent pairs. This is controlled SDR evidence from
+one shoot. Untouched import and Develop remain separate.
+
 ### Render a converted R6 Mark III DNG
 
 The offline renderer can take both sensor samples and calibration from one
