@@ -1,4 +1,4 @@
-// Controlled GR III Adobe Monochrome at ISO 100, 200 and 500.
+// Controlled GR III Adobe Monochrome at ISO 100, 200 and 320 to 500.
 const std = @import("std");
 const scene = @import("import_scene.zig");
 const dng = @import("gr3_dng.zig");
@@ -17,7 +17,42 @@ fn hueIntegral(y: f64) f64 {
     return 0.5 * y + 2 * t * t;
 }
 
-pub fn iso500(late: f64, early: f64, plus: bool) u16 {
+pub const Projection = enum { integrated, guarded };
+
+pub fn projection(iso: u16, black: u16, white_level: u16, plus: bool) ?Projection {
+    if (@import("gr3_detail.zig").supported(iso, black, white_level)) return .integrated;
+    if (black != 128) return null;
+    if ((iso == 320 and white_level == 16249) or (iso == 400 and white_level == 16122))
+        return if (plus) .integrated else .guarded;
+    return null;
+}
+
+// At ISO 320 and 400, small shadow shifts can amplify noise. Shrink
+// them towards the original projection, tapering at both ends.
+fn quiet(x: f64, y: f64) f64 {
+    const floor = x / 32 * std.math.clamp((x - 1.0 / 128.0) * 32, 0, 1);
+    const weight = std.math.clamp((0.125 - x) * 16, 0, 1);
+    return y - std.math.clamp(y - x, -floor, floor) * weight;
+}
+
+fn light(x: f64) f64 {
+    return scene.toLab(@splat(x))[0];
+}
+
+// Restore at most half a unit of the original profile effect in L*.
+// Outside the midtones only the shadow guard can change the blend.
+fn midtones(x: f64, y: f64, neutral: f64) f64 {
+    // Taper on the blended tone. Using the original here can darken
+    // a flat projection as the original gets brighter.
+    if (y < 0.08 or y > 0.7) return y;
+    const l = light(y);
+    const w = std.math.clamp((l - 36) / 18, 0, 1) * std.math.clamp((86 - l) / 12, 0, 1);
+    if (w == 0) return y;
+    const shift = 0.5 * w * std.math.clamp(light(x) - light(neutral), -1, 1);
+    return scene.fromLab(.{ l + shift, 0, 0 })[0];
+}
+
+pub fn hueCode(late: f64, early: f64, plus: bool, neutral: ?f64) u16 {
     const shoulder: f64 = if (plus) 15.0 / 16.0 else 13.0 / 16.0;
     if (late <= 0 or late >= shoulder) return scene.proPhoto(late);
     // Preserve the black mask even where a positive input rounds to zero.
@@ -26,7 +61,9 @@ pub fn iso500(late: f64, early: f64, plus: bool) u16 {
     const target = late + std.math.clamp(early - late, -limit, limit);
     const y = late + (hueIntegral(target) - hueIntegral(late));
     // Small reset-only lift below quarter grey, tapering to zero at black.
-    return @max(1, scene.proPhoto(if (plus) y else y + @max(0, @min(y, 0.25 - y)) / 128));
+    const v = if (plus) y else y + @max(0, @min(y, 0.25 - y)) / 128;
+    const output = if (neutral) |g| midtones(late, quiet(late, v), g) else v;
+    return @max(1, scene.proPhoto(output));
 }
 
 test "GR III ISO 500 preserves tone order, black and the upper shoulder" {
@@ -34,28 +71,72 @@ test "GR III ISO 500 preserves tone order, black and the upper shoulder" {
         const shoulder: f64 = if (plus) 0.9375 else 0.8125;
         for (0..128) |i| {
             const y = @as(f64, @floatFromInt(i)) * 1e-11;
-            try std.testing.expectEqual(scene.proPhoto(y) == 0, iso500(y, 0, plus) == 0);
-            try std.testing.expectEqual(scene.proPhoto(y) == 0, iso500(y, 1, plus) == 0);
+            try std.testing.expectEqual(scene.proPhoto(y) == 0, hueCode(y, 0, plus, null) == 0);
+            try std.testing.expectEqual(scene.proPhoto(y) == 0, hueCode(y, 1, plus, null) == 0);
         }
         for ([_]f64{ 0, 0.0625, 0.125, 0.25, 0.5, shoulder, 1 }) |fixed| {
-            try std.testing.expectEqual(0, iso500(0, fixed, plus));
-            try std.testing.expectEqual(scene.proPhoto(shoulder), iso500(shoulder, fixed, plus));
-            try std.testing.expectEqual(65535, iso500(1, fixed, plus));
+            try std.testing.expectEqual(0, hueCode(0, fixed, plus, null));
+            try std.testing.expectEqual(scene.proPhoto(shoulder), hueCode(shoulder, fixed, plus, null));
+            try std.testing.expectEqual(65535, hueCode(1, fixed, plus, null));
             var last_late: u16 = 0;
             var last_early: u16 = 0;
             for (0..1025) |i| {
                 const y = @as(f64, @floatFromInt(i)) / 1024;
-                const late = iso500(y, fixed, plus);
-                const early = iso500(fixed, y, plus);
+                const late = hueCode(y, fixed, plus, null);
+                const early = hueCode(fixed, y, plus, null);
                 try std.testing.expect(late >= last_late and early >= last_early);
                 last_late = late;
                 last_early = early;
             }
         }
     }
-    try std.testing.expectEqual(scene.proPhoto(0.09375), iso500(0.125, 0.0625, true));
-    try std.testing.expect(iso500(0.125, 0.125, false) > iso500(0.125, 0.125, true));
-    try std.testing.expectEqual(scene.proPhoto(0.375), iso500(0.25, 0.375, false));
+    try std.testing.expectEqual(scene.proPhoto(0.09375), hueCode(0.125, 0.0625, true, null));
+    try std.testing.expect(hueCode(0.125, 0.125, false, null) > hueCode(0.125, 0.125, true, null));
+    try std.testing.expectEqual(scene.proPhoto(0.375), hueCode(0.25, 0.375, false, null));
+}
+
+test "GR III lower gain guard only applies to the measured level pairs at reset" {
+    const expect = std.testing.expect;
+    try expect(projection(320, 128, 16249, false) == .guarded);
+    try expect(projection(400, 128, 16122, false) == .guarded);
+    try expect(projection(320, 128, 16249, true) == .integrated);
+    try expect(projection(400, 128, 16122, true) == .integrated);
+    try expect(projection(500, 256, 15867, false) == .integrated);
+    try expect(projection(500, 512, 15355, true) == .integrated);
+    try expect(projection(320, 128, 16122, false) == null);
+    try expect(projection(400, 256, 16122, false) == null);
+    try expect(projection(0, 128, 16249, false) == null);
+}
+
+test "GR III shadow guard retains strong changes and leaves the toe and high tones alone" {
+    const x = 0.0625;
+    try std.testing.expectEqual(x, quiet(x, x + 1.0 / 1024.0));
+    try std.testing.expectEqual(x, quiet(x, x - 1.0 / 1024.0));
+    try std.testing.expectEqual(x + 1.0 / 512.0, quiet(x, x + 1.0 / 256.0));
+    try std.testing.expectEqual(0.005, quiet(0.004, 0.005));
+    try std.testing.expectEqual(0.25, quiet(0.125, 0.25));
+    try std.testing.expectEqual(0.07, midtones(0.07, 0.07, 0.5));
+    try std.testing.expectEqual(0.75, midtones(0.75, 0.75, 0.25));
+    try std.testing.expectApproxEqAbs(@as(f64, 0.5), light(midtones(0.25, 0.25, 0.1)) - light(0.25), 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, -0.5), light(midtones(0.25, 0.25, 0.5)) - light(0.25), 1e-9);
+}
+
+test "GR III guarded midtones cannot reverse a rising projection" {
+    try std.testing.expectEqual(hueCode(0.5, 0.55, false, 0.1), hueCode(0.6, 0.55, false, 0.1));
+    for ([_]f64{ 0, 0.1, 0.4, 0.7, 1 }) |neutral| {
+        for ([_]f64{ 0, 0.01, 0.0625, 0.125, 0.25, 0.55, 0.8125, 1 }) |fixed| {
+            var late: u16 = 0;
+            var early: u16 = 0;
+            for (0..1025) |i| {
+                const y = @as(f64, @floatFromInt(i)) / 1024;
+                const a = hueCode(y, fixed, false, neutral);
+                const b = hueCode(fixed, y, false, neutral);
+                try std.testing.expect(a >= late and b >= early);
+                late = a;
+                early = b;
+            }
+        }
+    }
 }
 
 // Keep the ordinary grey code exact even when the linear Look channels

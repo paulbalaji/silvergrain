@@ -6923,6 +6923,37 @@ exports, 417 of 480 gradient checks improved and 63 tied. Neither
 scene regressed on the signed profile effect against neutral. Both
 scenes informed the change. Independent ISO 500 coverage remains open.
 
+#### GR III Adobe Monochrome at ISO 320 and 400
+
+The same integrated projection now runs at ISO 320 (levels 128/16249)
+and ISO 400 (128/16122). At 0 EV, shrink small changes in shadow
+brightness toward the original projection. Taper this correction
+near black and above 1/16 linear luminance. In the midtones, restore
+up to 0.5 L* of the difference between the original projection and
+the neutral tone curve. Taper the shift using the blended lightness
+to keep flat tones from reversing. Both inputs come from the same camera pixel.
+At +1 EV, use the ISO 500 projection directly.
+
+The three public Photography Blog originals below informed the change.
+Compared with `3d5b3b8`, all six exports improved against the matched
+Lightroom Classic 16.1 controls. Each comparison covers 24 million
+pixels. The black and white clipping masks stayed identical.
+
+| Sample | ISO | EV | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 27 | 320 | 0 | 0.51217 | 0.41314 | 1.49011 | 1.25699 |
+| 27 | 320 | +1 | 0.68003 | 0.48620 | 1.80842 | 1.25241 |
+| 32 | 320 | 0 | 0.42602 | 0.38756 | 1.29165 | 1.17551 |
+| 32 | 320 | +1 | 0.48869 | 0.40867 | 1.42299 | 1.13140 |
+| 33 | 400 | 0 | 0.52311 | 0.47874 | 1.74212 | 1.40096 |
+| 33 | 400 | +1 | 0.63278 | 0.54649 | 1.55704 | 1.27104 |
+
+Across 72 million matched sites, 9,491 had an absolute error of at
+least 3 L* in the 0 to +1 EV change, down from 136,967. Sample 27
+accounts for 127,025 of the 127,476 net repairs. The signed profile
+effect against neutral improved or tied on every pair. Of 720 gradient
+checks, 597 improved and 123 tied. Independent scenes remain untested.
+
 #### Ten GR III scenes at ISO 100 to 500
 
 We added nine public DNGs from the [Photography Blog GR III review](https://www.photographyblog.com/reviews/ricoh_gr_iii_review)
