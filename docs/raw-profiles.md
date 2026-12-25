@@ -1932,6 +1932,98 @@ On 39 the upper-right neutral count also rose from 1,501 to 1,508.
 The grid samples one pixel phase. These development checks leave
 the renderer unchanged.
 
+#### Locate R6 highlight compression with synthetic colours
+
+On a linear ProPhoto (0.4, 0.4, 1) patch, the two orders in this test differed by
+9.55 ΔE00 on sample 40. Compressing linear ProPhoto RGB **after** the
+camera matrix gave 0.37 ΔE00 against Lightroom neutral. Applying the
+same curve to white-balanced camera RGB first gave 9.74. A grey ramp
+alone cannot distinguish these orders.
+
+Use the public 40, A, B and 33 conversions above. Copy only the camera
+make, model, unique camera model, both illuminants, colour matrices,
+camera calibrations, AnalogBalance, AsShotNeutral, BaselineExposure
+and both calibration signatures. Use the local Adobe Standard DCP.
+Match CameraCalibrationSignature (50931) to ProfileCalibrationSignature
+(50932) in the DCP. On 40, omitting 50931 alone changed Lightroom's
+As Shot reading from 6000 K and tint +5 to 5950 K and +7. On A it
+changed tint from +8 to +7 at 7350 K. The earlier
+[chart study](#test-an-r6-colour-correction-learned-from-synthetic-patches)
+used a white level of 14507 and omitted 50931. Keep those results separate.
+
+Make a 48-column, 32-row RGGB chart with 48-pixel square patches,
+a 64-pixel black border and two more pixels cropped on each side.
+In linear ProPhoto HSV take every combination of hue 0° to 350° by
+10°, saturation 0.15, 0.35 and 0.60, and value 0.125, 0.20, 0.25,
+0.325, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1 and 1.15, with
+value varying fastest. Append 240 greys equally spaced from 0 to
+1.18 inclusive. Undo the [forward matrix](../Zig/dcp_matrix.zig)
+and +0.26 EV gain, then multiply by camera neutral. Clamp to the unit
+interval and round to the nearest sensor code from 512 to 13995.
+Use the quantised values for both predictions.
+
+Capture the [paired SDR profiles](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
+at 0 EV. Alongside the four calibrated frames use the two signature
+controls above and permute the two calibrated patch layouts separately
+with NumPy `default_rng(172).shuffle` on a fresh array of indices.
+Take the rounded RGB16 median of the central 12 × 12 pixels per patch
+and undo the permutation. The eight charts each produced exact repeats
+for neutral, Adobe Color and Adobe Monochrome in Lightroom Classic
+16.1 build 202612111216, process 15.4. Six of eight untouched
+imports repeated exactly. None enters this comparison.
+
+For each calibration require the three requested camera signals strictly
+between 0.01 and 0.98. Exclude the one remaining patch that triggers
+green recovery. Require positive channels below one immediately after
+both matrix-order predictions in ProPhoto, and exclude channel endpoints
+in neutral and Color targets and predictions. After shuffling, mean
+ΔE00 between Lightroom Adobe Color patch medians stayed below 0.00003
+on both charts. For Monochrome both means rounded to 0.299, with
+seven patches at ΔE00 ≥ 3 on each chart. Keep Monochrome out of the
+pointwise comparison.
+
+Compare the current plain lens-on colour transform with a patch
+experiment. Use zero scene black and omit spatial detail in both.
+The experiment makes three changes.
+
+1. Run [patchHighlights](../Zig/colour_tone.zig) on the sensor values.
+2. After conversion to linear ProPhoto, apply the DCP HueSatMap before
+   the [patch shoulder](../Zig/profile_headroom.zig). This map has
+   one value slice. Evaluate it at one quarter of the exposed signal
+   and restore the factor of four to avoid clipping its value gain.
+   Keep the DCP LookTable after compression.
+3. For neutral, replace the final tone interpolation with
+   [colour_tone.apply](../Zig/colour_tone.zig). For Adobe Color use
+   the same interpolation after the creative map and before its
+   point curve.
+
+The table shows mean ΔE00 on chromatic patches, weighted equally.
+The grey patches are separate controls.
+
+| Source | Patches | Neutral current | Neutral trial | Color current | Color trial |
+|---|---:|---:|---:|---:|---:|
+| 40 | 1,156 | 0.78121 | 0.19011 | 0.82952 | 0.23763 |
+| A | 1,152 | 0.80221 | 0.21788 | 0.86306 | 0.24783 |
+| B | 1,156 | 0.77490 | 0.18254 | 0.82441 | 0.23404 |
+| 33 | 1,166 | 0.74248 | 0.18842 | 0.77549 | 0.24402 |
+
+Across 4,630 chromatic patches the count at ΔE00 ≥ 3 fell from 164 to
+zero on neutral and from 194 to zero on Color. Moving the HueSatMap
+alone on 40 reduced that chart's Color count from 55 to six. The
+first two charts informed the experiment. B and 33 checked transfer
+to other calibrations.
+
+**Keep the renderer unchanged.** On the preceding 12-pixel grid,
+compare the two plain outputs against the same real N10 and I10
+references. Limit the trial to positive matrix RGB where the peak
+before or after the HueSatMap exceeds the knee. Require camera
+channels between 0.01 and 0.98 and no green recovery. Retain original
+pixels at either RGB16 endpoint. On 40 the Color count at ΔE00 ≥ 3
+fell from 13,683 to 12,048 of 224,460. On 04 mean Color error
+rose from 1.29909 to 1.30026 and neutral p95 rose from 0.85617 to
+0.86579. Flat patches do not test spatial detail or the transition
+into sensor clipping.
+
 ### Read embedded R6 Mark III lens corrections
 
 The Python renderer in `Scripts/profile_render.py` can apply distortion and shading from the matching
