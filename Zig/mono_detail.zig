@@ -34,23 +34,46 @@ const Plane = struct {
         };
     }
 
+    fn binomial(a: f32, b: f32, c: f32, d: f32, e: f32) f32 {
+        return ((a + e) + 4 * (b + d) + 6 * c) / 16;
+    }
+
+    fn horizontal(self: Plane, y: usize, cols: [5]usize) f32 {
+        const p = self.data[y * self.w ..][0..self.w];
+        return binomial(p[cols[0]], p[cols[1]], p[cols[2]], p[cols[3]], p[cols[4]]);
+    }
+
     fn reduce(self: Plane, allocator: Allocator) !Plane {
         const w = (self.w + 1) / 2;
         const h = (self.height() + 1) / 2;
         const pixels = try allocator.alloc(f32, w * h);
-        for (0..h) |y| {
-            const rows = taps(y * 2, self.height());
-            for (0..w) |x| {
+        runRows(h, pixels.len >= 128 * 1024, reduceRows, .{ self, pixels, w });
+        return .{ .data = pixels, .w = w };
+    }
+
+    fn reduceRows(self: Plane, pixels: []f32, w: usize, _: usize, first: usize, last: usize) void {
+        // Each window advances two input rows. Keep the three overlapping
+        // horizontal results for one tile at a time, including reflected edges.
+        var saved: [512][3]f32 = undefined;
+        const start = taps(first * 2, self.height());
+        var left: usize = 0;
+        while (left < w) : (left += saved.len) {
+            const tile = saved[0..@min(saved.len, w - left)];
+            for (tile, left..) |*p, x| {
                 const cols = taps(x * 2, self.w);
-                var a: [5]f32 = undefined;
-                for (rows, &a) |r, *item| {
-                    const p = self.data[r * self.w ..][0..self.w];
-                    item.* = ((p[cols[0]] + p[cols[4]]) + 4 * (p[cols[1]] + p[cols[3]]) + 6 * p[cols[2]]) / 16;
+                p.* = .{ self.horizontal(start[0], cols), self.horizontal(start[1], cols), self.horizontal(start[2], cols) };
+            }
+            for (first..last) |y| {
+                const rows = taps(y * 2, self.height());
+                for (tile, left..) |*p, x| {
+                    const cols = taps(x * 2, self.w);
+                    const d = self.horizontal(rows[3], cols);
+                    const e = self.horizontal(rows[4], cols);
+                    pixels[y * w + x] = binomial(p[0], p[1], p[2], d, e);
+                    p.* = .{ p[2], d, e };
                 }
-                pixels[y * w + x] = ((a[0] + a[4]) + 4 * (a[1] + a[3]) + 6 * a[2]) / 16;
             }
         }
-        return .{ .data = pixels, .w = w };
     }
 
     fn row(self: Plane, x: usize, y: usize) f32 {
@@ -73,6 +96,23 @@ const Plane = struct {
 
 pub const reflectedTaps = Plane.taps;
 
+fn remapRows(src: Plane, dest: []f32, pivot: f32, _: usize, first: usize, last: usize) void {
+    const begin = first * src.w;
+    const end = last * src.w;
+    for (dest[begin..end], src.data[begin..end]) |*out, v| out.* = remap(v - pivot);
+}
+
+fn accumulateRows(plane: Plane, low: Plane, detail: Plane, next: Plane, pivot: f32, _: usize, first: usize, last: usize) void {
+    for (first..last) |y| {
+        const begin = y * plane.w;
+        const end = begin + plane.w;
+        for (plane.data[begin..end], low.data[begin..end], detail.data[begin..end], 0..) |value, l, *dst, x| {
+            const weight = 1 - @abs(l - pivot) / 10;
+            if (weight > 0) dst.* += weight * (value - next.expand(x, y));
+        }
+    }
+}
+
 fn coarse(allocator: Allocator, src: Plane, depth: f32) !Plane {
     const n: usize = @intFromFloat(@ceil(depth));
     const low = try allocator.alloc(Plane, n + 1);
@@ -91,14 +131,11 @@ fn coarse(allocator: Allocator, src: Plane, depth: f32) !Plane {
     for (0..11) |k| {
         _ = arena.reset(.retain_capacity);
         const pivot: f32 = @floatFromInt(k * 10);
-        var plane = try src.blank(arena.allocator());
-        for (plane.data, src.data) |*out, v| out.* = remap(v - pivot);
+        var plane = Plane{ .w = src.w, .data = try arena.allocator().alloc(f32, src.data.len) };
+        runRows(src.height(), src.data.len >= 256 * 1024, remapRows, .{ src, plane.data, pivot });
         for (0..n) |i| {
             const next = try plane.reduce(arena.allocator());
-            for (plane.data, low[i].data, detail[i].data, 0..) |value, l, *dst, j| {
-                const weight = 1 - @abs(l - pivot) / 10;
-                if (weight > 0) dst.* += weight * (value - next.expand(j % plane.w, j / plane.w));
-            }
+            runRows(plane.height(), plane.data.len >= 256 * 1024, accumulateRows, .{ plane, low[i], detail[i], next, pivot });
             plane = next;
         }
     }
@@ -407,4 +444,32 @@ test "replay into a separate plane matches in-place processing across worker bou
     try std.testing.expectEqualSlices(f32, expected, input);
     try std.testing.expectEqual(0, sg_mono_replay_detail(expected.ptr, expected.len, width, height));
     try std.testing.expectEqualSlices(f32, expected, actual);
+}
+
+test "pyramid reduction matches a fresh five-row filter across reflected edges, strips and tiles" {
+    const allocator = std.testing.allocator;
+    for ([_][2]usize{ .{ 5, 6 }, .{ 6, 5 }, .{ 1027, 517 }, .{ 1028, 518 } }) |size| {
+        const w, const h = size;
+        const data = try allocator.alloc(f32, w * h);
+        defer allocator.free(data);
+        for (data, 0..) |*p, i| {
+            const code: i32 = @intCast((i * 7919) % 4093);
+            p.* = @as(f32, @floatFromInt(code - 2046)) / 37;
+        }
+        const src = Plane{ .w = w, .data = data };
+        const reduced = try src.reduce(allocator);
+        defer allocator.free(reduced.data);
+        try std.testing.expectEqual((w + 1) / 2, reduced.w);
+        try std.testing.expectEqual((h + 1) / 2, reduced.height());
+        for (0..reduced.height()) |y| {
+            const rows = Plane.taps(2 * y, h);
+            for (0..reduced.w) |x| {
+                const cols = Plane.taps(2 * x, w);
+                var a: [5]f32 = undefined;
+                for (rows, &a) |r, *v| v.* = src.horizontal(r, cols);
+                const expected = ((a[0] + a[4]) + 4 * (a[1] + a[3]) + 6 * a[2]) / 16;
+                try std.testing.expectEqual(expected, reduced.data[y * reduced.w + x]);
+            }
+        }
+    }
 }
