@@ -1774,6 +1774,97 @@ errors remain. In the reverse run, the top-right 512 × 512 box on
 ΔE00 1.2093 in the forward run. This remains an offline comparison.
 [Untouched repeats still differ](reference-rendering.md#check-both-r6-mark-iii-reference-states).
 
+#### Calibrate R6 detail after lens correction
+
+Use the two full-size TIFFs from the preceding `--r6-lens` commands.
+This [offline MLX experiment](../Scripts/r6_lens_residual.py) adjusts
+the edited Adobe Color TIFF at 0 EV. It uses detail from the matching
+neutral TIFF. Both must come from the same upright ISO 100 original.
+Keep automatic lateral CA off. Untouched import, Monochrome, exposure
+changes and the desktop export are outside this experiment.
+
+Use the [local MLX environment](#calibrate-an-offline-q3-import-replay).
+For each training scene, supply the native **Adobe Color first**, then
+native neutral, then two independent Lightroom I10 exports at the
+same settings. Check the third repeat separately. Keep all images and
+weights local. Replay takes the two native TIFFs of another scene.
+Choose new output paths.
+
+```sh
+"$py" Scripts/r6_lens_residual.py train lens.safetensors \
+  --example "$color_a" "$neutral_a" "$a_I10a" "$a_I10b" \
+  --example "$color_b" "$neutral_b" "$b_I10a" "$b_I10b"
+"$py" Scripts/r6_lens_residual.py apply lens.safetensors \
+  "$other_color" "$other_neutral" corrected.tif
+"$py" Scripts/reference_score.py corrected.tif "$other_I10a" "$other_I10b" --gradients
+```
+
+The script checks full dimensions, distinct inputs and nine aligned
+tiles. Training requires identical reference pixels. The TIFFs cannot
+verify profile identity, control settings or input order. Keep the
+originals and readback together and use separate weights from the
+[lens-off fit](#calibrate-r6-adobe-color-detail-from-the-original-mosaic).
+
+Distortion moves the samples away from their original Bayer sites.
+On the corrected image grid, use local Lab contrast from both renders,
+directional differences in Adobe Color and the change from neutral.
+The network uses the same four convolution layers as the lens-off
+experiment. Keep the predicted lightness adjustment and protect local
+contrast. Subtract half the 5 × 5 binomial average of the chroma
+adjustment. Halve the remainder and limit the vector smoothly to
+0.5 Lab units. Fade this learned correction near black and white.
+
+Finally, suppress isolated chroma spikes on the corrected TIFF at
+fixed L*. Use a 3 × 3 binomial average of a* and b*. For squared
+chroma distance E from that average, move a fraction 0.25 E / (E + 0.04)
+towards it. This separate step can also affect dark and bright pixels
+and has no 0.5-unit limit. Both steps preserve RGB16 endpoints.
+
+For the measured fit, supply six examples in order A, B, 40, 37, 32,
+33 from the preceding comparison, using the forward sweep. Each
+contributes 1,536 windows of 16 × 16 pixels. We checked both switch
+orders on those scenes. Two scenes had identical targets across orders,
+leaving ten distinct training-scene comparisons. We froze the model
+before testing Photography Blog 12, 20, 04, 39 and 16. These five
+previously measured scenes share a review with training images.
+Each comparison covers 32,294,400 pixels and 64,577,200 adjacent pairs.
+
+The first trial reduced the count at ΔE00 ≥ 3 on sample 20 from
+288,996 to 188,068 but increased reversed and spurious colour edges.
+We rejected it and used those results to revise the final chroma
+filter. All eleven scenes are development data. No weights ship.
+
+Both versions below passed the reference gates on all 15 targets.
+Each column gives equal weight to each distinct target in its group.
+Counts are totals. The baseline is the unchanged Adobe Color output
+from `--r6-lens`.
+
+| Measure | Six training scenes, native (10) | Paired (10) | Five other scenes, native (5) | Paired (5) |
+|---|---:|---:|---:|---:|
+| Average mean ΔE00 | 0.628124 | 0.552925 | 0.593828 | 0.545644 |
+| Average p95 ΔE00 | 1.656825 | 1.479742 | 1.387600 | 1.278088 |
+| Pixels at ΔE00 ≥ 3 | 3,109,743 | 2,102,360 | 740,624 | 543,536 |
+| Average linear Y SSIM | 0.997428 | 0.998849 | 0.994114 | 0.997927 |
+| Average linear Y RMSE | 0.004574 | 0.003395 | 0.003950 | 0.003104 |
+| Reversed Y edges | 6,405,137 | 4,717,201 | 5,573,876 | 3,458,221 |
+| Spurious colour edges | 393,436 | 278,230 | 272,585 | 230,866 |
+
+All five image measures improved on each full frame. The same held
+for gradient MAE and counts of missed, reversed and spurious changes,
+each measured on linear Y and Lab a*b*. All 135 required tiles and
+1,150 of 1,155 extra tiles aligned at zero. The same five remained
+ambiguous. Black and white channel masks matched the native output.
+
+Local errors still matter. Of 720 gradient measures across six
+brightness bands, 44 worsened. The 75 centre and corner boxes
+(512 × 512) all improved in mean and p95, but four gained pixels at
+ΔE00 ≥ 3, two lost SSIM and six increased RMSE. The top-right p95 on
+40 fell from 3.390 to 3.159 in the reverse sweep. Six of 60 full-frame
+error subgroup counts increased. On 20 the colour-only count rose
+from 154,309 to 171,599 while the count failing both lightness and
+colour fell from 21,030 to 3,575. The final total was 204,022.
+Check independent shoots before considering this for desktop output.
+
 ### Read embedded R6 Mark III lens corrections
 
 The Python renderer in `Scripts/profile_render.py` can apply distortion and shading from the matching

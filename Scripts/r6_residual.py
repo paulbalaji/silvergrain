@@ -105,12 +105,16 @@ def train(weights, examples):
         raise ValueError("Supply training examples and a new .safetensors file")
     if weights.exists() or weights.is_symlink():
         raise FileExistsError(weights)
-    xs, ys = zip(*(_example(*example) for example in examples))
+    _fit(weights, (_example(*example) for example in examples), Detail, 156)
+
+
+def _fit(weights, samples, network, seed):
+    xs, ys = zip(*samples)
     x, y = mx.array(np.concatenate(xs)), mx.array(np.concatenate(ys))
     del xs, ys
-    mx.random.seed(156)
-    rng = np.random.default_rng(156)
-    model = Detail()
+    mx.random.seed(seed)
+    rng = np.random.default_rng(seed)
+    model = network()
     gradient = nn.value_and_grad(model, q3_residual._loss)
     optimizer = optim.Adam(learning_rate=.002)
     for epoch in range(16):
@@ -187,10 +191,14 @@ def apply(weights, original, exposure, native, output):
     model = Detail()
     model.load_weights(str(weights))
     raw, wide = _samples(original)
+    _write(output, rgb.shape, icc, _strips(model, rgb, raw, ev, wide))
+
+
+def _write(output, shape, icc, rows):
     with output.open("xb") as f:
         try:
-            strips = (np.ascontiguousarray(row, dtype="<u2") for row in _strips(model, rgb, raw, ev, wide))
-            tifffile.imwrite(f, strips, shape=rgb.shape, dtype="<u2", photometric="rgb",
+            strips = (np.ascontiguousarray(row, dtype="<u2") for row in rows)
+            tifffile.imwrite(f, strips, shape=shape, dtype="<u2", photometric="rgb",
                              rowsperstrip=128, iccprofile=icc, metadata=None)
         except BaseException:
             output.unlink(missing_ok=True)
