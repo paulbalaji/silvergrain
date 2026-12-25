@@ -34,6 +34,12 @@ Lightroom Classic 16.1 build 202612111216, process 15.4, macOS 27.3. Each row us
 | α7 IV | 7008 × 4672 | 3.934 | 3.428 | Miss |
 | ZR (first frame) | 6048 × 4032 | 3.021 | 2.915 | Miss |
 
+### Check imported crop geometry
+
+Classic 16.1 exported four off-centre crops per input at 0°, +3.5° and two different aspect ratios at -4.25°. The six inputs were three public GR III frames, a copy with its orientation tag set to 3, a Q3 and an iPhone 18 Pro. This covers EXIF rotations 1, 3, 6 and 8. The converter uses the original file’s EXIF rotation. It skips mirrored orientations and rotations or flips saved only in Classic.
+
+Measure the straightened diagonal in sensor pixels, then rotate the bounds into display coordinates. Rounding each edge independently predicted 7/24 export sizes. Rounding the long edge first and scaling the short edge to preserve the aspect ratio predicted 24/24, including both -4.25° crops on every input. The converter retained 24/24 crops and 18/18 straightening angles, up from 8/24 and 6/18. These are geometry checks only. Score RAW colour and tone separately.
+
 ### Compare iPhone 18 Pro linear DNGs
 
 We used the three [public DNGs from Prophotos](https://www.prophotos.ru/reviews/25128-test-iphone-18-pro-zachem-ayfonu-diafragma)
