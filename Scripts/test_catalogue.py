@@ -81,6 +81,48 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(copy.attrib, {f"{{{CRS}}}WhiteBalance": "As Shot"})
         self.assertIsNone(xmp(parse_settings('s = { Look = { WhiteBalance = "As Shot" } }')))
 
+    def test_monochrome_look_only_transfers_treatment(self):
+        self.db.executemany("UPDATE Adobe_imageDevelopSettings SET text = ? WHERE image = ?", [
+            ('s = { Look = { Parameters = { ConvertToGrayscale = true, Exposure2012 = 4, '
+             'Clarity2012 = 8, GrayMixerRed = 80 } }, Exposure2012 = -1 }', 10),
+            ('s = { ConvertToGrayscale = "False", Look = { ConvertToGrayscale = true }, '
+             'MaskGroupBasedCorrections = { { ConvertToGrayscale = true } } }', 12),
+        ])
+        self.db.commit()
+        master, copy = self.rows()
+        self.assertTrue(master["mono"] and master["profile"])
+        desc = ET.parse(master["settings"]).getroot()[0]
+        self.assertEqual(desc.attrib, {f"{{{CRS}}}ConvertToGrayscale": "True", f"{{{CRS}}}Exposure2012": "-1.0"})
+        self.assertFalse(copy["mono"])
+        self.assertIsNone(copy["settings"])
+        self.assertTrue(copy["profile"] and copy["masks"])
+
+    def test_monochrome_hint_is_strict_and_unambiguous(self):
+        key = "ConvertToGrayscale"
+        hint = "Look = { Parameters = { ConvertToGrayscale = true } }"
+
+        def packet(text):
+            return xmp(parse_settings("s = { " + text + " }"))
+
+        for value in ("true", "1", '"  TrUe "', '"1"'):
+            for text in (f"{key} = {value}", f"{key} = {value}, Look = {{ {key} = false }}",
+                         f"Look = {{ {key} = {value} }}",
+                         f"Look = {{ Parameters = {{ {key} = {value} }} }}"):
+                with self.subTest(text=text):
+                    self.assertEqual(ET.fromstring(packet(text))[0].attrib, {f"{{{CRS}}}{key}": "True"})
+        for value in ("false", "0", '"False"', '"0"', '"unknown"', "2", "{ true }"):
+            with self.subTest(value=value):
+                self.assertIsNone(packet(f"{key} = {value}, " + hint))
+                self.assertIsNone(packet(f"Look = {{ {key} = {value} }}"))
+        for text in ("Look = { ConvertToGrayscale = true, Parameters = { ConvertToGrayscale = true } }",
+                     "Look = { ConvertToGrayscale = false, Parameters = { ConvertToGrayscale = true } }",
+                     "Look = { Parameters = { Mask = { ConvertToGrayscale = true } } }",
+                     "Look = { { ConvertToGrayscale = true } }", "Mask = { " + hint + " }"):
+            with self.subTest(text=text):
+                self.assertIsNone(packet(text))
+        with self.assertRaisesRegex(ValueError, "Duplicate Develop key"):
+            packet('Look = { ConvertToGrayscale = true, ["ConvertToGrayscale"] = false }')
+
     def test_manual_gray_mixer_bands(self):
         bands = {"Red": -100, "Orange": -42, "Yellow": -7, "Green": 0,
                  "Aqua": 8, "Blue": 23.5, "Purple": 67, "Magenta": 100}

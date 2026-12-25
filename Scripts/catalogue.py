@@ -40,7 +40,7 @@ CONTROLS.update("ColorGrade" + a + b for a in ("Shadow", "Midtone", "Highlight",
 CURVES = {"ToneCurvePV2012" + suffix for suffix in ("", "Red", "Green", "Blue")}
 
 # Lightroom serialises a data table, not a script to be evaluated. Consume every
-# token, including nested masks and looks, but only map the outer dictionary.
+# token, but only promote the explicit treatment hint from a nested Look.
 TOKEN = re.compile(r'''\s+|[A-Za-z_]\w*|[{}=,;\[\]]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?''')
 
 
@@ -122,9 +122,32 @@ def parse_settings(text):
     return result
 
 
+def _monochrome(fields):
+    # Match Preset: even an invalid global treatment blocks a Look hint.
+    key = "ConvertToGrayscale"
+    if key in fields:
+        value = fields[key]
+    else:
+        look = fields.get("Look")
+        if not isinstance(look, dict):
+            return False
+        parameters = look.get("Parameters", {})
+        if not isinstance(parameters, dict):
+            return False
+        hints = [node[key] for node in (look, parameters) if key in node]
+        if len(hints) != 1:
+            return False
+        value = hints[0]
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1")
+    return value is True or (type(value) in (float, int) and value == 1)
+
+
 def xmp(fields):
     rdf = ET.Element(f"{{{RDF}}}RDF")
     desc = ET.SubElement(rdf, f"{{{RDF}}}Description")
+    if _monochrome(fields):
+        desc.set(f"{{{CRS}}}ConvertToGrayscale", "True")
     for key, value in fields.items():
         if key in CONTROLS and type(value) in (float, int):
             desc.set(f"{{{CRS}}}{key}", str(value))
@@ -133,8 +156,6 @@ def xmp(fields):
             desc.set(f"{{{CRS}}}{key}", value)
         elif key == "LensProfileEnable" and isinstance(value, bool):
             desc.set(f"{{{CRS}}}{key}", str(int(value)))
-        elif key == "ConvertToGrayscale" and value is True:
-            desc.set(f"{{{CRS}}}{key}", "True")
         elif key in CURVES and isinstance(value, list):
             if not (4 <= len(value) <= 512 and len(value) % 2 == 0
                     and all(type(n) in (int, float) and n == int(n) and 0 <= n <= 255 for n in value)):
@@ -226,6 +247,6 @@ def prepare(catalogue: Path, raw_dir: Path, scratch: Path) -> list[dict]:
                              raw=str(matches[0]), settings=settings, albums=albums[image],
                              rating=int(stars or 0), flag={1: "pick", -1: "reject"}.get(pick, "none"),
                              crop=crop, crop_rect=rect if crop else None, crop_angle=angle,
-                             mono=bool(fields.get("ConvertToGrayscale")), masks=bool(fields.get("MaskGroupBasedCorrections")),
+                             mono=_monochrome(fields), masks=bool(fields.get("MaskGroupBasedCorrections")),
                              profile=bool(fields.get("CameraProfile") or fields.get("Look"))))
         return rows
