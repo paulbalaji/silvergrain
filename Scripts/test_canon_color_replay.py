@@ -22,12 +22,50 @@ class CanonColorReplayTests(unittest.TestCase):
     def test_refinement_requires_an_explicit_training_request(self):
         args = ["canon_color_replay", "train", "out.safetensors", "profile.dcp", "color.xmp",
                 "--renderer", "RenderPairs", "--example", "frame.CR2", "zero", "plus"]
-        for extra in ([], ["--refine"]):
+        for extra in ([], ["--refine"], ["--midtones"]):
             with self.subTest(extra=extra), patch("sys.argv", args + extra), patch.object(replay, "train") as fit:
                 replay.main()
                 fit.assert_called_once_with(Path("out.safetensors"), Path("profile.dcp"), Path("color.xmp"),
                                             Path("RenderPairs"), [[Path("frame.CR2"), Path("zero"), Path("plus")]],
-                                            refine=bool(extra))
+                                            refine="--refine" in extra, midtones="--midtones" in extra)
+
+    def test_midtone_fit_does_not_overwrite_the_paired_fit(self):
+        mx.random.seed(38)
+        base = replay.Detail()
+        samples = mx.array(np.random.default_rng(73).random((2, 57, 57, 9), dtype=np.float32))
+        original = np.asarray(base.middle[0].weight).copy()
+        pair = replay._fit_midtones(base, samples)
+        np.testing.assert_array_equal(original, np.asarray(pair.base.middle[0].weight))
+        trained = np.asarray(pair.fine.middle[0].weight)
+        self.assertTrue(np.isfinite(trained).all())
+        self.assertFalse(np.array_equal(original, trained))
+
+    def test_weight_round_trip_accepts_single_and_paired_models(self):
+        mx.random.seed(42)
+        base, fine = replay.Detail(), replay.Detail()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "local.safetensors"
+            replay.detail._save(base, path)
+            single = replay._load(path)
+            np.testing.assert_array_equal(np.asarray(single.first.weight), np.asarray(base.first.weight))
+            path = Path(folder) / "midtones.safetensors"
+            replay.detail._save(replay.Midtones(base, fine), path)
+            loaded = replay._load(path)
+            for before, after in ((base, loaded.base), (fine, loaded.fine)):
+                np.testing.assert_array_equal(np.asarray(before.first.weight), np.asarray(after.first.weight))
+
+    def test_midtones_reject_broad_brightness_changes_and_preserve_both_ends(self):
+        base = np.zeros((7, 11, 3), np.float32)
+        base[..., 0] = [0, 16, 20, 24, 40, 50, 75, 84, 89, 94, 100]
+        fine = base + np.array([2, -4, 6], np.float32)
+        result = replay._midtones(base, fine)
+        np.testing.assert_array_equal(result[..., 0], base[..., 0])
+        np.testing.assert_array_equal(result[0, :, 1], [0, 0, -2, -4, -4, -4, -4, -4, -2, 0, 0])
+        fine[3, 5, 0] += 4
+        detail = replay._midtones(base, fine)
+        self.assertEqual(detail[3, 5, 0], 53)
+        self.assertEqual(detail[2, 5, 0], 49.5)
+        np.testing.assert_array_equal(detail[..., 1:], result[..., 1:])
 
     def test_training_origins_repeat_and_preserve_the_original_windows(self):
         (y, x), checks = replay._origins()
@@ -124,6 +162,19 @@ class CanonColorReplayTests(unittest.TestCase):
             region = actual[seam-16:seam+16]
             self.assertFalse(np.array_equal(region, native[seam-16:seam+16]))
             np.testing.assert_array_equal(region, single[32:64])
+
+    def test_midtone_detail_uses_context_across_both_strip_boundaries(self):
+        native = np.full((258, 20, 3), 24000, np.uint16)
+        packed = np.zeros((129, 10, 4), np.float32)
+        packed[[64, 128]] = 1
+        model = replay.Midtones(lambda x: x[..., :3] * 0, lambda x: mx.repeat(x[..., 3:4], 3, axis=-1))
+        strips = np.concatenate(list(replay._strips(model, native, packed, 6400, False)))
+        for start in (80, 208):
+            end = min(start + 96, len(native))
+            single, = replay._strips(model, native[start:end], packed[start//2:end//2], 6400, False)
+            region = strips[start+46:start+50]
+            self.assertFalse(np.array_equal(region, native[start+46:start+50]))
+            np.testing.assert_array_equal(region, single[46:50])
 
     def test_endpoints_protect_whole_pixels_and_cannot_be_created(self):
         native = np.full((132, 64, 3), 24000, np.uint16)

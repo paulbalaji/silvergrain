@@ -3656,7 +3656,8 @@ weights=.build/5d4-color.safetensors
 Zig measures each optical black level before cropping and packs the signed
 red, two green and blue samples. The model predicts Lab corrections to
 the directional render. Start with 672 contexts of 57×57 sites per frame
-and exposure. Omit `--refine` to stop there. With the flag, train on
+and exposure. Omit both training flags to stop there. With either
+`--refine` or `--midtones`, continue on
 1,536 contexts. Add nonoverlapping windows in the least sampled areas.
 Each of 384 cells reserves a 40×40 check and
 18 sites of surrounding context on every side. Both exposures use the
@@ -3664,7 +3665,7 @@ same locations.
 
 Reflecting odd windows keeps red and blue on their original phases.
 During refinement, average the predictions for each window and its
-transpose before measuring error. This adds 70 epochs to training and
+transpose before measuring error. The `--refine` option adds 70 epochs and
 keeps the same model size. Replay still averages eight reflected and transposed predictions before balancing weak steps.
 A smooth toe retains colour corrections near black. Preserve the original
 pixel at channel endpoints. Earlier weights still replay unchanged.
@@ -3713,6 +3714,54 @@ respectively. Its p95 fell from 2.55276 and 3.14022 to
 2.25302 and 2.84707. Both exposures still miss the mean limit.
 This checks sensitivity to removing one original. Transfer to a new
 shoot remains unverified.
+
+#### Compare midtone detail on the same CR2s
+
+To run the second experiment, use a new weights filename and replace
+`--refine` with `--midtones` in the training command. The raw command
+reads either format. The new file holds the 70-epoch refinement and a
+copy after 12 more paired epochs. Both run on every strip, doubling
+the number of model evaluations. The app and native renderer do not
+load these weights.
+
+Use the earlier fit’s L* to blend the two results. The second fit
+contributes colour and the lightness difference left after subtracting
+a 3×3 binomial blur from its change in L*. Its contribution rises
+smoothly from zero at L* 16 to full at 24, then falls from full at 84
+to zero at 94. Keep the strip halo through this operation.
+
+On the same four originals at 0 and +1 EV, both methods pass eight
+of eight fitted comparisons. The last two rows use separate fits that
+exclude 28. The midtone replay clears the mean limit at zero on that
+photo and still misses at +1 EV.
+
+| Frame | EV | Refine mean ΔE00 | Midtones mean ΔE00 | Refine p95 ΔE00 | Midtones p95 ΔE00 | Refine Y SSIM | Midtones Y SSIM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 06 | 0 | 0.74792 | 0.74531 | 1.87515 | 1.86924 | 0.99915 | 0.99916 |
+| 28 | 0 | 0.69610 | 0.69161 | 1.76579 | 1.75528 | 0.99884 | 0.99886 |
+| 97 | 0 | 0.76807 | 0.76249 | 1.99996 | 1.99014 | 0.99904 | 0.99905 |
+| 96 | 0 | 0.57720 | 0.57395 | 1.62926 | 1.62132 | 0.99913 | 0.99914 |
+| 06 | +1 | 0.99268 | 0.98657 | 2.50694 | 2.49328 | 0.99799 | 0.99800 |
+| 28 | +1 | 0.78987 | 0.78181 | 2.10002 | 2.08238 | 0.99783 | 0.99785 |
+| 97 | +1 | 0.86113 | 0.85357 | 2.36704 | 2.34907 | 0.99790 | 0.99792 |
+| 96 | +1 | 0.62951 | 0.62521 | 1.77747 | 1.76574 | 0.99699 | 0.99700 |
+| 28 excluded | 0 | 1.00222 | 0.99245 | 2.25302 | 2.23552 | 0.99789 | 0.99790 |
+| 28 excluded | +1 | 1.17215 | 1.16071 | 2.84707 | 2.82409 | 0.99637 | 0.99639 |
+
+All ten comparisons also lowered linear Y RMSE and the number of
+pixels with ΔE00 ≥ 3. Each of the 384 reserved 40×40 regions per
+comparison matched the corresponding full render exactly when scored
+with its surrounding context. At linear Y below 0.01 the three colour
+transition counts stayed the same as with `--refine`, including its
+extra false transitions relative to the default fit.
+
+Detail results remain mixed. Over the eight fitted renders, 209 of 384
+gradient measurements improved, 96 tied and 79 worsened. Compared with
+`--refine`, there were 4,055 fewer false and 2,985 fewer reversed
+single-pixel colour transitions, but 132 more missed ones. The two
+excluded renders added 2,928 reversals. At 4×4 scale all three pooled
+counts fell for both the fitted and excluded sets. Keep these results
+separate from new-photo accuracy.
 
 ### Check high-ISO 5D Mark IV import
 

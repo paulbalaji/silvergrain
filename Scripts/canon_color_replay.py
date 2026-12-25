@@ -56,6 +56,50 @@ class Detail(nn.Module):
         return detail._unpack(self.final(f))
 
 
+class Midtones(nn.Module):
+    """Retain the paired fit for brightness and the ends of the tonal range."""
+
+    def __init__(self, base, fine):
+        super().__init__()
+        self.base = base
+        self.fine = fine
+
+
+def _fit_midtones(base, samples):
+    # Optimizer steps replace arrays, so keep a separate parameter tree.
+    fine = Detail()
+    fine.update(base.parameters())
+    detail._fit(fine, samples, _paired, 47, 12, .00012, .000025, reflect=True)
+    return Midtones(base, fine)
+
+
+def _load(weights):
+    tensors = mx.load(str(weights))
+    model = Midtones(Detail(), Detail()) if "base.first.weight" in tensors else Detail()
+    model.load_weights(list(tensors.items()))
+    return model
+
+
+def _midtones(base, fine):
+    # Preserve shadows and highlights. Blend in Lab using the first fit's
+    # lightness so the second fit cannot move its own transition boundaries.
+    def smooth(x):
+        t = np.clip(x, 0, 1)
+        return t * t * (3 - 2 * t)
+
+    light = base[..., :1]
+    weight = smooth((light - 16) / 8) * smooth((94 - light) / 10)
+    change = fine - base
+
+    # Use the new colour, but only the lightness detail above a separable
+    # 3×3 binomial blur. This removes the second fit's broad brightness shift.
+    y = change[..., 0]
+    padded = np.pad(y, 1, mode="edge")
+    rows = padded[:-2] + 2 * padded[1:-1] + padded[2:]
+    y -= (rows[:, :-2] + 2 * rows[:, 1:-1] + rows[:, 2:]) / 16
+    return base + weight * change
+
+
 def _mosaic(packed):
     h, w, _ = packed.shape
     return packed.reshape(h, w, 2, 2).transpose(0, 2, 1, 3).reshape(2*h, 2*w)
@@ -151,7 +195,7 @@ def _paired(model, batch):
     return detail._perceptual_loss(prediction, batch[..., 6:], 12)
 
 
-def train(weights, dcp, color, renderer, examples, *, refine=False):
+def train(weights, dcp, color, renderer, examples, *, refine=False, midtones=False):
     if weights.suffix != ".safetensors":
         raise ValueError("Expected a .safetensors destination")
     if weights.exists():
@@ -160,7 +204,7 @@ def train(weights, dcp, color, renderer, examples, *, refine=False):
     captures, seen = {}, set()
     version = None
     origins, _ = _origins()
-    if not refine:
+    if not (refine or midtones):
         origins = origins[:, :672]
     batches = []
     for raw, zero, high in examples:
@@ -196,13 +240,15 @@ def train(weights, dcp, color, renderer, examples, *, refine=False):
     model = Detail()
     detail._fit(model, samples, detail._perceptual, 38, 60, .001, .00015, reflect=True)
     detail._fit(model, samples, detail._edges, 39, 16, .00018, .00005, reflect=True)
-    if refine:
+    if refine or midtones:
         samples = mx.concatenate(batches)
         del batches
         detail._fit(model, samples, _paired, 41, 10, .00016, .00005, reflect=True)
         detail._fit(model, samples, _paired, 42, 20, .00018, .00004, reflect=True)
         detail._fit(model, samples, _paired, 43, 20, .00012, .00004, reflect=True)
         detail._fit(model, samples, _paired, 45, 20, .00018, .000035, reflect=True)
+    if midtones:
+        model = _fit_midtones(model, samples)
     detail._save(model, weights)
 
 
@@ -291,7 +337,13 @@ def _strips(model, native, packed, iso, plus):
         inputs[..., 4] = plus
         inputs[..., 5] = iso / 6400
         rows = slice(y-i, y-i+128)
-        corrected = np.asarray(_balance(_predict(model, inputs))[rows])
+        if isinstance(model, Midtones):
+            # Keep the halo through the last one-site lightness filter.
+            base = np.asarray(_balance(_predict(model.base, inputs)))
+            fine = np.asarray(_balance(_predict(model.fine, inputs)))
+            corrected = _midtones(base, fine)[rows]
+        else:
+            corrected = np.asarray(_balance(_predict(model, inputs))[rows])
         if not np.isfinite(corrected).all():
             raise ValueError("Nonfinite Canon replay correction")
         rgb = _encode(corrected, slab[rows])
@@ -320,8 +372,7 @@ def replay(weights, raw, dcp, color, output, renderer, plus):
     if weights.suffix != ".safetensors" or not weights.is_file():
         raise ValueError("Expected local .safetensors weights")
     reference_capture.adobe_look(color, mono=False)
-    model = Detail()
-    model.load_weights(str(weights))
+    model = _load(weights)
     packed, iso = _read(raw)
     with tempfile.TemporaryDirectory() as folder:
         native = Path(folder) / "directional.tif"
@@ -336,7 +387,9 @@ def main():
     for name in ("weights", "dcp", "color"):
         fit.add_argument(name, type=Path)
     fit.add_argument("--renderer", type=Path, required=True)
-    fit.add_argument("--refine", action="store_true", help="Add 70 epochs of paired-view calibration")
+    mode = fit.add_mutually_exclusive_group()
+    mode.add_argument("--refine", action="store_true", help="Add 70 epochs of paired-view calibration")
+    mode.add_argument("--midtones", action="store_true", help="Add 82 paired-view epochs and replay both fits")
     fit.add_argument("--example", nargs=3, action="append", type=Path, required=True,
                      metavar=("CR2", "ZERO_CAPTURE", "PLUS_CAPTURE"))
     raw = commands.add_parser("raw", help="Apply local weights to a CR2 with Adobe Color")
@@ -346,7 +399,8 @@ def main():
     raw.add_argument("--perturbed", action="store_true", help="Use +1 EV")
     args = parser.parse_args()
     if args.command == "train":
-        train(args.weights, args.dcp, args.color, args.renderer, args.example, refine=args.refine)
+        train(args.weights, args.dcp, args.color, args.renderer, args.example,
+              refine=args.refine, midtones=args.midtones)
     else:
         replay(args.weights, args.raw, args.dcp, args.color, args.output, args.renderer, args.perturbed)
 
