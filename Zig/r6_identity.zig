@@ -3,6 +3,16 @@
 const std = @import("std");
 const cr3 = @import("r6_container.zig");
 
+// Canon records the same body, quality and RF lens identifiers in the
+// original CR3 and in MakerNotes preserved by the lossless DNG conversion.
+pub const model_id = 0x80000518;
+pub const raw_quality = 4;
+pub const lenses = [_]struct { name: [:0]const u8, mm: u16, id: u16 }{
+    .{ .name = "RF20mm F1.4 L VCM", .mm = 20, .id = 327 },
+    .{ .name = "RF45mm F1.2 STM", .mm = 45, .id = 330 },
+    .{ .name = "RF50mm F1.4 L VCM", .mm = 50, .id = 325 },
+};
+
 pub const Identity = struct {
     focal: u16,
     neutral: [3]f64,
@@ -27,8 +37,10 @@ fn lensModel(exif: []const u8, maker: []const u8, lens: []const u8) !u16 {
     const denominator: u64 = std.mem.readInt(u32, focal[4..8], .little);
     if (denominator == 0) return error.UnsupportedLens;
     const file = try cr3.field(maker, 0x93, 3, 91);
-    inline for (.{ "RF20mm F1.4 L VCM", "RF45mm F1.2 STM", "RF50mm F1.4 L VCM" }, .{ 20, 45, 50 }, .{ 327, 330, 325 }) |name, mm, id| {
-        if (numerator == mm * denominator and short(file, 61) == id and
+    inline for (lenses) |lens_spec| {
+        const name = lens_spec.name;
+        const mm = lens_spec.mm;
+        if (numerator == mm * denominator and short(file, 61) == lens_spec.id and
             short(lens, 598) == mm and short(lens, 680) == mm and
             std.mem.eql(u8, try cr3.field(exif, 42036, 2, name.len + 1), name ++ "\x00")) return mm;
     }
@@ -55,13 +67,13 @@ pub fn read(boxes: cr3.Container) !Identity {
     const model = "Canon EOS R6 Mark III\x00";
     if (!std.mem.eql(u8, try cr3.field(root, 271, 2, 6), "Canon\x00") or
         !std.mem.eql(u8, try cr3.field(root, 272, 2, model.len), model) or
-        try long(maker, 0x10) != 0x80000518 or try scalar(root, 274) != 1 or
+        try long(maker, 0x10) != model_id or try scalar(root, 274) != 1 or
         try scalar(exif, 34855) != 100 or try long(exif, 34866) != 100) return error.UnsupportedCamera;
 
     // Canon CameraSettings quality 4 is RAW. Reject C-RAW even when
     // the nominal sensor dimensions and the recording crop agree.
     const settings = try cr3.field(maker, 1, 3, 73);
-    if (short(settings, 3) != 4) return error.UnsupportedQuality;
+    if (short(settings, 3) != raw_quality) return error.UnsupportedQuality;
     const sensor = try cr3.field(maker, 0xe0, 3, 17);
     // SensorInfo stores inclusive left, top, right and bottom borders.
     if (short(sensor, 1) != 7144 or short(sensor, 2) != 4760 or

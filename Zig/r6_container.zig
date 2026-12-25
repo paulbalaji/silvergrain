@@ -32,6 +32,12 @@ fn slice(p: Bytes, start: usize, n: usize) !Bytes {
 // Maker directories are unsorted and omit the TIFF next-IFD pointer.
 pub fn field(tiff: Bytes, tag: u16, kind: u16, count: u32) !Bytes {
     if (tiff.len < 10 or !std.mem.startsWith(u8, tiff, "II*\x00\x08\x00\x00\x00")) return invalid;
+    return try optionalField(tiff, tag, kind, count) orelse invalid;
+}
+
+// DNG MakN preserves the directory and its offsets but replaces the first eight bytes.
+pub fn optionalField(tiff: Bytes, tag: u16, kind: u16, count: u32) !?Bytes {
+    if (tiff.len < 10) return invalid;
     const rows = try slice(tiff, 10, 12 * @as(usize, le16(tiff[8..])));
     const stride: usize = switch (kind) {
         1, 2, 7 => 1,
@@ -54,7 +60,7 @@ pub fn field(tiff: Bytes, tag: u16, kind: u16, count: u32) !Bytes {
             value = try slice(tiff, offset, size);
         }
     }
-    return value orelse invalid;
+    return value;
 }
 
 // Only the observed single-sample still layout. Consume each box inside its
