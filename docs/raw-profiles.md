@@ -5918,6 +5918,52 @@ at five scales. We found 21 regressions at native resolution and
 Check the reduced scales and the individual exposures before moving
 the projection earlier.
 
+#### Isolate the neutral input to GR III Monochrome
+
+The [early hue chart](#compare-monochrome-projection-order-on-the-gr-iii)
+still missed the exposure change on Photography Blog 23. We tested
+whether the difference came from the input to the Look, the tone
+curve round trip or colour detail processing.
+
+We repeated the same six ISO 100 pairs in Classic 16.1 with process
+15.4 and As Shot white balance. All 12 Adobe Monochrome targets and
+their corresponding neutral exports matched the archived pixels.
+We used the renderer at `b7f89d0` and the same 72 chart weights in
+every row. For the two RGB16 inputs we decoded ProPhoto and inverted
+the fitted camera curve before applying the Look. The target was
+normal Adobe Monochrome, including its built-in Clarity.
+
+| Input to the early projection | 0 EV RMS (L*) | +1 EV RMS (L*) | Response RMS (L*) | Response errors ≥ 3 L* (pixels) |
+| --- | ---: | ---: | ---: | ---: |
+| Monochrome path before the Look | 0.64322 | 0.88038 | 0.42215 | 976 |
+| Neutral path before tone mapping | 0.64431 | 0.88038 | 0.41390 | 944 |
+| Neutral RGB16 before colour detail | 0.64431 | 0.88038 | 0.41390 | 945 |
+| Final Silvergrain neutral RGB16 | 0.64340 | 0.87931 | 0.41371 | 921 |
+| Lightroom neutral RGB16 | 0.48741 | 0.63002 | 0.25953 | 0 |
+
+Each column covers 144 million pixels. At +1 EV the first two
+projections gave identical grey codes. At 0 EV they differed on
+6,142,713 pixels. The neutral path changes camera clipping, recovery
+and highlight compression together. Applying the camera curve and
+its inverse in double precision on that path changed no grey codes
+at either exposure. Rounding through float32 and RGB16 changed the
+exposure response by 0.00118 L* RMS. Colour detail then changed it
+by 0.00838 L* RMS. The difference between the two final neutral
+replays was much larger at 0.33534 L* RMS.
+
+To separate hue from channel range, sample every 17th row and column
+starting at zero-based row 2 and column 4. In decoded neutral RGB,
+express each channel as a fraction between the pixel minimum and
+maximum. Keep the original pixel if the donor has no channel span.
+Across 499,848 paired sites, response RMS was 0.41325 L* using
+Silvergrain neutral. Taking just the fractions from Lightroom gave
+0.41037 L*. Taking just the minimum and maximum gave 0.26158 L*.
+
+The Lightroom inputs are diagnostic controls. Using Silvergrain's
+neutral still raised response RMS on sample 23 from the default
+0.51282 to 0.58973 L*. Keep the existing renderer and investigate
+the neutral channel range before changing the hue weights.
+
 #### GR III warm highlights in Adobe Monochrome at ISO 100
 
 At +1 EV the brightest red areas in two public GR III originals were
