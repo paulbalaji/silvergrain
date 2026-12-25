@@ -244,6 +244,37 @@ extension Checks {
         }
     }
 
+    private static func checkPairedExposure(_ raw: Photo, folder: URL) async throws {
+        let cache = folder.appending(path: "PairCache")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
+        let engine = Imaging(previews: cache)
+        var options = ExportOptions()
+        options.longEdge = 640
+        let sibling = raw.url.deletingPathExtension().appendingPathExtension("jpg")
+        let thumbnail = try await engine.preview(raw, edge: 640)
+        try await engine.writeRenderedJPEG(thumbnail, to: sibling, options: options)
+        var jpeg = try await engine.ingest(sibling)
+        jpeg.edits.colour = ColourEdits()
+        jpeg.edits.colour?.blending = 65
+        var edited = raw
+        edited.edits.exposure = 1
+        func rendered(_ selection: [Photo], prefix: String) async throws -> Data {
+            var settings = options
+            settings.prefix = prefix
+            let items = try settings.plan(selection)
+            guard items.count == 1 else { throw Failure("Expected a paired delivery.") }
+            let report = try await engine.deliver(items[0], folder: folder, options: settings)
+            guard let output = report.renderedJPEG else { throw Failure("Expected a rendered JPEG.") }
+            return try Data(contentsOf: output.verifiedURL())
+        }
+        let neutral = try await rendered([raw], prefix: "neutral")
+        let direct = try await rendered([edited], prefix: "direct")
+        let paired = try await rendered([jpeg, edited], prefix: "paired")
+        let unchanged = try await rendered([jpeg], prefix: "unchanged")
+        try expect(paired == direct && paired != unchanged && paired != neutral,
+                   "paired delivery matches the edited RAW instead of the neutral RAW or JPEG")
+    }
+
     private static func rawPreviewChecks(input: URL, folder: URL) async throws {
         let manager = FileManager.default
         let cache = folder.appending(path: "RawCache")
@@ -257,6 +288,7 @@ extension Checks {
             throw Failure("Use a chart from Scripts/synthetic_dng.py.")
         }
 
+        try await checkPairedExposure(neutral, folder: folder)
         try checkDetailSupport(neutral, folder: folder)
 
         func proxies() throws -> [String: Data] {

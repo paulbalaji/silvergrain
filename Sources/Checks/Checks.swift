@@ -275,6 +275,38 @@ import UniformTypeIdentifiers
             try expect(planned.count == 1 && report.failed.count == 1 && report.written.isEmpty,
                        "zero detail preset keeps edited RAW as the paired render source")
         }
+        // Radius is shared, but an explicit zero sharpness only changes RAW decoding.
+        // Presets often retain subordinate controls even when the effect is off.
+        let inactive = """
+        <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/"
+            c:Sharpness="0" c:SharpenRadius="2" c:LuminanceNoiseReductionDetail="75"
+            c:ColorNoiseReductionSmoothness="30" c:ColorGradeShadowHue="120"
+            c:ParametricShadowSplit="20" c:VignetteMidpoint="60"
+            c:PostCropVignetteFeather="25" c:GrainSize="55"/>
+        </r:RDF>
+        """
+        try Data(inactive.utf8).write(to: xmp)
+        guard let dormant = Preset.discover(in: [xmp]).presets.first else { throw Failure("Missing preset.") }
+        negative.edits = Edits()
+        dormant.apply(to: &negative)
+        dormant.apply(to: &renderedSibling)
+        try expect(renderedSibling.edits.modifiedGroups == [.sharpening, .luminanceNoise, .colorNoise,
+                    .grading, .parametricCurve, .lensVignette, .vignette, .grain],
+                   "inactive controls stay available for sync")
+        for pair in [[negative, renderedSibling], [renderedSibling, negative]] {
+            let item = try paired.plan(pair)
+            let report = try await engine.deliver(item[0], folder: folder, options: paired)
+            try expect(item.count == 1 && report.failed.count == 1 && report.written.isEmpty,
+                       "inactive JPEG controls preserve the RAW decoder edit")
+        }
+        renderedSibling.edits.colour?.grading["Shadows"]?.saturation = 20
+        paired.prefix = "graded"
+        let graded = try paired.plan([negative, renderedSibling])
+        let delivered = try await engine.deliver(graded[0], folder: folder, options: paired)
+        try expect(delivered.failed.isEmpty && delivered.written.count == 1, "active grading gives the JPEG priority")
+        renderedSibling.edits = Edits()
+        paired.prefix = "reset"
         let recipe = """
         <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
           <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/"

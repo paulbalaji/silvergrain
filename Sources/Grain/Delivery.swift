@@ -47,8 +47,17 @@ extension Photo {
     package var isRaw: Bool { Imaging.raw.contains(url.pathExtension.lowercased()) }
     // Saved settings can be dormant on this photo. Only rendering changes affect pairing.
     fileprivate var hasDeliveryEdits: Bool {
-        edits.modifiedGroups.contains { group in
+        let finish = edits.finishing ?? FinishingEdits()
+        return edits.modifiedGroups.contains { group in
             switch group {
+            case .parametricCurve: edits.curves?.hasParametricAdjustments == true
+            case .grading: edits.colour?.hasGrading == true
+            case .sharpening: finish.sharpen > 0 || (isRaw && finish.disableRawSharpening == true)
+            case .luminanceNoise: finish.luminance > 0 || (isRaw && finish.disableRawLuminanceNoiseReduction == true)
+            case .colorNoise: finish.chroma > 0 || (isRaw && finish.disableRawColorNoiseReduction == true)
+            case .lensVignette: finish.lensAmount != 0
+            case .vignette: finish.amount != 0
+            case .grain: finish.grain > 0
             case .lensProfile: correctable
             case .grayMixer: edits.basic?.profile == .mono
             default: true

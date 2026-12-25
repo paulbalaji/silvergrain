@@ -98,9 +98,13 @@ package struct CurveEdits: Codable, Hashable, Sendable {
         return curve
     }
 
+    var hasParametricAdjustments: Bool {
+        shadows != 0 || darks != 0 || lights != 0 || highlights != 0
+    }
+
     package func apply(_ image: CIImage) throws -> CIImage {
         let linear = PointCurve()
-        let neutral = shadows == 0 && darks == 0 && lights == 0 && highlights == 0
+        let neutral = !hasParametricAdjustments
         guard !neutral || composite != linear || red != linear || green != linear || blue != linear else { return image }
         // An empty regions curve skips the parametric stage.
         let curves = [neutral ? [] : parametric.knots, composite.knots, red.knots, green.knots, blue.knots]

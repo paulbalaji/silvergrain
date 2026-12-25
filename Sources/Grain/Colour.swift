@@ -76,6 +76,10 @@ package struct ColourEdits: Codable, Sendable, Hashable {
         return true
     }
 
+    var hasGrading: Bool {
+        grading.values.contains { $0.saturation != 0 || $0.luminance != 0 }
+    }
+
     // A single LUT combines all three panels. Share the most recent cube across preview,
     // histogram and export. Build outside the lock so large exports cannot block a drag.
     private static let cache = OSAllocatedUnfairLock<(ColourEdits, Data)?>(initialState: nil)
@@ -83,8 +87,7 @@ package struct ColourEdits: Codable, Sendable, Hashable {
 
     package func apply(_ image: CIImage) throws -> CIImage {
         guard shadowTint != 0 || mixer.values.contains(where: { $0 != ColourControl() }) ||
-                primaries.values.contains(where: { $0 != ColourControl() }) ||
-                grading.values.contains(where: { $0.saturation != 0 || $0.luminance != 0 }) else { return image }
+                primaries.values.contains(where: { $0 != ColourControl() }) || hasGrading else { return image }
         let cube: Data
         if let stored = Self.cache.withLock({ $0?.0 == self ? $0?.1 : nil }) {
             cube = stored
