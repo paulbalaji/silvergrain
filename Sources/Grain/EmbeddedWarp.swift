@@ -20,20 +20,21 @@ final class EmbeddedWarp {
     }
     """).first
 
-    func apply(_ filter: CIRAWFilter, url: URL) -> CIImage? {
+    func apply(_ filter: CIRAWFilter, url: URL, lens: Bool, edge: Int) -> CIImage? {
         let nikon: Bool
         switch (url.pathExtension.lowercased(), filter.nativeSize.width, filter.nativeSize.height) {
         case ("dng", 9520, 6336): nikon = false
         case ("nef", 6048, 4032): nikon = true
         default: return nil
         }
+        guard lens || (!nikon && edge == 2048 && filter.orientation == .left) else { return nil }
         guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
         var v = [Double](repeating: 0, count: 17)
         let supported = data.withUnsafeBytes { bytes in
             guard let base = bytes.bindMemory(to: UInt8.self).baseAddress else { return false }
             return nikon ? sg_zr_rectilinear(base, bytes.count, &v) : sg_q3_geometry(base, bytes.count, &v)
         }
-        guard supported, let kernel = rectilinear else { return nil }
+        guard supported else { return nil }
         filter.isLensCorrectionEnabled = false
         guard !filter.isLensCorrectionEnabled, let frame = filter.outputImage else { return nil }
         let extent = frame.extent
@@ -42,15 +43,23 @@ final class EmbeddedWarp {
         let scale = max(extent.width, extent.height) / max(width, height)
         guard scale > 0, abs(extent.width - scale * width) < 1,
               abs(extent.height - scale * height) < 1 else { return nil }
+        // A quarter turn puts the decoder's fractional padding on the left,
+        // even when lens correction is off. Keep the original sample spacing.
+        let padding = height > width ? extent.width - width * scale : 0
+        if !lens {
+            guard extent.height == 2048, padding > 0 else { return frame }
+            return frame.clampedToExtent()
+                .transformed(by: CGAffineTransform(translationX: -padding, y: 0))
+                .cropped(to: extent)
+        }
+        guard let kernel = rectilinear else { return nil }
         func channel(_ i: Int) -> CIVector {
             CIVector(x: v[i], y: v[i + 1], z: v[i + 2], w: v[i + 3])
         }
-        // Pixel indices refer to the active crop. A quarter turn puts
-        // fractional padding on the left.
+        // Pixel indices refer to the active crop.
         let cx = extent.minX + (v[2] + 0.5) * scale
         let cy = extent.maxY - (v[3] + 0.5) * scale
         let radius = v[4] * scale
-        let padding = height > width ? extent.width - width * scale : 0
         let geometry = CIVector(x: cx, y: cy, z: 1 / (radius * radius), w: padding)
         // Decode once across full-size tiles. The parsers bound displacement
         // to 12% of centre distance. Allow two more pixels for rounding and interpolation.

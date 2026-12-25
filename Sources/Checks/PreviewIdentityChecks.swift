@@ -143,7 +143,11 @@ extension Checks {
         try await expectError("unknown lens correction cannot substitute for a lens-off preview") {
             _ = try await engine.preview(required, edge: 640)
         }
-        var special = try cameraRecord(raw, camera: "LEICA Q3", url: raw.url)
+        var q3 = record
+        q3["width"] = 9520
+        q3["height"] = 6336
+        q3["camera"] = "LEICA Q3"
+        var special = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: q3))
         special.edits.lens = false
         try bytes.write(to: cache.appending(path: "\(raw.digest)-optics.jpg"))
         try await expectError("a corrected Q3 proxy cannot substitute for lens-off") {
@@ -173,6 +177,11 @@ extension Checks {
                    "lens-off RAW without a proxy revision retries on reconnect and Before keeps the import proxy")
         let legacy = cache.appending(path: "\(raw.digest)-0.jpg")
         try fixture(at: legacy, stripes: false)
+        let q3Preview = Imaging(previews: cache)
+        let fallback = try await q3Preview.preview(special, edge: 640)
+        try expect(fallback.width > 0 && q3Preview.cachedPreview(special, edge: 640) == nil &&
+                   special.retryPreviewOnReconnect(edge: 640),
+                   "an older lens-off Q3 preview is temporary while disconnected")
         let matching = try await engine.preview(capable, edge: 640)
         let preferred = try await engine.preview(raw, edge: 640)
         try expect(try pixels(matching) == pixels(preferred), "a matching older lens mode takes priority")

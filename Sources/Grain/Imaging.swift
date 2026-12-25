@@ -37,7 +37,10 @@ extension Photo {
     static func proxyRevision(_ camera: String, _ url: URL, size: CGSize, lens: Bool) -> String? {
         let format = url.pathExtension.lowercased()
         if lens && camera == "NIKON ZR" && format == "nef" { return "zr-2" }
-        if lens && camera == "LEICA Q3" && format == "dng" { return "optics" }
+        if camera == "LEICA Q3" && format == "dng" {
+            if lens { return "optics" }
+            if max(size.width, size.height) == 9520 && min(size.width, size.height) == 6336 { return "q3-0" }
+        }
         if Imaging.raw.contains(format),
            sg_raw_preview_padding(max(size.width, size.height), min(size.width, size.height)) {
             return lens ? "edge-1" : "edge-0"
@@ -170,7 +173,7 @@ package actor Imaging {
         if detail.disableColorNoiseReduction, filter.isColorNoiseReductionSupported { filter.colorNoiseReductionAmount = 0 }
         if edge > 0 { filter.scaleFactor = Float(min(1, CGFloat(edge) / longest)) }
         if filter.isLensCorrectionSupported {
-            if lens, let warped = embeddedWarp.apply(filter, url: url) { return warped }
+            if let frame = embeddedWarp.apply(filter, url: url, lens: lens, edge: edge) { return frame }
             filter.isLensCorrectionEnabled = lens
         }
         guard let frame = filter.outputImage, !frame.extent.isEmpty else { return nil }
