@@ -289,7 +289,11 @@ pub const Render = struct {
     fn importStrip(self: *const Render, allocator: std.mem.Allocator, begin: usize, finish: usize) !void {
         const w = self.width;
         // Retain two sharpened rows on either side of the GR III detail strip.
-        const use_gr3_detail = self.sensor == .gr3 and self.sensor.gr3 == .detail;
+        const use_gr3_detail = switch (self.sensor) {
+            .gr3_shoulder => true,
+            .gr3 => |mode| mode != .standard,
+            else => false,
+        };
         const start = if (use_gr3_detail) begin -| 2 * w else begin;
         const end = if (use_gr3_detail) @min(self.camera.len, finish + 2 * w) else finish;
         // Both Sony layouts measured 1.33 BaselineSharpness. Its wider
@@ -301,12 +305,17 @@ pub const Render = struct {
         const table = self.decode.?;
         const rgb = try allocator.alloc(Camera, last - first);
         defer allocator.free(rgb);
+        // Keep the unfiltered Look for the entire detail neighbourhood.
+        // The Q3 paired output only owns this worker's non-overlapping rows.
+        const detail_plain = if (use_gr3_detail) try allocator.alloc([4]u16, end - start) else null;
+        defer if (detail_plain) |ref| allocator.free(ref);
+        const plain = detail_plain orelse if (self.plain) |out| out[start..end] else null;
         if (self.sensor == .zr)
             try self.zrImportCodes(allocator, first, rgb)
         else
-            try self.importCodes(allocator, first, rgb, if (self.plain) |out| .{
+            try self.importCodes(allocator, first, rgb, if (plain) |out| .{
                 .offset = start - first,
-                .pixels = out[start..end],
+                .pixels = out,
             } else null);
         const light = try allocator.alloc(f64, rgb.len);
         defer allocator.free(light);
@@ -319,7 +328,7 @@ pub const Render = struct {
         else
             sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, top, sharpness);
         if (status != 0) return error.InvalidSample;
-        if (use_gr3_detail) return self.gr3Detail(allocator, output, start, begin, finish);
+        if (detail_plain) |ref| return self.gr3Detail(allocator, output, ref, start, begin, finish);
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
             // The Q3, Sony and ZR controls restore the original chroma after sharpening.
             // Ricoh and Canon keep the full RGB result at unit sharpness.
@@ -332,15 +341,13 @@ pub const Render = struct {
         }
     }
 
-    fn gr3Detail(self: *const Render, allocator: std.mem.Allocator, sharp: []const Camera, first: usize, begin: usize, end: usize) !void {
+    fn gr3Detail(self: *const Render, allocator: std.mem.Allocator, sharp: []const Camera, unfiltered: []const [4]u16, first: usize, begin: usize, end: usize) !void {
+        const mode: gr3_detail.Chroma = if (self.sensor == .gr3 and self.sensor.gr3 == .detail) .adaptive else .local;
         const table = self.decode.?;
         const samples = try allocator.alloc(gr3_detail.Sample, sharp.len);
         defer allocator.free(samples);
-        for (sharp, samples, first..) |pixel, *sample, i| {
-            // The same fitted Look with colour filtering and sharpening off.
-            const color = try self.develop(i);
-            var plain: Camera = undefined;
-            for (&plain, color) |*code, v| code.* = proPhoto(@as(f32, @floatCast(v)));
+        for (sharp, samples, unfiltered) |pixel, *sample, code| {
+            const plain = code[0..3].*;
             const linear = decodePixel(table, pixel);
             const lab = scene.toLab(linear);
             const reference = scene.toLab(decodePixel(table, plain));
@@ -351,7 +358,7 @@ pub const Render = struct {
             dst.* = .{ original[0], original[1], original[2], 65535 };
             const channels: @Vector(3, u16) = original;
             if (@reduce(.Min, channels) == 0 or @reduce(.Max, channels) == 65535) continue;
-            const lab = gr3_detail.adjust(samples, self.width, i, self.width == gr3.height);
+            const lab = gr3_detail.adjust(samples, self.width, i, self.width == gr3.height, mode);
             if (std.mem.eql(f64, &lab, &samples[i].lab)) continue;
             const adjusted = scene.fromLab(lab);
             const r = proPhoto(adjusted[0]);
@@ -1338,7 +1345,7 @@ test "imports at both sharpening radii match one continuous pass across every wo
     }
     try std.testing.expect(!std.mem.eql(u8, std.mem.asBytes(&plain), std.mem.asBytes(&expected)));
     const patch = job.sensor.q3;
-    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .detail }, .{ .canon5d4 = null } }) |sensor| {
+    for ([_]@TypeOf(job.sensor){ .{ .q3 = patch }, .{ .a7iv = patch }, .{ .zr = patch }, .{ .gr3_shoulder = patch }, .{ .gr3 = .standard }, .{ .gr3 = .iso500 }, .{ .gr3 = .detail }, .{ .canon5d4 = null } }) |sensor| {
         job.sensor = sensor;
         job.ramp = if (sensor == .gr3) @exp2(-0.5) else 1;
         job.import_iso = 100;

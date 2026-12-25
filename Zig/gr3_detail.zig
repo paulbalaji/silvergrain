@@ -1,4 +1,4 @@
-//! Fine detail transfer for measured GR III ISO 500 imports.
+//! Fine detail transfer for GR III imports at ISO 100 to 500.
 //! Work on immutable D50 Lab strips with a two-pixel halo.
 const std = @import("std");
 const Vec = @Vector(3, f64);
@@ -22,7 +22,9 @@ fn wide(i: usize, size: usize) [5]f64 {
     return .{ 1, 4, 6, 4, 1 };
 }
 
-pub fn adjust(input: []const Sample, w: usize, index: usize, rotated: bool) [3]f64 {
+pub const Chroma = enum { local, adaptive };
+
+pub fn adjust(input: []const Sample, w: usize, index: usize, rotated: bool, mode: Chroma) [3]f64 {
     const centre = input[index];
     if (centre.y <= 0.020 or centre.y >= 0.9375) return centre.lab;
     const h = input.len / w;
@@ -46,8 +48,10 @@ pub fn adjust(input: []const Sample, w: usize, index: usize, rotated: bool) [3]f
             const b = wx[i] * wy[j] / 256;
             small += @as(Vec, p.lab) * @as(Vec, @splat(a));
             large += @as(Vec, p.lab) * @as(Vec, @splat(b));
-            delta += @as(Vec, p.delta) * @as(Vec, @splat(b));
-            square += p.lab[0] * p.lab[0] * b;
+            if (mode == .adaptive) {
+                delta += @as(Vec, p.delta) * @as(Vec, @splat(b));
+                square += p.lab[0] * p.lab[0] * b;
+            }
         }
     }
 
@@ -67,14 +71,17 @@ pub fn adjust(input: []const Sample, w: usize, index: usize, rotated: bool) [3]f
     };
     const light = lift - @max(0, 1 - 16 * centre.y) * dl;
     const variance = @max(0, square - large[0] * large[0]);
-    // Suppress very fine colour variation while preserving broader
-    // colour transitions across high-contrast edges.
+    // Use the narrow blur for colour on ordinary imports. Only the
+    // ISO 500 detail option uses the wider contrast and colour estimates.
     const flat = 8 / (8 + variance);
     const weight = @min(1, 192 * (low - 0.020)) * @min(1, 8 * (0.9375 - centre.y));
     var lab = centre.lab;
     lab[0] += weight * light / @sqrt(1 + light * light / 9);
     inline for (1..3) |c| {
-        const chroma = -0.375 * (1 - 0.5 * flat) * fine[c] + (0.375 * flat - 0.25) * delta[c];
+        const chroma = switch (mode) {
+            .local => -0.5 * edge[c],
+            .adaptive => -0.375 * (1 - 0.5 * flat) * fine[c] + (0.375 * flat - 0.25) * delta[c],
+        };
         lab[c] += weight * chroma;
     }
     return lab;
@@ -90,37 +97,52 @@ test "GR III detail requires both the recorded sensitivity and a measured level 
 }
 
 test "GR III detail keeps flat colour, two-pixel shadow margins and highlights exact" {
-    const flat = Sample{ .lab = .{ 52, 6, -4 }, .delta = @splat(0), .y = 0.2 };
-    var samples: [25]Sample = @splat(flat);
-    for (0..samples.len) |i| try std.testing.expectEqual(flat.lab, adjust(&samples, 5, i, false));
+    for ([_]Chroma{ .local, .adaptive }) |mode| {
+        const flat = Sample{ .lab = .{ 52, 6, -4 }, .delta = @splat(0), .y = 0.2 };
+        var samples: [25]Sample = @splat(flat);
+        for (0..samples.len) |i| try std.testing.expectEqual(flat.lab, adjust(&samples, 5, i, false, mode));
 
-    samples[12] = .{ .lab = .{ 53, 7, -5 }, .delta = .{ 1, 1, -1 }, .y = 0.21 };
-    const original = samples[12].lab;
-    const changed = adjust(&samples, 5, 12, false);
-    try std.testing.expect(!std.mem.eql(f64, &original, &changed));
-    for ([_]usize{ 2, 10, 14, 22, 0, 24 }) |i| {
-        samples[i].y = 0.02;
-        try std.testing.expectEqual(original, adjust(&samples, 5, 12, false));
-        samples[i] = flat;
+        samples[12] = .{ .lab = .{ 53, 7, -5 }, .delta = .{ 1, 1, -1 }, .y = 0.21 };
+        const original = samples[12].lab;
+        const changed = adjust(&samples, 5, 12, false, mode);
+        try std.testing.expect(!std.mem.eql(f64, &original, &changed));
+        for ([_]usize{ 2, 10, 14, 22, 0, 24 }) |i| {
+            samples[i].y = 0.02;
+            try std.testing.expectEqual(original, adjust(&samples, 5, 12, false, mode));
+            samples[i] = flat;
+        }
+        samples[12].y = 0.9375;
+        try std.testing.expectEqual(original, adjust(&samples, 5, 12, false, mode));
     }
-    samples[12].y = 0.9375;
-    try std.testing.expectEqual(original, adjust(&samples, 5, 12, false));
 }
 
 test "GR III detail follows sensor phase through orientation 8 including clamped edges" {
-    const w = 8;
-    const h = 6;
-    var source: [w * h]Sample = undefined;
-    var upright: [h * w]Sample = undefined;
-    for (&source, 0..) |*p, i| {
-        const a: f64 = @floatFromInt((i * 7) % 11);
-        const b: f64 = @floatFromInt((i * i + 3) % 17);
-        p.* = .{ .lab = .{ 50 + a, b - 8, a - 5 }, .delta = .{ a / 8, 1 - b / 8, a / 4 - 1 }, .y = 0.18 + a / 128 };
-        upright[(w - 1 - i % w) * h + i / w] = p.*;
+    for ([_]Chroma{ .local, .adaptive }) |mode| {
+        const w = 8;
+        const h = 6;
+        var source: [w * h]Sample = undefined;
+        var upright: [h * w]Sample = undefined;
+        for (&source, 0..) |*p, i| {
+            const a: f64 = @floatFromInt((i * 7) % 11);
+            const b: f64 = @floatFromInt((i * i + 3) % 17);
+            p.* = .{ .lab = .{ 50 + a, b - 8, a - 5 }, .delta = .{ a / 8, 1 - b / 8, a / 4 - 1 }, .y = 0.18 + a / 128 };
+            upright[(w - 1 - i % w) * h + i / w] = p.*;
+        }
+        for (0..source.len) |i| {
+            const expected = adjust(&source, w, i, false, mode);
+            const actual = adjust(&upright, h, (w - 1 - i % w) * h + i / w, true, mode);
+            for (expected, actual) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-10);
+        }
     }
-    for (0..source.len) |i| {
-        const expected = adjust(&source, w, i, false);
-        const actual = adjust(&upright, h, (w - 1 - i % w) * h + i / w, true);
-        for (expected, actual) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-10);
-    }
+}
+
+test "default GR III colour uses the three by three mean and shares the detail lightness" {
+    const flat = Sample{ .lab = .{ 50, 0, 0 }, .delta = @splat(0), .y = 0.25 };
+    var pixels: [25]Sample = @splat(flat);
+    pixels[12].lab = .{ 54, 8, -16 };
+    const local = adjust(&pixels, 5, 12, false, .local);
+    const adaptive = adjust(&pixels, 5, 12, false, .adaptive);
+    try std.testing.expectEqual(adaptive[0], local[0]);
+    try std.testing.expectEqual(@as(f64, 5.0), local[1]);
+    try std.testing.expectEqual(@as(f64, -10.0), local[2]);
 }

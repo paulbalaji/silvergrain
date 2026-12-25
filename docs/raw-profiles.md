@@ -4090,7 +4090,8 @@ required tiles aligned, as did 614 of 616 additional tiles. Sample
 
 #### Compare GR III imports at ISO 100 to 400
 
-The default `--gr3-import` now passes 16 of 18 untouched imports.
+Before [fine detail recovery](#compare-default-gr-iii-detail-on-26-scenes),
+`--gr3-import` passed 16 of 18 untouched imports.
 At ISO 100 to 400, when the 0 EV highlight curve is available, the
 renderer blends missing green and recovers highlights before colour
 noise reduction. It still sharpens all three channels. It skips the
@@ -4120,7 +4121,7 @@ gradients. Mean ΔE00 rose on samples 21, 24 and 25. The largest increase
 was 0.02060 on 25, where highlights got darker. Y SSIM fell on 25 and
 32. Only sample 21 regressed on p95, by 0.00595.
 
-Both ISO 500 imports still miss. The measured ISO values below 500
+Both ISO 500 imports missed in this comparison. The measured ISO values below 500
 were 100, 200, 320 and 400. All scenes informed this comparison.
 The desktop renderer is unchanged.
 
@@ -4239,8 +4240,8 @@ Scripts/zig.sh render -- --gr3-import-detail "$raw" "$dcp" .build/gr3-detail.tif
 ```
 
 Both 24 MP frames passed against their own repeated Lightroom imports.
-Sample 02 was upright. Sample 44 required orientation 8. The default
-is `--gr3-import` in both comparisons.
+Sample 02 was upright. Sample 44 required orientation 8. Here, default
+means `--gr3-import` before [fine detail recovery](#compare-default-gr-iii-detail-on-26-scenes).
 
 | Sample | Default mean ΔE00 | Detail mean ΔE00 | Default p95 ΔE00 | Detail p95 ΔE00 | Default Y SSIM | Detail Y SSIM | Default pixels at ΔE00 ≥ 3 | Detail pixels at ΔE00 ≥ 3 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -4251,8 +4252,8 @@ On each frame, 32 of 48 gradient checks improved and 16 tied across
 47,990,000 adjacent pairs. All 9 required and 77 additional tiles
 aligned. The channel clipping masks stayed identical. Both renders
 repeated exactly in RGB16. We used both scenes to tune the filter.
-The smaller margin on mean ΔE00 was 0.0019. Test independent ISO 500
-files before considering it for the default import.
+The smaller margin on mean ΔE00 was 0.0019. Both corrections still
+need independent ISO 500 tests.
 
 Both ISO 500 import modes use the smaller of two automatic black
 estimates on the supported level pairs. The first samples every 17th
@@ -4279,6 +4280,61 @@ separate. Feed it the default import. Using the original directional Adobe Color
 detail output raised the count of pixels at ΔE00 ≥ 3 on sample 02 by 5,361 compared
 with replay on the default import. It also worsened one colour gradient
 check per frame. The desktop app still uses Apple RAW.
+
+#### Compare default GR III detail on 26 scenes
+
+The default `--gr3-import` passed all 26 untouched imports. At ISO
+100 to 400 it recovers fine detail when the highlight curve is
+available. At ISO 500 the default applies fine detail recovery only
+to the two level pairs above.
+Other imports keep their earlier processing.
+
+The renderer compares the sharpened import with the same Adobe Color
+Look before noise reduction and sharpening. It uses the same 5 × 5
+lightness correction as `--gr3-import-detail`, then blends colour
+halfway towards a 3 × 3 binomial average away from shadows and bright
+highlights. The optional ISO 500 comparison keeps its wider adaptive
+colour correction.
+
+We added eight ISO 100 and 200 DNGs from the same [Photography Blog
+review](https://www.photographyblog.com/reviews/ricoh_gr_iii_review).
+Samples 28, 29, 43, 57, 05, 65, 10 and 66 passed all three controlled
+treatments at both exposures. Their repeated Lightroom imports
+matched across batches. Seven passed the earlier import. We used
+sample 65 to investigate the remaining error, so the eight are part
+of the development set.
+
+| Untouched import | Before detail | With detail |
+|---|---:|---:|
+| Scenes passed | 23/26 | 26/26 |
+| Mean ΔE00 | 0.75185 | 0.71121 |
+| Mean frame p95 ΔE00 | 1.87654 | 1.79870 |
+| Mean Y SSIM | 0.994951 | 0.997135 |
+| Pixels at ΔE00 ≥ 3 | 7,440,970 | 6,312,336 |
+| Reversed Y gradients | 24,430,318 | 17,285,533 |
+| Missed Y gradients | 11,509,107 | 9,073,783 |
+| Spurious Y gradients | 8,827,710 | 8,263,540 |
+| Reversed colour gradients | 1,589,604 | 1,382,623 |
+| Missed colour gradients | 1,365,095 | 1,483,615 |
+| Spurious colour gradients | 7,651,620 | 5,549,038 |
+
+Each column covers 624 million pixels and 1,247,740,000 adjacent
+pairs across 26 scenes. Every scene improved on mean ΔE00, p95 and Y SSIM. All
+234 required tiles aligned in each version. The channel clipping
+masks stayed identical. Five scenes gained spurious Y gradients and
+21 missed more colour gradients. On sample 65, mean ΔE00 fell from
+1.09771 to 0.97483 while missed colour gradients rose from 94,295 to
+112,069.
+
+The two ISO 500 scenes passed at mean ΔE00 of 0.99635 on sample 02
+and 0.99292 on 44. Sample 02 was closest to the limit of 1. Compared
+with the optional detail mode, sample 44 had 8,164 more pixels at
+ΔE00 ≥ 3 with the new default. Only these two scenes cover ISO 500.
+
+Controlled neutral, Adobe Color and Adobe Monochrome each passed
+26/26 at 0 EV and 26/26 at +1 EV. All 156 controlled renders and
+both optional detail renders kept identical RGB16 pixels. These
+results cover native RenderPairs. The desktop app still uses Apple RAW.
 
 ### Check Q3 detail transfer on the GR III
 
@@ -4363,7 +4419,9 @@ still passed. Mean ΔE00 was 0.85604 on sample 33, 0.99468 on 02 and
 all three still passed at 0.86450, 0.99475 and 0.98266 respectively.
 Using the [updated import](#compare-gr-iii-imports-at-iso-100-to-400)
 on sample 33 lowered replay mean ΔE00 to 0.82393. The two ISO 500
-inputs stayed the same.
+inputs stayed the same. With [default detail](#compare-default-gr-iii-detail-on-26-scenes),
+all three replays passed again. Mean ΔE00 was 0.81540 on sample 33,
+0.97499 on 02 and 0.96731 on 44.
 The table below uses the original directional input.
 
 The calibration below includes an initial ISO 320 trial on sample 27.
