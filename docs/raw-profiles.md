@@ -3032,7 +3032,9 @@ mosaic failed reconstruction. Those three inputs remain outside the range.
 
 For imports from ISO 400, a separate chroma pass compares nearby colours
 and lightness after sharpening. Its 5 × 5 samples span 29 pixels. It limits
-smoothing across colour detail, preserves L* and skips clipped pixels.
+smoothing across colour detail and skips clipped pixels. At ISO 2500
+and above it also corrects the part of the lightness error correlated
+with blue-yellow noise. Below ISO 2500 it preserves L*.
 The low ISO import experiment softened fine colour texture, so imports
 between ISO 100 and 400 remain disabled.
 
@@ -3043,6 +3045,24 @@ across ISO 100–28800 shared black 1008, white 15892 and baseline exposure
 +0.25 EV. Those levels alone do not establish a match. Measure all three
 treatments separately and check registration before scoring. Develop
 settings beyond the fixed comparison remain unverified.
+
+The baseline applies the ISO 100 processing model to these same
+higher ISO files in a separate experiment. Both comparisons use every pixel
+and the same Lightroom Classic 16.1 process 15.4 references. The measurements
+include the frames used to design and check the corrections.
+
+| Higher ISO treatment | Baseline passes | Current passes | Baseline mean ΔE00 | Current mean ΔE00 |
+| --- | ---: | ---: | ---: | ---: |
+| Untouched Adobe Color import | 4/9 | 7/9 | 1.3373 | 0.7690 |
+| Controlled Adobe Color | 9/13 | 12/13 | 0.8936 | 0.7356 |
+| Controlled Adobe Monochrome | 13/13 | 13/13 | 0.6118 | 0.6118 |
+
+Import still missed on ISO 560 and 5600. Controlled Color missed on
+ISO 560. All 315 standard tiles aligned. Of 2,695 supplementary tiles,
+2,689 aligned, three were ambiguous, two weak and one shifted one pixel
+on an ISO 400 Monochrome comparison. The nine imports had 1,989,179
+pixels at ΔE00 ≥3, down from 18,054,123 across 219,469,824 pixels.
+These comparisons do not extend the desktop lossless NEF export.
 
 ## Recover an unsupported mosaic
 

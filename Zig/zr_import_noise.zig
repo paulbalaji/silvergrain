@@ -31,7 +31,7 @@ fn chroma(d: Lab) f64 {
     return sq(d[1]) + sq(d[2]);
 }
 
-fn filter(rows: [5][]const Sample, x: usize, sensitivity: f64, floor: f64, pixel: *Pixel, table: *const [65536]f64) void {
+fn filter(rows: [5][]const Sample, x: usize, sensitivity: f64, floor: f64, coupling: f64, pixel: *Pixel, table: *const [65536]f64) void {
     for (pixel[0..3]) |v| if (v == 0 or v == 65535) return;
     const centre = rows[2][x];
     if (!centre.valid) return;
@@ -63,7 +63,11 @@ fn filter(rows: [5][]const Sample, x: usize, sensitivity: f64, floor: f64, pixel
     // disagree by more than the expected noise. The centre always votes.
     const variance = sq(1.2 * noise);
     const amount = floor + (1 - floor) * variance / (texture + variance + 1e-5);
-    const lab = [3]f64{ base[0], base[1] + amount * (a / weight - base[1]), base[2] + amount * (b / weight - base[2]) };
+    const yellow = base[2] + amount * (b / weight - base[2]);
+    // At high sensitivity, blue-yellow noise also appears in sharpened
+    // lightness. Compare b* against the near guide and the wider estimate.
+    const light = base[0] + coupling * ((p[2] - base[2]) + (yellow - base[2]));
+    const lab = [3]f64{ light, base[1] + amount * (a / weight - base[1]), yellow };
     const rgb = scene.fromLab(lab);
     if (scene.atEndpoint(rgb)) return;
     const out = scene.proPhotoCodes(rgb);
@@ -75,6 +79,7 @@ pub fn finish(allocator: std.mem.Allocator, frame: []Pixel, width: usize, iso: u
     const height = frame.len / width;
     const sensitivity = std.math.pow(f64, @as(f64, @floatFromInt(iso)) / 100, 0.42);
     // At high sensitivity the colour variance increasingly comes from noise.
+    const coupling: f64 = if (iso >= 2500) 0.21 else 0;
     const floor = std.math.clamp(@as(f64, @floatFromInt(iso)) / 2000, 0.35, 0.9);
     const table = try allocator.create([65536]f64);
     defer allocator.destroy(table);
@@ -104,7 +109,7 @@ pub fn finish(allocator: std.mem.Allocator, frame: []Pixel, width: usize, iso: u
             const index = @min(height - 1, (y + i * step) -| radius);
             row.* = guide[(index % span) * width ..][0..width];
         }
-        for (frame[y * width ..][0..width], 0..) |*pixel, x| filter(rows, x, sensitivity, floor, pixel, table);
+        for (frame[y * width ..][0..width], 0..) |*pixel, x| filter(rows, x, sensitivity, floor, coupling, pixel, table);
     }
 }
 
@@ -141,4 +146,26 @@ test "HE star guide wraps without reading corrected pixels" {
     }
     try std.testing.expectError(error.InvalidDimensions, finish(std.testing.allocator, &frame, 0, 400));
     try std.testing.expectError(error.InvalidDimensions, finish(std.testing.allocator, &frame, w + 1, 400));
+}
+
+test "HE star lightness tracks blue-yellow residuals only at high sensitivity" {
+    const grey = scene.proPhotoCodes(scene.fromLab(.{ 50, 0, 0 }));
+    const w = 33;
+    const centre = (w * w - 1) / 2;
+    const table = try std.testing.allocator.create([65536]f64);
+    defer std.testing.allocator.destroy(table);
+    sdr.decodeTable(table);
+    for ([_]f64{ -2, 2 }) |yellow| {
+        const dot = scene.proPhotoCodes(scene.fromLab(.{ 50, 0, yellow }));
+        for ([_]u16{ 640, 2500, 5600 }) |iso| {
+            var frame: [w * w]Pixel = @splat(.{ grey[0], grey[1], grey[2], 65535 });
+            frame[centre] = .{ dot[0], dot[1], dot[2], 65535 };
+            const before = read(table, frame[centre]);
+            try finish(std.testing.allocator, &frame, w, iso);
+            const after = read(table, frame[centre]);
+            try std.testing.expect(@abs(after[2]) < @abs(before[2]));
+            const delta = if (iso == 640) 0 else 0.21 * (after[2] - 2 * before[2]);
+            try std.testing.expectApproxEqAbs(before[0] + delta, after[0], 0.005);
+        }
+    }
 }
