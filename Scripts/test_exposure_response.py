@@ -101,6 +101,96 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertNotIn(str(self.root), output.getvalue())
         return status, json.loads(output.getvalue())
 
+    def neutrals(self, zero, plus):
+        paths = self.root / "neutral0.tif", self.root / "neutral1.tif"
+        self.write(paths[0], zero)
+        self.write(paths[1], plus)
+        return paths
+
+    def test_better_exposure_can_hide_a_worse_profile_response(self):
+        # A blue error in the native neutral is also present in the old
+        # +1 Look. Removing it only from the Look improves the final pair.
+        low = self.base.copy()
+        low[..., 1] += 500
+        high = self.bright.copy()
+        high[..., 1] += 3000
+        biased = high.copy()
+        biased[..., 2] += 9000
+        self.write(self.before[0], low)
+        self.write(self.before[1], biased)
+        self.write(self.after[0], low)
+        self.write(self.after[1], high)
+        anchor = self.bright + 1000
+        anchor[..., 2] += 9000
+        neutral = self.neutrals(self.base + 1000, anchor)
+        status, plain = self.cli("--color")
+        self.assertEqual(status, 0)
+        self.assertNotIn("effects", plain)
+        status, result = self.cli("--color", "--neutral", *map(str, neutral))
+        self.assertEqual(status, 1)
+        self.assertEqual(list(result["primary"].values()), [9] * 17)
+        self.assertEqual(plain["after"], result["after"])
+        self.assertEqual(result["profile"], "Adobe Standard")
+        self.assertIn("effects.response.rms", result["worse"])
+        self.assertIn("effects.plus.ge3", result["worse"])
+        self.assertEqual(result["effects"]["zero"]["worse"], [])
+        response = result["effects"]["response"]
+        self.assertEqual(response["space"], "Lab")
+        reset = prophoto.lab(low) - prophoto.lab(self.base + 1000)
+        expected = prophoto.lab(high) - prophoto.lab(self.bright + 1000) - reset
+        for key, image in (("before", biased), ("after", high)):
+            actual = prophoto.lab(image) - prophoto.lab(anchor) - reset
+            delta = np.linalg.norm(actual - expected, axis=-1)
+            self.assertAlmostEqual(response[key]["rms"], np.sqrt(np.mean(delta**2)))
+            self.assertEqual(response[key]["ge3"], np.count_nonzero(delta >= 3))
+
+    def test_mono_uses_rgb_neutral_and_preserves_last_pixel(self):
+        zero = self.base + 1000
+        plus = self.bright + 1000
+        neutral = self.neutrals(zero, plus)
+        changed = self.bright.copy()
+        changed[-1, -1] = 0
+        self.write(self.before[1], changed)
+        status, report = self.cli("--monochrome", "--neutral", *map(str, neutral))
+        self.assertEqual(status, 0)
+        for name, metrics in report["effects"].items():
+            self.assertEqual(metrics["space"], "L*")
+            self.assertEqual(metrics["after"]["rms"], 0)
+            self.assertEqual(metrics["before"]["ge3"], int(name != "zero"))
+        plus[..., 0] += 3500
+        self.write(neutral[1], plus)
+        result = exposure_response.measure(self.zero, self.plus, self.before, self.after,
+                                           monochrome=True, neutral=neutral)
+        delta = (prophoto.lab(plus) - prophoto.lab(self.bright + 1000))[..., 0]
+        self.assertAlmostEqual(result["effects"]["response"]["after"]["mae"], np.abs(delta).mean())
+
+    def test_interaction_detects_reversal_even_when_each_profile_effect_is_positive(self):
+        neutral = np.full((1, 3, 3), 20000, dtype=np.uint16)
+        a, b = neutral + 5000, neutral + 10000
+        # Three wrong +1 effects reverse, miss and reproduce the change.
+        changed = np.concatenate((neutral[:, :1] + 2000, a[:, 1:2], b[:, 2:]), axis=1)
+        pair = neutral, neutral
+        for mono in (True, False):
+            effects = exposure_response._profile(((a, b), (a, b), (a, changed)), pair, pair, mono)
+            self.assertEqual(effects["plus"]["after"]["reversed"], 0)
+            self.assertEqual(effects["response"]["strong"], 3)
+            self.assertEqual(effects["response"]["after"]["reversed"], 1)
+            self.assertEqual(effects["response"]["after"]["missed"], 1)
+
+    def test_neutral_must_be_distinct_brightened_and_registered(self):
+        zero, plus = self.neutrals(self.base + 1000, self.bright + 1000)
+
+        def reject(pair, pattern):
+            with self.assertRaisesRegex(ValueError, pattern):
+                exposure_response.measure(self.zero, self.plus, self.before, self.after,
+                                          monochrome=True, neutral=pair)
+
+        reject((zero, self.before[1]), "separate")
+        reject((self.zero[0] / "neutral" / "Frame001.tif", plus), "separate")
+        reject((plus, zero), "brighter")
+        self.write(plus, np.roll(self.bright, 2, axis=1))
+        reject((zero, plus), "aligned")
+
     def test_own_reset_even_when_plus_one_matches_exactly(self):
         # A perfect +1 EV endpoint can still be a reversal relative to the old reset.
         old = self.bright + 1000
@@ -267,6 +357,7 @@ class ExposureResponseTests(unittest.TestCase):
 
         reject()
         reject("--monochrome", "--color")
+        reject("--monochrome", "--neutral", str(self.root / "missing"), str(self.root / "other"))
         zero = self.zero
         self.zero = (zero[0], self.root / "private")
         reject("--color")

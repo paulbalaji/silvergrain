@@ -783,6 +783,26 @@ at least 3 L*. Where the reference changes by more than 1 L* in either
 direction, count opposite signs as reversed and changes smaller than
 0.25 L* in magnitude as missed. The counts can overlap.
 
+When the native neutral renders are unchanged between versions, append
+`--neutral "$neutral_zero" "$neutral_plus"`. Supply two additional
+standalone ProPhoto RGB16 files from the same RAW, with Adobe Standard
+and the same white balance. Check the exposure order. The test requires
+a brighter +1 EV neutral and checks registration against Lightroom and
+both versions of the Look. Omit this option if the underlying neutral
+render changed. In that case compare each version with its own neutral
+using the [profile comparison](#measure-the-change-from-neutral).
+
+The ordinary exposure score still measures L*. With `--neutral`,
+`effects.zero` and `effects.plus` also compare the Look minus neutral
+at the corresponding exposure. For each renderer, `effects.response`
+subtracts the 0 EV effect from the +1 EV effect, then compares the
+result with Lightroom’s. This isolates changes in the profile from
+errors already present in neutral. Monochrome uses signed L*. Adobe
+Color uses Lab vectors, taking lengths after subtraction and counting
+a negative dot product as a reversal. The thresholds above apply to
+the magnitudes of these changes. The report lists regressions such as
+`effects.response.reversed` in the top-level `worse` array.
+
 Exit 0 means no measure worsened, 1 lists regressions in `worse` and
 2 excludes invalid or unregistered comparisons. Use the separate
 [profile comparison](#measure-the-change-from-neutral) and absolute

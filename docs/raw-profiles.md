@@ -6734,6 +6734,20 @@ Mean ΔE00 rose in 45 of 576 regions across the 8×8 grids, by at most
 0.03260. Black and white masks stayed unchanged. These are calibration
 results on five public files from one zoom lens.
 
+A later experiment projected saturated blues to grey before both tone
+curves. It faded in between 50% and 75% saturation after the Look table.
+On the four matched pairs above, this cut the count of exposure errors
+of at least 3 L* from 103,414 to 14,130. It also raised at least one
+whole-frame edge count on seven of the nine renders.
+
+The [neutral comparison](reference-rendering.md#compare-the-change-from-0-to-1-ev)
+found a second problem. Of 130,965,504 pixels, Lightroom’s Monochrome
+effect relative to neutral changed by more than 1 L* at 61,483,244.
+The experiment reduced the pooled RMS error in that change from
+0.37083 to 0.36642 L*, but reversed its direction at 72,641 pixels,
+up from 72,054. Reversals increased on two of the four pairs. We kept
+the existing projection.
+
 The [paired replay](reference-rendering.md#compare-the-paired-replay-on-the-sony-α7-iv)
 supplies its own contrast. To reproduce its original Monochrome input,
 append `--replay-source` after the Monochrome XMP and before any
