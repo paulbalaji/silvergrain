@@ -6486,6 +6486,70 @@ L* to 0.42947 L* between the tables. Moving it at both exposures
 gave 0.42404 L*. The camera-space and late placements at +1 EV alone
 also raised RMS, to 0.43787 and 0.42501 L* respectively.
 
+#### Separate GR III colour detail from the Adobe Color response
+
+Keep colour detail after the Look. Applying it to neutral first lowered
+the pooled exposure error but increased mean ΔE00 at 0 EV on all 23
+photographs and at +1 EV on 21. The larger discrepancy was already
+present in the range of the neutral RGB channels.
+
+Use Photography Blog samples 2, 4, 5, 6, 10, 17, 21, 22, 23, 24, 25,
+27, 28, 29, 32, 33, 37, 41, 43, 56, 57, 65 and 66. Match the same
+original, As Shot temperature and tint across the 0 and +1 EV batches
+in Classic 16.1 build 202612111216, process 15.4. Require identical
+Adobe Standard neutral exports at each exposure across batches and
+an exact repeat of each Adobe Color target. All 207 registration tiles
+aligned. Sample 44 lacked a matching 0 EV Color profile digest.
+
+Use the controlled GR III path at `52cc99a` with its full-frame black
+estimate, highlight recovery and RGB16 boundary. Sample every 17th
+row and column starting at zero-based row 2 and column 4 after rotation.
+Retain each site's 3 × 3 neighbourhood for the GR III colour detail pass.
+For replay, decode the neutral ProPhoto codes, invert the fitted camera
+curve and apply Adobe Color. Apply detail once, either to the decoded
+neutral or to the replayed Color codes. Native Color skips the neutral
+round trip. On samples 23, 28, 29, 41, 43 and 57, the sampled native
+codes matched all 24 full-size Silvergrain controls exactly across both
+profiles and exposures.
+
+Over 1,916,084 paired sites, subtract Lightroom's 0 to +1 EV change
+in Lab from Silvergrain's. Report the RMS length of that vector and
+count lengths of at least 3 Lab units. Absolute scores are mean ΔE00
+against Adobe Color at each exposure.
+
+| Colour path | 0 EV mean ΔE00 | +1 EV mean ΔE00 | Response RMS (Lab) | Errors ≥3 (sites) |
+| --- | ---: | ---: | ---: | ---: |
+| Native without detail | 0.54994 | 0.65446 | 0.68235 | 9,292 |
+| Native with detail | 0.54123 | 0.64453 | 0.67576 | 9,096 |
+| Detail after replay | 0.54124 | 0.64453 | 0.67576 | 9,099 |
+| Detail before replay | 0.54182 | 0.64493 | 0.67314 | 8,962 |
+
+For a diagnostic control, replace the minimum and maximum of each
+detailed neutral pixel with Lightroom's in linear ProPhoto. Keep each
+channel's fractional position between the extrema. If the source of
+the fractions is grey, use the range donor's pixel. Replay the Look
+without further filtering. Response RMS fell to 0.34117 Lab and the
+count fell to 1,213. Transferring only the fractions instead gave
+0.63435 Lab and 7,795 sites. Using Lightroom's entire neutral gave
+0.22763 Lab and 41 sites. These substitutions require measured target
+pixels and serve only to locate the error.
+
+One possible cause was a discontinuity in missing-colour interpolation.
+To reproduce it, call `gr3EdgeGreen` on a 10 × 10 RGGB mosaic with
+levels 64 and 16314 and neutral (0.5, 1, 0.625). Set red, green and
+blue sites to 1064, 2064 and 1314 in the first six columns and add
+6000 in the other four. Change the green site at zero-based column 5,
+row 4 from 2016 to 2017. Its scaled green crosses the lower neighbour
+at 7875, enabling the slope correction. Reconstructed red falls from
+10034 to 4331.
+
+Clamping green to the two neighbours' range only for the slope
+correction gave 4329 and 4331. But on the same grid for samples 23
+and 28, mean Color ΔE00 rose from 0.59116 to 0.59289 at 0 EV and
+from 0.67869 to 0.68051 at +1 EV. Both photographs regressed at
+both exposures with unchanged black estimates. Keep the existing
+interpolation until a smooth alternative also passes the photo checks.
+
 #### GR III warm highlights in Adobe Monochrome at ISO 100
 
 At +1 EV the brightest red areas in two public GR III originals were
