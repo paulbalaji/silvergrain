@@ -935,24 +935,89 @@ const ZrSource = union(enum) {
     he_star: struct { raw: []const u16, neutral: RGB, lens: ZrLens, vignette: [5]f64 },
 };
 
-// Offline only. The caller verifies an upright ISO 100 ZR HE★ original,
+// Offline only. The caller checks HE★ sensitivity, lens and treatment,
 // supplies its NEFInfo corrections and unprocessed full RGGB sensor plane.
 // Modes 0, 1 and 2 select import, controlled Color and controlled Monochrome.
-pub export fn sg_zr_he_sdr(raw: [*]const u16, count: usize, neutral: *const RGB, lens: *const ZrLens, vignette: *const [5]f64, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: [*]const u8, table_len: usize, points: [*]const u8, points_len: usize, mode: u8) c_int {
+pub export fn sg_zr_he_sdr(raw: [*]const u16, count: usize, neutral: *const RGB, lens: *const ZrLens, vignette: *const [5]f64, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: [*]const u8, table_len: usize, points: [*]const u8, points_len: usize, iso: u16, mode: u8) c_int {
     if (count != nef.width * nef.height or w != nef.crop[2] or h != nef.crop[3]) return 2;
-    if (mode > 2) return 9;
+    if (mode > 2 or iso < 100 or (iso > 2800 and iso != 5600)) return 9;
+    if (mode == 0 and iso != 100 and iso < 400) return 9;
     if (table_len == 0 or points_len == 0) return 8;
     const mono = mode == 2;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
     defer if (look) |l| l.deinit();
     const source = ZrSource{ .he_star = .{ .raw = raw[0..count], .neutral = neutral.*, .lens = lens.*, .vignette = vignette.* } };
-    return finishZr(source, 100, dcp[0..dcp_len], rgba[0 .. w * h], look, mono, mode == 0, false);
+    // The tested HE★ modes share the ISO 100 processing calibration.
+    // This selects the Look and detail passes, independent of capture ISO.
+    const status = finishZr(source, 100, dcp[0..dcp_len], rgba[0 .. w * h], look, mono, mode == 0, false);
+    if (status == 0 and mode == 1 and iso > 100)
+        heColor(std.heap.page_allocator, rgba[0 .. w * h], w) catch return 7;
+    if (status == 0 and mode == 0 and iso >= 400)
+        @import("zr_import_noise.zig").finish(std.heap.page_allocator, rgba[0 .. w * h], w, iso) catch return 7;
+    return status;
 }
 
-fn finishZr(source: ZrSource, source_iso: u16, dcp: []const u8, rgba: [][4]u16, source_look: ?enhanced.Look, mono: bool, imported: bool, perturbed: bool) c_int {
+// The controlled HE★ Color pairs above base ISO have a raised shadow
+// response when the scene has no deep blacks. Measure the lower tail
+// on the same grid as estimateFloor, in rendered L* rather than raw codes.
+fn heColor(allocator: std.mem.Allocator, frame: [][4]u16, width: usize) !void {
+    const height = frame.len / width;
+    if (width <= 8 or height <= 8) return;
+    const cols = 1 + (width - 9) / 17;
+    const rows = 1 + (height - 9) / 17;
+    if (cols * rows < 2) return;
+    const table = try allocator.create([65536]f64);
+    defer allocator.destroy(table);
+    decodeTable(table);
+    const samples = try allocator.alloc(f64, cols * rows);
+    defer allocator.free(samples);
+    for (0..rows) |y| {
+        for (0..cols) |x| {
+            const pixel = frame[(8 + 17 * y) * width + 8 + 17 * x];
+            samples[y * cols + x] = scene.toLab(decodePixel(table, pixel[0..3].*))[0];
+        }
+    }
+    std.mem.sortUnstable(f64, samples, {}, std.sort.asc(f64));
+    const strength = @min(1, percentile(samples, 0.0005) / 2);
+    if (strength <= 0) return;
+    // A 0.24 EV reduction at L*=20 halves every ten units. Apply a
+    // common gain to all three encoded channels to preserve chromaticity.
+    const k = -0.24 * strength * (256.0 / 461.0);
+    pixels: for (frame) |*pixel| {
+        for (pixel[0..3]) |v| if (v == 0 or v == 65535) continue :pixels;
+        const light = scene.toLab(decodePixel(table, pixel[0..3].*))[0];
+        const gain = @exp2(k * @exp2((20 - light) / 10));
+        var out: Camera = undefined;
+        for (&out, pixel[0..3]) |*v, code| {
+            v.* = @intFromFloat(@round(gain * @as(f64, @floatFromInt(code))));
+            if (v.* == 0) continue :pixels;
+        }
+        pixel[0..3].* = out;
+    }
+}
+
+test "HE star controlled Color shadows taper with a black floor and retain endpoints" {
+    const w = 30;
+    const grey = [4]u16{ 12000, 12000, 12000, 65535 };
+    var frame: [w * w][4]u16 = @splat(grey);
+    frame[0] = .{ 0, 1000, 12000, 65535 };
+    frame[1] = .{ 12000, 65535, 12000, 65535 };
+    const original = frame;
+    try heColor(std.testing.allocator, &frame, w);
+    try std.testing.expectEqualSlices([4]u16, original[0..2], frame[0..2]);
+    try std.testing.expect(frame[2][0] < grey[0] and frame[2][0] == frame[2][1]);
+    frame = original;
+    for ([_]usize{ 8, 25 }) |y| {
+        for ([_]usize{ 8, 25 }) |x| frame[y * w + x] = .{ 0, 0, 0, 65535 };
+    }
+    try heColor(std.testing.allocator, &frame, w);
+    try std.testing.expectEqual(grey, frame[2]);
+}
+
+fn finishZr(source: ZrSource, calibration_iso: u16, dcp: []const u8, rgba: [][4]u16, source_look: ?enhanced.Look, mono: bool, imported: bool, perturbed: bool) c_int {
     var look = source_look;
     if (look) |*l| {
-        if (!mono and !imported and source_iso == 100)
+        if (!mono and !imported and calibration_iso == 100)
             l.mode = if (perturbed) .zr_plus_one else .zr;
     }
     const p = profiles.parse(dcp) catch return 4;
@@ -974,7 +1039,7 @@ fn finishZr(source: ZrSource, source_iso: u16, dcp: []const u8, rgba: [][4]u16, 
     }) catch |err| return if (err == error.OutOfMemory) 5 else 1;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    const iso = if (imported) source_iso else 0;
+    const iso = if (imported) calibration_iso else 0;
     const w = nef.crop[2];
     const status = runProfile(.{
         .sensor = .{ .zr = patch },
@@ -991,7 +1056,7 @@ fn finishZr(source: ZrSource, source_iso: u16, dcp: []const u8, rgba: [][4]u16, 
     });
     allocator.free(camera);
     if (status != 0 or !mono) return status;
-    if (source_iso == 100)
+    if (calibration_iso == 100)
         @import("mono_texture.zig").finish(allocator, rgba, w, .zr) catch return 7;
     return 0;
 }
@@ -1003,11 +1068,14 @@ test "ZR HE star requires the entire sensor, exact crop, known mode and complete
     const v = [5]f64{ 0, 0, 0, 0, 1 };
     var pixel = [_][4]u16{.{ 1, 2, 3, 4 }};
     const count = nef.width * nef.height;
-    try std.testing.expectEqual(2, sg_zr_he_sdr(&raw, 1, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 0));
-    try std.testing.expectEqual(2, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6064, 4040, "", 0, "", 0, 0));
-    try std.testing.expectEqual(9, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 3));
+    try std.testing.expectEqual(2, sg_zr_he_sdr(&raw, 1, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 100, 0));
+    try std.testing.expectEqual(2, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6064, 4040, "", 0, "", 0, 100, 0));
+    try std.testing.expectEqual(9, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 100, 3));
+    try std.testing.expectEqual(9, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 399, 0));
+    try std.testing.expectEqual(8, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 399, 1));
+    try std.testing.expectEqual(9, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 2801, 2));
     for ([_]u8{ 0, 1, 2 }) |mode| {
-        try std.testing.expectEqual(8, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "x", 1, "", 0, mode));
+        try std.testing.expectEqual(8, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "x", 1, "", 0, 100, mode));
     }
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }

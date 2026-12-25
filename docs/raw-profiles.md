@@ -2959,11 +2959,19 @@ Two public NEFs produced 6048 × 4032 frames from 6064 × 4040 mosaics. The HE�
 
 ## Render Nikon ZR High Efficiency★ comparisons
 
-[The offline HE★ renderer](../Scripts/zr_he.py) reads an upright ISO 100
+[The offline HE★ renderer](../Scripts/zr_he.py) reads an upright
 NEF and writes a new 6048 × 4032 ProPhoto RGB16 TIFF. It uses the
 [pinned LibRaw build](#run-the-camera-space-probe) for the unprocessed
 6064 × 4040 mosaic. Keep the original, local profiles and output on the
 development machine. The desktop export still requires a lossless NEF.
+
+These are experimental comparison modes. The ranges describe inputs
+the command accepts. Only the ISO 100 set below passed all three treatments.
+
+| Lens | Untouched import ISO | Controlled Color and Monochrome ISO |
+| --- | --- | --- |
+| NIKKOR Z 28-135mm f/4 PZ | 100 or 400–2800 | 100–2800 |
+| NIKKOR Z 24-70mm f/2.8 S | 100 or 5600 | 100 or 5600 |
 
 Use the ZR Adobe Standard DCP and Adobe Color or Adobe Monochrome XMP
 from the same installation as the reference. Supply a matching upright
@@ -2994,7 +3002,7 @@ the optical shift and lateral colour correction. The
 [recovery command](#recover-an-unsupported-mosaic) still rejects originals
 that require a warp.
 
-We measured 13 [public originals](https://www.photographyblog.com/reviews/nikon_zr_review)
+We measured 13 ISO 100 [public originals](https://www.photographyblog.com/reviews/nikon_zr_review)
 against matching Lightroom Classic 16.1 process 15.4 repeat exports.
 Six used the 28-135mm and seven used the 24-70mm. Each comparison
 includes every pixel of every frame. The same shoot informed the lens
@@ -3010,8 +3018,31 @@ All 351 standard and 3,003 additional dense tiles aligned. On the eight
 initial conversions, the projected DNG lens maps matched all 96 RGB
 radial coefficients at float32 precision. The DNG map on the 24-70mm
 contains only the lateral colour correction. Six separate lossless
-import renders retained identical RGB16 pixels. Other sensitivities,
-lenses, shoots and Develop remain unverified.
+import renders retained identical RGB16 pixels.
+
+### Higher ISO ZR comparisons
+
+The same shoot provided 13 further frames inside the comparison ranges.
+The 28-135mm frames cover ISO 110, 140, 160, 400, 450, 560, 640, 2500 and
+2800. The single ISO 5600 frame used the 24-70mm at 70mm. Do not infer
+results for intermediate sensitivities, other focal lengths or other shoots.
+The 28-135mm ISO 4500 comparison had an ambiguous registration tile. The ISO
+8000 import and controlled Color missed the thresholds. The ISO 28800
+mosaic failed reconstruction. Those three inputs remain outside the range.
+
+For imports from ISO 400, a separate chroma pass compares nearby colours
+and lightness after sharpening. Its 5 × 5 samples span 29 pixels. It limits
+smoothing across colour detail, preserves L* and skips clipped pixels.
+The low ISO import experiment softened fine colour texture, so imports
+between ISO 100 and 400 remain disabled.
+
+Controlled Color uses a shadow adjustment above ISO 100. It reduces
+the correction when the frame already contains deep blacks. Monochrome
+retains the ISO 100 processing model. Seventeen Lightroom DNG conversions
+across ISO 100–28800 shared black 1008, white 15892 and baseline exposure
++0.25 EV. Those levels alone do not establish a match. Measure all three
+treatments separately and check registration before scoring. Develop
+settings beyond the fixed comparison remain unverified.
 
 ## Recover an unsupported mosaic
 

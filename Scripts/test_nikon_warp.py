@@ -81,7 +81,9 @@ class NikonWarpTests(unittest.TestCase):
         with patch.object(nikon_warp.tifffile, "TiffFile") as tif, \
                 patch.object(nikon_warp, "_info", return_value=self.info()):
             tif.return_value.__enter__.return_value.pages = [main]
-            return nikon_warp.he_lens(Path("x.nef"), meta, imported=imported)
+            lens, actual_iso = nikon_warp.he_metadata(Path("x.nef"), meta, imported=imported)
+            self.assertEqual(actual_iso, iso)
+            return lens
 
     def test_mandatory_he_star(self):
         self.vignette()
@@ -94,7 +96,7 @@ class NikonWarpTests(unittest.TestCase):
         for change in (dict(width=6048), dict(active=[8, 4, 6048, 4032]), dict(crop=[0, 0, 6048, 4032]),
                        dict(black=[0] * 4), dict(white=1), dict(cameraWB=[2, 1, 1.5]),
                        dict(cameraWB=[2, 1]), dict(cameraWB=[2, 0, 1.6]), dict(cameraWB=[np.nan, 1, 1.6]),
-                       dict(iso=200), dict(model="other"), dict(model="NIKKOR Z 24-70mm f/2.8 S")):
+                       dict(iso=None), dict(model="other"), dict(model="NIKKOR Z 24-70mm f/2.8 S")):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.he_lens(**change)
         for rescue in (True, False):
@@ -106,6 +108,30 @@ class NikonWarpTests(unittest.TestCase):
             with self.subTest(tag=tag, offset=offset), self.assertRaises(ValueError):
                 self.he_lens()
             self.records[tag][offset] = old
+
+    def test_he_star_sensitivity_by_lens_and_treatment(self):
+        self.records[13][4] = 14
+        self.vignette()
+        for imported in (False, True):
+            expected = self.he_lens(imported=imported)
+            for iso in (400, 640, 2800):
+                np.testing.assert_array_equal(self.he_lens(iso=iso, imported=imported), expected)
+            for iso in (0, 99, 2801, 5600, 65535, 400.5, "400"):
+                with self.subTest(iso=iso, imported=imported), self.assertRaises(ValueError):
+                    self.he_lens(iso=iso, imported=imported)
+        for iso in (110, 140, 160, 399):
+            np.testing.assert_array_equal(self.he_lens(iso=iso), expected)
+            with self.assertRaises(ValueError):
+                self.he_lens(iso=iso, imported=True)
+
+        self.records[5][4] = 1
+        model = "NIKKOR Z 24-70mm f/2.8 S"
+        for imported in (False, True):
+            np.testing.assert_array_equal(self.he_lens(model=model, imported=imported, iso=5600),
+                                          self.he_lens(model=model, imported=imported))
+            for iso in (400, 2800, 5601):
+                with self.assertRaises(ValueError):
+                    self.he_lens(model=model, imported=imported, iso=iso)
 
     def test_optional_he_star_treatments(self):
         model = "NIKKOR Z 24-70mm f/2.8 S"

@@ -108,8 +108,8 @@ def _optional_import(lens, meta):
     return lens
 
 
-def he_lens(source, meta, *, imported):
-    """Validate a ZR HE★ mosaic probe and select the tested lens corrections."""
+def he_metadata(source, meta, *, imported):
+    """Return the checked lens corrections and capture ISO for a ZR HE★ mosaic."""
     wb = np.asarray(meta.get("cameraWB"), dtype=np.float64)
     if ((meta.get("width"), meta.get("height")) != (6064, 4040)
             or meta.get("active") != [0, 0, 6064, 4040] or meta.get("crop") != [8, 4, 6048, 4032]
@@ -120,21 +120,28 @@ def he_lens(source, meta, *, imported):
         main = tif.pages[0]
         info = _info(main)
         exif = main.tags.valueof(34665)
-    if not isinstance(exif, dict) or exif.get("ISOSpeedRatings") != 100:
-        raise ValueError("Expected ISO 100 ZR HE★")
+    iso = exif.get("ISOSpeedRatings") if isinstance(exif, dict) else None
+    if not isinstance(iso, int):
+        raise ValueError("Missing ZR HE★ sensitivity")
     probe = dict(meta, neutral=1 / wb)
     model = exif.get("LensModel")
     if model == "NIKKOR Z 28-135mm f/4 PZ":
-        return _validate_info(info, probe, compression=14, mandatory=True, shading=True)
+        # Controlled profiles use the same processing across the measured
+        # range. The higher ISO import detail model starts at ISO 400.
+        if not 100 <= iso <= 2800 or (imported and 100 < iso < 400):
+            raise ValueError("ZR HE★ 28-135mm requires ISO 100–2800, imports ISO 100 or 400–2800")
+        return _validate_info(info, probe, compression=14, mandatory=True, shading=True), iso
     if model != "NIKKOR Z 24-70mm f/2.8 S":
         raise ValueError("Unsupported ZR HE★ lens")
+    if iso not in (100, 5600):
+        raise ValueError("ZR HE★ 24-70mm requires ISO 100 or 5600")
     if imported:
         lens = _validate_info(info, probe, compression=14, mandatory=False, shading=True)
-        return _optional_import(lens, meta)
+        return _optional_import(lens, meta), iso
     # Controlled exports retain optical shift and lateral CA alone.
     lens = validate_info(info, probe, he_star=True)
     lens[2:6] = [1, 0, 0, 0]
-    return np.append(lens, [0, 0, 0, 0, 1])
+    return np.append(lens, [0, 0, 0, 0, 1]), iso
 
 
 def read_info(source):

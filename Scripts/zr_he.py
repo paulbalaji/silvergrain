@@ -25,7 +25,7 @@ def _decode(source, folder, *, imported):
     plane = folder / "sensor.bin"
     probe = Path(__file__).with_name("zr-probe.sh")
     info = json.loads(subprocess.check_output([probe, "--mosaic", source, plane]))
-    lens = nikon_warp.he_lens(source, info, imported=imported)
+    lens, iso = nikon_warp.he_metadata(source, info, imported=imported)
     neutral = 1 / np.array(info["cameraWB"], dtype=np.float64)
     if plane.stat().st_size != 4040 * 6064 * 2:
         raise ValueError("Expected the full 6064 × 4040 HE★ sensor plane")
@@ -33,10 +33,10 @@ def _decode(source, folder, *, imported):
     peak = raw.max()
     if peak <= 1008 or peak > 16383 or raw.min() == peak:
         raise ValueError("Invalid ZR sensor samples")
-    return raw, neutral, lens
+    return raw, neutral, lens, iso
 
 
-def _render(raw, neutral, lens, profile, look, mode):
+def _render(raw, neutral, lens, iso, profile, look, mode):
     kernel = profile_render._library("sdr_profile.zig").sg_zr_he_sdr
     array = np.ctypeslib.ndpointer
     blob = [ct.c_char_p, ct.c_size_t]
@@ -47,11 +47,11 @@ def _render(raw, neutral, lens, profile, look, mode):
         array(np.float64, shape=(12,), flags="C_CONTIGUOUS"),
         array(np.float64, shape=(5,), flags="C_CONTIGUOUS"), *blob,
         array(np.uint16, shape=out.shape, flags="C_CONTIGUOUS,WRITEABLE"),
-        ct.c_size_t, ct.c_size_t, *blob, *blob, ct.c_uint8,
+        ct.c_size_t, ct.c_size_t, *blob, *blob, ct.c_uint16, ct.c_uint8,
     ]
     kernel.restype = ct.c_int
     status = kernel(raw, raw.size, neutral, lens[:12], lens[12:], profile, len(profile),
-                    out, out.shape[1], out.shape[0], *look, _MODES.index(mode))
+                    out, out.shape[1], out.shape[0], *look, iso, _MODES.index(mode))
     if status:
         raise ValueError(f"ZR HE★ render failed at stage {status}")
     if out[..., 3].min() != 65535:
@@ -73,8 +73,8 @@ def render(source, dcp, xmp, reference, output, mode):
     before = source.stat()
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         workspace = Path(folder)
-        raw, neutral, lens = _decode(source, workspace, imported=mode == "import")
-        rgb = _render(raw, neutral, lens, dcp.read_bytes(), look, mode)
+        raw, neutral, lens, iso = _decode(source, workspace, imported=mode == "import")
+        rgb = _render(raw, neutral, lens, iso, dcp.read_bytes(), look, mode)
         candidate = workspace / "render.tif"
         tifffile.imwrite(candidate, rgb, photometric="rgb", iccprofile=icc, metadata=None)
         # LibRaw and the NEFInfo reader open the original independently.

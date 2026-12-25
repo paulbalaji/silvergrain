@@ -57,16 +57,17 @@ class ZrHeTests(unittest.TestCase):
             args[-1].write_bytes(b"short")
             return json.dumps({"cameraWB": [2, 1, 1.5]})
 
-        with patch.object(he.subprocess, "check_output", short), patch.object(he.nikon_warp, "he_lens"):
+        with patch.object(he.subprocess, "check_output", short), patch.object(he.nikon_warp, "he_metadata", return_value=(None, 100)):
             with self.assertRaisesRegex(ValueError, "6064"):
                 he._decode(self.source, self.root, imported=True)
 
     def test_treatments_use_rendered_pixels_and_reference_profile(self):
-        with patch.object(he, "_decode", return_value=(self.rgb, None, np.ones(17))) as decode, \
+        with patch.object(he, "_decode", return_value=(self.rgb, None, np.ones(17), 640)) as decode, \
                 patch.object(he.profile_render, "_library") as lib:
             modes = []
 
             def kernel(*args):
+                self.assertEqual(args[-2], 640)
                 modes.append(args[-1])
                 args[7][..., :3] = self.rgb + 40
                 args[7][..., 3] = 65535
@@ -82,7 +83,7 @@ class ZrHeTests(unittest.TestCase):
             self.assertEqual(modes, [0, 1, 2])
 
     def test_failed_render_does_not_publish(self):
-        with patch.object(he, "_decode", return_value=(self.rgb, None, np.ones(17))), \
+        with patch.object(he, "_decode", return_value=(self.rgb, None, np.ones(17), 640)), \
                 patch.object(he.profile_render, "_library") as lib:
             lib.return_value.sg_zr_he_sdr.return_value = 8
             with self.assertRaisesRegex(ValueError, "stage 8"):
@@ -94,7 +95,7 @@ class ZrHeTests(unittest.TestCase):
             self.source.write_bytes(b"replacement")
             return self.rgb
 
-        with patch.object(he, "_decode", return_value=(None, None, None)), patch.object(he, "_render", replace):
+        with patch.object(he, "_decode", return_value=(None, None, None, 100)), patch.object(he, "_render", replace):
             with self.assertRaisesRegex(ValueError, "Original changed"):
                 he.render(*self.args, "color")
             self.assertFalse(self.out.exists())
