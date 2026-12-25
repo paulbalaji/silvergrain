@@ -887,7 +887,7 @@ Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" mono.tif "$mono_xmp"
 
 The app and RenderPairs decode both formats in Zig without LibRaw. They retain four columns and two rows outside the active area for relative Bayer interpolation, apply the per-channel warp and write the 6960 × 4640 crop in 16-bit ProPhoto RGB. The DNG supplies AsShotNeutral, calibration and the exposure offset. The [original CR3 path](#compare-an-original-r6-mark-iii-cr3) uses Canon metadata. Both skip optional distortion and shading corrections and Develop edits. When a conversion retains the recognized Canon MakerNote layout, conflicting body, quality or RF lens identifiers rule it out. Missing private data does not rule out a conversion. C-RAW remains unsupported.
 
-Native Monochrome [approximates +8 Clarity at 0 EV](#check-r6-mark-iii-monochrome-contrast-at-0-ev). Append `--replay-source` to the Monochrome command for the earlier comparison below. Put it before `--perturbed` for the +1 EV replay, where neither path applies local contrast.
+Native Monochrome [approximates +8 Clarity at 0 and +1 EV](#check-r6-mark-iii-monochrome-contrast). Append `--replay-source` to the Monochrome command for the earlier comparison below. Put it before `--perturbed` for the +1 EV replay. Both replay commands skip native local contrast.
 
 On twelve public ISO 100 conversions from the three tested lenses, all 36 controlled renders passed against matching, repeatable Lightroom Classic 16.1 exports at process 15.4. The prior column uses the offline DHT/DCB reconstruction below on the same frames. Each value averages twelve full-frame measurements. Lower ΔE00 is better.
 
@@ -920,7 +920,7 @@ In the earlier comparison using LibRaw to unpack the twelve public development f
 
 Three further exposures from the [Photography Blog review](https://www.photographyblog.com/reviews/canon_eos_r6_mark_iii_review) tested the frozen calibration. Samples 04 (RF45mm) and 39 (RF20mm) each passed neutral at 0 EV and both Adobe profiles at 0 and +1 EV against Lightroom. On sample 35 (RF20mm), the upper-left registration tile was ambiguous in all five comparisons. We excluded those comparisons from colour scoring. All three exposures remain in the sensor check.
 
-### Check R6 Mark III Monochrome contrast at 0 EV
+### Check R6 Mark III Monochrome contrast
 
 We compared native CR3 renders with and without local contrast against
 the same Lightroom Classic 16.1 Monochrome exports at process 15.4.

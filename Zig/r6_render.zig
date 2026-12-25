@@ -90,8 +90,8 @@ export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: u
         else => return result,
     }
     expand(rgba[0..count]);
-    if (mono and !perturbed and !replay_source) {
-        @import("mono_contrast.zig").finish(allocator, rgba[0..count], camera.width, .r6) catch return 5;
+    if (mono and !replay_source) {
+        @import("mono_contrast.zig").finish(allocator, rgba[0..count], camera.width, if (perturbed) .r6_plus else .r6) catch return 5;
     }
     return 0;
 }

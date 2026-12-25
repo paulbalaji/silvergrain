@@ -103,7 +103,7 @@ The [16-bit ProPhoto RGB TIFF](docs/raw-profiles.md#export-a-controlled-5d-mark-
 
 Select one upright, full-size Canon EOS R6 Mark III **RAW CR3** or its lossless DNG conversion from Lightroom Classic. This export supports ISO 100 with the RF20mm F1.4 L VCM, RF45mm F1.2 STM or RF50mm F1.4 L VCM. C-RAW is unsupported. Choose **File → Export R6 Mark III TIFF → Adobe Color…** or **Adobe Monochrome…**, then choose a new filename.
 
-Silvergrain reads either file directly and uses the matching profiles from Lightroom Classic on this Mac. The [6960 × 4640 ProPhoto RGB16 export](docs/raw-profiles.md#export-a-controlled-r6-mark-iii-tiff) uses As Shot white balance at 0 EV and skips edits and crops. Monochrome [approximates +8 Clarity](docs/raw-profiles.md#check-r6-mark-iii-monochrome-contrast-at-0-ev). RenderPairs skips that adjustment when comparing [both formats at +1 EV](docs/raw-profiles.md#compare-an-original-r6-mark-iii-cr3).
+Silvergrain reads either file directly and uses the matching profiles from Lightroom Classic on this Mac. The [6960 × 4640 ProPhoto RGB16 export](docs/raw-profiles.md#export-a-controlled-r6-mark-iii-tiff) uses As Shot white balance at 0 EV and skips edits and crops. Monochrome [approximates +8 Clarity](docs/raw-profiles.md#check-r6-mark-iii-monochrome-contrast). RenderPairs also applies it when comparing [both formats at +1 EV](docs/raw-profiles.md#compare-an-original-r6-mark-iii-cr3).
 
 ### Export a Leica Q3 profile TIFF
 

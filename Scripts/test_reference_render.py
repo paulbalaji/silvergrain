@@ -874,7 +874,7 @@ class SDRTests(unittest.TestCase):
             self.check_replay_pixels(native, replay)
             if camera == "A7IV":
                 self.assertEqual(identical(native, replay), not (compressed and iso == 250))
-            elif (camera == "R6" and exposure) or (isinstance(iso, int) and not 100 <= iso <= 500):
+            elif isinstance(iso, int) and not 100 <= iso <= 500:
                 self.assertTrue(identical(native, replay))
             levels.append(np.mean(prophoto.y(replay[::32, ::32])))
             path.unlink()
@@ -907,7 +907,7 @@ class SDRTests(unittest.TestCase):
             elif camera == "R6":
                 self.assertIn(b"R6 Mark III", result.stdout)
                 if b"Adobe Monochrome" in result.stdout:
-                    self.assertIn(b"approximates +8 Clarity" if len(look) == 1 else b"omits +8 Clarity", result.stdout)
+                    self.assertIn(b"approximates +8 Clarity" if "--replay-source" not in look else b"omits +8 Clarity", result.stdout)
                 self.assertEqual(rgb.shape, (4640, 6960, 3))
             elif camera == "IPHONE":
                 self.assertIn(b"iPhone 18 Pro linear DNG", result.stdout)
