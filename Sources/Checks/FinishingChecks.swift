@@ -99,6 +99,27 @@ extension Checks {
         edits.grain = 50
         let grain = pixels(edits.apply(source))
         try expect(grain != original && grain == pixels(edits.apply(source)), "deterministic film grain")
+
+        // The same 80×80 square starts at zero for imported framing, x=24
+        // for a landscape ratio crop and y=24 for its portrait counterpart.
+        let flat = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: bounds)
+        guard let square = CropFraming(rect: [0.1875, 0, 0.8125, 1], angle: 0) else {
+            throw Failure("Invalid grain test crop")
+        }
+        var framed = Edits()
+        framed.finishing = edits
+        framed.framing = square
+        let framedGrain = try engine.render(flat, edits: framed, edge: 0)
+        var ratio = Edits()
+        ratio.finishing = edits
+        ratio.crop = .square
+        for input in [flat, flat.oriented(.right)] {
+            let crop = try engine.render(input, edits: ratio, edge: 0)
+            try expect(crop.width == 80 && crop.height == 80 &&
+                       pixels(CIImage(cgImage: crop)) == pixels(CIImage(cgImage: framedGrain)),
+                       "grain stays aligned to the crop regardless of source offset")
+        }
+
         edits.size = 85
         let large = pixels(edits.apply(source))
         edits.roughness = 100

@@ -262,9 +262,11 @@ package struct FinishingEdits: Codable, Hashable, Sendable {
         let amplitude = grain / 100
         let bias = 0.5 * (1 - amplitude)
         let channel = CIVector(x: amplitude, y: 0, z: 0, w: 0)
+        // Ratio crops keep their source offset. Anchor grain to the finished frame.
+        let origin = CGAffineTransform(translationX: r.minX, y: r.minY)
         let texture = smooth.applyingFilter("CIDissolveTransition", parameters: [
             kCIInputTargetImageKey: rough, kCIInputTimeKey: roughness / 100
-        ]).cropped(to: r).applyingFilter("CIColorMatrix", parameters: [
+        ]).transformed(by: origin).cropped(to: r).applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": channel, "inputGVector": channel, "inputBVector": channel,
             "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 0)
         ])
