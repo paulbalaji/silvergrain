@@ -992,9 +992,15 @@ pub export fn sg_zr_he_sdr(raw: [*]const u16, count: usize, neutral: *const RGB,
     if (status != 0 or iso == 100 or mono) return status;
     const frame = rgba[0 .. w * h];
     const allocator = std.heap.page_allocator;
-    if (mode == 0)
+    if (mode == 0) {
+        const edges = @import("zr_import_edges.zig").Guide.capture(allocator, frame, w) catch return 7;
+        defer edges.deinit(allocator);
         @import("zr_import_noise.zig").finish(allocator, frame, w, iso) catch return 7;
-    heShadows(allocator, frame, w, if (mode == 0) iso else null) catch return 7;
+        heShadows(allocator, frame, w, iso) catch return 7;
+        edges.restore(allocator, frame) catch return 7;
+    } else {
+        heShadows(allocator, frame, w, null) catch return 7;
+    }
     return 0;
 }
 

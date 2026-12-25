@@ -3110,21 +3110,49 @@ include the frames used to design and check the corrections.
 
 | Higher ISO treatment | Baseline passes | Current passes | Baseline mean ΔE00 | Current mean ΔE00 |
 | --- | ---: | ---: | ---: | ---: |
-| Untouched Adobe Color import | 4/9 | 9/9 | 1.3373 | 0.6903 |
+| Untouched Adobe Color import | 4/9 | 9/9 | 1.3373 | 0.6843 |
 | Controlled Adobe Color | 9/13 | 13/13 | 0.8936 | 0.5478 |
 | Controlled Adobe Monochrome | 13/13 | 13/13 | 0.6118 | 0.6118 |
 
 All 315 standard tiles aligned. Of 2,695 supplementary tiles, 2,689
 aligned, three were ambiguous, two were weak and one shifted one pixel
-on an ISO 400 Monochrome comparison. The nine imports had 1,556,598
+on an ISO 400 Monochrome comparison. The nine imports had 1,440,479
 pixels at ΔE00 ≥3, down from 18,054,123 across 219,469,824 pixels.
 
-The ISO 560 import was closest to the mean ΔE00 limit at 0.9866.
+The ISO 560 import was closest to the mean ΔE00 limit at 0.9856.
 The shadow adjustment reduced mean error on the ISO 110 controlled
 Color frame, but its p95 rose from 1.8693 to 1.9133 compared with
 the earlier multiplicative correction. Check other shoots, especially
 dark colours and nearly black scenes, before extending these results
 to desktop export.
+
+#### Check colour detail after noise reduction
+
+Higher ISO HE★ imports also compare 4×4 linear RGB averages before
+noise reduction and after shadow correction. In a 3×3 neighbourhood
+of these blocks, the renderer restores part of the removed colour
+that follows lightness. It limits smoothing across colour boundaries
+and interpolates the corrections between block centres. The correction
+changes a* and b* while retaining L* and protecting clipped pixels.
+
+On the nine imports above, mean and p95 ΔE00 improved on every frame
+compared with the same renderer without this pass. Pixels at ΔE00 ≥3
+fell from 1,556,598 to 1,440,479 overall, but rose from 1,424 to 1,555
+on one ISO 400 frame. Run the reference scorer with `--gradients`
+to check horizontal and vertical pairs at the 4×4 scale.
+
+| Colour edge error | Reference pairs | Before | After |
+| --- | ---: | ---: | ---: |
+| Missed | 4,402,220 strong | 60,742 | 56,635 |
+| Reversed | 4,402,220 strong | 25,706 | 19,787 |
+| Spurious | 14,978,547 flat | 184,581 | 132,980 |
+
+The 4×4 scoring grid coincides with the processing grid. In a separate
+check starting two pixels down and right, the average colour gradient
+error still fell on all nine frames. Across 27,365,724 adjacent pairs it
+fell from 0.3705 to 0.3642 Lab units. The improvement was smaller than
+on the original grid, where it fell from 0.3707 to 0.3552 across
+27,411,048 pairs. Fine colour contours remain a source of error.
 
 ## Recover an unsupported mosaic
 
