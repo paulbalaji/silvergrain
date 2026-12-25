@@ -231,6 +231,16 @@ package actor Imaging {
         let r = source.extent, box = framing.rect
         let size = sg_render_framed_size((box[2] - box[0]) * r.width, (box[3] - box[1]) * r.height)
         let width = size.width, height = size.height
+        if let orientation = framing.sensorOrientation {
+            let bounds = sg_render_bounds(left: box[0], top: box[1], right: box[2], bottom: box[3])
+            let region = sg_render_framed_region(bounds, r.width, r.height, Int64(orientation))
+            let crop = CGRect(x: r.minX + region.x, y: r.maxY - region.y - region.height,
+                              width: region.width, height: region.height)
+            let transform = CGAffineTransform(scaleX: width / crop.width, y: height / crop.height)
+                .translatedBy(x: -crop.minX, y: -crop.minY)
+            return source.clamped(to: crop).transformed(by: transform)
+                .cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
+        }
         let cx = r.minX + (box[0] + box[2]) * r.width / 2
         let cy = r.maxY - (box[1] + box[3]) * r.height / 2
         // Core Image's y axis points upwards. Move the crop centre to the

@@ -40,6 +40,14 @@ Classic 16.1 exported four off-centre crops per input at 0°, +3.5° and two dif
 
 Measure the straightened diagonal in sensor pixels, then rotate the bounds into display coordinates. Rounding each edge independently predicted 7/24 export sizes. Rounding the long edge first and scaling the short edge to preserve the aspect ratio predicted 24/24, including both -4.25° crops on every input. The converter retained 24/24 crops and 18/18 straightening angles, up from 8/24 and 6/18. These are geometry checks only. Score RAW colour and tone separately.
 
+For a zero-angle crop, round the left and top sensor coordinates and each length independently before applying EXIF rotation. Rotate that integer rectangle, then resize it to the final export dimensions if needed. Keep the fractional rectangle for straightened crops. Projects imported before this change lack the sensor rotation hint and retain their previous framing.
+
+To isolate pixel placement, add two fractional zero-angle crops per input. With the original six zero-angle cases, 16/18 Lightroom exports matched the integer extracts of their full-frame ProPhoto RGB16 references exactly. The two exceptions required a one-pixel change to the short edge. Test both size and registration. In particular, check all nine tiles because opposite corners can disagree even when the centre aligns.
+
+After the rotation and size fixes, snapping the sensor origin raised the number of crops with nine reliable zero-offset tiles from 25/36 to 36/36 when cropping the matching full-frame Lightroom TIFF. With the original RAWs through the app decoder the same count went from 22/36 to 33/36. Of 324 RAW tiles, 320 aligned and four on the Q3 were weak or ambiguous. The number with a measured shift fell from 63 to zero. All 18 straightened RAW crops kept identical output pixels.
+
+Each of the 54 reference exports matched its immediate repeat in RGB16. Only 5/12 full-frame exports from the two later batches matched the first batch exactly despite identical settings readback. Use each batch’s own full-frame reference. These displacement tests compare edges in sRGB at native dimensions and do not measure colour accuracy.
+
 ### Compare iPhone 18 Pro linear DNGs
 
 We used the three [public DNGs from Prophotos](https://www.prophotos.ru/reviews/25128-test-iphone-18-pro-zachem-ayfonu-diafragma)

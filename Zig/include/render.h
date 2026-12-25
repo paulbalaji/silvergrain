@@ -76,6 +76,9 @@ int32_t sg_render_plan(const sg_render_settings *settings, sg_render_steps *resu
 int32_t sg_render_framing(const sg_render_bounds *sensor, double degrees, int64_t width,
                           int64_t height, int64_t orientation, sg_render_bounds *result);
 
+// Zero-angle crop in oriented source pixels, before final sizing.
+sg_render_rect sg_render_framed_region(sg_render_bounds box, double width, double height, int64_t orientation);
+
 // Straightened display dimensions in pixels before rounding.
 sg_render_rect sg_render_framed_size(double width, double height);
 

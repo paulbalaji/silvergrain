@@ -138,16 +138,44 @@ pub export fn sg_render_framing(sensor: ?*const Bounds, degrees: f64, width: i64
     return 0;
 }
 
+// Complementing normalised coordinates can move an exact half pixel
+// just below the tie. Use the same half-up rule on both sensor axes.
+fn frameRound(value: f64) f64 {
+    return @round(value + 1e-9);
+}
+
+// An unstraightened Classic crop snaps the sensor origin and the two
+// lengths independently, then rotates that integer region for display.
+// Work from the far edge for axes reversed by EXIF rotation.
+pub export fn sg_render_framed_region(box: Bounds, width: f64, height: f64, orientation: i64) Rect {
+    const w = @min(width, @max(1, frameRound((box.right - box.left) * width)));
+    const h = @min(height, @max(1, frameRound((box.bottom - box.top) * height)));
+    const x = if (orientation == 3 or orientation == 6)
+        width - w - frameRound((1 - box.right) * width)
+    else
+        frameRound(box.left * width);
+    const y = if (orientation == 3 or orientation == 8)
+        height - h - frameRound((1 - box.bottom) * height)
+    else
+        frameRound(box.top * height);
+    return .{
+        .x = std.math.clamp(x, 0, width - w),
+        .y = std.math.clamp(y, 0, height - h),
+        .width = w,
+        .height = h,
+    };
+}
+
 // Classic rounds the long edge of a straightened frame first. Preserve
 // the aspect ratio when deriving the other edge, even for portrait crops.
 pub export fn sg_render_framed_size(width: f64, height: f64) Rect {
     const longest = @max(width, height);
-    const scale = if (longest > 0) @round(longest) / longest else 1;
+    const scale = if (longest > 0) frameRound(longest) / longest else 1;
     return .{
         .x = 0,
         .y = 0,
-        .width = @max(1, @round(width * scale)),
-        .height = @max(1, @round(height * scale)),
+        .width = @max(1, frameRound(width * scale)),
+        .height = @max(1, frameRound(height * scale)),
     };
 }
 
@@ -496,6 +524,36 @@ test "sensor diagonal straightens in pixels before mapping to EXIF orientation" 
     try testing.expectEqual(Bounds{ .left = 0, .top = 0, .right = 0.75, .bottom = 0.5 }, frame);
     try testing.expectEqual(@as(i32, 0), sg_render_framing(&left, 0, 900, 600, 8, &frame));
     try testing.expectEqual(Bounds{ .left = 0.25, .top = 0.5, .right = 1, .bottom = 1 }, frame);
+}
+
+test "unstraightened crop snaps the origin in sensor space before rotation" {
+    const box = Bounds{ .left = 0.13313, .top = 0.18494, .right = 0.73455, .bottom = 0.88134 };
+    const targets = [_]Rect{
+        .{ .x = 799, .y = 740, .width = 3609, .height = 2786 },
+        .{ .x = 1592, .y = 474, .width = 3609, .height = 2786 },
+        .{ .x = 474, .y = 799, .width = 2786, .height = 3609 },
+        .{ .x = 740, .y = 1592, .width = 2786, .height = 3609 },
+    };
+    for ([_]i64{ 1, 3, 6, 8 }, targets) |orientation, expected| {
+        var frame: Bounds = undefined;
+        try testing.expectEqual(@as(i32, 0), sg_render_framing(&box, 0, 6000, 4000, orientation, &frame));
+        const size: Rect = if (orientation < 5)
+            sg_render_framed_region(frame, 6000, 4000, orientation)
+        else
+            sg_render_framed_region(frame, 4000, 6000, orientation);
+        try testing.expectEqual(expected, size);
+    }
+}
+
+test "half-pixel ties survive reversal of both sensor axes" {
+    const box = Bounds{ .left = 0.1, .top = 0.126625, .right = 0.22625, .bottom = 0.8 };
+    for ([_]i64{ 1, 3 }) |orientation| {
+        var frame: Bounds = undefined;
+        try testing.expectEqual(@as(i32, 0), sg_render_framing(&box, 0, 6000, 4000, orientation, &frame));
+        const region = sg_render_framed_region(frame, 6000, 4000, orientation);
+        try testing.expectEqual(@as(f64, 758), region.width);
+        try testing.expectEqual(@as(f64, 507), if (orientation == 1) region.y else 4000 - region.y - region.height);
+    }
 }
 
 test "straightened crop derives the short edge from the rounded long edge" {

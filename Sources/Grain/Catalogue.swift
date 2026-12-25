@@ -44,7 +44,14 @@ package struct CropFraming: Codable, Hashable, Sendable {
     package let rect: [Double]
     package let angle: Double
 
-    package init?(rect: [Double], angle: Double) {
+    // Only axis-aligned imports need the original axes for pixel rounding.
+    let sensorOrientation: Int?
+
+    package init?(rect: [Double], angle: Double, sensorOrientation: Int? = nil) {
+        if let sensorOrientation {
+            guard angle == 0, [1, 3, 6, 8].contains(sensorOrientation) else { return nil }
+        }
+        self.sensorOrientation = sensorOrientation
         guard rect.count == 4, rect.allSatisfy({ (0...1).contains($0) }),
               rect[0] < rect[2], rect[1] < rect[3], (-45...45).contains(angle) else { return nil }
         self.rect = rect
@@ -54,7 +61,8 @@ package struct CropFraming: Codable, Hashable, Sendable {
     package init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         guard let valid = try Self(rect: fields.decode([Double].self, forKey: .rect),
-                                   angle: fields.decode(Double.self, forKey: .angle)) else {
+                                   angle: fields.decode(Double.self, forKey: .angle),
+                                   sensorOrientation: fields.decodeIfPresent(Int.self, forKey: .sensorOrientation)) else {
             throw DecodingError.dataCorruptedError(forKey: .rect, in: fields, debugDescription: "Invalid crop framing.")
         }
         self = valid
@@ -66,7 +74,8 @@ package struct CropFraming: Codable, Hashable, Sendable {
         var input = sg_render_bounds(left: rect[0], top: rect[1], right: rect[2], bottom: rect[3])
         var output = sg_render_bounds()
         guard sg_render_framing(&input, angle, Int64(width), Int64(height), Int64(orientation), &output) == 0 else { return nil }
-        return Self(rect: [output.left, output.top, output.right, output.bottom], angle: angle)
+        return Self(rect: [output.left, output.top, output.right, output.bottom],
+                    angle: angle, sensorOrientation: angle == 0 ? orientation : nil)
     }
 }
 

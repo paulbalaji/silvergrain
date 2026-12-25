@@ -156,6 +156,19 @@ extension Checks {
         let portraitCrop = try await engine.render(upright, edits: portraitEdits, edge: 0)
         try expect(portraitCrop.width == 2624 && portraitCrop.height == 1791 && clockwise.angle == -4.25,
                    "clockwise sensor crop preserves the signed angle and Classic dimensions")
+        // The long-edge rule enlarges a nine-pixel region to ten pixels.
+        let small = CropFraming.fromSensor(rect: [0, 0, 0.094, 0.106], angle: 0,
+                                           width: 100, height: 100, orientation: 1)
+        let saved = try JSONDecoder().decode(CropFraming.self, from: JSONEncoder().encode(small))
+        portraitEdits.framing = saved
+        let white = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let enlarged = try await engine.render(white, edits: portraitEdits, edge: 0)
+        guard let bytes = enlarged.dataProvider?.data else { throw Failure("Missing crop pixels.") }
+        let data = bytes as Data
+        try expect(saved == small && enlarged.width == 10 && enlarged.height == 11 &&
+                   enlarged.bitsPerPixel == 32 && (0..<11).allSatisfy { row in
+                       data[(row * enlarged.bytesPerRow)..<(row * enlarged.bytesPerRow + 40)].allSatisfy { $0 >= 254 }
+                   }, "fractional imported crop preserves opaque edges after project reload")
         var framed = photo
         framed.edits.framing = crop
         let reloaded = try JSONDecoder().decode(Photo.self, from: JSONEncoder().encode(framed))
