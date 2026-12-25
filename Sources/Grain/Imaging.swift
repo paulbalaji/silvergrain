@@ -185,7 +185,7 @@ package actor Imaging {
         return frame
     }
 
-    private func rawPreview(_ photo: Photo, edits: Edits, detail: RawDetail) throws -> CIImage? {
+    private func rawPreview(_ photo: Photo, edits: Edits, detail: RawDetail) throws -> (frame: CIImage, nativeEdge: Double)? {
         guard let stamp = try? FileStamp(photo.url), !stamp.placeholder else { return nil }
         if activeRAW?.digest != photo.digest || activeRAW?.stamp != stamp || activeRAW?.url != photo.url ||
             activeRAW?.detail != detail {
@@ -204,8 +204,10 @@ package actor Imaging {
                                    filter: filter, detail: detail, base: filter.exposure)
         }
         guard let raw = activeRAW else { return nil }
+        let native = raw.filter.nativeSize
+        let nativeEdge = max(native.width, native.height)
         if let decoded = raw.decoded, decoded.exposure == edits.exposure, decoded.lens == edits.lens {
-            return decoded.frame
+            return (decoded.frame, nativeEdge)
         }
         raw.filter.exposure = raw.base + Float(edits.exposure)
         guard let source = rawFrame(raw.filter, url: raw.url, edge: 2048, lens: edits.lens, detail: detail) else { return nil }
@@ -213,7 +215,7 @@ package actor Imaging {
         // downstream slider edits. Only the last exposure is retained.
         let frame = source.insertingIntermediate(cache: true)
         activeRAW?.decoded = (edits.exposure, edits.lens, frame)
-        return frame
+        return (frame, nativeEdge)
     }
 
     private static func planned(_ status: Int32) throws {
@@ -241,7 +243,8 @@ package actor Imaging {
     }
 
     package func render(_ source: CIImage, edits: Edits, edge: Int, geometryOnly: Bool = false,
-                        format: CIFormat = .RGBA8, outputSpace: CGColorSpace = Imaging.rgb) throws -> CGImage {
+                        nativeEdge: Double = 0, format: CIFormat = .RGBA8,
+                        outputSpace: CGColorSpace = Imaging.rgb) throws -> CGImage {
         // Zig decides each step. Swift supplies the extents only Core Image knows, then executes.
         var settings = sg_render_settings(
             turns: Int64(edits.turns), exposure: edits.exposure, contrast: edits.contrast,
@@ -290,7 +293,10 @@ package actor Imaging {
             if edits.basic?.profile == .mono { colour.mixer = [:] }
             image = try colour.apply(image)
         }
-        if steps.apply_finishing == 1, let finishing = edits.finishing { image = finishing.apply(image) }
+        if steps.apply_finishing == 1, let finishing = edits.finishing {
+            let decoded = source.extent
+            image = finishing.apply(image, nativeEdge: nativeEdge, decodedEdge: max(decoded.width, decoded.height))
+        }
         var bounds = Self.extent(image), fit = sg_render_fit()
         try Self.planned(sg_render_fit_edge(&bounds, Int64(edge), &fit))
         image = image.transformed(by: CGAffineTransform(translationX: fit.translate_x, y: fit.translate_y))
@@ -379,7 +385,8 @@ package actor Imaging {
                     try Task.checkCancellation()
                     var remaining = edits
                     remaining.exposure = 0
-                    return try render(source, edits: remaining, edge: edge, geometryOnly: geometryOnly)
+                    return try render(source.frame, edits: remaining, edge: edge, geometryOnly: geometryOnly,
+                                      nativeEdge: source.nativeEdge)
                 }
                 // A disconnected source can still use a neutral proxy. Retry
                 // the original on the next request after reconnection.
@@ -401,8 +408,10 @@ package actor Imaging {
 
     private func makePreview(_ photo: Photo, edits: Edits, edge: Int, geometryOnly: Bool,
                              cacheable: inout Bool) throws -> CGImage {
-        // Crop before reducing the proxy to the grid or filmstrip size.
-        let proxyEdge = edits.framing != nil || edits.crop.ratio != nil ? 2048 : edge
+        // Crop and add grain before reducing the proxy to the grid or filmstrip size.
+        let needsDetail = edits.framing != nil || edits.crop.ratio != nil || (edits.finishing?.grain ?? 0) > 0
+        let proxyEdge = needsDetail ? 2048 : edge
+        let nativeEdge = Double(max(photo.width, photo.height))
         let revision = photo.proxyRevision(lens: edits.lens)
         let file = cache(photo.digest, lens: edits.lens, revision: revision)
         let source: CIImage
@@ -432,7 +441,8 @@ package actor Imaging {
                     if let old = CGImageSourceCreateWithURL(url as CFURL, nil),
                        let proxy = Self.thumbnail(old, edge: proxyEdge) {
                         cacheable = false
-                        return try render(CIImage(cgImage: proxy), edits: edits, edge: edge, geometryOnly: geometryOnly)
+                        return try render(CIImage(cgImage: proxy), edits: edits, edge: edge,
+                                          geometryOnly: geometryOnly, nativeEdge: nativeEdge)
                     }
                 }
                 throw Failure("Original and preview are unavailable.")
@@ -456,7 +466,7 @@ package actor Imaging {
             }
         }
         try Task.checkCancellation()
-        return try render(source, edits: edits, edge: edge, geometryOnly: geometryOnly)
+        return try render(source, edits: edits, edge: edge, geometryOnly: geometryOnly, nativeEdge: nativeEdge)
     }
 
     private func exportFrame(_ photo: Photo, edge: Int, format: CIFormat,

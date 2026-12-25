@@ -120,6 +120,27 @@ extension Checks {
                        "grain stays aligned to the crop regardless of source offset")
         }
 
+        // Compare the centre of a square export with a half-size RAW decode.
+        // The latter would double the grain size if treated as a smaller original.
+        let field = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5))
+        let full = field.cropped(to: CGRect(x: 0, y: 0, width: 3072, height: 2048))
+        let reduced = field.cropped(to: CGRect(x: 0, y: 0, width: 1536, height: 1024))
+        let export = try engine.render(full, edits: ratio, edge: 1024)
+        let preview = try engine.render(reduced, edits: ratio, edge: 1024, nativeEdge: 3072)
+        let control = try engine.render(reduced, edits: ratio, edge: 1024)
+        let region = CGRect(x: 256, y: 256, width: 512, height: 512)
+        let target = pixels(CIImage(cgImage: export).cropped(to: region))
+        func grainError(_ image: CGImage) -> Int {
+            let sample = pixels(CIImage(cgImage: image).cropped(to: region))
+            var error = 0
+            for i in stride(from: 0, to: target.count, by: 4) {
+                error += abs(Int(target[i]) - Int(sample[i]))
+            }
+            return error
+        }
+        try expect(grainError(preview) * 2 < grainError(control),
+                   "RAW preview grain follows the cropped export scale")
+
         edits.size = 85
         let large = pixels(edits.apply(source))
         edits.roughness = 100

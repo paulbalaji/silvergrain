@@ -443,6 +443,28 @@ Compare the first sensor row against a full decode resized to 2048 px using the 
 
 This fills the rounded edge with adjacent pixels. The α7 IV shows the remaining difference from full-resolution resampling. A separate 2049 px decode and resize reduced its edge error further but raised error across the rest of the image. To include reduced 5D Mark IV coverage, point `SILVERGRAIN_TEST_REDUCED_CR2` at a directory containing the 982 mRAW sample as `medium.CR2` and the 981 sRAW sample as `small.CR2` when running `Scripts/zig.sh test`. The check compares both previews with a full decode at the same output size.
 
+### Check grain in cropped previews
+
+Silvergrain anchors grain to the finished crop. A reduced decode uses the
+ratio of decoded to native long edges as the minimum grain scale. The full
+export keeps its original scale. The preview reduces the strength of grain
+finer than a pixel to approximate the averaging that happens during export.
+
+For each required camera, crop one public RAW to a centred square. Request a
+2048 px Develop preview and export the original at the resulting square’s
+width. Encode both with the same JPEG settings. Repeat with Grain Amount
+at 0 and 50. Subtract the zero-grain green channel from the grain-on green
+channel in each pair, then compare those differences at every pixel.
+Report the mean of the seven frame RMSEs in 8-bit levels.
+
+| Size | Roughness | Before | After |
+|---:|---:|---:|---:|
+| 25 | 50 | 6.37 | 2.57 |
+| 0 | 0 | 10.21 | 5.62 |
+
+This checks consistency between Silvergrain previews and exports. Lightroom
+grain and Adobe profile accuracy need separate reference tests.
+
 ### Additional capture modes
 
 For the 5D IV, the JPEG check also passed on [public archive](https://raw.pixls.us/) samples 980 (Dual Pixel RAW), 981 (sRAW) and 982 (mRAW). Sample 986 (multiple exposure) and the ZR High Efficiency★ sample failed. On both files `CIRAWFilter` reported zero native dimensions and returned no output. The standard 5D IV and lossless ZR controls returned full-size images. Recheck those two variants on each decoder change.

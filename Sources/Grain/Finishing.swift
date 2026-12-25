@@ -1,6 +1,7 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
+import GrainZig
 
 package struct FinishingEdits: Codable, Hashable, Sendable {
     // Older records stored zero amounts even without an explicit RAW request.
@@ -132,7 +133,7 @@ package struct FinishingEdits: Codable, Hashable, Sendable {
         return image.cropped(to: r)
     }
 
-    package func apply(_ input: CIImage) -> CIImage {
+    package func apply(_ input: CIImage, nativeEdge: Double = 0, decodedEdge: Double = 0) -> CIImage {
         let r = input.extent
         var image = input
         if chroma > 0 {
@@ -170,7 +171,10 @@ package struct FinishingEdits: Codable, Hashable, Sendable {
             image = vignette(image, strength: amount, midpoint: midpoint, feather: feather,
                              roundness: roundness, protect: highlights)
         }
-        if grain > 0 { image = addGrain(image) }
+        if grain > 0 {
+            let plan = sg_render_grain(nativeEdge, decodedEdge, max(r.width, r.height), size, roughness / 100)
+            image = addGrain(image, plan: plan)
+        }
         return image.cropped(to: r)
     }
 
@@ -249,17 +253,16 @@ package struct FinishingEdits: Codable, Hashable, Sendable {
         return bytes
     }()
 
-    private func addGrain(_ image: CIImage) -> CIImage {
+    private func addGrain(_ image: CIImage, plan: sg_grain) -> CIImage {
         let r = image.extent
         let tile = CIFilter.affineTile()
         let side = Self.noiseSide
         tile.inputImage = CIImage(bitmapData: Self.noise, bytesPerRow: side, size: CGSize(width: side, height: side),
                                   format: .L8, colorSpace: nil)
         guard let pattern = tile.outputImage else { return image }
-        let frequency = (0.75 + size * 0.035) * max(1, max(r.width, r.height) / 2048)
-        let smooth = pattern.transformed(by: CGAffineTransform(scaleX: frequency, y: frequency))
-        let rough = pattern.transformed(by: CGAffineTransform(scaleX: frequency * 1.73, y: frequency * 1.73))
-        let amplitude = grain / 100
+        let smooth = pattern.transformed(by: CGAffineTransform(scaleX: plan.smooth, y: plan.smooth))
+        let rough = pattern.transformed(by: CGAffineTransform(scaleX: plan.rough, y: plan.rough))
+        let amplitude = grain / 100 * plan.gain
         let bias = 0.5 * (1 - amplitude)
         let channel = CIVector(x: amplitude, y: 0, z: 0, w: 0)
         // Ratio crops keep their source offset. Anchor grain to the finished frame.

@@ -178,6 +178,32 @@ pub export fn sg_raw_preview_interior(rect: *Rect, orientation: u32) bool {
     return true;
 }
 
+// Grain is applied before the final resize. A proxy scales the one-pixel
+// minimum by the decode ratio, even when a tight crop changes the long axis.
+fn grainScale(native_edge: f64, decoded_edge: f64, crop_edge: f64) f64 {
+    const minimum = if (decoded_edge > 0 and decoded_edge < native_edge and std.math.isFinite(native_edge))
+        decoded_edge / native_edge
+    else
+        1;
+    return greatest(minimum, crop_edge / 2048);
+}
+
+pub const Grain = extern struct {
+    smooth: f64,
+    rough: f64,
+    gain: f64,
+};
+
+pub export fn sg_render_grain(native_edge: f64, decoded_edge: f64, crop_edge: f64, size: f64, mix: f64) Grain {
+    const scale = grainScale(native_edge, decoded_edge, crop_edge);
+    const smooth = (0.75 + size * 0.035) * scale;
+    const rough = smooth * 1.73;
+    // A reduced preview skips averaging many noise samples into one pixel.
+    // Approximate the lost attenuation for subpixel grain in each layer.
+    const gain = if (scale < 1 and smooth < 1) (1 - mix) * smooth + mix * least(1, rough) else 1;
+    return .{ .smooth = smooth, .rough = rough, .gain = gain };
+}
+
 pub export fn sg_render_fit_edge(extent: ?*const Rect, edge: i64, result: ?*Fit) i32 {
     const rect = extent orelse return 1;
     const out = result orelse return 1;
@@ -387,6 +413,37 @@ test "crop floors its size and rounds its offset" {
     try testing.expectEqual(@as(i32, 0), sg_render_crop(&extent, 1.25, 0.5, 0.5, &crop));
     // Width 62.5 floors to 62, and the 19.5 offset rounds away from zero.
     try testing.expectEqual(Rect{ .x = 20, .y = 0, .width = 62, .height = 50 }, crop);
+}
+
+test "grain retains the full resolution scale and follows cropped proxies" {
+    try testing.expectEqual(@as(f64, 3), grainScale(6144, 6144, 6144));
+    try testing.expectEqual(@as(f64, 1), grainScale(6144, 6144, 1536));
+    try testing.expectEqual(@as(f64, 1), grainScale(6144, 2048, 2048));
+    try testing.expectEqual(@as(f64, 0.5), grainScale(6144, 2048, 1024));
+    try testing.expectEqual(@as(f64, 1.0 / 3.0), grainScale(6144, 2048, 512));
+    try testing.expectEqual(@as(f64, 0.3125), grainScale(6144, 640, 640));
+    // Use the actual decoded edge, including a pixel of decoder rounding.
+    try testing.expectEqual(@as(f64, 2049.0 / 6000.0), grainScale(6000, 2049, 512));
+    try testing.expectEqual(@as(f64, 1), grainScale(1024, 1025, 512));
+}
+
+test "grain attenuates subpixel preview texture without changing full-size exports" {
+    const full = sg_render_grain(0, 6144, 1536, 0, 0);
+    try testing.expectEqual(@as(f64, 1), full.gain);
+    try testing.expectEqual(@as(f64, 0.75), full.smooth);
+    const preview = sg_render_grain(6144, 2048, 512, 0, 0.5);
+    try testing.expectEqual(@as(f64, 0.25), preview.smooth);
+    try testing.expectEqual((preview.smooth + preview.rough) / 2, preview.gain);
+    try testing.expectEqual(@as(f64, 1), sg_render_grain(6144, 2048, 1024, 25, 1).gain);
+    try testing.expectEqual(@as(f64, 1), sg_render_grain(6144, 2048, 1366, 25, 0.5).gain);
+}
+
+test "invalid decode dimensions preserve the native grain minimum" {
+    for ([_]f64{ 0, -1, std.math.nan(f64), std.math.inf(f64), -std.math.inf(f64) }) |bad| {
+        try testing.expectEqual(@as(f64, 1), grainScale(bad, 2048, 512));
+        try testing.expectEqual(@as(f64, 1), grainScale(6144, bad, 512));
+    }
+    try testing.expectEqual(@as(f64, 2), grainScale(0, 0, 4096));
 }
 
 test "fit normalises origin and only shrinks" {
