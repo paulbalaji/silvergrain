@@ -4160,8 +4160,10 @@ in sensor coordinates using linear ProPhoto RGB. The map has 12 rows,
 16 columns and 257 gains per site. RGB can exceed one until after gain.
 The renderer subtracts 0.005, divides by 0.995 and compresses the last
 4% of the range by up to 0.002 before applying the embedded 257-point
-tone curve. It then sharpens lightness and smooths colour
-according to local contrast. It skips the preview and semantic mask.
+tone curve. It sharpens fine texture less in shadows than in midtones.
+After sharpening, it compares each pixel’s colour with its four nearest
+neighbours. In midtones it smooths changes in hue more than changes in
+saturation. It skips the preview and semantic mask.
 Unsupported tables or curves fail without a fallback.
 
 We tested one development scene per lens. The desktop app passed
@@ -4171,15 +4173,24 @@ required tiles and 231 additional tiles aligned at zero displacement.
 
 | Rear camera | App mean ΔE00 | Offline mean ΔE00 | App p95 ΔE00 | Offline p95 ΔE00 | App Y SSIM | Offline Y SSIM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Main | 1.74554 | 0.69830 | 3.30584 | 2.19511 | 0.98709 | 0.99699 |
-| Ultra wide | 1.91247 | 0.42810 | 3.00712 | 1.21304 | 0.99151 | 0.99788 |
-| Telephoto | 1.03140 | 0.50975 | 2.56512 | 1.36419 | 0.98942 | 0.99809 |
+| Main | 1.74554 | 0.69010 | 3.30584 | 2.15385 | 0.98709 | 0.99708 |
+| Ultra wide | 1.91247 | 0.42489 | 3.00712 | 1.19686 | 0.99151 | 0.99792 |
+| Telephoto | 1.03140 | 0.50739 | 2.56512 | 1.35291 | 0.98942 | 0.99812 |
 
-Pixels with ΔE00 ≥ 3 fell from 6,806,933 to 1,558,649 of 146,313,216.
+Pixels with ΔE00 ≥ 3 fell from 6,806,933 to 1,448,525 of 146,313,216.
+Of 292,584,096 adjacent pixel pairs, the app produced 287,882 false
+colour edges. The offline renderer produced 284,427, down from 319,526
+with its previous detail filter. All three frames improved on mean and
+p95 ΔE00, Y SSIM, Y RMSE and the count of pixels with ΔE00 ≥ 3 against
+that filter. The new filter also reduced missed, reversed and false
+edges in both brightness and colour on each frame.
+
 The fitted offsets and detail filter still need independent scenes.
-Of 292,584,096 adjacent pixel pairs, false colour edges increased from
-287,882 to 319,526, with losses on the main and telephoto cameras.
-Telephoto also reversed 2,653 more colour edges. White clipping
+Compared with the previous filter, eight of 144 gradient checks across
+six brightness bands got worse. Fine colour edges were slightly weaker
+on all three frames. Telephoto missed 102 of 1,048,568 strong colour
+edges between 4 × 4 blocks, up from 98. It still had 3,061 more false
+colour edges and 1,866 more reversed colour edges than the app. White clipping
 disagreements fell from 35,210 to 6,467 pixels on ultra wide but rose
 from 3,419 to 4,158 on main and from zero to 139 on telephoto.
 

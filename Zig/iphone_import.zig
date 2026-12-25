@@ -88,9 +88,9 @@ fn horizontal(row: []const Sample, x: usize) Site {
     return .{ .sample = row[x], .sums = sums };
 }
 
-fn detail(rows: [7][]const Site, x: usize) Pixel {
+fn detail(rows: [7][]const Site, x: usize) Sample {
     const sample = rows[3][x].sample;
-    if (scene.atEndpoint(sample.rgb)) return sample.rgb;
+    if (scene.atEndpoint(sample.rgb)) return sample;
     var sums = Sums{};
     inline for (0..7) |i| sums.add(rows[i][x].sums, i);
     const mid = sums.mid / @as(Vec, @splat(256));
@@ -100,7 +100,12 @@ fn detail(rows: [7][]const Site, x: usize) Pixel {
     // Half an L* unit of local standard deviation gives equal weights.
     const flat = 0.25 / (variance + 0.25);
     const fine = l - 2 * (sums.narrow / 16) + mid[0];
-    const band = l - mid[0] - (0.125 + 0.625 * flat) * fine;
+    // In textured areas damp the finest band in shadows and restore
+    // more in midtones. Keep the original response near white and
+    // where the 5-tap neighbourhood is uniform.
+    const tone = std.math.clamp((l - 30) / 10, -1, 1) * std.math.clamp((95 - l) / 25, 0, 1);
+    const suppression = 0.125 + 0.625 * flat - (1 - flat) * tone / 16;
+    const band = l - mid[0] - suppression * fine;
     const limit = 6.25;
     const change = (2.25 - 1.125 * flat) * band / @sqrt(1 + band * band / (limit * limit));
     // Fade out overshoot on high-contrast steps. By 60 L* the result
@@ -110,11 +115,47 @@ fn detail(rows: [7][]const Site, x: usize) Pixel {
     const boost = change + guard * (bound - l - change);
     const mean = mid + @as(Vec, @splat(flat)) * (wide - mid);
     const scale = @max(0, 1 + 1.375 * (0.5 * (l - mean[0]) + 0.25 * boost) / (mean[0] + 16));
-    const rgb = scene.fromLab(.{ l + boost, mean[1] * scale, mean[2] * scale });
+    const lab = Pixel{ l + boost, mean[1] * scale, mean[2] * scale };
+    const rgb = scene.fromLab(lab);
+    return if (scene.atEndpoint(rgb)) sample else .{ .rgb = rgb, .lab = lab };
+}
+
+// Dampen colour noise after sharpening. Weight shadows most strongly,
+// and restrict the highlight correction to modest colour differences.
+// In midtones smooth hue more than saturation. The regularised
+// projection fades to isotropic smoothing near neutral. Each of the four
+// neighbours contributes at most 1/8. The weights are empirical.
+fn smooth(rows: [3][]const Sample, x: usize) Pixel {
+    const row = rows[1];
+    const sample = row[x];
+    if (scene.atEndpoint(sample.rgb)) return sample.rgb;
+    const l, const a, const b = sample.lab;
+    const q = l / 24;
+    const dark = 1 / (1 + q * q * q * q);
+    const light = l / 100;
+    const square = light * light;
+    const high = square * square * square * square;
+    const hue = 0.5 * (1 - dark) * (1 - high);
+    const neighbors = [_]Pixel{ row[x -| 1].lab, row[@min(x + 1, row.len - 1)].lab, rows[0][x].lab, rows[2][x].lab };
+    var da: f64 = 0;
+    var db: f64 = 0;
+    for (neighbors) |p| {
+        const u = p[1] - a;
+        const v = p[2] - b;
+        const g = u * u + v * v;
+        const mid = 4 * g / ((1 + g) * (1 + g));
+        const strength = g * g / (g * g + 0.125);
+        const radial = (a * u + b * v) / (1 + a * a + b * b);
+        const weight = dark + (1 - dark) * high * mid;
+        da += strength * (weight * u + hue * (u - radial * a));
+        db += strength * (weight * v + hue * (v - radial * b));
+    }
+    const rgb = scene.fromLab(.{ l, a + da / 8, b + db / 8 });
     return if (scene.atEndpoint(rgb)) sample.rgb else rgb;
 }
 
 const Scratch = struct {
+    detailed: [3][width]Sample,
     row: [width]Sample,
     ring: [7][width]Site,
 };
@@ -147,19 +188,30 @@ const Render = struct {
     }
 
     fn strip(self: *const Render, start: usize, stop: usize, scratch: *Scratch) void {
-        const encode = @import("sdr_profile.zig").proPhotoCodes;
-        // Read three rows beyond each strip, clamping only at image edges.
-        for (start..stop + 6) |i| {
+        // One extra row on each side for chroma, three for detail.
+        const first = start -| 1;
+        const last = @min(stop + 1, height);
+        for (first..last + 6) |i| {
             self.row(@min(i -| 3, height - 1), &scratch.row);
             for (&scratch.ring[i % 7], 0..) |*site, x| site.* = horizontal(&scratch.row, x);
-            if (i < start + 6) continue;
-            const y = i - 6;
+            if (i < first + 6) continue;
+            const center = i - 6;
             var rows: [7][]const Site = undefined;
-            for (&rows, 0..) |*r, j| r.* = &scratch.ring[(y + j) % 7];
-            for (self.output[y * width ..][0..width], 0..) |*out, x| {
-                const codes = encode(detail(rows, x));
-                out.* = .{ codes[0], codes[1], codes[2], 65535 };
-            }
+            for (&rows, 0..) |*r, j| r.* = &scratch.ring[(center + j) % 7];
+            for (&scratch.detailed[center % 3], 0..) |*pixel, x| pixel.* = detail(rows, x);
+            if (center <= start) continue;
+            self.write(scratch, center - 1);
+        }
+        if (stop == height) self.write(scratch, height - 1);
+    }
+
+    fn write(self: *const Render, scratch: *const Scratch, y: usize) void {
+        const encode = @import("sdr_profile.zig").proPhotoCodes;
+        var neighbors: [3][]const Sample = undefined;
+        for (&neighbors, 0..) |*line, i| line.* = &scratch.detailed[@min((y + i) -| 1, height - 1) % 3];
+        for (self.output[y * width ..][0..width], 0..) |*out, x| {
+            const codes = encode(smooth(neighbors, x));
+            out.* = .{ codes[0], codes[1], codes[2], 65535 };
         }
     }
 
@@ -211,13 +263,13 @@ test "import detail holds constant colour at the border and protects clipped sam
     var pixels = [1]Sample{.{ .rgb = rgb, .lab = scene.toLab(rgb) }};
     var sites = [1]Site{horizontal(&pixels, 0)};
     const rows: [7][]const Site = @splat(&sites);
-    for (detail(rows, 0), rgb) |a, b| try std.testing.expectApproxEqAbs(b, a, 1e-12);
+    for (detail(rows, 0).rgb, rgb) |a, b| try std.testing.expectApproxEqAbs(b, a, 1e-12);
     sites[0].sample.rgb = .{ 0.1, 0.1, 1 };
-    try std.testing.expectEqual(sites[0].sample.rgb, detail(rows, 0));
+    try std.testing.expectEqual(sites[0].sample.rgb, detail(rows, 0).rgb);
     pixels[0].rgb = .{ 0.95, 0.95, 0.95 };
     pixels[0].lab = scene.toLab(pixels[0].rgb);
     sites[0].sample = pixels[0];
-    try std.testing.expectEqual(pixels[0].rgb, detail(rows, 0));
+    try std.testing.expectEqual(pixels[0].rgb, detail(rows, 0).rgb);
 }
 
 test "high contrast steps retain both plateaus without a lightness halo" {
@@ -229,7 +281,7 @@ test "high contrast steps retain both plateaus without a lightness halo" {
     }
     for (&sites, 0..) |*site, x| site.* = horizontal(&pixels, x);
     for (pixels, 0..) |pixel, x| {
-        const result = detail(@splat(&sites), x);
+        const result = detail(@splat(&sites), x).rgb;
         try std.testing.expectApproxEqAbs(pixel.lab[0], scene.toLab(result)[0], 1e-10);
     }
 }
@@ -243,4 +295,62 @@ test "embedded import rolls off near white and still reaches both endpoints" {
         const x = @as(f64, @floatFromInt(i)) / 4000;
         try std.testing.expect(level(x) <= level(x + 0.00025));
     }
+}
+
+fn testSample(lab: Pixel) Sample {
+    return .{ .rgb = scene.fromLab(lab), .lab = lab };
+}
+
+test "import suppresses shadow colour noise without shifting lightness or endpoints" {
+    const gray = testSample(.{ 12, 0, 0 });
+    const tint = testSample(.{ 12, 1, -1 });
+    var row = [_]Sample{ gray, tint, gray };
+    const blank: [3]Sample = @splat(gray);
+    const rows = [3][]const Sample{ &blank, &row, &blank };
+    const lab = scene.toLab(smooth(rows, 1));
+    try std.testing.expectApproxEqAbs(@as(f64, 12), lab[0], 1e-10);
+    try std.testing.expect(lab[1] >= 0.5 and lab[1] < 0.6);
+    try std.testing.expectApproxEqAbs(-lab[1], lab[2], 1e-10);
+    row[1] = gray;
+    for (smooth(rows, 0), gray.rgb) |a, b| try std.testing.expectApproxEqAbs(b, a, 1e-12);
+    for ([_]Pixel{ .{ 0, 0.1, 0.2 }, .{ 1, 0.9, 0.8 } }) |rgb| {
+        row[1] = .{ .rgb = rgb, .lab = scene.toLab(rgb) };
+        try std.testing.expectEqual(rgb, smooth(rows, 1));
+    }
+}
+
+test "colour smoothing preserves bright steps on both axes" {
+    const bright = testSample(.{ 96, 0, 0 });
+    const low = testSample(.{ 10, 0, 0 });
+    const flat: [3]Sample = @splat(bright);
+    const dark: [3]Sample = @splat(low);
+    const step = [_]Sample{ low, bright, bright };
+    for ([_][3][]const Sample{ @splat(&step), .{ &dark, &flat, &flat } }) |rows| {
+        const lab = scene.toLab(smooth(rows, 1));
+        try std.testing.expectApproxEqAbs(@as(f64, 96), lab[0], 1e-10);
+    }
+}
+
+test "midtone hue noise is damped more than variation along a hue" {
+    const center = testSample(.{ 50, 10, 0 });
+    const shifted = testSample(.{ 50, 11, 1 });
+    const row = [_]Sample{ shifted, center, shifted };
+    const sides: [3]Sample = @splat(shifted);
+    const lab = scene.toLab(smooth(.{ &sides, &row, &sides }, 1));
+    try std.testing.expectApproxEqAbs(@as(f64, 50), lab[0], 1e-10);
+    try std.testing.expect(lab[1] > 10 and lab[1] - 10 < lab[2]);
+    try std.testing.expect(lab[2] <= 0.5);
+}
+
+test "import restores more fine texture in midtones than in shadows and highlights" {
+    var gains: [3]f64 = undefined;
+    for ([_]f64{ 15, 50, 96 }, &gains) |l, *gain| {
+        var pixels: [7]Sample = @splat(testSample(.{ l, 0, 0 }));
+        pixels[3] = testSample(.{ l + 1, 0, 0 });
+        var sites: [7]Site = undefined;
+        for (&sites, 0..) |*site, x| site.* = horizontal(&pixels, x);
+        gain.* = detail(@splat(&sites), 3).lab[0] - l;
+    }
+    try std.testing.expect(gains[0] > 1);
+    try std.testing.expect(gains[0] < gains[2] and gains[2] < gains[1]);
 }
