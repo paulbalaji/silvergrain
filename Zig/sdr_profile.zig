@@ -573,6 +573,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
         .response = &response,
     });
     if (status != 0) return status;
+    if (mode == .colour) @import("sony_color_detail.zig").finish(allocator, rgba[0 .. w * h], w) catch return 7;
     if (retained) |raw| {
         // cameraFrame compacts the rows before interpolation. The green
         // plane keeps the unwarped sensor coordinates in this crop.

@@ -4846,6 +4846,8 @@ residual from the local fit. As white-balanced brightness rises from
 512 to 1024 in 16-bit camera codes, the blend shifts linearly to
 directional chroma. It preserves the brightness of the signed estimate
 before clipping. The Monochrome contrast curve stays off.
+The following table isolates reconstruction before the
+[final colour detail pass](#recover-sony-colour-detail-at-iso-12800).
 
 We compared both modes with repeated Lightroom Classic 16.1 exports
 at 0 EV, process 15.4. The single [lossless frame 06](#decode-lossless-sony-tiles-and-check-both-adobe-profiles)
@@ -4914,9 +4916,9 @@ but reversed 158 more colour changes over 327,355,360 adjacent pairs.
 | ISO 12800 at +1 EV | Mean ΔE00 | p95 ΔE00 | Y SSIM |
 |---|---:|---:|---:|
 | Neutral | 4.859275 | 11.853751 | 0.964586 |
-| Neutral filtered | 3.658802 | 8.638074 | 0.982497 |
+| Neutral filtered before detail correction | 3.658802 | 8.638074 | 0.982497 |
 | Adobe Color | 4.868943 | 11.807021 | 0.964167 |
-| Adobe Color filtered | 3.695078 | 8.773585 | 0.981963 |
+| Adobe Color filtered before detail correction | 3.695078 | 8.773585 | 0.981963 |
 | Adobe Monochrome | 1.649920 | 4.528114 | 0.949356 |
 | Adobe Monochrome filtered before detail correction | 1.008979 | 2.773677 | 0.980913 |
 
@@ -4925,6 +4927,75 @@ band. Removing the existing Monochrome contrast correction reduced missed
 luminance changes by 35,618 but raised mean ΔE00 to 1.192616 and p95 to
 3.115097, and lowered Y SSIM to 0.977690. One noisy scene cannot establish
 a general noise correction. Monochrome still omits the Look’s +8 Clarity.
+
+#### Recover Sony colour detail at ISO 12800
+
+The offline `--a7iv-sdr-noise` comparison now corrects fine detail after
+projection to ProPhoto RGB16. Use the same commands above, adding
+`--perturbed` last for +1 EV. The standard renderer, Monochrome and
+untouched imports bypass this step.
+
+We compared the signed reconstruction alone with the final render
+against Lightroom Classic 16.1, process 15.4. Each row covers 32,741,376
+pixels of the same public lossless ARW. Each reference had a matching
+repeat. The native renders repeated exactly in RGB16 and aligned on
+all 9 required and 77 dense tiles.
+
+| Profile | EV | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after | Pixels at ΔE00 ≥ 3 before | Pixels at ΔE00 ≥ 3 after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Neutral | 0 | 2.744089 | 2.210493 | 6.390216 | 5.229779 | 0.991603 | 0.994911 | 11,124,065 | 7,150,933 |
+| Adobe Color | 0 | 2.728613 | 2.201685 | 6.551648 | 5.263762 | 0.991387 | 0.994726 | 11,003,399 | 7,146,325 |
+| Neutral | +1 | 3.658802 | 2.859601 | 8.638074 | 7.178125 | 0.982497 | 0.989460 | 16,275,572 | 11,050,799 |
+| Adobe Color | +1 | 3.695078 | 2.878281 | 8.773585 | 7.119553 | 0.981963 | 0.988795 | 16,418,218 | 11,198,322 |
+
+Only the two 0 EV renders cleared Y SSIM. All four missed both colour
+thresholds. Mean and p95 ΔE00 fell and Y SSIM rose in every region of
+an 8×8 grid per comparison. All 192 native gradient checks improved
+over the signed filter alone. Each row covers 65,471,072 adjacent pairs,
+six brightness bands and four measures for both luminance and colour.
+
+At both pixel and 4×4 block scale, colour edge error fell along with
+missed, reversed and spurious changes. There was a cost in contrast.
+At +1 EV the [supported colour edge](../Scripts/colour_edges.py) gain
+for Adobe Color fell from 0.9992 to 0.9194 while mean vector error fell
+from 6.5498 to 5.0445. Colour RMS error on 16×16 block means rose by
+0.015 to 0.040 Lab units across the four comparisons. Black and white
+channel masks stayed unchanged. Lightroom clipped one or two channels
+to black on 4,254,133 pixels of the +1 EV Adobe Color reference. The
+native comparison still has no partial blacks. On those pixels mean
+ΔE00 fell from 3.364 to 3.240, though the blue channel's mean absolute
+error rose from 1,034 to 1,150 RGB16 codes. Pixels with no clipped
+reference channels accounted for 84.5% of the remaining total ΔE00.
+
+##### Reproduce the Sony colour detail fit
+
+Fit only the +1 EV Adobe Color pair before this pass. Use the same
+[2×2 sampling grid](#recover-sony-monochrome-detail-at-iso-12800)
+at a 32-pixel stride, keeping all sites. Convert both images to D50 Lab.
+For each centre, subtract the 9×9 window mean of the Lightroom minus
+render residual from the centre residual. Predict this three-component
+target using the Lab mean of each group in the 5×5 neighbourhood minus
+the centre. Reflect about each axis, pooling exchanged axes on red and
+blue sites and transposing the green sites on blue rows.
+
+Split the predictors between two sets of coefficients by linearly
+interpolating at the 9×9 mean L* between 25 and 75, holding the end
+weights outside that interval. Weight squared errors by
+`1 / (1 + (σL/4)² + (σa/8)² + (σb/8)²)` using the source window's
+population standard deviations. Solve separately for red, pooled green
+and blue sites with no intercept and 64 added to the diagonal. Round to
+multiples of 1/1024. The other three comparisons checked transfer across
+settings on this one scene. All four informed selection of the filter.
+
+The renderer uses the 5×5 mean L* for interpolation, reflects at the
+image boundary and limits each predicted change `d` to `d/(1+(d/16)²)`.
+Both the prediction and the subsequent weak edge correction fade in
+linearly from zero at L* 0 to full strength at L* 20. For each of four
+axial neighbours use the centre minus neighbour Lab difference. Scale
+L* by `0.25/(1+(ΔY/0.00031)⁶)` and the chroma vector by
+`0.7/(1+(|Δab|/0.3)⁶)`. Skip missing neighbours. Each estimate reads
+unchanged inputs from its own stage. Keep the original RGB triplet if
+any old or new channel reaches either endpoint.
 
 #### Recover Sony Monochrome detail at ISO 12800
 
