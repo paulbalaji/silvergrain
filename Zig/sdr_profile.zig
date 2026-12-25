@@ -44,7 +44,7 @@ fn sharpenLightness(table: *const [65536]f64, rgb: Camera, sharp: Camera) Camera
     return protectedCodes(rgb, lab);
 }
 
-fn protectedCodes(rgb: Camera, lab: RGB) Camera {
+pub fn protectedCodes(rgb: Camera, lab: RGB) Camera {
     const values = scene.fromLab(lab);
     var result: Camera = undefined;
     for (rgb, values, &result) |original, value, *code| {
@@ -563,7 +563,7 @@ pub export fn sg_q3_profile_v2(dcp: [*]const u8, len: usize) bool {
     return q3ProfileV2(profiles.parse(dcp[0..len]) catch return false);
 }
 
-fn supportsLook(name: []const u8) bool {
+pub fn supportsLook(name: []const u8) bool {
     return std.mem.eql(u8, name, "Adobe Standard") or std.mem.eql(u8, name, "Adobe Standard v2");
 }
 
@@ -1187,7 +1187,7 @@ pub export fn sg_gr3_dimensions(bytes: [*]const u8, len: usize, width: *usize, h
     return true;
 }
 
-fn gr3Shoulder(neutral: RGB, ramp: f64, treatment: Treatment, iso: u16, perturbed: bool) !?headroom.PatchShoulder {
+pub fn gr3Shoulder(neutral: RGB, ramp: f64, treatment: Treatment, iso: u16, perturbed: bool) !?headroom.PatchShoulder {
     if (treatment == .imported) {
         // Keep higher sensitivities on the directional path, including
         // both ISO 500 modes with their paired black estimate.

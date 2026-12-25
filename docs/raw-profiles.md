@@ -5331,6 +5331,58 @@ These are offline results from one public
 scene per lens. See the [separate Apple ProRaw test](#compare-an-untouched-iphone-18-pro-import)
 for untouched imports. Desktop editing remains open.
 
+### Compare a reduced GR III preview
+
+[Scripts/gr3_preview.py](../Scripts/gr3_preview.py) tests a 2048 × 1366
+preview (1366 × 2048 in portrait) at 0 EV. It decodes the original 24 MP
+lossless DNG and reduces the mosaic before applying the camera profile.
+Develop, proxies and full-size exports still use their existing renderers.
+
+Use the local Ricoh GR III Adobe Standard DCP and the corresponding Adobe
+XMP. Supply separate, identical, full-size ProPhoto RGB16 Lightroom
+Classic exports of the same original. For Adobe Color use the untouched
+import and its repeat. For Adobe Monochrome use the controlled As Shot
+comparison and its repeat. Check the source, profile and treatment in
+the [capture readback](reference-rendering.md) first. Matching pixels
+alone cannot establish which settings generated the pair.
+
+```sh
+.build/metrics-env/bin/python Scripts/gr3_preview.py "$raw" "$dcp" \
+  "$imported" "$imported_repeat" --import-color "$color_xmp"
+.build/metrics-env/bin/python Scripts/gr3_preview.py "$raw" "$dcp" \
+  "$mono" "$mono_repeat" --mono "$mono_xmp"
+```
+
+The [sensor reducer](../Zig/gr3_reduce.zig) integrates each preview
+footprint in sensor coordinates. It interpolates missing green along
+the flatter axis and uses the local colour-to-green ratio to move red
+and blue to the same footprint. The [renderer](../Zig/gr3_preview.zig)
+uses the reduced camera samples for black estimation and the SDR Look.
+It omits native-scale sharpening and Bayer-phase corrections. For
+import colour it fits a* and b* against L* in 3 × 3 and 5 × 5 windows.
+It favours the smaller window at edges and keeps channel endpoints.
+
+The reference is an exact area average in linear ProPhoto RGB, encoded
+once at RGB16. The score covers the entire preview. The script returns
+0 for a pass, 1 for a threshold miss and 2 for invalid inputs or failed
+registration. A pass requires nine aligned tiles, mean ΔE00 below 1,
+p95 below 3 and linear Y SSIM above 0.99.
+
+We chose the reduction and colour treatment on five public ISO 320–500
+originals, then applied them unchanged to another 29 at ISO 100–200.
+Each original contributed one reference pair per treatment. All 612
+tiles aligned. Five older originals lack the historical Adobe Color XMP
+digest. The following counts measure the reduced previews only.
+
+| Lightroom target | Development passes | Remaining passes | Total passes | Highest mean ΔE00 | Highest p95 ΔE00 | Lowest Y SSIM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Untouched Adobe Color import | 4/5 | 18/29 | 22/34 | 1.429742 | 4.776641 | 0.987292 |
+| Controlled Adobe Monochrome | 5/5 | 29/29 | 34/34 | 0.800622 | 2.580913 | 0.990507 |
+
+Eleven Adobe Color previews missed p95, eight missed the mean and two
+missed SSIM. These counts overlap. Check colour detail at high-contrast
+edges before considering this path for the workspace.
+
 ### Render a GR III SDR comparison
 
 The [GR III TIFF export](../README.md#export-a-gr-iii-profile-tiff) in the

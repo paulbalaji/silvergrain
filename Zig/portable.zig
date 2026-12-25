@@ -23,6 +23,7 @@ comptime {
 
 test {
     _ = @import("sdr_profile.zig");
+    _ = @import("gr3_preview.zig");
     _ = @import("r6_render.zig");
     _ = @import("r6_mosaic.zig");
     _ = @import("cr2_render.zig");
