@@ -141,7 +141,11 @@ fn r6Recover(base: u16, early: u16, neutral: u16, weight: u32) u16 {
     if (room == 0 or excess == 0) return base;
     const lift = 0.75 * @as(f64, @floatFromInt(excess));
     const limit: f64 = @floatFromInt(room);
-    const bounded = lift * limit / @sqrt(lift * lift + limit * limit);
+    // When both estimates are large and similar, the smooth minimum
+    // loses almost 30% of the available lift. Limit that loss before
+    // fading by white balance and edge strength.
+    const soft = lift * limit / @sqrt(lift * lift + limit * limit);
+    const bounded = @max(soft, @min(lift, limit) - 192);
     const fade = @as(f64, @floatFromInt(@min(weight, 128))) / 128;
     return base + @as(u16, @intFromFloat(@round(bounded * fade)));
 }
@@ -150,8 +154,11 @@ test "R6 hue recovery is monotone, stays below neutral and protects endpoints" {
     try std.testing.expectEqual(20000, r6Recover(20000, 21536, 30000, 4096));
     try std.testing.expectEqual(20000, r6Recover(20000, 25536, 21024, 4096));
     try std.testing.expectEqual(20000, r6Recover(20000, 25536, 25024, 0));
-    try std.testing.expectEqual(21200, r6Recover(20000, 25536, 25024, 64));
-    try std.testing.expectEqual(22400, r6Recover(20000, 25536, 25024, 4096));
+    try std.testing.expectEqual(21404, r6Recover(20000, 25536, 25024, 64));
+    try std.testing.expectEqual(22808, r6Recover(20000, 25536, 25024, 4096));
+    // A weak or unbalanced signal still follows the original curve.
+    try std.testing.expectEqual(20240, r6Recover(20000, 21936, 21424, 4096));
+    try std.testing.expectEqual(20999, r6Recover(20000, 61536, 22024, 4096));
     var previous: u16 = 0;
     for (0..65536) |i| {
         const base: u16 = @intCast(i);

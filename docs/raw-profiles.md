@@ -1113,6 +1113,32 @@ four changed renders fell from 0.000883 to 0.000872 across
 16,135,600 adjacent pairs. This is controlled SDR evidence from
 one shoot. Untouched import and Develop remain separate.
 
+#### Limit the loss of blue detail in the R6 grey mix
+
+When the proposed lift and the available room are equal, the smooth
+minimum retains only about 71% of either value. On sample 04 at +1 EV,
+1,492 of the 1,493 severely underexposed pixels had blue as the largest
+neutral channel. Comparing with a repeated Lightroom Monochrome export
+with Clarity cancelled placed most of the error in the grey mix.
+
+We now limit the shortfall from the smaller value to 192 ProPhoto
+RGB16 codes before the existing white balance and edge fades. The
+correction stays within both bounds. We chose the limit on the same
+public shoot. Only sample 04 at +1 EV changed in the eight renders above.
+
+| Sample 04 at +1 EV, 32,294,400 pixels | Before | After |
+|---|---:|---:|
+| Mean ΔE00 | 0.435592 | 0.435023 |
+| Pixels at ΔE00 ≥ 3 | 1,510 | 271 |
+| Linear Y SSIM | 0.997214 | 0.997219 |
+| Missed adjacent Y changes, reduction in count | 0 | 49 |
+
+No new pixel crossed ΔE00 3. Black and white masks held. No brightness
+band regressed in Y gradient error or edge counts at native or 4×4
+scale. The signed profile and exposure comparisons also held or improved.
+A second pair of matched Lightroom captures of the same original
+confirmed the severe counts. Transfer to another shoot remains unverified.
+
 ### Render a converted R6 Mark III DNG
 
 The offline renderer can take both sensor samples and calibration from one
