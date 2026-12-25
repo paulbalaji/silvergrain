@@ -2107,6 +2107,107 @@ overall miss rate. Replaying the weight change from Lightroom
 neutral missed none of these edges. Test the response near grey
 before and after spatial filtering before changing the profile.
 
+#### Separate R6 colour detail from lightness
+
+**Keep this experiment offline.** On all 14 historical controls above,
+an alternative to smoothing all three channels together reduced mean
+and p95 ΔE00, linear Y RMSE and the six full-frame counts of missed,
+reversed and spurious edges. Linear Y SSIM rose on every frame.
+However, the [coherent edge check](#check-coherent-colour-edges)
+on 32 found 210 spurious 4×4 colour transitions, up from 205.
+The experiment also requires a second colour render.
+
+Use the lens-off ISO 100 controls at 0 EV above. Keep the current
+native RGB16 result B. Produce a second RGB16 image U from the same
+reconstruction and geometry, bypassing the camera chroma cross and
+final detail. Retain green recovery, the floor and the shoulder.
+Apply the first-node weight change from the preceding section to U
+only. Work in D50 Lab on the 6960 × 4640 output grid.
+
+Fit on 04, 40 and 24, in that order. For each image reset NumPy
+`default_rng(175)`. Draw 12,000 rows in [0, 4639), then 12,000 columns
+in [0, 6959), then 12,000 integers in [0, 2). For each site include
+the site and its right neighbour for 0 or lower neighbour for 1.
+Keep repeated samples. Use only these 72,000 observations.
+Five random pairs on 40 also occur in the edge failure set. The other
+11 frames informed model selection. These are development measurements
+on related shoots.
+
+Use separate coefficients for red, green and blue positions in the
+upright RGGB crop. Reflect without repeating boundary pixels.
+In U form five Lab contrasts on a 5×5 neighbourhood. For the first
+three take the mean of the four axial neighbours, the four diagonal
+neighbours and the four axial neighbours two pixels away respectively,
+each minus the centre. On green sites also take half the difference
+between vertical and horizontal pair means at distances one and two,
+using vertical minus horizontal on red rows and the opposite on blue
+rows. Use zeros for these two contrasts on other sites. Divide all
+15 components by the square root of one plus their mean square.
+
+Predict Lightroom a*b* minus U a*b* from those features. Predict
+Lightroom L* minus B L* separately, appending z / sqrt(1 + z²)
+where z is U L* minus B L*. For each fit use four weighted least
+squares solves with identity added to the unnormalised Gram matrix
+and no intercept. Start at unit weights. After each solve use
+1 / sqrt(1 + (e / s)²), with residual norm e and scale s of 1 for
+colour and 0.5 for lightness.
+
+Add the predicted colour to U a*b* and take its difference from B
+a*b*. Use that difference and the predicted lightness change as two
+updates to B. Limit each update d to d / sqrt(1 + (‖d‖ / s)²) with
+the same scales. Then divide both by sqrt(1 + E / 4), where E is the
+mean squared a*b* distance in U to the four direct neighbours. Encode
+RGB16 and retain B at either channel limit in either result.
+
+All 126 required tiles aligned at zero displacement. Endpoint masks
+were identical. The two averages below weight scenes equally. Counts
+cover 452,121,600 pixels and 904,080,800 adjacent pairs.
+
+| Measure | Native | Trial |
+|---|---:|---:|
+| Mean ΔE00 | 0.506943 | 0.441409 |
+| Mean frame p95 ΔE00 | 1.313507 | 1.086947 |
+| Pixels with ΔE00 ≥ 3 | 2,423,257 | 1,892,663 |
+| Missed colour edges | 546,680 | 274,631 |
+| Reversed colour edges | 446,742 | 347,525 |
+| Spurious colour edges | 324,303 | 202,905 |
+| Missed luminance edges | 5,108,019 | 3,352,020 |
+| Reversed luminance edges | 2,128,523 | 1,671,063 |
+| Spurious luminance edges | 5,006,774 | 3,190,246 |
+
+Omitting the E term reduced the overall severe count further to
+1,588,258 but introduced one severe error on 24 and 518 extra
+luminance reversals on 37. Both regressions disappeared with E.
+
+**Check the exposure response separately.** Use the two matched
+Adobe Color pairs on 39 and 40 with explicit profile digests. The
+exports on 39 differ from the historical controls. Leaving +1 EV
+unchanged while correcting only 0 EV can worsen the response even
+when the absolute errors fall.
+
+Estimate the slope of +1 EV L* against 0 EV L* from the two native
+renders, sampling from the origin every eighth pixel in each axis.
+Use the median +1 EV lightness in each nearest integer 0 EV bin with
+more than 16 samples. Interpolate missing medians linearly with flat
+ends. Smooth with [1, 4, 6, 4, 1] / 16 using repeated endpoints.
+Take centred differences, one-sided at the ends, and clamp to [0, 2].
+Interpolate the slope at B L* and multiply the complete 0 EV Lab
+update after quantisation by that slope. Add to the native +1 EV
+Lab and protect endpoints. Finally apply the
+[range protection](../Scripts/r6_residual.py) within 8 L* of black
+and white independently to both results.
+
+| Sample | Response RMS L* before | Response RMS L* after | Pixels with error ≥ 3 L* before | Pixels with error ≥ 3 L* after |
+|---|---:|---:|---:|---:|
+| 39 | 0.193543 | 0.187731 | 214 | 206 |
+| 40 | 0.253225 | 0.250480 | 209 | 205 |
+
+Among 59,508,433 strong reference responses, one miss on 39 and
+zero on 40 remained. Neither pair had a reversal. Omitting range
+protection gave two misses on 40. All four absolute renders also
+improved mean and p95 ΔE00. Only two pairs test this exposure step,
+and 40 contributed to the fit.
+
 ### Read embedded R6 Mark III lens corrections
 
 The Python renderer in `Scripts/profile_render.py` can apply distortion and shading from the matching
