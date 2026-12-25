@@ -6,8 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import call, patch
 
-import numpy as np
-import tifffile
+from PIL import Image
 
 if __package__:
     from . import mono_render
@@ -28,8 +27,19 @@ class MonoRenderTests(unittest.TestCase):
         self.profile = root / "mono.xmp"
         self.options = dict(renderer=root / "RenderPairs", hue_chart=root / "chart", measured_tone=root / "tone")
 
-    def source(self, model):
-        tifffile.imwrite(self.raw, np.zeros((8, 8), np.uint16), extratags=[(272, "s", 0, model, False)])
+    def source(self, model, compression=None, iso=None, *, dng=False):
+        tags = {272: model}
+        if model == "ILCE-7M4":
+            self.raw = self.raw.with_suffix(".ARW")
+            tags.update({271: "SONY", 274: 1})
+        if compression is not None:
+            # Only the mosaic SubIFD carries the sensor compression.
+            tags[330] = {256: 8, 257: 8, 258: 14, 259: compression, 262: 32803, 273: 1, 279: 1}
+        if iso is not None:
+            tags[34665] = {34855: iso}
+        if dng:
+            tags[50706] = bytes((1, 4, 0, 0))
+        Image.new("L", (8, 8)).save(self.raw, format="TIFF", tiffinfo=tags)
 
     def render(self, **options):
         mono_render.render(self.raw, self.dcp, self.profile, self.out, **self.options, **options)
@@ -54,6 +64,19 @@ class MonoRenderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "TIFF"):
             self.render()
 
+    def test_rejects_unmeasured_sony_inputs_before_calibration(self):
+        for compression, iso in (
+            (7, 12800), (7, 250), (32767, 100), (1, 100), (None, 100),
+            (7, None), (7, (100, 200)), (7, 100.0),
+        ):
+            with self.subTest(compression=compression, iso=iso):
+                self.source("ILCE-7M4", compression, iso)
+                with self.assertRaisesRegex(ValueError, "ARW"):
+                    self.render()
+        self.source("ILCE-7M4", 7, 100, dng=True)
+        with self.assertRaisesRegex(ValueError, "ARW"):
+            self.render()
+
     def test_rejects_color_profile(self):
         self.source("iPhone 18 Pro")
         self.profile.write_text(COLOR)
@@ -69,12 +92,14 @@ class MonoRenderTests(unittest.TestCase):
              patch.object(mono_render.subprocess, "run") as run, \
              patch.object(mono_render.look_replay, "replay") as replay, \
              patch.object(mono_render.mono_detail, "render") as detail:
-            for model, mode in (
+            for model, mode, *sensor in (
                 ("LEICA Q3", "--q3-sdr"),
                 ("RICOH GR III".ljust(19), "--gr3-sdr"),  # Padded TIFF Model tag.
                 ("iPhone 18 Pro", "--iphone-sdr"),
+                ("ILCE-7M4", "--a7iv-sdr", 32767, 250),
+                ("ILCE-7M4", "--a7iv-sdr", 7, 100),
             ):
-                self.source(model)
+                self.source(model, *sensor)
                 for ev in (False, True):
                     run.reset_mock()
                     self.render(perturbed=ev)

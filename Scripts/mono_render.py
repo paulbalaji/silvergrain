@@ -1,4 +1,4 @@
-"""Render one SDR Monochrome TIFF from a Q3, GR III or iPhone 18 Pro DNG and synthetic controls."""
+"""Render one SDR Monochrome TIFF from a DNG or Sony α7 IV ARW and synthetic controls."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -16,22 +16,38 @@ else:
     import profile_render
 
 
-def render(raw, dcp, profile, output, *, renderer, measured_tone, hue_chart, perturbed=False):
-    if output.exists() or output.is_symlink():
-        raise FileExistsError(output)
-    if output.suffix.lower() not in (".tif", ".tiff"):
-        raise ValueError("Expected a TIFF destination")
-    if not raw.is_file():
-        raise ValueError("Expected a regular DNG file")
-    with tifffile.TiffFile(raw) as dng:
-        model = dng.pages[0].tags.valueof(272) if dng.pages else None
+def _mode(raw):
+    with tifffile.TiffFile(raw) as image:
+        root = image.pages[0] if image.pages else None
+        model = root.tags.valueof(272) if root is not None else None
+        if model == "ILCE-7M4":
+            # The root compression describes the preview. RenderPairs validates
+            # the full ARW layout and also accepts uncalibrated high-ISO files.
+            exif = root.tags.valueof(34665)
+            iso = exif.get("ISOSpeedRatings") if isinstance(exif, dict) else None
+            pages = root.pages
+            if (50706 not in root.tags and pages and len(pages) == 1 and type(iso) is int
+                    and (pages[0].compression, iso) in ((32767, 250), (7, 100))):
+                return "--a7iv-sdr"
+            raise ValueError("Expected compressed ISO 250 or lossless ISO 100 Sony α7 IV ARW")
     mode = {
         "LEICA Q3": "--q3-sdr",
         "RICOH GR III": "--gr3-sdr",
         "iPhone 18 Pro": "--iphone-sdr",
     }.get(model)
     if mode is None:
-        raise ValueError("Expected a Q3, GR III or iPhone 18 Pro DNG")
+        raise ValueError("Expected a Q3, GR III or iPhone 18 Pro DNG or Sony α7 IV ARW")
+    return mode
+
+
+def render(raw, dcp, profile, output, *, renderer, measured_tone, hue_chart, perturbed=False):
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    if output.suffix.lower() not in (".tif", ".tiff"):
+        raise ValueError("Expected a TIFF destination")
+    if not raw.is_file():
+        raise ValueError("Expected a regular DNG or ARW file")
+    mode = _mode(raw)
 
     if not profile.is_file():
         raise ValueError("Expected a regular Monochrome profile")
@@ -51,7 +67,8 @@ def render(raw, dcp, profile, output, *, renderer, measured_tone, hue_chart, per
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("raw", type=Path)
+    parser.add_argument("raw", type=Path, help="Q3, GR III or iPhone 18 Pro DNG, or α7 IV ARW "
+                                              "(lossless ISO 100 or compressed ISO 250)")
     parser.add_argument("dcp", type=Path)
     parser.add_argument("profile", type=Path, help="Local Adobe Monochrome XMP")
     parser.add_argument("output", type=Path, help="New ProPhoto RGB16 TIFF")
@@ -66,7 +83,7 @@ def main(argv=None):
     except (OSError, subprocess.CalledProcessError):
         parser.error("Cannot read inputs, run the renderer or write the TIFF")
     except (KeyError, TypeError, ValueError):
-        parser.error("Invalid DNG, profile, calibration or render")
+        parser.error("Invalid RAW file, profile, calibration or render")
 
 
 if __name__ == "__main__":

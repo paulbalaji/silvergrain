@@ -1000,17 +1000,24 @@ It recovered the Ultra Wide score but introduced 287 extra spurious
 Y gradients on Main at 0 EV and three more reversals at +1 EV.
 We rejected the shadow change. Keep the replay experimental.
 
-#### Render a Monochrome TIFF from one DNG
+#### Render a Monochrome TIFF from one RAW file
 
 Use this offline SDR experiment with the [hue chart](#measure-monochrome-by-hue-before-tone)
 and measured tone ramp from the same Lightroom release, process and build.
 The subject needs no Lightroom export. Supply a matching local Adobe
-Standard DCP for the GR III or iPhone rear module, or Adobe Standard v2
-for the Q3. Use the same Adobe Monochrome XMP as the calibration and
-choose a new TIFF path.
+Standard DCP for the GR III, Sony ILCE-7M4 or iPhone rear module. Use
+Adobe Standard v2 for the Q3. Use the calibration’s Adobe Monochrome XMP
+and choose a new TIFF path.
+
+Use a supported Q3, GR III or iPhone 18 Pro DNG or an upright, full-size
+Sony α7 IV ARW. For Sony the script accepts lossless ISO 100 and compressed
+ARW2 at ISO 250. The [ISO 12800 calibration](raw-profiles.md#calibrate-an-offline-sony-monochrome-replay)
+is a separate experiment.
+
 To build RenderPairs, run the neutral command for the
 [Q3](raw-profiles.md#render-a-q3-sdr-comparison),
-[GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison) or
+[GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison),
+[α7 IV](raw-profiles.md#render-a-sony-sdr-comparison) or
 [iPhone](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison).
 Choose a fresh destination for that neutral TIFF. The script below
 renders its own inputs and needs a separate output path.
@@ -1022,10 +1029,10 @@ renders its own inputs and needs a separate output path.
 
 Add `--perturbed` for +1 EV. Both native renders use that exposure.
 The script keeps intermediate TIFFs in a temporary directory and writes
-a grayscale ProPhoto RGB16 TIFF. The Q3 and GR III use the paired replay
-above. The iPhone 18 Pro linear DNG path also adjusts smooth shadows.
-All three approximate the profile’s +8 Clarity. The app and import
-paths are unchanged.
+a grayscale ProPhoto RGB16 TIFF. The Q3, GR III and α7 IV use the
+paired replay above. The iPhone 18 Pro linear DNG path also adjusts smooth
+shadows. All four approximate the profile’s +8 Clarity. The app and
+import paths are unchanged.
 
 On iPhone, the extra correction applies where the smoothed hue projection
 exceeds native Monochrome by more than 0.5 L\*. Move halfway toward the
@@ -1105,6 +1112,43 @@ produced different Monochrome exports across runs, the table counts
 one repeated version per file and exposure. Three additional Monochrome
 versions also showed lower mean and p95 ΔE00 and higher Y SSIM. We
 excluded them from the table so each file has equal weight.
+
+#### Compare the paired replay on the Sony α7 IV
+
+Use the same hue chart and tone ramp as the Q3 and GR III. The script
+runs `--a7iv-sdr` twice with the same exposure, first for neutral and
+then with the Adobe Monochrome Look. The native columns below use that
+second render alone. We compared both methods with controlled Lightroom
+Classic 16.1 exports, build 202612111216, process 15.4. Neither method
+uses a Lightroom export of the subject as input.
+
+| ARW | Exposure | Frames | Mean ΔE00 native | Mean ΔE00 replay | Mean frame p95 native | Mean frame p95 replay | Y SSIM native | Y SSIM replay |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Lossless ISO 100 | 0 EV | 5 | 0.47516 | 0.36166 | 1.49499 | 1.15322 | 0.996506 | 0.997842 |
+| Lossless ISO 100 | +1 EV | 4 | 0.51243 | 0.36809 | 1.46667 | 1.08739 | 0.996291 | 0.997786 |
+| Compressed ISO 250 | 0 EV | 1 | 0.55331 | 0.38534 | 1.33550 | 1.03291 | 0.996091 | 0.997352 |
+| Compressed ISO 250 | +1 EV | 1 | 0.61928 | 0.43477 | 1.65279 | 1.03060 | 0.994921 | 0.996151 |
+
+Each frame contains 32,741,376 pixels. All 11 eligible comparisons improved
+on the three measures above and on the RMS error in the profile's change
+from neutral. Both methods already met the three full-frame thresholds
+on this set. Pixels at ΔE00 ≥ 3 fell from 616,422 to 286,405 of 196,448,256
+at 0 EV and from 634,809 to 269,232 of 163,706,880 at +1 EV.
+
+Each comparison had fewer missed, reversed and spurious Y gradients overall,
+with unchanged black and white masks. The compressed frame had 81 more
+misses at 0 EV and 106 more at +1 EV in shadows below reference Y of
+1/64. Across six brightness bands at pixel and 4×4 scales, 464 of 528
+gradient checks improved, 49 tied and 15 worsened. In an 8×8 grid per
+frame, mean ΔE00 increased in 100 of 704 regions. All 704 replay regions
+stayed below 1, compared with 683 native regions.
+
+We required matching repeats and zero displacement on all nine registration
+tiles. One lossless +1 EV pair had an ambiguous tile and is excluded.
+The compressed frame's neutral exports varied slightly across batches.
+We measured each profile change against neutral from its own batch.
+The Monochrome repeats matched exactly. These results cover six originals
+and do not establish performance at other sensitivities.
 
 ### Measure the isolated Monochrome detail response
 
