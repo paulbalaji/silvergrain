@@ -1865,6 +1865,73 @@ from 154,309 to 171,599 while the count failing both lightness and
 colour fell from 21,030 to 3,575. The final total was 204,022.
 Check independent shoots before considering this for desktop output.
 
+#### Isolate warm highlights before Adobe Color
+
+On Photography Blog samples 39 and 40, changing just the neutral input
+to a fixed Adobe Color replay removed every ΔE00 ≥ 3 error in the
+smooth warm highlights below. This localizes part of the error to the
+input to the Look. It does not identify a particular camera curve.
+
+Use the original RF20mm CR3s at ISO 100, the two native `--r6-lens`
+commands above and the forward `N10` and `I10` references. Both controls
+have lens correction on and automatic lateral CA off at 0 EV. Each
+Lightroom Classic 16.1 process 15.4 triplicate repeated exactly. All
+nine registration tiles aligned between the two reference stages and
+between each native render and its reference. Keep the original grid.
+
+For each neutral TIFF, decode ProPhoto RGB16 to linear RGB. Run
+[`sg_look_replay`](../Zig/profile_render.zig) with the same local Adobe
+Color XMP and the 4,097 samples from `sg_fitted_response`. This inverts
+the fitted tone on the RGB extremes, applies the Look table, restores
+the tone and applies the XMP point curve. Round the result through
+float32 before ProPhoto RGB16 encoding. Compare both replays to
+Lightroom I10. The replays omit spatial detail. Native Color includes
+it. The earlier captures lack a Look file digest.
+
+Select pixels on Lightroom N10 in D50 Lab with L* ≥ 90 and b* > 5.
+Exclude a pixel if any channel is 0 or 65,535 on either native output,
+either reference or either replay. The smooth subset requires four
+direct neighbours on N10, each differing by less than 0.5 in every
+Lab component from the centre. Count pixels at ΔE00 ≥ 3 in each
+column. Only the last replay takes Lightroom pixels as input.
+
+| RF20mm sample | Warm group | Before exclusions | Scored pixels | Native Color | Replay from native N10 | Replay from Lightroom N10 |
+|---|---|---:|---:|---:|---:|---:|
+| 40 | All | 928,351 | 925,852 | 225,158 | 230,900 | 6,621 |
+| 40 | Smooth | 174,328 | 174,142 | 37,711 | 37,688 | 0 |
+| 39 | All | 2,420,083 | 2,420,004 | 5,158 | 6,411 | 5,987 |
+| 39 | Smooth | 820,440 | 820,440 | 239 | 225 | 0 |
+
+On smooth pixels the replay p95 fell from 4.866 to 1.458 on 40 and
+from 0.736 to 0.513 on 39. The result changes outside smooth areas.
+Of the 6,411 warm errors on 39, 1,214 persisted and 4,773 new ones
+appeared. The Lightroom input is a diagnostic only. It cannot serve
+as an independent render or establish parity.
+
+The same substitution raised p95 from 0.603 to 0.650 on the cooler
+highlights of sample 12. Use the same lightness test with b* < −5.
+Of 402,512 pixels, 402,110 survived the endpoint exclusions. Counts
+at ΔE00 ≥ 3 fell from 16 to two despite the p95 increase.
+
+We also tested preserving more of the channel separation before the
+camera HueSatMap. Let M be exposed matrix RGB, F its current
+[shoulder](../Zig/profile_headroom.zig) output and R the normalized
+red camera neutral. Above the knee, for positive channels only, blend
+F towards M × max(F) / max(M). Use weight
+`clamp((F.red − F.blue) × (1/R − 1)², 0, 1)`. This preserves the peak
+and middle channel fraction. Keep the same camera tables, black
+estimate, tone and optional Look. Omit final spatial detail and retain
+the original pixel if either output has a channel endpoint.
+
+Reject this blend. In the upper-right 512 × 512 pixels of 40,
+the count at ΔE00 ≥ 3 fell from 6,276 to 2,847 on neutral and from
+23,381 to 7,049 on Color. Across a grid starting at (0, 0) with a
+12-pixel stride in both axes, the neutral count **rose** from
+2,170 to 2,352 of 224,460 while Color fell from 13,683 to 12,058.
+On 39 the upper-right neutral count also rose from 1,501 to 1,508.
+The grid samples one pixel phase. These development checks leave
+the renderer unchanged.
+
 ### Read embedded R6 Mark III lens corrections
 
 The Python renderer in `Scripts/profile_render.py` can apply distortion and shading from the matching
