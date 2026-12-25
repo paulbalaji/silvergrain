@@ -5,6 +5,7 @@ const render = @import("cr2_render.zig");
 const frame = @import("cr2_frame.zig");
 const chroma = @import("camera_chroma.zig");
 const detail = @import("canon_sensor_detail.zig");
+const shadow = @import("canon_shadow.zig");
 const Camera = [3]u16;
 
 // cr2.parse accepts only the original orientation and a quarter turn left.
@@ -26,9 +27,18 @@ fn crop(active: []const Camera, stride: usize, out: []Camera, width: usize, heig
 
 const Reconstruction = enum { directional, mono_detail, color_detail };
 
-fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mode: Reconstruction, mosaic: ?*detail.Sensor) ![]Camera {
+/// Optional second camera estimate for upright ISO 100 profile controls.
+/// The caller owns the active-area allocation when present.
+pub const Shadows = struct {
+    mono: bool,
+    weight: f64 = 0,
+    storage: ?[]Camera = null,
+};
+
+fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mode: Reconstruction, mosaic: ?*detail.Sensor, shadows: ?*Shadows) ![]Camera {
     const active = try allocator.alloc(Camera, cr2.active_width * cr2.active_height);
-    defer allocator.free(active);
+    var retain = false;
+    defer if (!retain) allocator.free(active);
     {
         const sensor = try render.decode(allocator, input);
         defer allocator.free(sensor);
@@ -48,6 +58,27 @@ fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mode: Reconstruc
         }
         // The directional decoder already checked the four optical black levels.
         if (mode == .color_detail and std.mem.min(u16, &black) < 2047) return error.ExpectedHighPedestal;
+        if (shadows) |pair| {
+            const upright = try allocator.alloc(Camera, cr2.width * cr2.height);
+            errdefer allocator.free(upright);
+            crop(active, cr2.active_width, upright, cr2.width, cr2.height, input.orientation);
+            pair.weight = shadow.strength(upright, cr2.width, input.neutral);
+            if (pair.weight > 0) {
+                try frame.interpolate(rows[0..active.len], cr2.active_width, cr2.active_height, active, input.neutral, black, true);
+                // Compact the upright crop forward. Each source lies after its
+                // destination, so the active buffer can hold the second frame.
+                for (0..cr2.height) |y| {
+                    const first = (cr2.crop_y + y) * cr2.active_width + cr2.crop_x;
+                    for (0..cr2.width) |x| {
+                        const i = y * cr2.width + x;
+                        active[i] = shadow.combine(upright[i], active[first + x], input.neutral, pair.mono, pair.weight);
+                    }
+                }
+                pair.storage = active;
+                retain = true;
+            }
+            return upright;
+        }
     }
     const upright = try allocator.alloc(Camera, cr2.width * cr2.height);
     crop(active, cr2.active_width, upright, cr2.width, cr2.height, input.orientation);
@@ -56,11 +87,11 @@ fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mode: Reconstruc
 
 /// Match the high-pedestal --mono-detail probe before the profile and Look.
 pub fn monoFrame(allocator: std.mem.Allocator, input: cr2.Input, mosaic: ?*detail.Sensor) ![]Camera {
-    return uprightFrame(allocator, input, .mono_detail, mosaic);
+    return uprightFrame(allocator, input, .mono_detail, mosaic, null);
 }
 
-pub fn cameraFrame(allocator: std.mem.Allocator, input: cr2.Input, imported: bool, color_detail: bool) ![][3]u16 {
-    const upright = try uprightFrame(allocator, input, if (color_detail) .color_detail else .directional, null);
+pub fn cameraFrame(allocator: std.mem.Allocator, input: cr2.Input, imported: bool, color_detail: bool, shadows: ?*Shadows) ![][3]u16 {
+    const upright = try uprightFrame(allocator, input, if (color_detail) .color_detail else .directional, null, shadows);
     if (!imported) return upright;
     defer allocator.free(upright);
 

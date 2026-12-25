@@ -59,9 +59,15 @@ enum NativeExport {
         let sdr = mode != .q3Profile
         let embedded = mode == .iphoneImport
         let perturbed = sdr && !mode.isImport && arguments.last == "--perturbed"
-        let arguments = arguments.dropLast(perturbed ? 1 : 0)
+        let replaySource = arguments.last == "--replay-source"
+        let arguments = arguments.dropLast(perturbed || replaySource ? 1 : 0)
         let monoNeutral = mode == .iphoneSDR && arguments.last == "--mono-neutral"
-        if monoNeutral {
+        if replaySource || arguments.contains("--replay-source") {
+            guard mode == .eos5d4SDR, replaySource, (3...4).contains(arguments.count),
+                  !arguments.contains(where: { $0.hasPrefix("--") }) else {
+                throw Failure("Expected --5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source")
+            }
+        } else if monoNeutral {
             guard arguments.count == 4 && !arguments.contains("--perturbed") else {
                 throw Failure("Expected --iphone-sdr ORIGINAL.DNG PROFILE.dcp NEW.tif --mono-neutral [--perturbed]")
             }
@@ -120,6 +126,9 @@ enum NativeExport {
             throw Failure("Destination already exists.")
         }
         let look = arguments.count >= 4 && !monoNeutral ? try SDRLook(Imaging.readCameraFile(URL(fileURLWithPath: arguments[3]), limit: 1 << 20)) : nil
+        if replaySource, let look, !look.monochrome {
+            throw Failure("--replay-source accepts only neutral or Adobe Monochrome.")
+        }
         if mode.isImport && !embedded && look?.name != "Adobe Color" {
             throw Failure("\(mode.camera) import requires Adobe Color.")
         }
@@ -135,7 +144,8 @@ enum NativeExport {
         let lens = mode.isA7IVImport ? try Imaging.readCameraFile(URL(fileURLWithPath: arguments[4]), limit: 1 << 20) : nil
         let profile = embedded ? nil : arguments[1]
         let (image, unfiltered) = try render(original: arguments[0], profile: profile, mode: mode, look: look,
-                                             lens: lens, perturbed: perturbed, monoNeutral: monoNeutral)
+                                             lens: lens, perturbed: perturbed, monoNeutral: monoNeutral,
+                                             replaySource: replaySource)
         if pair {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
         }
@@ -153,6 +163,8 @@ enum NativeExport {
         case .q3ImportDetail: "relative + import detail"
         case .gr3ImportDetail: "directional + ISO 500 detail"
         case .eos5d4ColorDetail: "directional + high-ISO color detail"
+        case .eos5d4SDR where replaySource: "directional replay source"
+        case .eos5d4SDR where !perturbed: "directional (adaptive on qualifying upright ISO 100 scenes)"
         case .q3SDR, .q3Import, .q3ImportPair, .r6SDR: "relative"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
@@ -171,7 +183,8 @@ enum NativeExport {
     }
 
     private static func render(original: String, profile: String?, mode: Mode, look: SDRLook?,
-                               lens: Data?, perturbed: Bool, monoNeutral: Bool) throws -> (CGImage, CGImage?) {
+                               lens: Data?, perturbed: Bool, monoNeutral: Bool,
+                               replaySource: Bool) throws -> (CGImage, CGImage?) {
         let sdr = mode != .q3Profile
         let raw = try Imaging.readCameraFile(URL(fileURLWithPath: original), limit: 256 << 20)
         guard let profile else { return (try Imaging.renderProRAW(raw), nil) }
@@ -190,7 +203,7 @@ enum NativeExport {
             return (try Imaging.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look, imported: mode.isImport,
                                                   detail: mode == .gr3ImportDetail || mode == .eos5d4ColorDetail,
                                                   perturbed: perturbed,
-                                                  monoNeutral: monoNeutral), nil)
+                                                  monoNeutral: monoNeutral, replaySource: replaySource), nil)
         }
         let shading = try lens.map(SonyShading.init)
         return try raw.withUnsafeBytes { bytes in

@@ -2,6 +2,7 @@
 const std = @import("std");
 const dng = @import("dng_warp.zig");
 const cr2 = @import("cr2_ifd.zig");
+const canon_shadow = @import("canon_shadow.zig");
 const canon = @import("canon_frame.zig");
 const canon_mono = @import("canon_mono.zig");
 const gr3 = @import("gr3_dng.zig");
@@ -185,6 +186,7 @@ pub const Render = struct {
     plain: ?[][4]u16 = null,
     q3_detail_pass: bool = false,
     import_iso: u16 = 0,
+    canon_bias: f64 = 0,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
 
@@ -200,7 +202,8 @@ pub const Render = struct {
     }
 
     fn linearPixel(self: *const Render, i: usize) !RGB {
-        const src = headroom.unpack(self.camera[i]);
+        var src = headroom.unpack(self.camera[i]);
+        if (self.canon_bias > 0) src = canon_shadow.adjust(src, self.transform.neutral, self.canon_bias);
         var linear = switch (self.sensor) {
             .gr3_shoulder, .r6, .q3, .a7iv, .zr => |patch| blk: {
                 const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
@@ -728,7 +731,8 @@ pub export fn sg_5d4_dimensions(bytes: [*]const u8, len: usize, width: *usize, h
     return true;
 }
 
-pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, perturbed: bool, color_detail: bool) c_int {
+pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, imported: bool, perturbed: bool, color_detail: bool, replay_source: bool) c_int {
+    if (replay_source and (imported or perturbed or color_detail or (!mono and (table_len != 0 or points_len != 0)))) return 8;
     if (imported and (perturbed or color_detail)) return 8;
     if ((imported or color_detail) and (mono or table_len == 0 or points_len == 0)) return 8;
     const input = cr2.parse(bytes[0..len]) catch return 1;
@@ -745,13 +749,16 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const transform = Transform.init(p, "Canon EOS 5D Mark IV", 0, input.neutral) catch return 4;
     const allocator = std.heap.page_allocator;
-    const camera = canon.cameraFrame(allocator, input, imported, color_detail) catch |err| switch (err) {
+    const upright_low = input.uprightIso100();
+    var shadows = canon.Shadows{ .mono = mono };
+    // The offline hue replay was calibrated on directional source images.
+    const paired = !replay_source and upright_low and !imported and !perturbed and !color_detail;
+    const camera = canon.cameraFrame(allocator, input, imported, color_detail, if (paired) &shadows else null) catch |err| switch (err) {
         error.ExpectedHighPedestal => return 9,
         else => return 5,
     };
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    const upright_low = input.uprightIso100();
     const needs_shoulder = !imported and (mono or look != null) and upright_low and
         canon_mono.needsShoulder(camera, w, transform.neutral);
     const patch = if (needs_shoulder)
@@ -773,6 +780,28 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         .transform = transform,
         .ramp = @exp2(ev + exposure),
     };
+    if (shadows.storage) |storage| {
+        defer allocator.free(camera);
+        defer allocator.free(storage);
+        const floor = estimateBlack(allocator, camera, w, transform.neutral) catch return 6;
+        // Preserve the directional shoulder decision and individual clipped
+        // channels. Reuse the first camera buffer for the fallback codes.
+        const original = runProfile(job);
+        if (original != 0) return original;
+        if (mono and patch != null) canon_mono.finish(job.rgba, w, .sensor_shoulder);
+        for (camera, job.rgba) |*base, pixel| base.* = pixel[0..3].*;
+        job.camera = storage[0..camera.len];
+        job.canon_bias = canon_shadow.offset(floor, job.ramp, shadows.weight);
+        const adjusted = runProfile(job);
+        if (adjusted != 0) return adjusted;
+        if (mono and patch != null) canon_mono.finish(job.rgba, w, .sensor_shoulder);
+        for (camera, job.rgba) |base, *pixel| {
+            const rgb = pixel[0..3];
+            if (@min(base[0], base[1], base[2], rgb[0], rgb[1], rgb[2]) == 0 or
+                @max(base[0], base[1], base[2], rgb[0], rgb[1], rgb[2]) == 65535) rgb.* = base;
+        }
+        return 0;
+    }
     const result = runProfile(job);
     allocator.free(camera);
     if (result != 0) return result;
@@ -837,14 +866,16 @@ test "5D IV invalid source or import treatment leaves dimensions and pixels alon
     var pixel = [1][4]u16{.{ 1, 2, 3, 4 }};
     try std.testing.expect(!sg_5d4_dimensions("", 0, &w, &h));
     try std.testing.expectEqual([2]usize{ 1, 2 }, [2]usize{ w, h });
-    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, true, false, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, true, true, false, false));
-    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, true, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, false, true, true, false));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, false, true));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, true, false, false, true));
-    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, false, true, false, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, true, false, true));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, false, false, false, false, true));
+    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, true, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, true, true, false, false, false));
+    try std.testing.expectEqual(@as(c_int, 1), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, true, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, false, true, true, false, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, null, 0, null, 0, false, false, false, true, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, true, false, false, true, false));
+    try std.testing.expectEqual(@as(c_int, 8), sg_5d4_sdr("", 0, "", 0, &pixel, 6720, 4480, &.{1}, 1, &.{1}, 1, false, true, false, true, false));
     try std.testing.expectEqual([4]u16{ 1, 2, 3, 4 }, pixel[0]);
 }
 

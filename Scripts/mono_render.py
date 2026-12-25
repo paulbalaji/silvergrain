@@ -114,11 +114,14 @@ def render(raw, dcp, profile, output, *, renderer=None, measured_tone, hue_chart
             _r6_pair(raw, dcp, profile, hue_chart, neutral, native, perturbed)
         else:
             command = [renderer.resolve(), mode, raw, dcp]
-            exposure = ["--perturbed"] if perturbed else []
+            flags = ["--perturbed"] if perturbed else []
+            # The 5D IV 0 EV replay was calibrated on the directional neutral and Monochrome.
+            if mode == "--5d4-sdr" and not perturbed:
+                flags = ["--replay-source"]
             # The iPhone hue replay was calibrated with the fixed shoulder used by native Monochrome.
             control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
-            subprocess.run([*command, neutral, *control, *exposure], check=True)
-            subprocess.run([*command, native, profile, *exposure], check=True)
+            subprocess.run([*command, neutral, *control, *flags], check=True)
+            subprocess.run([*command, native, profile, *flags], check=True)
         neutrals = None
         if cr2_probe is not None:
             frame = Path(folder) / "directional"

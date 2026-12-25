@@ -97,7 +97,7 @@ The full-size 16-bit ProPhoto RGB TIFF uses As Shot white balance at 0 EV and sk
 
 Select one upright, full-size Canon EOS 5D Mark IV CR2 at ISO 100. Choose **File → Export 5D Mark IV TIFF → Adobe Color…** or **Adobe Monochrome…**, then choose a new filename. Silvergrain reads the matching camera profile and Look from the local Lightroom Classic installation.
 
-The [16-bit ProPhoto RGB TIFF](docs/raw-profiles.md#export-a-controlled-5d-mark-iv-tiff) uses As Shot white balance at 0 EV and skips edits and crops. Dual Pixel RAW uses the primary image. Monochrome omits +8 Clarity. This command excludes mRAW, sRAW and multiple exposures.
+The [16-bit ProPhoto RGB TIFF](docs/raw-profiles.md#export-a-controlled-5d-mark-iv-tiff) uses As Shot white balance at 0 EV and skips edits and crops. Dual Pixel RAW uses the primary image. When the frame contains enough [fine shadow detail](docs/raw-profiles.md#recover-shadow-detail-on-the-5d-mark-iv), Silvergrain combines two estimates of the missing colours. Monochrome omits +8 Clarity. This command excludes mRAW, sRAW and multiple exposures.
 
 ### Export an R6 Mark III profile TIFF
 

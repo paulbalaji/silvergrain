@@ -2279,6 +2279,55 @@ The [File menu command](../README.md#export-a-5d-mark-iv-profile-tiff) uses the 
 
 For a desktop integration check, set `CANON_CR2` to a supported file and `CANON_PROFILE_RESOURCES` to the Lightroom Classic Resources folder before running `Scripts/zig.sh test`. Keep these comparisons separate from untouched imports, high-ISO detail tests and the offline Monochrome replay.
 
+### Recover shadow detail on the 5D Mark IV
+
+On 14 public upright, full-size ISO 100 CR2s, two Adobe Color exports
+missed the mean ΔE00 target. One also missed p95. The three frames
+that triggered a second interpolation pass were standard CR2s from
+one source. The other 11 standard and Dual Pixel files kept their
+original RGB16 pixels. These files informed the thresholds. An independent
+shoot and a frame in the transition range are still needed.
+
+At 0 EV, measure green differences to the right and below every 17th
+pixel starting at (8, 8). Count a pair when both balanced camera peaks
+are below one eighth of white and the step exceeds three estimated
+noise deviations. Between 1/16 and 3/32 of all pairs, increase the
+weight of a second Bayer reconstruction from zero to full strength.
+At full strength, mix 3/8 to 3/4 relative interpolation into the
+directional estimate according to local saturation. Fade the change
+out between one quarter and half of camera white for Color and neutral,
+and one stop earlier for Monochrome. The earlier fade avoids extra
+missed bright edges. Attenuate the estimated scene black quadratically
+before the profile transform. Preserve every original channel endpoint
+and reject new clips. A qualifying frame takes a second profile pass.
+
+Lightroom Classic 16.1, process 15.4, As Shot, 6720 × 4480 ProPhoto
+RGB16. Both reference exports matched per frame. Require mean ΔE00
+below 1, p95 below 3 and linear Y SSIM above 0.99 on each frame.
+The last two columns count pixels on the three changed frames only,
+out of 90,316,800 per treatment.
+
+| Treatment | Passes before / 14 | Passes after / 14 | ΔE00 ≥ 3 before | ΔE00 ≥ 3 after |
+| --- | ---: | ---: | ---: | ---: |
+| Adobe Color | 12 | 14 | 3,983,818 | 2,061,595 |
+| Adobe Monochrome | 14 | 14 | 757,407 | 562,121 |
+| Neutral | 11 | 12 | 3,342,176 | 1,749,337 |
+
+The two Color misses improved from 1.147 to 0.940 and 1.224 to
+0.933 mean ΔE00. All 81 required tiles aligned across the nine changed
+comparisons. The dense grid retained 688 of 693 reliable zero shifts.
+All 360 brightness-band gradient checks improved. Both profiles had fewer
+missed and reversed changes from neutral on each changed frame. The
+pooled Monochrome gain fell slightly from 0.7622 to 0.7611, so its
+lightness changes remain weaker than Lightroom's. Two neutral frames
+still miss, including one with 18.51% white endpoint disagreement.
+
+The offline Monochrome replay uses `--replay-source` after the neutral
+or Monochrome arguments below to keep its directional calibration at
+0 EV. Using the new inputs for that replay increased p95 on one frame.
+The untouched import, +1 EV, higher ISO, Develop and JPEG paths keep
+their existing processing.
+
 ### Render a 5D Mark IV SDR comparison
 
 RenderPairs can run the [directional recipe](#decode-a-5d-mark-iv-cr2-in-zig)

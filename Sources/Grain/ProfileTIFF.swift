@@ -123,7 +123,8 @@ extension Imaging {
     // import and a one-stop adjustment with these decoders.
     package static func renderProfileTIFF(_ raw: Data, camera: ProfileCamera, dcp: Data, look: SDRLook?,
                                           imported: Bool = false, detail: Bool = false,
-                                          perturbed: Bool = false, monoNeutral: Bool = false) throws -> CGImage {
+                                          perturbed: Bool = false, monoNeutral: Bool = false,
+                                          replaySource: Bool = false) throws -> CGImage {
         try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
             var width = 0, height = 0
@@ -164,7 +165,7 @@ extension Imaging {
                             case .canon5d4:
                                 return sg_5d4_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                   table.baseAddress, table.count, points, curve.count, mono,
-                                                  imported, perturbed, detail)
+                                                  imported, perturbed, detail, replaySource)
                             case .r6:
                                 return sg_r6_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                  table.baseAddress, table.count, points, curve.count, mono, perturbed)

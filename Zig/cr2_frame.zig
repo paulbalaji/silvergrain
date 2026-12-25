@@ -87,6 +87,14 @@ pub fn develop(raw: []u16, stride: usize, left: usize, rgb: []Camera, neutral: [
         }
     }
     const active = raw[0 .. width * height];
+    try interpolate(active, width, height, rgb, neutral, black, relative);
+    return black;
+}
+
+/// The primary mosaic is already compacted and aligned to a common pedestal.
+/// A second reconstruction can reuse those samples without decoding again.
+pub fn interpolate(active: []const u16, width: usize, height: usize, rgb: []Camera, neutral: [3]f64, black: [4]u16, relative: bool) !void {
+    const common = std.mem.min(u16, &black);
     switch (common) {
         inline 510, 511, 2047, 2048 => |level| if (relative)
             try bayer.canon5d4(level, true, active, width, height, rgb, neutral)
@@ -102,7 +110,6 @@ pub fn develop(raw: []u16, stride: usize, left: usize, rgb: []Camera, neutral: [
         const pedestal = if (code == white) black[plane(i % width, i / width)] else common;
         pixel[channel] = @intFromFloat(@as(f32, @floatFromInt(code -| pedestal)) * scale);
     }
-    return black;
 }
 
 test "masked RGBG averages ignore the guard columns and preserve both green planes" {

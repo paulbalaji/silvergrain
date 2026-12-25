@@ -254,7 +254,8 @@ class MonoRenderTests(unittest.TestCase):
                     self.assertFalse(neutral.parent.exists())
                     base = [self.options["renderer"].resolve(), mode, self.raw, self.dcp]
                     control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
-                    flags = ["--perturbed"] if ev else []
+                    zero_ev = ["--replay-source"] if mode == "--5d4-sdr" else []
+                    flags = ["--perturbed"] if ev else zero_ev
                     self.assertEqual(run.call_args_list, [
                         call([*base, neutral, *control, *flags], check=True),
                         call([*base, native, self.profile, *flags], check=True),
