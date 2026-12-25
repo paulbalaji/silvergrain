@@ -5920,15 +5920,21 @@ All 9 required and 77 additional tiles aligned at each exposure.
 
 | Exposure | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after | Pixels ≥3 before | Pixels ≥3 after |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0 EV | 0.55331 | 0.44986 | 1.33550 | 1.11348 | 0.996091 | 0.997138 | 83,307 | 75,286 |
-| +1 EV | 0.61928 | 0.48264 | 1.65279 | 1.18889 | 0.994921 | 0.995749 | 131,853 | 71,064 |
+| 0 EV | 0.55331 | 0.51999 | 1.33550 | 1.24749 | 0.996091 | 0.996460 | 83,307 | 77,682 |
+| +1 EV | 0.61928 | 0.58392 | 1.65279 | 1.55949 | 0.994921 | 0.995222 | 131,853 | 110,415 |
 
 Mean ΔE00 fell in all 128 regions across the two 8×8 grids. At pixel
 and 4×4 scales we measured Y gradient error and counts of missed,
 reversed and spurious gradients in six brightness bands. Of 96 checks,
-72 improved and 24 tied. Black and white masks stayed unchanged.
+73 improved and 23 tied. Black and white masks stayed unchanged.
 At +1 EV, 262,792 pixels still disagree with Lightroom on white clipping.
-The two exposures do not establish transfer to another scene.
+
+We also compared the change in L* from 0 to +1 EV across the two
+reference batches. A stronger correction reduced error at each exposure
+but raised the RMS error in the change from 0.3750 to 0.3918 L*. With
+the lower gains above it fell to 0.3546 L*. Pixels with an error of
+at least 3 L* in the change fell from 10,827 to 10,795. The two
+exposures do not establish transfer to another scene.
 
 The [paired replay](reference-rendering.md#compare-the-paired-replay-on-the-sony-α7-iv)
 supplies its own contrast. To reproduce its original Monochrome input,

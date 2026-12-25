@@ -43,9 +43,12 @@ const Source = struct {
         const gain = switch (self.mode) {
             .zr => @min(1, c / 18, @max(0, (88 - c) / 24)) * (0.105 - 0.00047 * c),
             .a7iv, .a7iv_plus => blk: {
-                const start: f32 = if (self.mode == .a7iv) 28 else 24;
-                const strength: f32 = if (signal > 0) 0.06 else 0.04;
-                break :blk @min(1, @max(0, (c - start) / 16), @max(0, (88 - c) / 24)) * strength;
+                // Keep dark-side gain low at both exposures. A stronger lift
+                // at zero flattens the change in brightness through +1 EV.
+                const plus = self.mode == .a7iv_plus;
+                const ramp = if (plus) (c - 16) / 28 else (c - 28) / 20;
+                const strength: f32 = if (signal <= 0) 0.005 else if (plus) 0.04 else 0.015;
+                break :blk std.math.clamp(@min(ramp, (88 - c) / 24), 0, 1) * strength;
             },
         };
         const value = c + gain * signal - fine / (1 + mean_square / 64);
@@ -178,10 +181,12 @@ test "compressed Sony delays broad contrast and uses less gain on the dark side"
     try std.testing.expectEqual(@as(f32, 28), src.estimate(0, 0, 10));
     var plus = src;
     plus.mode = .a7iv_plus;
-    try std.testing.expectApproxEqAbs(@as(f32, 28.15), plus.estimate(0, 0, 10), 0.00001);
+    table[0] = 44;
+    try std.testing.expectApproxEqAbs(@as(f32, 44.4), plus.estimate(0, 0, 10), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 43.95), plus.estimate(0, 0, -10), 0.00001);
     table[0] = 48;
-    try std.testing.expectApproxEqAbs(@as(f32, 48.6), src.estimate(2, 2, 10), 0.00001);
-    try std.testing.expectApproxEqAbs(@as(f32, 47.6), src.estimate(2, 2, -10), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 48.15), src.estimate(2, 2, 10), 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 47.95), src.estimate(2, 2, -10), 0.00001);
     table[0] = 88;
     try std.testing.expectEqual(@as(f32, 88), src.estimate(4, 4, -10));
 }
