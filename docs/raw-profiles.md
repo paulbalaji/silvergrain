@@ -5420,6 +5420,66 @@ L* by `0.25/(1+(ΔY/0.00031)⁶)` and the chroma vector by
 unchanged inputs from its own stage. Keep the original RGB triplet if
 any old or new channel reaches either endpoint.
 
+##### Calibrate an offline Sony Adobe Color replay
+
+This optional SDR experiment uses one public, upright, lossless α7 IV
+ARW at ISO 12800. It improves both controlled Adobe Color exposures.
+Mean ΔE00 still exceeds 1 at both settings and p95 exceeds 3 at +1 EV.
+The desktop app, native `--a7iv-sdr-noise`, untouched import and neutral
+renders are unchanged.
+
+Use the [Q3 calibration environment](#calibrate-an-offline-q3-import-replay)
+on Apple Silicon with Zig 0.17.1 and the RenderPairs build above. Supply
+the Sony ILCE-7M4 Adobe Standard DCP, Adobe Color XMP and complete 0 and
++1 EV Lightroom capture directories with readbacks and repeat exports of
+the same original. Frame numbers can differ. Keep the files local and
+choose new destinations for the weights and both ProPhoto RGB16 TIFFs.
+
+```sh
+renderer=.build/release/RenderPairs
+weights=.build/sony-color.safetensors
+"$py" -m Scripts.sony_color_replay train "$weights" "$raw" "$dcp" "$color_xmp" \
+  "$zero_capture" "$plus_capture" --renderer "$renderer"
+"$py" -m Scripts.sony_color_replay apply "$weights" "$raw" "$dcp" "$color_xmp" \
+  "$out_zero" --renderer "$renderer"
+"$py" -m Scripts.sony_color_replay apply "$weights" "$raw" "$dcp" "$color_xmp" \
+  "$out_plus" --renderer "$renderer" --perturbed
+```
+
+Only training reads the Lightroom exports. Replay combines native D50
+Lab with the original signed RGGB samples before lens correction. Subtract
+512 and divide by 15871 on all four phases. The model shares the 5D Mark
+IV colour architecture but has its own weights. Average eight views that
+preserve Bayer phase, balance local gradients and preserve native endpoint
+masks. Fade the RGB correction linearly from full strength at native
+linear Y of 0.875 to zero at 0.9375 to avoid adding texture near white.
+
+Lightroom Classic 16.1 build 202612111216, process 15.4, supplied the
+references. Each exposure covers 32,741,376 pixels. Train for 48 perceptual
+and 16 edge epochs on the same 3,072 disjoint 57×57 patches per exposure.
+Reflect before cropping to 56×56. Reserve every fifth site on the staggered
+64-pixel grid before sampling. The 1,570 reserved 32×32 centres cover
+1,607,680 pixels per exposure. Their 18-pixel borders avoid this training
+set. The earlier native +1 EV fit used 157,000 of the scored pixels.
+These checks informed selection. Transfer to another scene is untested.
+
+| Sample | Exposure | Mean ΔE00 native | Mean ΔE00 replay | p95 ΔE00 native | p95 ΔE00 replay | Y SSIM native | Y SSIM replay |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Full frame | 0 EV | 2.201685 | 1.133232 | 5.263762 | 2.749055 | 0.994726 | 0.998649 |
+| Full frame | +1 EV | 2.878281 | 1.556325 | 7.119553 | 3.914763 | 0.988795 | 0.996508 |
+| Reserved centres | 0 EV | 2.203641 | 1.139192 | 5.280861 | 2.769550 | 0.994649 | 0.998609 |
+| Reserved centres | +1 EV | 2.873960 | 1.558877 | 7.116600 | 3.929941 | 0.988505 | 0.996362 |
+
+All 64 regions in the full-frame grid improved on all three measures at
+each exposure. On the smaller reserved squares, mean and p95 colour error
+never increased. Y SSIM fell on 7 of 1,570 squares at 0 EV and 4 of 1,570
+at +1 EV. The largest drop was 0.002267 in a dark area at +1 EV.
+
+The number of pixels at ΔE00 ≥ 3 fell from 7,146,325 to 1,286,157 at
+0 EV and from 11,198,322 to 3,228,831 at +1 EV. All 48 gradient checks
+improved at each exposure across 65,471,072 adjacent pairs. The unguarded
+shorter fit added spurious gradients near white.
+
 #### Recover Sony Monochrome detail at ISO 12800
 
 `--a7iv-mono-noise` now corrects fine detail after signed reconstruction

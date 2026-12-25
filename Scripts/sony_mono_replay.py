@@ -121,18 +121,23 @@ def _target(folder, checksum, look, perturbed):
     return (folder / "mono" / name, folder / "mono_repeat" / name), (manifest["lightroom"], build, manifest["process"])
 
 
+def _contexts(side, count):
+    # Use the same grid for both profiles and exposures. Reserve every
+    # fifth site, including its whole border, before sampling.
+    y, x = np.mgrid[8:SHAPE[0]-62:64, 8:SHAPE[1]-62:64]
+    train = (y//64 + 3*(x//64)) % 5 != 0
+    order = np.random.default_rng(99).permutation(train.sum())[:count]
+    rows = y[train][order, None, None] + np.arange(side)[:, None]
+    cols = x[train][order, None, None] + np.arange(side)
+    return rows, cols
+
+
 def _samples(native, mosaic, pair, perturbed):
     rgb, target, report = reference_score.registered_pair(native, *pair)
     if not report["eligible"] or reference_score.identical(rgb, target):
         raise ValueError("Expected distinct registered Monochrome controls")
     gray, reference = _gray(rgb), _gray(target)
-    # Same nonoverlapping 56x56 contexts for both settings. Reserve every
-    # fifth grid location for spatial checks, including the entire halo.
-    y, x = np.mgrid[8:SHAPE[0]-62:64, 8:SHAPE[1]-62:64]
-    train = (y//64 + 3*(x//64)) % 5 != 0
-    order = np.random.default_rng(99).permutation(train.sum())[:6144]
-    rows = y[train][order, None, None] + np.arange(56)[:, None]
-    cols = x[train][order, None, None] + np.arange(56)
+    rows, cols = _contexts(56, 6144)
     samples = _features(gray[rows, cols], mosaic[rows, cols], perturbed)
     truth = reference[rows, cols, None].astype(np.float32) / 1024
     return mx.array(np.concatenate([samples, truth], axis=-1))
@@ -209,23 +214,27 @@ def replay(weights, raw, dcp, mono, output, renderer, *, perturbed=False):
         native = Path(folder) / "mono.tif"
         _render(renderer, raw, dcp, mono, native, perturbed)
         gray = _gray(prophoto.read_tiff(native, mmap=True))
-        icc = prophoto.reference_icc(native, (*SHAPE, 3))
-        with output.open("xb") as stream:
-            try:
-                tifffile.imwrite(stream, _strips(model, gray, mosaic, perturbed), shape=(*SHAPE, 3),
-                                 dtype="<u2", photometric="rgb", rowsperstrip=128,
-                                 iccprofile=icc, metadata=None)
-            except BaseException:
-                output.unlink(missing_ok=True)
-                raise
+        _write(native, output, _strips(model, gray, mosaic, perturbed))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def _write(native, output, strips):
+    icc = prophoto.reference_icc(native, (*SHAPE, 3))
+    with output.open("xb") as stream:
+        try:
+            tifffile.imwrite(stream, strips, shape=(*SHAPE, 3),
+                             dtype="<u2", photometric="rgb", rowsperstrip=128,
+                             iccprofile=icc, metadata=None)
+        except BaseException:
+            output.unlink(missing_ok=True)
+            raise
+
+
+def _arguments(look, description):
+    parser = argparse.ArgumentParser(description=description)
     modes = parser.add_subparsers(dest="mode", required=True)
     for mode in ("train", "apply"):
         cmd = modes.add_parser(mode)
-        for arg in ("weights", "raw", "dcp", "mono"):
+        for arg in ("weights", "raw", "dcp", look):
             cmd.add_argument(arg, type=Path)
         cmd.add_argument("--renderer", type=Path, required=True)
         if mode == "train":
@@ -234,7 +243,11 @@ def main():
         else:
             cmd.add_argument("output", type=Path)
             cmd.add_argument("--perturbed", action="store_true")
-    args = vars(parser.parse_args())
+    return vars(parser.parse_args())
+
+
+def main():
+    args = _arguments("mono", __doc__)
     action = train if args.pop("mode") == "train" else replay
     action(**args)
 
