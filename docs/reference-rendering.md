@@ -1007,7 +1007,11 @@ and measured tone ramp from the same Lightroom release, process and build.
 The subject needs no Lightroom export. Supply a matching local Adobe
 Standard DCP for the iPhone rear module or Adobe Standard v2 for the Q3,
 the same Adobe Monochrome XMP used for calibration and a new TIFF path.
-Use the release RenderPairs executable built by `Scripts/zig.sh render`.
+To build RenderPairs, run the neutral command for the
+[Q3](raw-profiles.md#render-a-q3-sdr-comparison) or the
+[iPhone](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison).
+Choose a fresh destination for that neutral TIFF. The script below
+renders its own inputs and needs a separate output path.
 
 ```sh
 "$py" Scripts/mono_render.py "$raw" "$dcp" "$mono_xmp" "$output" \
