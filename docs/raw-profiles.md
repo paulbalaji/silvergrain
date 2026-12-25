@@ -251,6 +251,9 @@ matched the native output on all 723,824,640 RGB16 channel values.
 For the native integration tests, supply `RENDER_PAIRS`, `Q3_DNG`,
 `Q3_DCP`, `Q3_COLOR_XMP` and `Q3_MONO_XMP` as local absolute paths
 and run `python -m unittest -v Scripts.test_reference_render`.
+For the import tests, set `Q3_V2_DCP` to Adobe Standard v2 and
+supply `Q3_LOW_ISO_DNG` (ISO 100 to 500) and `Q3_HIGH_ISO_DNG`
+(ISO 3200 to 12500) alongside the executable and Adobe Color XMP.
 The synthetic Look tests only require the executable.
 
 ### Compare the Q3 at +1 EV
@@ -346,10 +349,13 @@ Missing ISO, zero, the 65535 sentinel and non-unit DNG BaselineSharpness are uns
 [offline Q3 experiment](#preserve-colour-when-sharpening-a-q3-import),
 the colour pass preserves rendered lightness. Sharpening then changes
 lightness while retaining D50 a* and b* from the filtered image. The
-workers read nine extra rows on either side where available, seven for
-colour filtering and two for sharpening.
+workers read seven extra rows on either side for colour filtering and two
+for sharpening where available. With Adobe Standard v2 at ISO 100 to
+500, the [detail pass](#compare-native-q3-import-detail) reads two
+more rows. With the original Adobe Standard profile the command still
+uses the earlier sharpening path.
 
-We used the same seven public Q3 exposures as the SDR controls, at
+Before enabling detail, we used the same seven public Q3 exposures as the SDR controls, at
 ISO 100 to 500. Each row covers 422,231,040 pixels. The table averages
 frame scores against the untouched Lightroom Classic 16.1 exports at
 process version 15.4.
@@ -7615,13 +7621,15 @@ sample every alignment equally. Use full frames for acceptance.
 
 For a full-size Q3 DNG at ISO 100 to 500, use the same local Adobe
 Standard v2 DCP and Adobe Color XMP as the
-[native import](#compare-a-q3-untouched-import). Choose a new TIFF.
+[native import](#compare-a-q3-untouched-import). At ISO 100 to 500
+with Adobe Standard v2, `--q3-import` and the explicit detail command
+below produce identical pixels. Choose a new TIFF.
 
 ```sh
 Scripts/zig.sh render -- --q3-import-detail "$raw" "$dcp" "$out" "$color_xmp"
 ```
 
-This diagnostic needs no trained weights. It computes the two
+This correction needs no trained weights. It computes the two
 [import images](#calibrate-an-offline-q3-import-replay) in strips.
 In D50 Lab it estimates the lightness detail still missing after
 sharpening. It compares colour differences along each axis, accounting
@@ -7638,7 +7646,7 @@ Q1 through Q5, Q7 and Q8 all informed development. We tested Q6 at
 ISO 8000 in the [high-ISO comparison](#compare-high-iso-q3-import-detail).
 Each reference repeated exactly within its batch. The first four rows average 14 full-frame measurements.
 
-| Measure | Regular import | Detail |
+| Measure | Before detail | With detail |
 |---|---:|---:|
 | Mean ΔE00 | 0.786043 | 0.758932 |
 | p95 ΔE00 | 2.176970 | 2.107786 |
@@ -7661,14 +7669,43 @@ These counts cover 1,688,702,176 adjacent pairs. Splitting those
 eight measures into six brightness ranges revealed 16 regressions
 in 672 comparisons. The largest increase in missed colour transitions
 was on Q5, from 29,862 to 30,515 for pairs whose brighter reference
-pixel had linear Y from 1/32 up to but excluding 1/16. The detail
-pass stays optional. The standard import, controlled profile commands
-and desktop renderer stay unchanged.
+pixel had linear Y from 1/32 up to but excluding 1/16. Controlled
+profile commands and the desktop renderer stay unchanged.
 
 Separate Lightroom batches gave distinct repeatable targets on Q2 and
 Q4. Against those targets, mean ΔE00 fell from 0.500355 to 0.478371
 on Q2 and from 1.196347 to 1.137361 on Q4. The pass decisions stayed
 the same. These are two checks on existing exposures.
+
+#### Check three more Q3 imports
+
+We repeated the comparison on three other 60 MP exposures from the
+same two shoots. All were upright, ISO 100, 28 mm, without digital
+zoom. We used DNG 22 from [Photography Blog](https://www.photographyblog.com/reviews/leica_q3_review)
+and 0197 and 0236 from [Fotopolis](https://www.fotopolis.pl/testy/aparaty/36832-leica-q3-pierwsze-wrazenia-i-zdjecia-przykladowe-raw).
+The detail algorithm was fixed before capture. Each untouched Adobe
+Color export repeated exactly in Lightroom Classic 16.1, process
+15.4. All 27 required and 231 additional tiles aligned with zero
+displacement. The first four rows average three full frames.
+
+| Measure | Before detail | With detail |
+|---|---:|---:|
+| Mean ΔE00 | 0.522913 | 0.503653 |
+| p95 ΔE00 | 1.481136 | 1.438233 |
+| Linear Y SSIM | 0.996891 | 0.998187 |
+| Linear Y RMSE | 0.004327 | 0.003679 |
+| Pixels with ΔE00 ≥ 3 of 180,956,160 | 1,479,221 | 1,328,016 |
+| Missed Y gradients of 361,864,752 adjacent pairs | 6,119,910 | 3,568,273 |
+| Missed colour gradients of 361,864,752 adjacent pairs | 462,153 | 446,050 |
+| Frames passing all three limits | 3/3 | 3/3 |
+
+Each frame improved on all five whole-image measures and all eight
+gradient measures. Black and white masks stayed identical. Nine of
+144 gradient checks split by brightness regressed. On 0197, in the
+same 1/32 to 1/16 band, missed linear Y gradients rose from 104,246
+to 131,032 of 8,567,686 strong changes. Spurious Y gradients rose from
+32,585 to 39,585 of 957,232 flat pairs. Check this range on another
+shoot before drawing wider conclusions.
 
 ### Calibrate an offline Q3 import replay
 
@@ -7689,7 +7726,9 @@ Scripts/zig.sh render -- --q3-import-pair "$raw" "$dcp" "$dir" "$color_xmp"
 
 The two full-size ProPhoto RGB16 TIFFs share sensor reconstruction,
 lens correction, black estimation and the fitted tone response.
-`native.tif` is the regular import. `plain.tif` applies the Look before
+`native.tif` is the sharpened import before the final detail pass.
+Use this file to reproduce the earlier native comparisons and as the
+first replay input. `plain.tif` applies the Look before
 colour noise reduction and skips sharpening. The controlled SDR command
 has a separate colour detail pass and cannot replace the plain input.
 The command expects a new directory. If writing fails, discard any

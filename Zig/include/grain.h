@@ -59,6 +59,7 @@ int32_t sg_r6_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
 // Same output layout in single-gamma ProPhoto RGB.
 // Pass a decoded Look table and native Float32 curve pairs together, or
 // zero byte counts for neutral. Monochrome requires a Look. Import requires a colour Look.
+// Imports with Adobe Standard v2 at ISO 100 to 500 include local detail.
 // perturbed selects +1 EV for controlled renders only.
 int32_t sg_q3_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   size_t profile_len, uint16_t *rgba, size_t width, size_t height,
@@ -72,8 +73,9 @@ int32_t sg_q3_sdr_replay(const uint8_t *bytes, size_t len, const uint8_t *profil
                          const uint8_t *table, size_t table_len, const uint8_t *points,
                          size_t points_len, bool perturbed);
 
-// Two disjoint, equally sized ProPhoto RGBA16 outputs. The plain image
-// shares the Q3 import's camera processing and skips noise reduction and sharpening.
+// Two disjoint, equally sized ProPhoto RGBA16 outputs before local detail.
+// The plain image shares the camera processing but skips noise reduction
+// and sharpening.
 int32_t sg_q3_import_pair(const uint8_t *bytes, size_t len, const uint8_t *profile,
                           size_t profile_len, uint16_t *rgba, uint16_t *plain,
                           size_t width, size_t height, const uint8_t *table,

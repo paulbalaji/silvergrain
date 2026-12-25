@@ -1241,7 +1241,8 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     const result = runProfile(.{
         .sensor = .{ .q3 = patch },
         .plain = if (output == .pair) output.pair[0 .. w * h] else null,
-        .q3_detail_pass = output == .detail,
+        // The offline replay needs both original inputs before detail.
+        .q3_detail_pass = output == .detail or (output == .standard and low_iso and q3ProfileV2(p)),
         .mono_noise = bayer.isoStrength(noise.iso),
         .camera_chroma = bayer.isoStrength(iso),
         .import_iso = iso,

@@ -164,6 +164,32 @@ class SDRTests(unittest.TestCase):
         self.assertIn(b"already exists", self.reject(raw, dcp, raw, look))
         self.assertEqual(raw.read_bytes(), b"invalid")
 
+    def q3_import(self, raw, mode):
+        output = self.root / ("pair" if mode == "--q3-import-pair" else mode + ".tif")
+        result = subprocess.run([self.command[0], mode, raw, os.environ["Q3_V2_DCP"], output, os.environ["Q3_COLOR_XMP"]],
+                                check=True, capture_output=True, timeout=300)
+        self.assertIn(b"untouched import", result.stdout)
+        if mode == "--q3-import-pair":
+            output /= "native.tif"
+        return prophoto.read_tiff(output, mmap=True)
+
+    @unittest.skipUnless(all(os.getenv(key) for key in ("Q3_LOW_ISO_DNG", "Q3_V2_DCP", "Q3_COLOR_XMP")),
+                         "requires a Q3 at ISO 100 to 500 and Adobe Standard v2 with Adobe Color")
+    def test_q3_low_iso_import_adds_detail_outside_the_replay_pair(self):
+        raw = os.environ["Q3_LOW_ISO_DNG"]
+        image = self.q3_import(raw, "--q3-import")
+        self.assertTrue(identical(image, self.q3_import(raw, "--q3-import-detail")))
+        baseline = self.q3_import(raw, "--q3-import-pair")
+        self.check_detail(baseline, image)
+
+    @unittest.skipUnless(all(os.getenv(key) for key in ("Q3_HIGH_ISO_DNG", "Q3_V2_DCP", "Q3_COLOR_XMP")),
+                         "requires a Q3 at ISO 3200 to 12500 and Adobe Standard v2 with Adobe Color")
+    def test_q3_high_iso_import_detail_stays_opt_in(self):
+        raw = os.environ["Q3_HIGH_ISO_DNG"]
+        self.command[-1] = "--q3-import-pair"
+        self.assertIn(b"ISO 100", self.reject(raw, os.environ["Q3_V2_DCP"], self.root / "pair", os.environ["Q3_COLOR_XMP"]))
+        self.check_detail(self.q3_import(raw, "--q3-import"), self.q3_import(raw, "--q3-import-detail"))
+
     def test_gr3_import_requires_color_and_a_new_tiff(self):
         self.command[-1] = "--gr3-import"
         self.check_import_inputs(b"Expected a supported full-size GR III DNG")
