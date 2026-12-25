@@ -766,7 +766,7 @@ test "controlled Nikon ZR rejects wrong crop, missing Monochrome Look and invali
 
 // Both camera buffers are scratch space owned by the caller. Use the first
 // import as a fallback when the second pass runs out of headroom.
-fn runCanonImport(settings: Render, blend: []const Camera, floor: f64, weight: f64) c_int {
+fn runCanonImport(settings: Render, storage: []Camera, floor: f64, pair: canon.Shadows) c_int {
     const allocator = std.heap.page_allocator;
     const camera = settings.camera;
     const cross = @import("camera_chroma.zig").cross;
@@ -781,16 +781,24 @@ fn runCanonImport(settings: Render, blend: []const Camera, floor: f64, weight: f
     if (original != 0) return original;
     const patch = headroom.PatchShoulder.init(neutral, job.ramp) catch return 0;
 
-    // The relative blend already carries green detail. Cross-filter
-    // chroma only, then reuse the first pass buffers for RGB16 and scratch.
-    cross(blend, camera, w, 0, neutral, false) catch return 5;
+    // On a textured frame the retained buffer contains the relative
+    // blend. Otherwise reuse the directional input and leave green detail
+    // to the wider lightness filter. Keep the input for highlight recovery.
+    const weight = pair.weight;
+    const blend = if (weight > 0) storage else camera;
+    job.camera = if (weight > 0) camera else storage;
+    cross(blend, job.camera, w, 0, neutral, false) catch return 5;
     for (filtered, job.rgba) |*base, pixel| base.* = pixel[0..3].*;
-    job.camera = camera;
     job.sensor = .{ .canon5d4 = patch };
     job.canon_bias = @min(128.0 / 65535.0, 0.625 * floor);
     const adjusted = runProfile(job);
     if (adjusted != 0) return adjusted;
-    @import("canon_import.zig").finish(allocator, job.rgba, filtered, blend, w, weight) catch return 7;
+    const imports = @import("canon_import.zig");
+    if (!pair.highlights) {
+        imports.finish(allocator, job.rgba, filtered, blend, w, weight) catch return 7;
+    } else {
+        imports.finishHighlights(allocator, job.rgba, filtered, blend, job.camera, w, weight) catch return 7;
+    }
     return 0;
 }
 
@@ -861,7 +869,7 @@ pub export fn sg_5d4_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_l
         defer allocator.free(camera);
         defer allocator.free(storage);
         const floor = estimateBlack(allocator, camera, w, transform.neutral) catch return 6;
-        if (imported) return runCanonImport(job, storage[0..camera.len], floor, shadows.weight);
+        if (imported) return runCanonImport(job, storage[0..camera.len], floor, shadows);
         // Reuse the directional buffer for fallback codes, including
         // the ordinary Monochrome finish before any endpoint checks.
         const original = runProfile(job);

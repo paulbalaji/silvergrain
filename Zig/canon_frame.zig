@@ -25,12 +25,13 @@ fn crop(active: []const Camera, stride: usize, out: []Camera, width: usize, heig
     }
 }
 
-const Reconstruction = enum { directional, mono_detail, color_detail };
+const Reconstruction = enum { directional, imported, mono_detail, color_detail };
 
 /// Optional second camera estimate for upright ISO 100 imports and controls.
 /// The caller owns the active-area allocation when present.
 pub const Shadows = struct {
     mono: bool,
+    highlights: bool = false,
     weight: f64 = 0,
     storage: ?[]Camera = null,
 };
@@ -74,6 +75,12 @@ fn uprightFrame(allocator: std.mem.Allocator, input: cr2.Input, mode: Reconstruc
                         active[i] = shadow.combine(upright[i], active[first + x], input.neutral, pair.mono, pair.weight);
                     }
                 }
+            }
+            // A bright import without resolved shadows reuses the directional
+            // crop. Retain the active buffer as scratch for its second filter.
+            pair.highlights = mode == .imported and pair.weight < 1 and
+                @import("canon_mono.zig").needsShoulder(upright, cr2.width, input.neutral);
+            if (pair.weight > 0 or pair.highlights) {
                 pair.storage = active;
                 retain = true;
             }
@@ -91,7 +98,8 @@ pub fn monoFrame(allocator: std.mem.Allocator, input: cr2.Input, mosaic: ?*detai
 }
 
 pub fn cameraFrame(allocator: std.mem.Allocator, input: cr2.Input, imported: bool, color_detail: bool, shadows: ?*Shadows) ![][3]u16 {
-    const upright = try uprightFrame(allocator, input, if (color_detail) .color_detail else .directional, null, shadows);
+    const mode: Reconstruction = if (color_detail) .color_detail else if (imported) .imported else .directional;
+    const upright = try uprightFrame(allocator, input, mode, null, shadows);
     if (!imported) return upright;
     // Paired imports need the unfiltered crop for the scene floor.
     // Their caller cross-filters the two estimates separately.

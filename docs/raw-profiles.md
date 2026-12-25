@@ -2560,10 +2560,46 @@ above 0.01 fell from 1,138 to 660 across 13,906,331 pairs. Mean absolute
 step error on these pairs rose from 234 to 237 millionths on frame 02
 and 92 to 101 millionths on frame 03. It fell from 213 to 195 on 01.
 
-Frame 05 still misses at mean ΔE00 1.117 and Y SSIM 0.987853.
-It kept its original RGB16 values. Test another shoot and intermediate
-shadow strengths before extending this recipe. Controlled profile
-comparisons, Develop and ordinary JPEG output are separate.
+#### Check 5D Mark IV imports with bright highlights
+
+With highlight recovery, all nine repeatable upright ISO 100 imports
+now pass. Only two frames changed from the [textured shadow
+comparison](#check-textured-5d-mark-iv-imports-at-iso-100). Both came
+from the same dkamera shoot as frames 01 to 03.
+
+| Frame | Mean ΔE00 before | Mean ΔE00 after | p95 ΔE00 before | p95 ΔE00 after | Y SSIM before | Y SSIM after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 04 | 0.8452 | 0.6774 | 1.7029 | 1.6144 | 0.992416 | 0.993861 |
+| 05 | 1.1167 | 0.9987 | 2.4684 | 2.3218 | 0.987853 | 0.992551 |
+
+Both frames had too little shadow texture for a second interpolation.
+They passed the controlled profile check for recoverable highlights.
+Reuse the directional crop with the second pass's chroma filter,
+black adjustment, highlight curve and lightness sharpening. Average
+the weakest camera channel over a 7 × 7 window, reducing the weight of
+steps across strong edges. Fade the correction near camera white, on
+saturated colours and for small changes in dark areas. Blend into the
+textured finish over the existing shadow transition.
+
+Across both frames, 2,841,066 falsely clipped pixels recovered. No new
+white channels appeared. All correct white channels and all black masks
+stayed unchanged. All 96 luminance and colour gradient checks improved.
+On smooth pairs selected as above, errors above 0.01 fell from 1,804
+to 1,610 out of 9,191,914 pairs. Mean absolute step error fell on both
+frames. At the edges of previously clipped areas it rose from 128 to
+176 millionths on 04 and from 135 to 260 on 05. None of those edges
+exceeded 0.01.
+
+An earlier Lightroom batch on the same originals gave mean ΔE00
+0.6792 and 0.9997 respectively. Both passed and all 96 gradient checks
+improved again. In that batch, compare each import against controlled
+Adobe Color at 0 EV. The RMS error in this Lab difference fell from
+1.184 to 1.093 on 04 and from 1.445 to 1.310 on 05. Both had fewer
+missed and reversed changes.
+
+Frame 05 passes by a narrow margin. Test a different shoot and
+intermediate shadow strengths before extending this recipe. Controlled
+profile comparisons, Develop and ordinary JPEG output are separate.
 
 #### Compare 5D Mark IV profiles at +1 EV
 
