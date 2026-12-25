@@ -373,6 +373,27 @@ class SDRTests(unittest.TestCase):
         self.assertIn(b"already exists", self.reject(*args))
         self.assertEqual(self.output.read_bytes(), b"keep")
 
+    def test_r6_probe_requires_private_input_and_new_tiff(self):
+        probe, dcp, look = (self.root / name for name in ("bad.r6probe", "bad.dcp", "look.xmp"))
+        probe.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        look.write_text(MONO)
+        args = [probe, dcp, self.output]
+        self.command[-1] = "--r6-sdr"
+        self.assertIn(b"--r6-sdr CONVERTED.DNG", self.reject(*args))
+        self.command[-1] = "--r6-probe"
+        usage = b"--r6-probe INPUT.r6probe PROFILE.dcp NEW.tif [LOOK.xmp] [--perturbed]"
+        for suffix in (".CR3", ".DNG"):
+            self.assertIn(usage, self.reject(probe.with_suffix(suffix), dcp, self.output))
+        for extra in (("--import",), ("--perturbed", "--perturbed"), (look, look)):
+            self.assertIn(usage, self.reject(*args, *extra))
+        self.assertIn(b"R6 Mark III probe", self.reject(*args))
+        self.assertIn(b"R6 Mark III probe", self.reject(*args, look, "--perturbed"))
+        self.assertIn(b"TIFF", self.reject(probe, dcp, self.output.with_suffix(".jpg")))
+        self.output.write_bytes(b"keep")
+        self.assertIn(b"already exists", self.reject(*args))
+        self.assertEqual(self.output.read_bytes(), b"keep")
+
     def test_iphone_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--iphone-sdr"
         message = b"Expected a supported linear iPhone 18 Pro DNG"

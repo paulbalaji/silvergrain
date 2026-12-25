@@ -55,6 +55,11 @@ int32_t sg_r6_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                   const uint8_t *table, size_t table_len, const uint8_t *points,
                   size_t points_len, bool monochrome, bool perturbed);
+// RenderPairs only. Accepts a private R6 probe instead of DNG bytes.
+int32_t sg_r6_probe_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
+                        size_t profile_len, uint16_t *rgba, size_t width, size_t height,
+                        const uint8_t *table, size_t table_len, const uint8_t *points,
+                        size_t points_len, bool monochrome, bool perturbed);
 
 // Same output layout in single-gamma ProPhoto RGB.
 // Pass a decoded Look table and native Float32 curve pairs together, or

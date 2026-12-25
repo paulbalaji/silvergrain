@@ -124,7 +124,7 @@ extension Imaging {
     package static func renderProfileTIFF(_ raw: Data, camera: ProfileCamera, dcp: Data, look: SDRLook?,
                                           imported: Bool = false, detail: Bool = false,
                                           perturbed: Bool = false, monoNeutral: Bool = false,
-                                          replaySource: Bool = false) throws -> CGImage {
+                                          replaySource: Bool = false, r6Probe: Bool = false) throws -> CGImage {
         try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
             var width = 0, height = 0
@@ -167,8 +167,9 @@ extension Imaging {
                                                   table.baseAddress, table.count, points, curve.count, mono,
                                                   imported, perturbed, detail, replaySource)
                             case .r6:
-                                return sg_r6_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                                 table.baseAddress, table.count, points, curve.count, mono, perturbed)
+                                let render = r6Probe ? sg_r6_probe_sdr : sg_r6_sdr
+                                return render(source, bytes.count, profile, input.count, rgba, width, height,
+                                              table.baseAddress, table.count, points, curve.count, mono, perturbed)
                             case .q3:
                                 return sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                  table.baseAddress, table.count, points, curve.count, mono,
@@ -196,6 +197,7 @@ extension Imaging {
             }
             switch status {
             case 0: break
+            case 1 where camera == .r6 && r6Probe: throw Failure("Invalid R6 Mark III probe.")
             case 1 where camera == .r6: throw ProfileCamera.invalidR6
             case 1 where camera == .iphone: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
             case 1 where camera == .a7iv: throw Failure("Expected a supported upright full-size α7 IV ARW.")

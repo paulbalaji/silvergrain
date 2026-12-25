@@ -844,6 +844,22 @@ Append `--perturbed` to a RenderPairs command above to compare +1 EV. It doubles
 
 At +1 EV, eleven eligible frames passed in each Adobe profile. With relative interpolation, average frame mean ΔE00 fell from 0.696 to 0.523 for Adobe Color and from 0.509 to 0.497 for Adobe Monochrome compared with the offline DHT/DCB controls. The five neutral controls with matching baseline scores also passed. All 243 required tiles aligned. Six of 2,079 additional tiles were inconclusive. One scene was excluded because the reference changed across batches and one required tile was ambiguous.
 
+### Compare an original R6 Mark III CR3
+
+Build [the tested LibRaw revision](#run-the-camera-space-probe) locally. Use an upright, full-size ISO 100 RAW from the RF20mm F1.4 L VCM, RF45mm F1.2 STM or RF50mm F1.4 L VCM. Supply the local Adobe Standard DCP and a new TIFF path. Omit the XMP for neutral or append `--perturbed` for +1 EV.
+
+```sh
+export LIBRAW_ROOT="$PWD/.build/LibRaw"
+Scripts/r6-cr3.sh "$cr3" "$canon_dcp" color.tif "$color_xmp"
+Scripts/r6-cr3.sh "$cr3" "$canon_dcp" mono.tif "$mono_xmp" --perturbed
+```
+
+The command checks the camera, lens, crop, levels and lossless CRX layout. LibRaw unpacks the 14-bit raster and locates the Canon colour and lens tables. The script passes these to RenderPairs in a private temporary directory and removes it on exit. The desktop TIFF command still requires a converted DNG. LibRaw stays outside the app.
+
+Zig derives the As Shot gains and daylight calibration from Canon ColorData v66. It fits red and blue radial displacement separately against the recorded radii and leaves green fixed. The ISO 100 recipe assumes a +0.26 EV baseline and the matching Adobe calibration signature. The daylight reference, radial normalization and correction limit are empirical. The sensor crop, relative Bayer interpolation and subsequent processing are shared with the DNG path.
+
+On the twelve public development frames above, the original CR3 and converted DNG produced identical RGB16 pixels in all 36 comparisons at 0 EV and all 27 eligible comparisons at +1 EV. This checks the input path against the existing Lightroom controls. It does not establish parity on other scenes, C-RAW, untouched imports, optional distortion and shading, or Develop edits.
+
 ### Render a converted R6 Mark III DNG
 
 The offline renderer can take both sensor samples and calibration from one

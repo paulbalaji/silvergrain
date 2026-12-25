@@ -10,6 +10,7 @@ const RGB = [3]f64;
 const count = camera.width * camera.height;
 
 const mosaic = @import("r6_mosaic.zig");
+const probe = @import("r6_probe.zig");
 const geometry = @import("r6_geometry.zig");
 
 export fn sg_r6_supported(bytes: [*]const u8, len: usize) bool {
@@ -20,8 +21,7 @@ export fn sg_r6_supported(bytes: [*]const u8, len: usize) bool {
 
 // Keep the extra four columns and two rows outside ActiveArea used in
 // the original CR3 interpolation. Both offsets preserve the RGGB phase.
-fn reconstruct(allocator: std.mem.Allocator, data: []const u8, neutral: RGB) ![]Pixel {
-    const raw = try mosaic.decode(allocator, data);
+fn reconstruct(allocator: std.mem.Allocator, raw: []u16, neutral: RGB) ![]Pixel {
     defer allocator.free(raw);
     const w = mosaic.sensor_width - 158;
     const h = mosaic.sensor_height - 96;
@@ -52,10 +52,22 @@ export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: u
     const data = bytes[0..len];
     const g = geometry.read(data) catch return 1;
     const cal = mosaic.calibration(data) catch return 1;
+    const raw = mosaic.decode(std.heap.page_allocator, data) catch return 1;
+    return renderSensor(raw, g, cal, dcp, dcp_len, rgba, table, table_len, points, points_len, mono, perturbed);
+}
+
+export fn sg_r6_probe_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool) c_int {
+    if (w != camera.width or h != camera.height) return 1;
+    const frame = probe.read(bytes[0..len]) catch return 1;
+    const raw = frame.copySensor(std.heap.page_allocator) catch return 1;
+    return renderSensor(raw, frame.geometry, frame.cal, dcp, dcp_len, rgba, table, table_len, points, points_len, mono, perturbed);
+}
+
+fn renderSensor(raw: []u16, g: geometry.Geometry, cal: mosaic.Calibration, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool) c_int {
     const allocator = std.heap.page_allocator;
     const output: [*]Pixel = @ptrCast(rgba);
     const floor = blk: {
-        const rgb = reconstruct(allocator, data, cal.neutral) catch return 1;
+        const rgb = reconstruct(allocator, raw, cal.neutral) catch return 1;
         defer allocator.free(rgb);
         break :blk camera.prepare(allocator, rgb, output[0..count], g.planes, g.radius, cal.neutral) catch return 5;
     };
