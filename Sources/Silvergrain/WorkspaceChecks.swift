@@ -34,7 +34,7 @@ import SwiftUI
         try checkBasicReset(root)
         print("PASS Basic group resets, Auto Sync, Undo and Redo")
         try checkOriginalTIFFSelection(root)
-        print("PASS single-photo ProRAW, GR III and Nikon ZR TIFF selection")
+        print("PASS single-photo ProRAW, GR III, Leica Q3 and Nikon ZR TIFF selection")
         try checkDetailReset(root)
         print("PASS explicit RAW detail resets, Auto Sync, Undo and Redo")
         try checkMixers(root)
@@ -240,8 +240,24 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     nikon.exif = exif
     guard nikon.profileCamera == nil else { throw Failure("Unsupported ZR ISO") }
     nikon.exif?.iso = 100
-    try catalogue.save([first, jpeg, ricoh, other, nikon])
+    var leica = try workspacePhoto(root.appending(path: "leica.DNG"), bytes: Data([9]), camera: "LEICA Q3",
+                                   width: 9520, height: 6336)
+    guard leica.profileCamera == nil else { throw Failure("Missing Q3 ISO") }
+    leica.exif = leica.cameraSettings
+    for iso in [99.0, 501, 3200] {
+        leica.exif?.iso = iso
+        guard leica.profileCamera == nil else { throw Failure("Unsupported Q3 ISO") }
+    }
+    leica.exif?.iso = 500
+    var alternate = try workspacePhoto(root.appending(path: "alternate.DNG"), bytes: Data([10]), camera: "LEICA Q3 43",
+                                       width: 9520, height: 6336)
+    alternate.exif = leica.exif
+    guard alternate.profileCamera == nil else { throw Failure("Q3 43 selected for Q3 export") }
+    try catalogue.save([first, jpeg, ricoh, other, nikon, leica])
     let lib = try Library(catalogue: catalogue)
+    lib.select(leica)
+    guard lib.profileSelection?.id == leica.id, lib.profileExportTitle == "Export Leica Q3 TIFF",
+          lib.proRAWSelection == nil else { throw Failure("Leica Q3 selection") }
     lib.select(nikon)
     guard lib.profileSelection?.id == nikon.id, lib.profileExportTitle == "Export Nikon ZR TIFF",
           lib.proRAWSelection == nil else { throw Failure("Nikon ZR selection") }

@@ -289,6 +289,11 @@ pub fn q3ImportIso(data: []const u8) !u16 {
     return importIso((try q3Layout(data)).root);
 }
 
+pub export fn sg_q3_profile_supported(bytes: [*]const u8, len: usize) bool {
+    const iso = q3ImportIso(bytes[0..len]) catch return false;
+    return iso >= 100 and iso <= 500;
+}
+
 pub fn importIso(root: Ifd) !u16 {
     const offset = word(try root.read(34665, 4, 1), root.order);
     const exif = try Ifd.init(root.data, root.order, offset);
@@ -921,10 +926,11 @@ fn q3CalibrationFixture() [1092]u8 {
     return b;
 }
 
-test "only the Q3 import requires a usable EXIF ISO" {
+test "Q3 desktop profiles require ISO 100 to 500 without restricting calibration" {
     var data: [1110]u8 = @splat(0);
     data[0..1092].* = q3CalibrationFixture();
     try std.testing.expectError(error.MissingTag, q3ImportIso(&data));
+    try std.testing.expect(!sg_q3_profile_supported(&data, data.len));
     // Move the raw directory two bytes to leave room for IFD0's next pointer.
     @memmove(data[682..880], data[680..878]);
     put(&data, 298, 682, .little);
@@ -933,8 +939,11 @@ test "only the Q3 import requires a usable EXIF ISO" {
     @memmove(data[582..678], data[570..666]);
     field(&data, 570, .little, 34665, 4, 1, 1092);
     data[1092] = 1;
-    field(&data, 1094, .little, 34855, 3, 1, 250);
-    try std.testing.expectEqual(250, try q3ImportIso(&data));
+    for ([_]u16{ 99, 100, 250, 500, 501 }, [_]bool{ false, true, true, true, false }) |iso, supported| {
+        field(&data, 1094, .little, 34855, 3, 1, iso);
+        try std.testing.expectEqual(iso, try q3ImportIso(&data));
+        try std.testing.expectEqual(supported, sg_q3_profile_supported(&data, data.len));
+    }
     for ([_]u16{ 0, 65535 }) |bad| {
         field(&data, 1094, .little, 34855, 3, 1, bad);
         try std.testing.expectError(error.UnsupportedDng, q3ImportIso(&data));
@@ -942,6 +951,9 @@ test "only the Q3 import requires a usable EXIF ISO" {
     }
     field(&data, 1094, .little, 34855, 3, 2, 100);
     try std.testing.expectError(error.InvalidDirectory, q3ImportIso(&data));
+    field(&data, 1094, .little, 34855, 3, 1, 100);
+    data[99] = '2'; // Wrong camera despite a supported ISO.
+    try std.testing.expect(!sg_q3_profile_supported(&data, data.len));
 }
 
 test "Q3 calibration reads signed matrices and unsigned as-shot neutral" {

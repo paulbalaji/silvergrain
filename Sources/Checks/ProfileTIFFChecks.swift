@@ -48,7 +48,28 @@ extension Checks {
         try FileManager.default.removeItem(at: nef)
         try expect(!FileManager.default.fileExists(atPath: output.path), "failed Nikon ZR export leaves no TIFF")
 
+        let dng = root.appending(path: "leica.dng")
+        try FileManager.default.copyItem(at: jpeg.url, to: dng)
+        record["url"] = dng.absoluteString
+        record["camera"] = "LEICA Q3"
+        record["exif"] = ["iso": 100]
+        record["width"] = 9520
+        record["height"] = 6336
+        let leica = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
+        try expect(leica.profileCamera == .q3, "Leica Q3 menu recognises an ISO 100 DNG")
+        do {
+            try await engine.exportProfileTIFF(leica, profile: .color, resources: root, to: output)
+            throw Failure("Accepted mislabeled DNG")
+        } catch {
+            try expect(error.localizedDescription.contains("Leica Q3 DNG"), "Q3 checks verified camera bytes before profiles")
+        }
+        try FileManager.default.removeItem(at: dng)
+        try expect(!FileManager.default.fileExists(atPath: output.path), "failed Leica Q3 export leaves no TIFF")
+
         let env = ProcessInfo.processInfo.environment
+        if let path = env["Q3_DNG"], let resources = env["Q3_PROFILE_RESOURCES"] {
+            try await checkProfileTIFF(.q3, path: path, resources: resources, engine: engine, output: output)
+        }
         if let path = env["GR3_DNG"], let resources = env["GR3_PROFILE_RESOURCES"] {
             try await checkProfileTIFF(.gr3, path: path, resources: resources, engine: engine, output: output)
         }
@@ -85,6 +106,7 @@ extension Checks {
                       let image = CGImageSourceCreateImageAtIndex(file, 0, nil),
                       let pixels = image.dataProvider?.data else { throw Failure("Missing \(camera.rawValue) TIFF pixels") }
                 let fullSize = switch camera {
+                case .q3: min(image.width, image.height) == 6336 && max(image.width, image.height) == 9520
                 case .gr3: min(image.width, image.height) == 4000 && max(image.width, image.height) == 6000
                 case .zr: image.width == 6048 && image.height == 4032
                 case .iphone: image.width == 6048 && image.height == 8064

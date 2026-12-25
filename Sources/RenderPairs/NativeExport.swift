@@ -173,6 +173,7 @@ enum NativeExport {
         case .gr3SDR, .gr3Import, .gr3ImportDetail: .gr3
         case .zrSDR, .zrImport: .zr
         case .iphoneSDR: .iphone
+        case .q3SDR, .q3Import: .q3
         default: nil
         }
         if let camera {
@@ -191,11 +192,7 @@ enum NativeExport {
             } else if mode.isA7IV {
                 (width, height) = (7008, 4672)
             } else {
-                var geometry = [Double](repeating: 0, count: 17)
-                guard sg_q3_geometry(source, bytes.count, &geometry) else {
-                    throw Failure("Expected a supported full-size Q3 DNG.")
-                }
-                (width, height) = (Int(geometry[0]), Int(geometry[1]))
+                (width, height) = try Imaging.q3Dimensions(source, count: bytes.count)
             }
             var pixels = Data(count: width * height * 8)
             var plain = Data(count: mode == .q3ImportPair ? pixels.count : 0)
@@ -232,14 +229,9 @@ enum NativeExport {
                                                    mode.signedSony, shading?.samples,
                                                    (shading?.samples.count ?? 0) / 5, shading?.zoom ?? false, perturbed)
                             }
-                            if mode.is5D4 {
-                                return sg_5d4_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                                  table.baseAddress, table.count, points, curve.count, mono,
-                                                  mode.isImport, perturbed, mode == .eos5d4ColorDetail)
-                            }
-                            return sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
-                                             table.baseAddress, table.count, points, curve.count, mono,
-                                             mode.isImport, perturbed)
+                            return sg_5d4_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                              table.baseAddress, table.count, points, curve.count, mono,
+                                              mode.isImport, perturbed, mode == .eos5d4ColorDetail)
                         }
                     }
                 }

@@ -476,6 +476,14 @@ pub export fn sg_q3_profile(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .standard, w, h, .srgb, null, false);
 }
 
+fn q3ProfileV2(p: profiles.Profile) bool {
+    return std.mem.eql(u8, p.model, "LEICA Q3") and std.mem.eql(u8, p.name, "Adobe Standard v2");
+}
+
+pub export fn sg_q3_profile_v2(dcp: [*]const u8, len: usize) bool {
+    return q3ProfileV2(profiles.parse(dcp[0..len]) catch return false);
+}
+
 fn supportsLook(name: []const u8) bool {
     return std.mem.eql(u8, name, "Adobe Standard") or std.mem.eql(u8, name, "Adobe Standard v2");
 }
@@ -1246,6 +1254,13 @@ test "round to nearest even" {
     try std.testing.expectEqual(@as(u16, 0), quantize(0.5));
     try std.testing.expectEqual(@as(u16, 2), quantize(1.5));
     try std.testing.expectEqual(@as(u16, 65534), quantize(65534.5));
+}
+
+test "Q3 desktop profiles require the matching Adobe Standard v2 DCP" {
+    try std.testing.expect(!sg_q3_profile_v2("", 0));
+    try std.testing.expect(q3ProfileV2(.{ .model = "LEICA Q3", .name = "Adobe Standard v2" }));
+    try std.testing.expect(!q3ProfileV2(.{ .model = "LEICA Q3", .name = "Adobe Standard" }));
+    try std.testing.expect(!q3ProfileV2(.{ .model = "Other", .name = "Adobe Standard v2" }));
 }
 
 test "Q3 profile rejects an invalid DNG without writing pixels" {

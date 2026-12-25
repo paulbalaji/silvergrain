@@ -124,6 +124,12 @@ All seven tested TIFFs matched the decoded RGB16 values from the [offline fitted
 
 Set `RENDER_PAIRS` to the built executable and run `python -m unittest Scripts.test_reference_render`. Set `Q3_DNG` and `Q3_DCP` for the full-size test.
 
+### Export a controlled Q3 TIFF
+
+The [Leica Q3 profile export](../README.md#export-a-leica-q3-profile-tiff) uses the same 0 EV renderer as `--q3-sdr` below. It requires the full-size 60 MP DNG layout, EXIF orientation 1 or 8, ISO 100–500 and the local **LEICA Q3 Adobe Standard v2** DCP. Silvergrain checks the camera and ISO again in the original and verifies the profile name inside the DCP. A renamed first-generation profile is rejected. The command skips Develop adjustments and crops.
+
+The supported ISO range covers the low-ISO controls. The [high-ISO comparisons](reference-rendering.md#reconstruct-high-iso-q3-adobe-color) missed the Adobe Color targets. Keep these controlled exports separate from untouched imports and from the optional Monochrome replay. For a real desktop test, set `Q3_DNG` and point `Q3_PROFILE_RESOURCES` at Lightroom Classic’s Resources folder before running `Scripts/zig.sh test`.
+
 ### Render a Q3 SDR comparison
 
 For the supported 60 MP Leica Q3 DNG layout, use a matching local

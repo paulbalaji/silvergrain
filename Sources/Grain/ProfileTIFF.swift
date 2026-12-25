@@ -6,23 +6,30 @@ package enum ProfileCamera: String, Sendable {
     case gr3 = "GR III"
     case zr = "Nikon ZR"
     case iphone = "iPhone"
+    case q3 = "Leica Q3"
 
-    func dcpModel(for raw: Data) throws -> String {
+    func profileName(for raw: Data) throws -> String {
         switch self {
-        case .gr3: return "RICOH GR III"
+        case .gr3: return "RICOH GR III Adobe Standard"
+        case .q3:
+            let supported = raw.withUnsafeBytes { bytes in
+                sg_q3_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            }
+            guard supported else { throw Failure("Expected a supported 60 MP Leica Q3 DNG at ISO 100–500.") }
+            return "LEICA Q3 Adobe Standard v2"
         case .zr:
             let supported = raw.withUnsafeBytes { bytes in
                 sg_zr_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
             }
             guard supported else { throw Failure("Expected a supported upright lossless Nikon ZR NEF at ISO 100.") }
-            return "Nikon ZR"
+            return "Nikon ZR Adobe Standard"
         case .iphone:
             return try raw.withUnsafeBytes { bytes in
                 guard let source = bytes.bindMemory(to: UInt8.self).baseAddress,
                       let model = sg_iphone_profile_model(source, bytes.count) else {
                     throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
                 }
-                return "Apple " + String(cString: model)
+                return "Apple " + String(cString: model) + " Adobe Standard"
             }
         }
     }
@@ -33,16 +40,22 @@ package enum ExportProfile: String, CaseIterable, Sendable {
     case monochrome = "Adobe Monochrome"
 
     func read(for camera: ProfileCamera, raw: Data, from resources: URL) throws -> (Data, SDRLook) {
-        let model = try camera.dcpModel(for: raw)
-        let standard = resources.appending(path: "CameraProfiles/Adobe Standard/\(model) Adobe Standard.dcp")
+        let name = try camera.profileName(for: raw)
+        let standard = resources.appending(path: "CameraProfiles/Adobe Standard/\(name).dcp")
         let xmp = resources.appending(path: "Settings/Adobe/Profiles/Adobe Raw/\(rawValue).xmp")
         do {
             let dcp = try Imaging.readCameraFile(standard, limit: 64 << 20)
+            if camera == .q3 {
+                let matched = dcp.withUnsafeBytes { bytes in
+                    sg_q3_profile_v2(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+                }
+                guard matched else { throw Failure("Mismatched Q3 profile.") }
+            }
             let look = try SDRLook(Imaging.readCameraFile(xmp, limit: 1 << 20))
             guard look.name == rawValue else { throw Failure("Mismatched Look.") }
             return (dcp, look)
         } catch {
-            throw Failure("Cannot read matching \(camera.rawValue) Adobe Standard and \(rawValue) profiles from Lightroom Classic.")
+            throw Failure("Cannot read matching \(name) and \(rawValue) profiles from Lightroom Classic.")
         }
     }
 }
@@ -52,6 +65,7 @@ extension Photo {
     package var profileCamera: ProfileCamera? {
         switch (format, camera.trimmingCharacters(in: .whitespacesAndNewlines)) {
         case ("DNG", "RICOH GR III"): .gr3
+        case ("DNG", "LEICA Q3") where (100...500).contains(cameraSettings.iso ?? 0): .q3
         case _ where proRAWCandidate: .iphone
         case ("NEF", "NIKON ZR") where cameraSettings.iso == 100: .zr
         default: nil
@@ -62,11 +76,19 @@ extension Photo {
 extension Imaging {
     package func exportProfileTIFF(_ photo: Photo, profile: ExportProfile, resources: URL, to destination: URL) throws {
         try Task.checkCancellation()
-        guard let camera = photo.profileCamera else { throw Failure("Select one supported GR III DNG, Nikon ZR NEF or iPhone 18 Pro DNG.") }
+        guard let camera = photo.profileCamera else { throw Failure("Select one supported GR III, Leica Q3 or iPhone 18 Pro DNG or Nikon ZR NEF.") }
         try exportOriginalTIFF(photo, to: destination) { raw in
             let (dcp, look) = try profile.read(for: camera, raw: raw, from: resources)
             return try Self.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look)
         }
+    }
+
+    package static func q3Dimensions(_ source: UnsafePointer<UInt8>, count: Int) throws -> (Int, Int) {
+        var geometry = [Double](repeating: 0, count: 17)
+        guard sg_q3_geometry(source, count, &geometry) else {
+            throw Failure("Expected a supported full-size Q3 DNG.")
+        }
+        return (Int(geometry[0]), Int(geometry[1]))
     }
 
     // The app supplies a Look at 0 EV. RenderPairs also measures neutral,
@@ -78,6 +100,8 @@ extension Imaging {
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
             var width = 0, height = 0
             switch camera {
+            case .q3:
+                (width, height) = try q3Dimensions(source, count: bytes.count)
             case .gr3:
                 guard sg_gr3_dimensions(source, bytes.count, &width, &height) else {
                     throw Failure("Expected a supported full-size GR III DNG.")
@@ -98,6 +122,10 @@ extension Imaging {
                             let points = curve.bindMemory(to: UInt8.self).baseAddress
                             let mono = look?.monochrome ?? false
                             switch camera {
+                            case .q3:
+                                return sg_q3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
+                                                 table.baseAddress, table.count, points, curve.count, mono,
+                                                 imported, perturbed)
                             case .gr3:
                                 return sg_gr3_sdr(source, bytes.count, profile, input.count, rgba, width, height,
                                                   table.baseAddress, table.count, points, curve.count, mono,

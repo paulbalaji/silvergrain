@@ -44,7 +44,12 @@ int32_t sg_iphone_import(const uint8_t *raw, size_t len, uint16_t *rgba,
 int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
                       size_t profile_len, uint16_t *rgba, size_t width, size_t height);
 
-// RenderPairs only. Same output layout in single-gamma ProPhoto RGB.
+// Desktop Q3 profile TIFFs require the 60 MP layout at ISO 100 to 500
+// and a matching Adobe Standard v2 DCP. RenderPairs accepts a wider range.
+bool sg_q3_profile_supported(const uint8_t *bytes, size_t len);
+bool sg_q3_profile_v2(const uint8_t *dcp, size_t len);
+
+// Same output layout in single-gamma ProPhoto RGB.
 // Pass a decoded Look table and native Float32 curve pairs together, or
 // zero byte counts for neutral. Monochrome requires a Look. Import requires a colour Look.
 // perturbed selects +1 EV for controlled renders only.
