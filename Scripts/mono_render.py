@@ -1,4 +1,4 @@
-"""Render one SDR Monochrome TIFF from a DNG, Sony α7 IV ARW or Nikon ZR NEF and synthetic controls."""
+"""Render one SDR Monochrome TIFF from a DNG, CR2, ARW or NEF and synthetic controls."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -22,23 +22,38 @@ class _MissingRenderer(ValueError):
     """A camera that uses RenderPairs needs its executable path."""
 
 
+def _iso_100(image, root):
+    # Match the native EXIF reader. tifffile returns the same Python
+    # integer for a LONG with value 100 as for a single SHORT.
+    tag = root.tags.get(34665)
+    if 50706 in root.tags or not tag or tag.dtype != TiffTags.LONG or tag.count != 1:
+        return False
+    image.filehandle.seek(0)
+    exif = TiffImagePlugin.ImageFileDirectory_v2(image.filehandle.read(8))
+    image.filehandle.seek(tag.valueoffset)
+    exif.load(image.filehandle)
+    return exif.tagtype.get(34855) == TiffTags.SHORT and exif.get(34855) == 100
+
+
 def _mode(raw):
     with tifffile.TiffFile(raw) as image:
         root = image.pages[0] if image.pages else None
         model = root.tags.valueof(272) if root is not None else None
         if model == profile_render.canon.MODEL and 50706 in root.tags:
             return "--r6-dng"
+        if model == "Canon EOS 5D Mark IV":
+            # RenderPairs validates the primary mosaic for both standard
+            # and Dual Pixel CR2s. Its low-ISO treatment requires orientation 1.
+            orientation = root.tags.get(274)
+            image.filehandle.seek(0)
+            if (image.filehandle.read(12) == b"II*\x00\x10\x00\x00\x00CR\x02\x00"
+                    and orientation and orientation.dtype == TiffTags.SHORT and orientation.count == 1
+                    and orientation.value == 1 and _iso_100(image, root)):
+                return "--5d4-sdr"
+            raise ValueError("Expected an upright ISO 100 EOS 5D Mark IV CR2")
         if model == "NIKON ZR":
-            # The native contrast pass requires a single SHORT. tifffile
-            # returns the same Python integer for a LONG with value 100.
-            tag = root.tags.get(34665)
-            if 50706 not in root.tags and tag and tag.dtype == TiffTags.LONG and tag.count == 1:
-                image.filehandle.seek(0)
-                exif = TiffImagePlugin.ImageFileDirectory_v2(image.filehandle.read(8))
-                image.filehandle.seek(tag.valueoffset)
-                exif.load(image.filehandle)
-                if exif.tagtype.get(34855) == TiffTags.SHORT and exif.get(34855) == 100:
-                    return "--zr-sdr"
+            if _iso_100(image, root):
+                return "--zr-sdr"
             raise ValueError("Expected a lossless ISO 100 Nikon ZR NEF")
         if model == "ILCE-7M4":
             # The root compression describes the preview. RenderPairs validates
@@ -56,7 +71,8 @@ def _mode(raw):
         "iPhone 18 Pro": "--iphone-sdr",
     }.get(model)
     if mode is None:
-        raise ValueError("Expected a Q3, GR III, R6 Mark III or iPhone 18 Pro DNG, Sony α7 IV ARW or Nikon ZR NEF")
+        raise ValueError("Expected a Q3, GR III, R6 Mark III or iPhone 18 Pro DNG, "
+                         "EOS 5D Mark IV CR2, Sony α7 IV ARW or Nikon ZR NEF")
     return mode
 
 
@@ -78,7 +94,7 @@ def render(raw, dcp, profile, output, *, renderer=None, measured_tone, hue_chart
     if output.suffix.lower() not in (".tif", ".tiff"):
         raise ValueError("Expected a TIFF destination")
     if not raw.is_file():
-        raise ValueError("Expected a regular DNG, ARW or NEF file")
+        raise ValueError("Expected a regular DNG, CR2, ARW or NEF file")
     mode = _mode(raw)
     if mode != "--r6-dng" and renderer is None:
         raise _MissingRenderer("Supply --renderer for this camera")
@@ -100,14 +116,15 @@ def render(raw, dcp, profile, output, *, renderer=None, measured_tone, hue_chart
             subprocess.run([*command, native, profile, *exposure], check=True)
         look_replay.replay(neutral, hue, args, samples, monochrome=True, weights=weights)
         mono_detail.render(hue, output, replay=True, linear=native,
-                           shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr", r6=mode == "--r6-dng")
+                           shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr",
+                           r6=mode == "--r6-dng", five_d=mode == "--5d4-sdr")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("raw", type=Path, help="Q3, GR III or iPhone 18 Pro DNG, converted EOS R6 Mark III "
-                                              "ISO 100 DNG, upright lossless ISO 100 Nikon ZR NEF, "
-                                              "or α7 IV ARW "
+                                              "ISO 100 DNG, upright full-size ISO 100 EOS 5D Mark IV CR2, "
+                                              "upright lossless ISO 100 Nikon ZR NEF, or α7 IV ARW "
                                               "(lossless ISO 100 or compressed ISO 250)")
     parser.add_argument("dcp", type=Path)
     parser.add_argument("profile", type=Path, help="Local Adobe Monochrome XMP")

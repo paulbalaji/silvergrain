@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import call, patch
 
-from PIL import Image
+from PIL import Image, TiffImagePlugin
 
 if __package__:
     from . import mono_render
@@ -28,7 +28,7 @@ class MonoRenderTests(unittest.TestCase):
         self.profile = root / "mono.xmp"
         self.options = dict(renderer=root / "RenderPairs", hue_chart=root / "chart", measured_tone=root / "tone")
 
-    def source(self, model, compression=None, iso=None, *, dng=False):
+    def source(self, model, compression=None, iso=None, *, dng=False, orientation=1):
         tags = {272: model}
         if model == "NIKON ZR":
             self.raw = self.raw.with_suffix(".NEF")
@@ -43,6 +43,16 @@ class MonoRenderTests(unittest.TestCase):
             tags[34665] = {34855: iso}
         if dng:
             tags[50706] = bytes((1, 4, 0, 0))
+        if model == "Canon EOS 5D Mark IV":
+            # A CR2 starts IFD0 at byte 16. Only the routing metadata is
+            # needed here, as RenderPairs owns the mosaic checks.
+            self.raw = self.raw.with_suffix(".CR2")
+            header = bytes.fromhex("49492a00 10000000 43520200 00000000")
+            page = TiffImagePlugin.ImageFileDirectory_v2()
+            page.update({256: 1, 257: 1, 271: "Canon", 273: 0, 274: orientation, 279: 1})
+            page.update(tags)
+            self.raw.write_bytes(header + page.tobytes(offset=16) + b"\0")
+            return
         Image.new("L", (8, 8)).save(self.raw, format="TIFF", tiffinfo=tags)
 
     def render(self, **options):
@@ -81,25 +91,43 @@ class MonoRenderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ARW"):
             self.render()
 
-    def test_zr_requires_iso_100_and_original_nef(self):
-        for iso, converted in (
-            (None, False), (200, False), (100.0, False), ((100, 200), False), (100, True),
-        ):
-            with self.subTest(iso=iso, converted=converted):
-                self.source("NIKON ZR", iso=iso, dng=converted)
-                with self.assertRaisesRegex(ValueError, "NEF"):
+    def test_5d4_requires_upright_cr2_before_calibration(self):
+        model = "Canon EOS 5D Mark IV"
+        self.source(model, iso=100, orientation=8)
+        with self.assertRaisesRegex(ValueError, "CR2"):
+            self.render()
+        self.source(model, iso=100)
+        data = self.raw.read_bytes()
+        for original, replacement in ((b"CR\x02\0", b"CR\x01\0"),  # Wrong CR2 version.
+                                      (b"\x12\x01\x03\0", b"\x12\x01\x04\0")):  # LONG orientation.
+            with self.subTest(field=original):
+                self.assertEqual(data.count(original), 1)
+                self.raw.write_bytes(data.replace(original, replacement))
+                with self.assertRaisesRegex(ValueError, "CR2"):
                     self.render()
 
-    def test_zr_rejects_long_iso_even_at_100(self):
-        # Pillow writes an unsigned LONG for this value. Keep its type and
-        # change only the little-endian scalar in the synthetic EXIF IFD.
-        self.source("NIKON ZR", iso=65536)
-        data = self.raw.read_bytes()
-        entry = bytes.fromhex("2788 0400 01000000 00000100")
-        self.assertEqual(data.count(entry), 1)
-        self.raw.write_bytes(data.replace(entry, entry[:-4] + (100).to_bytes(4, "little")))
-        with self.assertRaisesRegex(ValueError, "NEF"):
-            self.render()
+    def test_zr_and_5d4_require_originals_at_iso_100(self):
+        for model, kind in (("NIKON ZR", "NEF"), ("Canon EOS 5D Mark IV", "CR2")):
+            for iso, converted in (
+                (None, False), (200, False), (6400, False), (100.0, False), ((100, 200), False), (100, True),
+            ):
+                with self.subTest(model=model, iso=iso, converted=converted):
+                    self.source(model, iso=iso, dng=converted)
+                    with self.assertRaisesRegex(ValueError, kind):
+                        self.render()
+
+    def test_zr_and_5d4_reject_long_iso_even_at_100(self):
+        for model, kind in (("NIKON ZR", "NEF"), ("Canon EOS 5D Mark IV", "CR2")):
+            with self.subTest(model=model):
+                # Pillow writes an unsigned LONG for this value. Keep its type and
+                # change only the little-endian scalar in the synthetic EXIF IFD.
+                self.source(model, iso=65536)
+                data = self.raw.read_bytes()
+                entry = bytes.fromhex("2788 0400 01000000 00000100")
+                self.assertEqual(data.count(entry), 1)
+                self.raw.write_bytes(data.replace(entry, entry[:-4] + (100).to_bytes(4, "little")))
+                with self.assertRaisesRegex(ValueError, kind):
+                    self.render()
 
     def test_only_converted_r6_files_can_skip_renderpairs(self):
         self.options.pop("renderer")
@@ -148,7 +176,8 @@ class MonoRenderTests(unittest.TestCase):
                     call(frame, self.dcp, native, monochrome_profile=self.profile, **settings),
                 ])
                 self.assertEqual(len({neutral, native, hue}), 3)
-                detail.assert_called_with(hue, self.out, replay=True, linear=native, shadows=False, zr=False, r6=True)
+                detail.assert_called_with(hue, self.out, replay=True, linear=native,
+                                          shadows=False, zr=False, r6=True, five_d=False)
                 self.assertFalse(neutral.parent.exists())
 
             replay.reset_mock()
@@ -183,6 +212,7 @@ class MonoRenderTests(unittest.TestCase):
                 ("ILCE-7M4", "--a7iv-sdr", 32767, 250),
                 ("ILCE-7M4", "--a7iv-sdr", 7, 100),
                 ("NIKON ZR", "--zr-sdr", None, 100),
+                ("Canon EOS 5D Mark IV", "--5d4-sdr", None, 100),
             ):
                 self.source(model, *sensor)
                 for ev in (False, True):
@@ -202,7 +232,8 @@ class MonoRenderTests(unittest.TestCase):
                     ])
                     replay.assert_called_with(neutral, hue, args, "samples", monochrome=True, weights="weights")
                     detail.assert_called_with(hue, self.out, replay=True, linear=native,
-                                              shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr", r6=False)
+                                              shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr",
+                                              r6=False, five_d=mode == "--5d4-sdr")
 
             replay.reset_mock()
             detail.reset_mock()

@@ -1007,13 +1007,14 @@ We rejected the shadow change. Keep the replay experimental.
 Use this offline SDR experiment with the [hue chart](#measure-monochrome-by-hue-before-tone)
 and measured tone ramp from the same Lightroom release, process and build.
 The subject needs no Lightroom export. Supply a matching local Adobe
-Standard DCP for the GR III, EOS R6 Mark III, Nikon ZR, Sony ILCE-7M4
+Standard DCP for the GR III, EOS R6 Mark III, EOS 5D Mark IV, Nikon ZR, Sony ILCE-7M4
 or iPhone rear module. Use
 Adobe Standard v2 for the Q3. Use the calibration’s Adobe Monochrome XMP
 and choose a new TIFF path.
 
 Use a supported Q3, GR III or iPhone 18 Pro DNG, an upright lossless
-Nikon ZR NEF at ISO 100 or an upright full-size Sony α7 IV ARW. For Sony
+Nikon ZR NEF at ISO 100, an upright full-size EOS 5D Mark IV CR2 at ISO 100
+or an upright full-size Sony α7 IV ARW. For Sony
 the script accepts lossless ISO 100 and compressed ARW2 at ISO 250. The [ISO 12800 calibration](raw-profiles.md#calibrate-an-offline-sony-monochrome-replay)
 is a separate experiment.
 
@@ -1021,9 +1022,10 @@ For a [converted EOS R6 Mark III DNG](#compare-monochrome-on-converted-r6-mark-i
 use the LibRaw command below instead. It reads the mosaic and calibration
 from the same file.
 
-To build RenderPairs for the other five cameras, run the neutral command for the
+To build RenderPairs for the other six cameras, run the neutral command for the
 [Q3](raw-profiles.md#render-a-q3-sdr-comparison),
 [GR III](raw-profiles.md#render-a-gr-iii-sdr-comparison),
+[EOS 5D Mark IV](raw-profiles.md#render-a-5d-mark-iv-sdr-comparison),
 [Nikon ZR](raw-profiles.md#render-a-nikon-zr-sdr-comparison),
 [α7 IV](raw-profiles.md#render-a-sony-sdr-comparison) or
 [iPhone](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison).
@@ -1040,7 +1042,8 @@ The script keeps intermediate TIFFs in a temporary directory and writes
 a grayscale ProPhoto RGB16 TIFF. The Q3, GR III, R6 Mark III and α7 IV use the
 paired replay above. The iPhone 18 Pro linear DNG path also adjusts smooth
 shadows. The [Nikon ZR](#compare-fine-detail-on-the-nikon-zr) keeps
-its native contrast and adjusts fine detail. All six approximate
+its native contrast and adjusts fine detail. The [5D Mark IV](#compare-monochrome-on-eos-5d-mark-iv-files)
+keeps native fine detail and adjusts broader tones. All seven approximate
 the profile’s +8 Clarity. The app and import paths are unchanged.
 
 On iPhone, the extra correction applies where the smoothed hue projection
@@ -1158,6 +1161,52 @@ The compressed frame's neutral exports varied slightly across batches.
 We measured each profile change against neutral from its own batch.
 The Monochrome repeats matched exactly. These results cover six originals
 and do not establish performance at other sensitivities.
+
+#### Compare Monochrome on EOS 5D Mark IV files
+
+Use the command above with a full-size, upright ISO 100 CR2. It reads the
+primary image of a standard or Dual Pixel RAW. Both inputs use
+`--5d4-sdr` at the requested exposure. Reduced RAW and high ISO files
+are outside this comparison.
+
+The ordinary paired replay softened detail and sometimes raised highlight
+error. On dkamera 04 at 0 EV, Y RMSE rose from 0.00851 to 0.01521.
+Instead, smooth the difference in L\* between the paired replay and native
+Monochrome with a separable [1, 2, 1] / 4 filter. Reflect at the frame
+edges. Add that difference to native L\*, fading to zero from 56 to 96
+to preserve highlight detail. Also fade to zero from native grey code
+2048 to black. Retain the native black and white masks. Y RMSE on that
+frame fell to 0.00833.
+
+We tested raw.pixls.us 983 and 980 and dkamera 01 to 05 at both exposures.
+At +1 EV, Lightroom changed 4,488,807 pixels on dkamera 03 between batches,
+so we excluded that comparison. We kept the settings fixed for
+[seven further photographs](raw-profiles.md#check-seven-more-5d-mark-iv-files-at-iso-100)
+at 0 EV. Each comparison covers 6,720 × 4,480 pixels. All 20 had exact
+Monochrome repeats, passed all nine registration checks and met the
+frame targets before and after. We averaged the scores within each set.
+
+| Controlled SDR | Frames | Mean ΔE00 native | Replay | p95 ΔE00 native | Replay | Y SSIM native | Replay |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial 0 EV | 7 | 0.66807 | 0.51945 | 1.68963 | 1.34946 | 0.994764 | 0.996332 |
+| Initial +1 EV | 6 | 0.77915 | 0.58513 | 2.00217 | 1.43608 | 0.993549 | 0.995572 |
+| Additional 0 EV | 7 | 0.47773 | 0.38731 | 1.55065 | 1.26672 | 0.996358 | 0.997557 |
+
+Every frame improved on all three scores, Y RMSE and the number of pixels
+with ΔE00 ≥ 3. That count fell from 2,990,109 to 1,183,060 of 602,112,000.
+Mean absolute Y gradient error and missed, reversed and spurious edges
+fell on every frame at both native size and 4 × 4 pooling. Local losses
+remain. Below Y 0.01, missed single-pixel transitions rose from 25,188
+to 26,980 of 16,298,843 strong pairs. Holding shadows fixed through L\* 16
+removed this increase but raised pooled gradient error on dkamera 05.
+
+Only 17 comparisons also had a repeatable, aligned neutral reference.
+Mean RMS error in the profile change fell from 0.951 to 0.767 L\*.
+On Photography Blog 42, changes below 0.25 L\* in magnitude rose from
+146,876 to 179,414 of 9,545,083 changes stronger than 1 L\* in Lightroom.
+On that frame 160,432 pixels gained a change of at least 0.25 L\* in
+the right direction and 3,116 lost one.
+
 
 #### Compare Monochrome on converted R6 Mark III files
 

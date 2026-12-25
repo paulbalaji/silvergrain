@@ -109,7 +109,28 @@ def _zr_strips(hue, native, table):
         yield np.repeat(grey[..., None], 3, axis=-1).tobytes()
 
 
-def render(source, output, *, replay=False, canon_orientation=None, linear=None, shadows=False, zr=False, r6=False):
+def _five_d_strips(gray, native, table):
+    """Transfer the smooth replay difference, preserving the CR2 detail and highlight shoulder."""
+    for y in range(0, len(gray), 128):
+        end = min(len(gray), y + 128)
+        rows = slice(max(0, y - 1), end + 1)
+        pad = ((int(y == 0), int(end == len(gray))), (1, 1))
+        delta = np.pad(table[gray[rows]] - table[native[rows]], pad, mode="reflect")
+        delta = (delta[:-2] + 2 * delta[1:-1] + delta[2:]) / 4
+        delta = (delta[:, :-2] + 2 * delta[:, 1:-1] + delta[:, 2:]) / 4
+        base = native[y:end]
+        light = table[base]
+        # Neighbours can reintroduce a correction next to a clipped pixel.
+        light += delta * np.minimum(1, base / 2048) * np.clip((96 - light) / 40, 0, 1)
+        proposed = prophoto.encode(np.where(light > 8, ((light + 16) / 116)**3, light * 27 / 24389))
+        keep = (base == 0) | (base == 65535) | (proposed == 0) | (proposed == 65535)
+        yield np.repeat(np.where(keep, base, proposed)[..., None], 3, axis=-1).tobytes()
+
+
+def render(source, output, *, replay=False, canon_orientation=None, linear=None,
+           shadows=False, zr=False, r6=False, five_d=False):
+    if five_d and (linear is None or shadows or zr or r6):
+        raise ValueError("5D detail requires a paired replay without other camera corrections")
     if r6 and (linear is None or shadows or zr):
         raise ValueError("R6 detail requires a paired replay without other camera corrections")
     if zr and (linear is None or shadows):
@@ -145,7 +166,7 @@ def render(source, output, *, replay=False, canon_orientation=None, linear=None,
         kernel.restype = ct.c_int
         if kernel(light, light.size, width, height):
             raise ValueError("Cannot filter monochrome detail")
-        if canon:
+        if canon or five_d:
             gray = np.empty((height, width), dtype=np.uint16)
         for y in range(0, height, 128):
             end = min(height, y + 128)
@@ -169,11 +190,17 @@ def render(source, output, *, replay=False, canon_orientation=None, linear=None,
                 # Fade over 1/32 of the encoded range at each end.
                 gain = np.minimum(1, np.minimum(base, 65535 - base) / 2048)
                 blended = np.rint(base + gain * (proposed.astype(float) - base)).astype(np.uint16)
+                if five_d:
+                    gray[y:end] = blended
+                    continue
                 pixels = np.repeat(blended[..., None], 3, axis=-1)
             if canon:
                 gray[y:end] = _canon_strip(pixels[..., 0], y == 0, end == height)
             else:
                 yield pixels.tobytes()
+        if five_d:
+            del light
+            yield from _five_d_strips(gray, linear[..., 0], table)
         if canon:
             corrected = _canon_phase(gray, canon_orientation)
             for y in range(0, height, 128):

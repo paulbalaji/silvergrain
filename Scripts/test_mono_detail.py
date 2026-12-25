@@ -183,6 +183,38 @@ class MonoDetailTests(unittest.TestCase):
                     np.testing.assert_array_equal(actual == endpoint, linear == endpoint)
                 self.output.unlink()
 
+    def test_five_d_transfers_only_smoothed_difference_across_strips(self):
+        y, x = np.indices((257, 53))
+        base = ((x * 1397 + y * 813) % 65536).astype(np.uint16)
+        base[127:130, :6] = [0, 1, 1024, 2048, 65534, 65535]
+        native = np.repeat(base[..., None], 3, axis=-1)
+        hue = np.roll(native, 2, axis=0)
+        self.write(hue)
+        path = self.source.with_name("linear.tif")
+        tifffile.imwrite(path, native, photometric="rgb", iccprofile=self.icc, metadata=None)
+        mono_detail.render(self.source, self.output, replay=True, linear=path)
+        paired = prophoto.read_tiff(self.output)
+        self.output.unlink()
+        mono_detail.render(self.source, self.output, replay=True, linear=path, five_d=True)
+        actual = prophoto.read_tiff(self.output)
+
+        lab = prophoto.lab(native)
+        light = lab[..., 0]
+        delta = prophoto.lab(paired)[..., 0] - light
+        windows = np.lib.stride_tricks.sliding_window_view(np.pad(delta, 1, mode="reflect"), (3, 3))
+        smooth = np.einsum("ijab,ab->ij", windows, np.outer([1, 2, 1], [1, 2, 1])) / 16
+        gain = np.interp(base, [0, 2048], [0, 1]) * np.interp(light, [56, 96], [1, 0])
+        lab[..., 0] += smooth * gain
+        expected = prophoto.from_lab(lab, native)
+        np.testing.assert_allclose(actual, expected, atol=1, rtol=0)
+        np.testing.assert_array_equal(actual[..., :2], actual[..., 1:])
+        self.assertEqual(self.icc, prophoto.reference_icc(self.output, native.shape))
+        for row in (127, 128, 255, 256):
+            self.assertTrue(np.any(actual[row] != native[row]))
+        np.testing.assert_array_equal(actual[base >= 63000], native[base >= 63000])
+        for code in (0, 65535):
+            np.testing.assert_array_equal(actual == code, native == code)
+
     def test_r6_tapers_only_shadow_darkening_and_preserves_native_endpoints(self):
         levels = np.array([10., 20., 30., 40., 50.])
         codes = prophoto.encode(((levels + 16) / 116)**3)
@@ -210,14 +242,15 @@ class MonoDetailTests(unittest.TestCase):
         for code in (0, 65535):
             np.testing.assert_array_equal(result == code, native == code)
 
-    def test_r6_requires_a_paired_replay_without_other_camera_corrections(self):
+    def test_paired_canon_replay_requires_baseline_and_exclusive_correction(self):
         self.write(np.full((32, 32, 3), 19000, dtype=np.uint16))
-        options = dict(replay=True, linear=self.source, r6=True)
+        options = dict(replay=True, linear=self.source)
         with patch.object(mono_detail.profile_render, "_library") as library:
-            for change in (dict(linear=None), dict(replay=False), dict(shadows=True),
-                           dict(zr=True), dict(canon_orientation=1)):
-                with self.subTest(change=change), self.assertRaises(ValueError):
-                    mono_detail.render(self.source, self.output, **(options | change))
+            for camera in (dict(r6=True), dict(five_d=True)):
+                for change in (dict(linear=None), dict(replay=False), dict(shadows=True),
+                               dict(zr=True), dict(canon_orientation=1), dict(r6=True, five_d=True)):
+                    with self.subTest(camera=camera, change=change), self.assertRaises(ValueError):
+                        mono_detail.render(self.source, self.output, **(options | camera | change))
             library.assert_not_called()
         self.assertFalse(self.output.exists())
 
