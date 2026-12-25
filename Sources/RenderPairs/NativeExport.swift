@@ -60,8 +60,8 @@ enum NativeExport {
         let arguments = arguments.dropLast(perturbed ? 1 : 0)
         let monoNeutral = mode == .iphoneSDR && arguments.last == "--mono-neutral"
         if monoNeutral {
-            guard perturbed && arguments.count == 4 && !arguments.contains("--perturbed") else {
-                throw Failure("Expected --iphone-sdr ORIGINAL.DNG PROFILE.dcp NEW.tif --mono-neutral --perturbed")
+            guard arguments.count == 4 && !arguments.contains("--perturbed") else {
+                throw Failure("Expected --iphone-sdr ORIGINAL.DNG PROFILE.dcp NEW.tif --mono-neutral [--perturbed]")
             }
         } else if embedded {
             guard arguments.count == 2 && !arguments.contains("--perturbed") else {

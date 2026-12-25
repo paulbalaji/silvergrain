@@ -163,19 +163,19 @@ pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Ta
     return curves.applyTone(rgb, @as(f64, 0.5), shoulder);
 }
 
-/// Measured +1 EV iPhone neutral and Adobe Color only. Use the same
+/// Measured iPhone neutral and Adobe Color only. Use the same
 /// curve for the two renders so the Look sees the corrected highlights.
 pub const PhoneShoulder = struct {
     knee: f64,
     width: f64,
     inset: f64,
 
-    pub fn init(neutral: RGB, ramp: f64) PhoneShoulder {
-        // The three measured peak gains range from 3.17 to 40.37.
+    pub fn init(neutral: RGB, ramp: f64, perturbed: bool) PhoneShoulder {
+        // The measured peak gains at 0 and +1 EV range from 1.59 to 40.37.
         // Limit the fit, leaving the actual exposure gain untouched.
         const peak = @min(40, ramp / @min(neutral[0], neutral[1], neutral[2]));
-        const knee = 0.2 + peak / 512;
-        return .{ .knee = knee, .width = 1 - knee + 0.625 / (peak * peak), .inset = @min(0.5, 2 / peak) };
+        const knee = if (perturbed) 0.2 + peak / 512 else 0.25;
+        return .{ .knee = knee, .width = 1 - knee + 0.625 / (peak * peak), .inset = if (perturbed) @min(0.5, 2 / peak) else 0 };
     }
 
     fn eval(self: PhoneShoulder, x: f64) f64 {
@@ -188,7 +188,15 @@ pub const PhoneShoulder = struct {
         return @min(1, target);
     }
 
+    // At 0 EV avoid lifting the exposed peak above the fixed response.
+    // The upper tail already approaches sensor white on the lower gains.
+    fn standard(self: PhoneShoulder, x: f64) f64 {
+        const fixed = shoulder(0.5, x);
+        return fixed + 0.5 * @min(0, self.eval(x) - fixed);
+    }
+
     fn apply(self: PhoneShoulder, rgb: RGB) RGB {
+        if (self.inset == 0) return curves.applyTone(rgb, self, standard);
         const lo = @min(rgb[0], rgb[1], rgb[2]);
         const hi = @max(rgb[0], rgb[1], rgb[2]);
         if (hi <= self.knee) return rgb;
@@ -436,14 +444,14 @@ test "extended shoulder is tangent to the final patch and still reaches white" {
 }
 
 test "iPhone plus one holds the toe and rolls equal channels toward white" {
-    const curve = PhoneShoulder.init(.{ 0.75, 1, 0.875 }, 3);
+    const curve = PhoneShoulder.init(.{ 0.75, 1, 0.875 }, 3, true);
     const shadow: RGB = .{ 0, 0.15, curve.knee };
     try std.testing.expectEqual(shadow, curve.apply(shadow));
     const mid = curve.apply(@splat(0.7));
     for (mid) |v| try std.testing.expectApproxEqAbs(0.6133044836177226, v, 1e-14);
 
-    const high = PhoneShoulder.init(@splat(1), 40);
-    try std.testing.expectEqual(high, PhoneShoulder.init(.{ 0.8, 1, 1 }, 36));
+    const high = PhoneShoulder.init(@splat(1), 40, true);
+    try std.testing.expectEqual(high, PhoneShoulder.init(.{ 0.8, 1, 1 }, 36, true));
     for ([_]PhoneShoulder{ curve, high }) |fit| {
         var previous: f64 = 0;
         for (0..4097) |i| {
@@ -458,7 +466,7 @@ test "iPhone plus one holds the toe and rolls equal channels toward white" {
 }
 
 test "iPhone plus one preserves the middle channel fraction, ties and ordering" {
-    const curve = PhoneShoulder.init(@splat(1), 4);
+    const curve = PhoneShoulder.init(@splat(1), 4, true);
     for ([_]RGB{ .{ 0.4, 0.9, 2.4 }, .{ 0.3, 0.3, 0.85 }, .{ 0.4, 0.6, 0.6 } }) |input| {
         const out = curve.apply(input);
         const t = (input[1] - input[0]) / (input[2] - input[0]);
@@ -470,4 +478,25 @@ test "iPhone plus one preserves the middle channel fraction, ties and ordering" 
     const expected: RGB = .{ 0.4141361612842593, 0.5393810186308243, 0.9151155906705195 };
     const sample = curve.apply(.{ 0.4, 0.9, 2.4 });
     for (sample, expected) |v, ref| try std.testing.expectApproxEqAbs(ref, v, 1e-14);
+}
+
+test "iPhone zero EV limits compression to the darker response, including at high baseline gain" {
+    const wide = PhoneShoulder.init(@splat(1), 1.7, false);
+    const main = PhoneShoulder.init(@splat(1), 20, false);
+    const plus_one = PhoneShoulder.init(@splat(1), 20, true);
+    for ([_]PhoneShoulder{ wide, main }) |curve| {
+        const toe: RGB = .{ 0, 0.25, 0.125 };
+        try std.testing.expectEqual(toe, curve.apply(toe));
+        var previous: f64 = 0;
+        for (0..4097) |i| {
+            const x = @as(f64, @floatFromInt(i)) / 128;
+            const out = curve.apply(@splat(x));
+            try std.testing.expect(out[0] >= previous and out[0] <= shoulder(0.5, x));
+            previous = out[0];
+        }
+    }
+    const mid: RGB = @splat(0.5);
+    try std.testing.expect(main.apply(mid)[0] < wide.apply(mid)[0]);
+    try std.testing.expect(main.apply(mid)[0] != plus_one.apply(mid)[0]);
+    try std.testing.expectEqual(shoulder(0.5, 2), wide.apply(@splat(2))[0]);
 }

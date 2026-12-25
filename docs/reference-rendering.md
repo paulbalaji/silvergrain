@@ -710,13 +710,13 @@ changes below 0.25 units as missed. These counts can overlap.
 
 | Rear camera | Color unchanged RMS | Color rendered RMS | Mono unchanged RMS | Mono rendered RMS |
 | --- | ---: | ---: | ---: | ---: |
-| Main | 1.8155 | 0.2297 | 3.3206 | 1.0904 |
-| Ultra wide | 1.8025 | 0.3522 | 4.2759 | 0.7167 |
-| Telephoto | 1.6809 | 0.2293 | 4.3386 | 0.9146 |
+| Main | 1.8155 | 0.2016 | 3.3206 | 1.0586 |
+| Ultra wide | 1.8025 | 0.3511 | 4.2759 | 0.7124 |
+| Telephoto | 1.6809 | 0.2285 | 4.3386 | 0.9142 |
 
 These are the [offline linear DNG renders](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison)
 at zero exposure adjustment. Each comparison used 48,771,072 pixels.
-On Main, 664,031 of 38,367,485 strong Monochrome changes reversed
+On Main, 609,171 of 38,367,485 strong Monochrome changes reversed
 direction. The renderer omits the profile's +8 Clarity. Adding local
 contrast with a 33 × 33 mean lowered RMS on all three frames, but
 36 of 72 luminance gradient checks worsened. The renderer keeps
@@ -847,18 +847,18 @@ restoring the profile all matched their respective controls exactly.
 
 | Rear camera | EV | Normal error RMS (L\*) | Cancelled error RMS (L\*) | Clarity RMS (L\*) | Cross term (L\*²) | Reversed pixels | Reversed with reference change |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Main | 0 | 1.0904 | 1.0247 | 0.9124 | -0.6937 | 664,031 | 88,374 |
+| Main | 0 | 1.0586 | 1.0320 | 0.9124 | -0.7769 | 609,171 | 68,797 |
 | Main | +1 | 1.0270 | 1.3564 | 0.9893 | -1.7639 | 742,291 | 181,517 |
-| Ultra wide | 0 | 0.7167 | 0.6927 | 0.6568 | -0.3976 | 85,695 | 10,643 |
+| Ultra wide | 0 | 0.7124 | 0.6946 | 0.6568 | -0.4062 | 85,251 | 10,595 |
 | Ultra wide | +1 | 1.0069 | 1.2100 | 0.7912 | -1.0763 | 352,108 | 55,032 |
-| Telephoto | 0 | 0.9146 | 0.6861 | 0.6101 | -0.0063 | 112,031 | 56,110 |
+| Telephoto | 0 | 0.9142 | 0.6943 | 0.6101 | -0.0185 | 112,031 | 56,110 |
 | Telephoto | +1 | 1.1180 | 0.6450 | 0.8047 | 0.1863 | 32,680 | 15,839 |
 
-The +1 EV rows use the [gain-dependent neutral shoulder](raw-profiles.md#check-iphone-neutral-at-1-ev)
+Both exposures use the [gain-dependent neutral shoulder](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison)
 and unchanged Monochrome renders. Adding the exact reference change
 would reduce reversals in every row but raise RMS error on Main and
 Ultra wide at +1 EV. Compared with the old neutral, this diagnostic
-increased telephoto reversals after adding the reference change from
+increased +1 EV telephoto reversals after adding the reference change from
 15,716 to 15,839. The desktop renderer does not use this correction.
 
 ### Measure Monochrome by hue before tone
@@ -1007,19 +1007,19 @@ Clarity and leaves the native renderer and desktop app unchanged.
 
 #### Check the native iPhone Monochrome baseline
 
-For the +1 EV hue and detail replay, use the fixed-shoulder neutral
+For the iPhone hue and detail replay, use the fixed-shoulder neutral
 that matches the Monochrome calibration. `Scripts/mono_render.py`
 selects it automatically. To supply the input to `look_replay.py`
-directly, use this command.
+directly, use this command. For 0 EV omit only `--perturbed`.
 
 ```sh
 Scripts/zig.sh render -- --iphone-sdr "$raw" "$dcp" mono-neutral.tif --mono-neutral --perturbed
 ```
 
-Using the new Color control instead raised main-camera p95 ΔE00
+At +1 EV, using the new Color control raised main-camera p95 ΔE00
 from 1.234 to 1.256 and the count at ΔE00 ≥ 3 from 491 to 853.
 For the [profile effect](#measure-the-change-from-neutral), keep using
-the regular +1 EV neutral. At 0 EV both experiments use the same neutral.
+the regular neutral at the matching exposure.
 
 Repeat the paired replay with `--iphone-sdr` neutral and Monochrome
 renders from three public iPhone 18 Pro linear DNGs. Each rear camera

@@ -113,7 +113,7 @@ def render(raw, dcp, profile, output, *, renderer=None, measured_tone, hue_chart
             command = [renderer.resolve(), mode, raw, dcp]
             exposure = ["--perturbed"] if perturbed else []
             # The iPhone hue replay was calibrated with the fixed shoulder used by native Monochrome.
-            control = ["--mono-neutral"] if perturbed and mode == "--iphone-sdr" else []
+            control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
             subprocess.run([*command, neutral, *control, *exposure], check=True)
             subprocess.run([*command, native, profile, *exposure], check=True)
         look_replay.replay(neutral, hue, args, samples, monochrome=True, weights=weights)

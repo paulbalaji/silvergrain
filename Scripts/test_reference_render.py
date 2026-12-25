@@ -358,8 +358,8 @@ class SDRTests(unittest.TestCase):
         raw.write_bytes(b"invalid")
         dcp.write_bytes(b"invalid")
         args = [raw, dcp, self.root / "mono-neutral.tif"]
-        self.assertIn(b"--mono-neutral --perturbed", self.reject(*args, "--mono-neutral"))
-        self.assertIn(b"--mono-neutral --perturbed", self.reject(*args, "look.xmp", "--mono-neutral", "--perturbed"))
+        self.assertIn(message, self.reject(*args, "--mono-neutral"))
+        self.assertIn(b"--mono-neutral [--perturbed]", self.reject(*args, "look.xmp", "--mono-neutral", "--perturbed"))
         self.assertIn(message, self.reject(*args, "--mono-neutral", "--perturbed"))
 
     @unittest.skipUnless(os.getenv("IPHONE_DNG") and os.getenv("IPHONE_DCP"),

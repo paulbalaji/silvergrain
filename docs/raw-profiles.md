@@ -4330,7 +4330,12 @@ illuminant with the two embedded colour matrices, then projects it
 through the matching DCP matrices and restores AnalogBalance. The
 estimated temperatures were 5,333 K, 5,161 K and 5,335 K in camera
 order. The renderer uses each file’s baseline exposure, automatic black
-estimate and fitted SDR response. At 0 EV the highlight shoulder is fixed.
+estimate and fitted SDR response. At 0 EV the neutral and Adobe Color
+renders start compressing highlights at one quarter of the linear
+range. Above that point, blend the gain-dependent response halfway
+toward the fixed shoulder wherever the new response is darker.
+Monochrome keeps the fixed shoulder, as does the separate neutral
+input to the [paired Monochrome replay](reference-rendering.md#check-the-native-iphone-monochrome-baseline).
 
 Each row covers 48,771,072 pixels. All 81 required and 693 additional
 registration tiles matched at zero displacement. The nine renders
@@ -4338,15 +4343,22 @@ repeated exactly in RGB16.
 
 | Rear camera | Controlled profile | Mean ΔE00 | p95 ΔE00 | Linear Y SSIM |
 | --- | --- | ---: | ---: | ---: |
-| Main | Neutral | 0.522878 | 1.306443 | 0.998731 |
-| Main | Adobe Color | 0.556493 | 1.394676 | 0.998642 |
+| Main | Neutral | 0.423400 | 0.821620 | 0.999502 |
+| Main | Adobe Color | 0.457499 | 0.900667 | 0.999436 |
 | Main | Adobe Monochrome | 0.817107 | 1.857274 | 0.997108 |
-| Ultra wide | Neutral | 0.514197 | 0.843540 | 0.999335 |
-| Ultra wide | Adobe Color | 0.597923 | 0.888599 | 0.999229 |
+| Ultra wide | Neutral | 0.494413 | 0.840273 | 0.999417 |
+| Ultra wide | Adobe Color | 0.576842 | 0.873024 | 0.999311 |
 | Ultra wide | Adobe Monochrome | 0.627086 | 1.357853 | 0.998255 |
-| Telephoto | Neutral | 0.353414 | 0.736252 | 0.999356 |
-| Telephoto | Adobe Color | 0.414410 | 0.875726 | 0.999352 |
+| Telephoto | Neutral | 0.336224 | 0.730314 | 0.999593 |
+| Telephoto | Adobe Color | 0.396887 | 0.873695 | 0.999566 |
 | Telephoto | Adobe Monochrome | 0.753159 | 1.444075 | 0.996272 |
+
+Against the fixed shoulder, all six neutral and Color frames improved
+mean and p95 ΔE00, linear Y SSIM and Y RMSE. Pixels at ΔE00 ≥ 3 fell
+from 31,602 to 31,145. All six kept their black and white masks.
+No frame gained missed, false or reversed luminance or colour edges.
+Two Ultra wide brightness bands had slightly higher Y gradient MAE
+(the same 1/16 to 1/8 band in both renders, less than 4 × 10⁻¹¹ each).
 
 The first neutral prototype disagreed with Lightroom about white
 clipping on 945,770 main-camera pixels. Highlight compression reduced

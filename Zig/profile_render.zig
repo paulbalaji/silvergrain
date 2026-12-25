@@ -11,7 +11,7 @@ const headroom = @import("profile_headroom.zig");
 const scene = @import("import_scene.zig");
 const wb = @import("dcp_neutral.zig");
 const Stage = enum(u8) { matrix, map, look, tone, colour_tone };
-const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover, early_white, canon_plus_one, iphone_plus_one };
+const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover, early_white, canon_plus_one, iphone, iphone_plus_one };
 
 // Only the offline renderer accepts a standalone iPhone DCP.
 comptime {
@@ -265,8 +265,8 @@ export fn sg_profile_render(
     if (highlight_mode > @backingInt(Highlights.iphone_plus_one)) return 7;
     const mode: Highlights = @fromBackingInt(highlight_mode);
     const canon_plus_one = mode == .canon_plus_one;
-    const iphone_plus_one = mode == .iphone_plus_one;
-    if (iphone_plus_one) {
+    const is_phone = mode == .iphone or mode == .iphone_plus_one;
+    if (is_phone) {
         if (stage != .tone or colour_tone or import_iso != 0) return 7;
         for (wb.iphone_models) |expected| {
             if (std.mem.eql(u8, std.mem.span(model), expected)) break;
@@ -304,8 +304,8 @@ export fn sg_profile_render(
     // The 5D IV patch fit describes sensor headroom at baseline. Apply the
     // extra stop to the scene and black point but leave its lookup unchanged.
     const patch_ramp = if (canon_plus_one) ramp * 0.5 else ramp;
-    const phone = if (iphone_plus_one) headroom.PhoneShoulder.init(transform.neutral, ramp) else null;
-    const patch = if (preserve and mode != .fixed and !iphone_plus_one) headroom.PatchShoulder.init(transform.neutral, patch_ramp) catch return 8 else null;
+    const phone = if (is_phone) headroom.PhoneShoulder.init(transform.neutral, ramp, mode == .iphone_plus_one) else null;
+    const patch = if (preserve and mode != .fixed and !is_phone) headroom.PatchShoulder.init(transform.neutral, patch_ramp) catch return 8 else null;
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)
         curves.Curve.init(allocator, profile.curve.?) catch return 3
