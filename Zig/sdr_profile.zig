@@ -2096,6 +2096,20 @@ test "imports at both sharpening radii match one continuous pass across every wo
         .decode = table,
         .import_iso = 100,
     };
+    // Constant rows cancel the spatial terms. Scripts/prophoto.py gives
+    // sharp minus plain Lab of (1.36567, -18.28984, 12.33295). Retain
+    // all, three quarters or none of the chroma term and the same ΔL*.
+    {
+        var probe = job;
+        probe.width = 3;
+        probe.camera = camera[0..3];
+        var sharp: [3]Camera = @splat(@splat(32768));
+        const reference: [3][4]u16 = @splat(.{ 35500, 30200, 37000, 65535 });
+        try probe.importDetail(alloc, &sharp, &reference, &.{ 0, 0.25, 1 }, 0, 0, 3);
+        for (probe.rgba[0..3], [_]u16{ 33902, 33639, 32586 }) |pixel, gray| {
+            try std.testing.expectEqual([4]u16{ gray, gray, gray, 65535 }, pixel);
+        }
+    }
     // The unfiltered half of a pair must match the direct Look even
     // across strip boundaries and the short final strip.
     var plain: [count][4]u16 = @splat(@splat(0));
