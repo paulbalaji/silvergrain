@@ -134,6 +134,7 @@ struct DevelopSlider: View {
                 .gesture(slide(width: geo.size.width))
                 .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
                 .onHover { hovering = $0 }
+                .pointer(.resizeLeftRight)
                 .accessibilityElement().accessibilityLabel(title).accessibilityValue(label)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
             }
@@ -144,12 +145,14 @@ struct DevelopSlider: View {
                             editing = false
                             if let amount { commit(amount) }
                         }
+                        .pointer(.iBeam)
                     } else {
                         Text(readout).monospacedDigit()
                             .fixedSize()
                             .foregroundStyle(scale.rounded(value) == scale.neutral ? Color(white: 0.78) : .white)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                             .contentShape(Rectangle()).gesture(slide(width: nil))
+                            .pointer(.resizeLeftRight)
                             .help("Click to type a value or drag to adjust. Hold Shift for fine control.")
                     }
                 }.frame(width: row.field_width, height: row.field_height)

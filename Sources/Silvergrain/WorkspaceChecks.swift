@@ -50,12 +50,34 @@ import SwiftUI
         print("PASS Locate Original preserves undo and redo across moves, reused paths and virtual copies")
         try checkFolders(root: root)
         print("PASS folder tree, scope filters, selection, verified moves and project isolation")
+        print(try checkPointer() ? "PASS drag pointers return to the arrow" : "SKIP drag pointers · no macOS GUI session")
         print(try checkSliderMetal() ? "PASS Metal slider pixel readback" : "SKIP no Metal device")
         return 0
     } catch {
         print("FAIL \(error.localizedDescription)")
         return 1
     }
+}
+
+// A drag can lose its view when a panel closes, a photo changes or Escape cancels.
+@MainActor private func checkPointer() throws -> Bool {
+    guard CGSessionCopyCurrentDictionary() != nil else { return false }
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 80, height: 80), styleMask: .borderless,
+                          backing: .buffered, defer: false)
+    for ending in ["Release", "Disable", "Remove"] {
+        let view = PointerView()
+        window.contentView?.addSubview(view)
+        view.show(.openHand, held: false)
+        guard NSCursor.current === NSCursor.arrow else { throw Failure("Pointer changed away from the mouse") }
+        view.show(.closedHand, held: true)
+        guard NSCursor.current === NSCursor.closedHand else { throw Failure("Drag pointer") }
+        if ending == "Release" { view.show(.openHand, held: false) }
+        if ending == "Disable" { view.show(nil, held: false) }
+        view.removeFromSuperview()
+        guard NSCursor.current === NSCursor.arrow else { throw Failure("\(ending) left the drag pointer") }
+    }
+    return true
 }
 
 func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1, height: Int = 1) throws -> Photo {
