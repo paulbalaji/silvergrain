@@ -2,7 +2,7 @@
 
 **Try smaller Bayer jobs first. Keep the picture in shared memory when using Metal.** Both changes can speed up the existing stages without touching their maths. Delivery is the next candidate. Use one implementation for each stage and keep the same pixels on every Mac.
 
-This study addresses [#119](https://github.com/paulbalaji/silvergrain/issues/119).
+This study addresses [#119](https://github.com/paulbalaji/silvergrain/issues/119). The [chip table](apple-silicon-chips.md) lists every Mac chip from M1 to M6 with sources.
 
 ## Decisions for [#74](https://github.com/paulbalaji/silvergrain/issues/74)
 
