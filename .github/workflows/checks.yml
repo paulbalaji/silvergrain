@@ -72,7 +72,7 @@ jobs:
           python3 -m venv .build/toolchain
           .build/toolchain/bin/python -m pip install ziglang==0.17.1
           .build/toolchain/bin/python-zig fmt --check build.zig Zig
-          .build/toolchain/bin/python-zig test Zig/portable.zig -Osafe
+          .build/toolchain/bin/python-zig test Zig/portable.zig -Osafe -lc
 
   tools:
     needs: site
