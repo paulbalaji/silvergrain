@@ -298,6 +298,8 @@ extension Checks {
                        "R6 Mark III matched JPEG follows the lens switch")
         }
         try await checkChangedOriginal(photo, resources: resources, engine: engine, folder: folder)
+        // Converted R6 DNGs are supported without lens corrections only.
+        if camera == .r6 { photo.edits.lens = false }
         if photo.lightroomLook != .embedded {
             try await checkFailure([photo], "Cannot read matching", resources: folder.appending(path: "resources"), engine: engine, folder: folder)
         }
