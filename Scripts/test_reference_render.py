@@ -495,7 +495,7 @@ class SDRTests(unittest.TestCase):
 
     def test_iphone_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--iphone-sdr"
-        self.check_sdr_inputs(b"Expected a supported linear iPhone 18 Pro DNG")
+        self.check_sdr_inputs(b"Expected a supported 48 MP ProRAW DNG from an iPhone 18 Pro")
 
     def test_iphone_replay_requires_monochrome_and_excludes_mono_neutral(self):
         raw, dcp, look = (self.root / name for name in ("bad.dng", "bad.dcp", "look.xmp"))

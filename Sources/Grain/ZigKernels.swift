@@ -3,12 +3,12 @@ import GrainZig
 
 extension Imaging {
     package static func zigFocus(_ pixels: [UInt8], width: Int, height: Int, stride: Int) throws -> Double {
-        guard width >= 0, height >= 0, stride >= width else { throw Failure("Invalid focus dimensions.") }
+        guard width >= 0, height >= 0, stride >= width else { throw Failure("Could not measure sharpness.") }
         var result = 0.0
         let status = pixels.withUnsafeBufferPointer {
             sg_focus($0.baseAddress, $0.count, width, height, stride, &result)
         }
-        guard status == 0 else { throw Failure("Invalid focus buffer.") }
+        guard status == 0 else { throw Failure("Could not measure sharpness.") }
         return result
     }
 }
@@ -32,7 +32,7 @@ extension ColourEdits {
             let status = controls.withUnsafeBufferPointer {
                 sg_colour_cube($0.baseAddress, $0.count, mix, blending, balance, shadowTint, output.baseAddress, count)
             }
-            guard status == 0 else { throw Failure("Invalid colour cube parameters.") }
+            guard status == 0 else { throw Failure("Could not apply the colour settings.") }
             initialized = count
         }
         return samples.withUnsafeBytes { Data($0) }

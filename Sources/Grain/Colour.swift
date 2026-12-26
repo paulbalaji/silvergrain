@@ -116,7 +116,7 @@ package struct ColourEdits: Codable, Sendable, Hashable {
             let status = values.withUnsafeBufferPointer {
                 sg_gray_mix_cube($0.baseAddress, $0.count, output.baseAddress, count)
             }
-            guard status == 0 else { throw Failure("Invalid B&W Mix parameters.") }
+            guard status == 0 else { throw Failure("Could not apply the B&W Mix.") }
             initialized = count
         }
         let cube = samples.withUnsafeBytes { Data($0) }

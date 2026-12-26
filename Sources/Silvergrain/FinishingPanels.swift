@@ -108,7 +108,7 @@ struct LensPanel: View {
                     Text(lensName).lineLimit(2).truncationMode(.middle).help(lensName)
                         .padding(.leading, 67).padding(.bottom, 7)
                 } else {
-                    Label("No adjustable camera profile", systemImage: "info.circle").padding(.vertical, 9)
+                    Label("No lens profile to adjust", systemImage: "info.circle").padding(.vertical, 9)
                 }
             }
         }

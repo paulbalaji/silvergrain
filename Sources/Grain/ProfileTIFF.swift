@@ -55,7 +55,7 @@ package enum ProfileCamera: String, Sendable {
             return try raw.withUnsafeBytes { bytes in
                 guard let source = bytes.bindMemory(to: UInt8.self).baseAddress,
                       let model = sg_iphone_profile_model(source, bytes.count) else {
-                    throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
+                    throw Failure("Expected a supported 48 MP ProRAW DNG from an iPhone 18 Pro.")
                 }
                 return "Apple " + String(cString: model) + " Adobe Standard"
             }
@@ -69,10 +69,10 @@ package enum ProfileCamera: String, Sendable {
 
 package enum ExportProfile: String, Sendable {
     case color = "Adobe Color"
-    case importColor = "Adobe Color with Import Detail"
+    case importColor = "Adobe Color with Sharpening and Noise Reduction"
     case monochrome = "Adobe Monochrome"
 
-    fileprivate static let importUnavailable = Failure("Adobe Color with Import Detail is unavailable for this camera.")
+    fileprivate static let importUnavailable = Failure("Adobe Color with Sharpening and Noise Reduction is unavailable for this photo.")
 
     package var lookName: String { self == .importColor ? Self.color.rawValue : rawValue }
 
@@ -126,7 +126,7 @@ extension Photo {
 extension Imaging {
     package func exportProfileTIFF(_ photo: Photo, profile: ExportProfile, resources: URL, to destination: URL) throws {
         try Task.checkCancellation()
-        guard let camera = photo.profileCamera else { throw Failure("Select one original that supports profile TIFF export.") }
+        guard let camera = photo.profileCamera else { throw Failure("Select one original from a supported camera.") }
         guard photo.exportProfiles.contains(profile) else {
             throw ExportProfile.importUnavailable
         }
@@ -160,7 +160,7 @@ extension Imaging {
             throw ExportProfile.importUnavailable
         }
         guard (camera == .a7iv && imported) == (sonyShading != nil) else {
-            throw Failure("Sony α7 IV import detail requires a matching RAW lens profile.")
+            throw Failure("Sharpening and noise reduction for the Sony α7 IV need a matching lens profile.")
         }
         return try raw.withUnsafeBytes { bytes in
             guard let source = bytes.bindMemory(to: UInt8.self).baseAddress else { throw Failure("Empty input.") }
@@ -276,19 +276,19 @@ extension Imaging {
             case 0: break
             case 1 where r6Lens: throw Failure("Expected an upright ISO 100 R6 Mark III CR3 with a supported RF lens table.")
             case 1 where camera == .r6: throw ProfileCamera.invalidR6
-            case 1 where camera == .iphone: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
+            case 1 where camera == .iphone: throw Failure("Expected a supported 48 MP ProRAW DNG from an iPhone 18 Pro.")
             case 1 where camera == .a7iv: throw Failure("Expected a supported upright full-size α7 IV ARW.")
             case 1 where camera == .zr: throw Failure("Expected a supported upright lossless Nikon ZR NEF.")
             case 4 where camera == .iphone: throw Failure("Unsupported or mismatched iPhone 18 Pro camera profile.")
             case 4 where camera == .r6: throw Failure("Unsupported R6 Mark III camera profile or white balance.")
             case 4: throw Failure("Unsupported or mismatched \(camera.rawValue) camera profile.")
-            case 8: throw Failure("Unsupported profile or mismatched base profile.")
+            case 8: throw Failure("This Adobe profile is not supported.")
             case 9 where camera == .canon5d4 && detail:
                 throw Failure("5D Mark IV colour detail requires ISO 2500–8000 and high optical black levels.")
             case 9 where detail: throw Failure("GR III detail requires a supported ISO 500 DNG.")
-            case 9: throw Failure("\(camera.rawValue) import requires a valid EXIF ISO.")
-            case 10 where camera == .a7iv: throw Failure("Invalid or mismatched Sony RAW lens profile.")
-            default: throw Failure("Unsupported \(camera.rawValue) input or rendering failure (\(status)).")
+            case 9: throw Failure("This \(camera.rawValue) photo needs a valid ISO in its EXIF data.")
+            case 10 where camera == .a7iv: throw Failure("The Sony lens profile does not match this photo.")
+            default: throw Failure("Could not export this \(camera.rawValue) photo. The file may not be supported (code \(status)).")
             }
             try Task.checkCancellation()
             return try wrapCameraRGB16(pixels, width: width, height: height, proPhoto: true)

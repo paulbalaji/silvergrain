@@ -163,7 +163,7 @@ package enum FolderRecovery {
 
         try Task.checkCancellation()
         let count = sources.count, groupCount = groups.count
-        guard sg_recovery_plan(&sources, count, &groups, groupCount) else { throw Failure("Invalid recovery scan.") }
+        guard sg_recovery_plan(&sources, count, &groups, groupCount) else { throw Failure("Could not match the originals. Search again.") }
         return try zip(photos, sources).map { photo, source in
             try Task.checkCancellation()
             let status: FolderMatch.Status = switch source.status {

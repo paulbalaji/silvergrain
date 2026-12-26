@@ -37,7 +37,7 @@ struct PresetPanel: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !unavailable.isEmpty {
-                        Text("Unmapped · " + unavailable.joined(separator: ", "))
+                        Text("Not applied · " + unavailable.joined(separator: ", "))
                             .foregroundStyle(Color.selectionInk).textSelection(.enabled)
                     }
                     Button("Apply to \(lib.selected.count) selected") {

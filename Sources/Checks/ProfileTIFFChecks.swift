@@ -156,7 +156,7 @@ extension Checks {
                 try await engine.exportProfileTIFF(photo, profile: .importColor, resources: root, to: output)
                 throw Failure("Accepted unsupported import detail")
             } catch {
-                try expect(error.localizedDescription.contains("Import Detail is unavailable"),
+                try expect(error.localizedDescription.contains("Noise Reduction is unavailable"),
                            "unsupported detail requests fail before reading the original")
             }
         }

@@ -116,7 +116,7 @@ package struct CurveEdits: Codable, Hashable, Sendable {
                 sg_curve_lut(points.baseAddress, points.count, counts, counts.count, output.baseAddress, output.count)
             }
         }
-        guard status == 0 else { throw Failure("Invalid curve table parameters.") }
+        guard status == 0 else { throw Failure("Could not apply the tone curve.") }
         return image.applyingFilter("CIColorCurves", parameters: [
             "inputCurvesData": samples.withUnsafeBytes { Data($0) },
             "inputColorSpace": Imaging.rgb
