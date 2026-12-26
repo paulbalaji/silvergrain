@@ -43,26 +43,33 @@ def _readback(root):
     return revision, balances
 
 
-def targets(root, *, plus, monochrome):
+def targets(root, *, plus, monochrome, without_clarity=False):
     """Validate a capture once, retaining the original frame order."""
     manifest, build = reference_run.validate(root, look_plus_one=plus)
     stage, key = ("mono", "monochrome") if monochrome else ("look", "color")
     if key not in manifest:
         raise ValueError(f"Expected an explicit {key} profile in both captures")
 
+    if without_clarity:
+        if not (monochrome and manifest.get("isolate_clarity")):
+            raise ValueError("--without-clarity requires --monochrome and a Clarity isolation capture")
+        stage = "off"
+
     revision, balances = _readback(root)
     result = []
     for frame in manifest["frames"]:
         settings = dict(lightroom=manifest["lightroom"], revision=revision, build=build,
                         process=manifest["process"], profile=frame["profile"])
+        if without_clarity:
+            settings["target"] = stage
         path = root / stage / Path(frame["file"]).with_suffix(".tif")
         identity = frame["sha256"], manifest[key], *balances[path.stem]
         result.append(Target(path, settings, identity))
     return result
 
 
-def _target(root, index, *, plus, monochrome):
-    frames = targets(root, plus=plus, monochrome=monochrome)
+def _target(root, index, *, plus, monochrome, without_clarity):
+    frames = targets(root, plus=plus, monochrome=monochrome, without_clarity=without_clarity)
     if type(index) is not int or not 1 <= index <= len(frames):
         raise ValueError("Expected a one-based frame number in each batch")
     return frames[index - 1]
@@ -247,7 +254,7 @@ def replay_controls(low, high):
 
 def references(low, high, primary, *, effects):
     if low.settings != high.settings:
-        raise Unmatched("Lightroom build, process or camera profile changed")
+        raise Unmatched("Lightroom build, process, camera profile or target changed")
     if low.identity != high.identity:
         raise Unmatched("Expected the same RAW, Look profile and white balance")
 
@@ -263,11 +270,12 @@ def references(low, high, primary, *, effects):
     return reference, controls
 
 
-def measure(zero, plus, before, after, *, monochrome=False, neutral=None, after_neutral=None):
+def measure(zero, plus, before, after, *, monochrome=False, without_clarity=False,
+            neutral=None, after_neutral=None):
     if after_neutral is not None and neutral is None:
         raise ValueError("--after-neutral requires --neutral for the before renders")
-    low = _target(*zero, plus=False, monochrome=monochrome)
-    high = _target(*plus, plus=True, monochrome=monochrome)
+    low = _target(*zero, plus=False, monochrome=monochrome, without_clarity=without_clarity)
+    high = _target(*plus, plus=True, monochrome=monochrome, without_clarity=without_clarity)
     _separate((zero[0], plus[0]), (*before, *after, *(neutral or ()), *(after_neutral or ())))
     primary = {}
 
@@ -312,6 +320,8 @@ def main(argv=None):
     look = parser.add_mutually_exclusive_group(required=True)
     look.add_argument("--monochrome", action="store_true")
     look.add_argument("--color", action="store_true")
+    parser.add_argument("--without-clarity", action="store_true",
+                        help="Use Monochrome references with profile Clarity cancelled at both exposures")
     for name in ("zero", "plus"):
         parser.add_argument("--" + name, nargs=2, required=True, metavar=("DIR", "FRAME"))
     for name in ("before", "after"):
@@ -327,7 +337,8 @@ def main(argv=None):
         parser.error("Expected integer frame numbers")
     try:
         result = measure(zero, plus, args.before, args.after, monochrome=args.monochrome,
-                         neutral=args.neutral, after_neutral=args.after_neutral)
+                         without_clarity=args.without_clarity, neutral=args.neutral,
+                         after_neutral=args.after_neutral)
     except ValueError as exc:
         parser.error(str(exc))
     except (OSError, TypeError, KeyError, IndexError, AttributeError):

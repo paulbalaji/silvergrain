@@ -27,10 +27,11 @@ def _repeats(frames, matched):
     return result
 
 
-def match(zero, plus, *, monochrome):
+def match(zero, plus, *, monochrome, without_clarity=False):
     def frames(roots, adjusted):
         for batch, root in enumerate(roots, 1):
-            targets = response.targets(root, plus=adjusted, monochrome=monochrome)
+            targets = response.targets(root, plus=adjusted, monochrome=monochrome,
+                                       without_clarity=without_clarity)
             for index, target in enumerate(targets, 1):
                 yield (batch, index), target
 
@@ -51,8 +52,11 @@ def match(zero, plus, *, monochrome):
                 matches.append(dict(zero=first, plus=second, primary=primary))
     repeats = dict(zero=_repeats(low, {m["zero"] for m in matches}),
                    plus=_repeats(high, {m["plus"] for m in matches}))
-    return dict(look="Adobe Monochrome" if monochrome else "Adobe Color",
-                zero_frames=len(low), plus_frames=len(high), matches=matches, rejected=rejected, repeats=repeats)
+    result = dict(look="Adobe Monochrome" if monochrome else "Adobe Color",
+                  zero_frames=len(low), plus_frames=len(high), matches=matches, rejected=rejected, repeats=repeats)
+    if without_clarity:
+        result["target"] = "off"
+    return result
 
 
 def main(argv=None):
@@ -60,11 +64,13 @@ def main(argv=None):
     look = parser.add_mutually_exclusive_group(required=True)
     look.add_argument("--monochrome", action="store_true")
     look.add_argument("--color", action="store_true")
+    parser.add_argument("--without-clarity", action="store_true",
+                        help="Use Monochrome references with profile Clarity cancelled at both exposures")
     for name in ("zero", "plus"):
         parser.add_argument("--" + name, required=True, action="extend", nargs="+", type=Path, metavar="DIR")
     args = parser.parse_args(argv)
     try:
-        report = match(args.zero, args.plus, monochrome=args.monochrome)
+        report = match(args.zero, args.plus, monochrome=args.monochrome, without_clarity=args.without_clarity)
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         parser.error("Cannot validate separate Lightroom captures at the requested exposures")
     print(json.dumps(report, allow_nan=False))

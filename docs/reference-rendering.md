@@ -1008,6 +1008,16 @@ Adobe Color. Each list can contain one or more directories.
   --zero "$pair" "$older_zero" --plus "$plus" "$older_plus"
 ```
 
+To test the gray projection before the profile’s local contrast, add
+`--without-clarity` alongside `--monochrome` in **both** commands. Every
+batch must include `--isolate-clarity` controls. The reports identify this
+comparison with `"target": "off"`. Registration, same-exposure comparisons
+and scoring use the repeated Monochrome exports with Develop Clarity at
+−8. The ordinary Monochrome exports still have to pass capture validation.
+When supplying native neutral renders, the measured profile effect also
+uses the cancelled target. Recheck ordinary Monochrome separately before
+drawing conclusions about the finished image.
+
 Each `zero` and `plus` entry gives the one-based batch number within that
 list and the one-based frame number. The report includes all combinations
 for the same original. A match requires identical settings and profile,
