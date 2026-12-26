@@ -55,3 +55,12 @@ class ZRProbeTests(unittest.TestCase):
                     self.assertEqual(info["output"], [4032, 6048])
                     np.testing.assert_array_equal(read_tiff(rotated, mmap=True), np.rot90(rgb, -1))
                 self.assertEqual(hashlib.sha256(source.read_bytes()).digest(), before)
+
+    def test_existing_output_is_preserved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / "existing.tif"
+            dest.write_bytes(b"keep")
+            source = Path(os.environ["ZR_SAMPLES"]) / "ZR-HEstar.NEF"
+            result = subprocess.run([self.script, source, dest], capture_output=True)
+            self.assertEqual(result.returncode, 5)
+            self.assertEqual(dest.read_bytes(), b"keep")

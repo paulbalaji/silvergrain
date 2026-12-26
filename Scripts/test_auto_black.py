@@ -17,9 +17,12 @@ else:
 
 
 class AutoBlackTests(unittest.TestCase):
+    def test_black_and_flat_frames_need_no_adjustment(self):
+        for value in (0, 200, 65535):
+            camera = np.full((170, 170, 3), value, dtype=np.uint16)
+            self.assertEqual(profile_render._camera_black(camera, None, np.ones(3), 1), 0)
+
     def test_sample_warped_rows_and_bound_by_shadow_spread(self):
-        flat = np.full((170, 170, 3), 200, dtype=np.uint16)
-        self.assertEqual(profile_render._camera_black(flat, None, np.ones(3), 1), 0)
         # A 10x10 sample grid. The darkest red balances to 200, the rest to 240.
         camera = np.full((170, 170, 3), [120, 400, 300], dtype=np.uint16)
         camera[8, 8, 0] = 100

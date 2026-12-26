@@ -109,6 +109,30 @@ class NikonWarpTests(unittest.TestCase):
                 self.he_lens()
             self.records[tag][offset] = old
 
+    def test_he_star_sensitivity_by_lens_and_treatment(self):
+        self.records[13][4] = 14
+        self.vignette()
+        for imported in (False, True):
+            expected = self.he_lens(imported=imported)
+            for iso in (110, 140, 160, 400, 640, 2800):
+                np.testing.assert_array_equal(self.he_lens(iso=iso, imported=imported), expected)
+            for iso in (0, 99, 2801, 5600, 65535, 400.5, "400"):
+                with self.subTest(iso=iso, imported=imported), self.assertRaises(ValueError):
+                    self.he_lens(iso=iso, imported=imported)
+        for iso in (161, 200, 399):
+            np.testing.assert_array_equal(self.he_lens(iso=iso), expected)
+            with self.assertRaises(ValueError):
+                self.he_lens(iso=iso, imported=True)
+
+        self.records[5][4] = 1
+        model = "NIKKOR Z 24-70mm f/2.8 S"
+        for imported in (False, True):
+            np.testing.assert_array_equal(self.he_lens(model=model, imported=imported, iso=5600),
+                                          self.he_lens(model=model, imported=imported))
+            for iso in (400, 2800, 5601):
+                with self.assertRaises(ValueError):
+                    self.he_lens(model=model, imported=imported, iso=iso)
+
     def test_optional_he_star_treatments(self):
         model = "NIKKOR Z 24-70mm f/2.8 S"
         self.records[13][4], self.records[5][4] = 14, 1
@@ -159,6 +183,23 @@ class NikonWarpTests(unittest.TestCase):
             with self.subTest(tag=tag, offset=offset), self.assertRaises(ValueError):
                 nikon_warp.validate_info(self.info(), self.meta)
             data[offset] = original
+
+    def test_he_star_requires_optional_correction(self):
+        self.records[13][4] = 14
+        with self.assertRaises(ValueError):
+            nikon_warp.validate_info(self.info(), self.meta, he_star=True)
+        self.records[5][4] = 1
+        nikon_warp.validate_info(self.info(), self.meta, he_star=True)
+        self.records[13][4] = 3
+        with self.assertRaises(ValueError):
+            nikon_warp.validate_info(self.info(), self.meta, he_star=True)
+
+    def test_unexpected_white_rejected_before_reading_original(self):
+        meta = dict(self.meta, model="Nikon ZR", orientation=1, decoder="nikon_load_raw()",
+                    requestedQuality=11, white=1, width=6064, height=4040,
+                    rawWidth=6064, rawHeight=4040, left=0, top=0)
+        with self.assertRaisesRegex(ValueError, "camera probe"):
+            nikon_warp.reader(None, None, meta, None)
 
     def test_directional_requires_known_mode_and_black(self):
         meta = dict(self.meta, model="Nikon ZR", orientation=1, decoder="nikon_load_raw()",
