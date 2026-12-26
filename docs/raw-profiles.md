@@ -3057,7 +3057,7 @@ the command accepts. Measurements cover specific photos within each range.
 
 | Lens | Untouched import ISO | Controlled Color and Monochrome ISO |
 | --- | --- | --- |
-| NIKKOR Z 28-135mm f/4 PZ | 100 or 400–2800 | 100–2800 |
+| NIKKOR Z 28-135mm f/4 PZ | 100–160 or 400–2800 | 100–2800 |
 | NIKKOR Z 24-70mm f/2.8 S | 100 or 5600 | 100 or 5600 |
 
 Use the ZR Adobe Standard DCP and Adobe Color or Adobe Monochrome XMP
@@ -3125,17 +3125,22 @@ and lightness after sharpening. Its 5 × 5 samples span 29 pixels. It limits
 smoothing across colour detail and skips clipped pixels. At ISO 2500
 and above it also corrects the part of the lightness error correlated
 with blue-yellow noise. Below ISO 2500 it preserves L*.
-The low ISO import experiment softened fine colour texture, so imports
-between ISO 100 and 400 remain disabled.
 
-For higher ISO imports and controlled Color, a separate shadow pass
+An earlier experiment with this pass at low ISO softened fine colour
+texture. Above ISO 100 through ISO 160, imports skip the chroma pass
+and apply only the change in L* from the import shadow adjustment.
+They retain a* and b* before RGB16 rounding and leave a pixel unchanged
+if the correction would clip a channel. Imports above ISO 160 and below
+ISO 400 remain disabled.
+
+For imports from ISO 400 and controlled Color above ISO 100, the shadow pass
 subtracts a common offset in linear RGB. This keeps the differences
 between channels intact until the correction would push a weak channel
 too close to black or increase relative chroma by more than 15%.
 At L* 20 the maximum adjustment is 0.08 EV on import and 0.24 EV on
 controlled Color. It decreases when the image already has deep blacks.
-Imports also suppress weak colour noise near black. Only the ISO 5600
-frame had extensive coverage in that region.
+Imports from ISO 400 also suppress weak colour noise near black. Only
+the ISO 5600 frame had extensive coverage in that region.
 
 Monochrome retains the ISO 100 processing model. Seventeen Lightroom DNG conversions
 across ISO 100–28800 shared black 1008, white 15892 and baseline exposure
@@ -3150,11 +3155,24 @@ include the frames used to design and check the corrections.
 
 | Higher ISO treatment | Baseline passes | Current passes | Baseline mean ΔE00 | Current mean ΔE00 |
 | --- | ---: | ---: | ---: | ---: |
-| Untouched Adobe Color import | 4/9 | 9/9 | 1.3373 | 0.6843 |
+| Untouched Adobe Color import at ISO 110, 140 and 160 | 3/4 | 4/4 | 0.8551 | 0.7593 |
+| Untouched Adobe Color import from ISO 400 | 4/9 | 9/9 | 1.3373 | 0.6843 |
 | Controlled Adobe Color | 9/13 | 13/13 | 0.8936 | 0.5478 |
 | Controlled Adobe Monochrome | 13/13 | 13/13 | 0.6118 | 0.6118 |
 
-All 315 standard tiles aligned. Of 2,695 supplementary tiles, 2,689
+The four low ISO imports include two ISO 140 frames. All 36 standard
+and 308 supplementary tiles aligned. Mean and p95 ΔE00 fell and linear
+Y SSIM rose on every frame. Across 97,542,144 pixels, the number at
+ΔE00 ≥3 fell from 735,632 to 726,906. The weakest SSIM rose from
+0.993902 to 0.997615.
+
+Across 12,182,688 adjacent pairs of 4×4 blocks, mean absolute error
+fell for both luminance and colour gradients. Reversed luminance
+gradients rose from 11,235 to 11,289 and spurious colour gradients
+from 39,776 to 39,800. Check both on independent shoots.
+
+For the remaining 35 comparisons, all 315 standard tiles aligned.
+Of 2,695 supplementary tiles, 2,689
 aligned, three were ambiguous, two were weak and one shifted one pixel
 on an ISO 400 Monochrome comparison. The nine imports had 1,440,479
 pixels at ΔE00 ≥3, down from 18,054,123 across 219,469,824 pixels.
@@ -3168,7 +3186,7 @@ to desktop export.
 
 #### Check colour detail after noise reduction
 
-Higher ISO HE★ imports also compare 4×4 linear RGB averages before
+HE★ imports from ISO 400 also compare 4×4 linear RGB averages before
 noise reduction and after shadow correction. In a 3×3 neighbourhood
 of these blocks, the renderer restores part of the removed colour
 that follows lightness. It limits smoothing across colour boundaries

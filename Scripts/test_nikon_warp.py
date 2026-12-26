@@ -114,12 +114,12 @@ class NikonWarpTests(unittest.TestCase):
         self.vignette()
         for imported in (False, True):
             expected = self.he_lens(imported=imported)
-            for iso in (400, 640, 2800):
+            for iso in (110, 140, 160, 400, 640, 2800):
                 np.testing.assert_array_equal(self.he_lens(iso=iso, imported=imported), expected)
             for iso in (0, 99, 2801, 5600, 65535, 400.5, "400"):
                 with self.subTest(iso=iso, imported=imported), self.assertRaises(ValueError):
                     self.he_lens(iso=iso, imported=imported)
-        for iso in (110, 140, 160, 399):
+        for iso in (161, 200, 399):
             np.testing.assert_array_equal(self.he_lens(iso=iso), expected)
             with self.assertRaises(ValueError):
                 self.he_lens(iso=iso, imported=True)

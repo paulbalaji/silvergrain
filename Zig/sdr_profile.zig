@@ -1000,7 +1000,7 @@ const ZrSource = union(enum) {
 pub export fn sg_zr_he_sdr(raw: [*]const u16, count: usize, neutral: *const RGB, lens: *const ZrLens, vignette: *const [5]f64, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: [*]const u8, table_len: usize, points: [*]const u8, points_len: usize, iso: u16, mode: u8) c_int {
     if (count != nef.width * nef.height or w != nef.crop[2] or h != nef.crop[3]) return 2;
     if (mode > 2 or iso < 100 or (iso > 2800 and iso != 5600)) return 9;
-    if (mode == 0 and iso != 100 and iso < 400) return 9;
+    if (mode == 0 and iso > 160 and iso < 400) return 9;
     if (table_len == 0 or points_len == 0) return 8;
     const mono = mode == 2;
     const look = readLook(table, table_len, points, points_len, mono) catch return 8;
@@ -1012,14 +1012,15 @@ pub export fn sg_zr_he_sdr(raw: [*]const u16, count: usize, neutral: *const RGB,
     if (status != 0 or iso == 100 or mono) return status;
     const frame = rgba[0 .. w * h];
     const allocator = std.heap.page_allocator;
-    if (mode == 0) {
+    // Low ISO imports retain fine chroma detail without the noise passes.
+    if (mode == 0 and iso >= 400) {
         const edges = @import("zr_import_edges.zig").Guide.capture(allocator, frame, w) catch return 7;
         defer edges.deinit(allocator);
         @import("zr_import_noise.zig").finish(allocator, frame, w, iso) catch return 7;
         heShadows(allocator, frame, w, iso) catch return 7;
         edges.restore(allocator, frame) catch return 7;
     } else {
-        heShadows(allocator, frame, w, null) catch return 7;
+        heShadows(allocator, frame, w, if (mode == 0) iso else null) catch return 7;
     }
     return 0;
 }
@@ -1075,6 +1076,12 @@ fn heShadows(allocator: std.mem.Allocator, frame: [][4]u16, width: usize, import
         const lab = scene.toLab(rgb);
         if (stops == 0 and lab[0] >= noise) continue;
         var out = heShadowPixel(rgb, lab, stops, noise);
+        // At low ISO keep the original chroma and apply only the change
+        // in lightness. Skip corrections outside the gamut.
+        if (import_iso != null and import_iso.? <= 160) {
+            out = scene.fromLab(.{ scene.toLab(out)[0], lab[1], lab[2] });
+            if (scene.atEndpoint(out)) continue;
+        }
         // One channel rounding down to zero must not undo the shadow
         // correction in the other two. Preserve the interior code range.
         for (&out) |*v| v.* = @max(table[1], v.*);
@@ -1110,6 +1117,29 @@ test "HE star near-black import noise fades without darkening" {
     try std.testing.expectApproxEqAbs(scene.luminance(rgb), scene.luminance(out), 1e-12);
     try std.testing.expect(out[2] - out[1] < rgb[2] - rgb[1]);
     try std.testing.expectApproxEqAbs(rgb[2], heShadowPixel(rgb, lab, 0, 0.2)[2], 1e-12);
+}
+
+test "HE star low ISO import lowers lightness without changing chroma" {
+    const w = 30;
+    const sample = [4]u16{ 14000, 11000, 9000, 65535 };
+    var frame: [w * w][4]u16 = @splat(sample);
+    frame[0] = .{ 0, 8000, 12000, 65535 };
+    const clipped = frame[0];
+    // Lowering L* at fixed a* and b* would drive blue below zero.
+    const near_gamut = [4]u16{ 14000, 11000, 1, 65535 };
+    frame[2] = near_gamut;
+    try heShadows(std.testing.allocator, &frame, w, 140);
+    try std.testing.expectEqual(clipped, frame[0]);
+    try std.testing.expectEqual(near_gamut, frame[2]);
+    try std.testing.expectEqual(sample[3], frame[1][3]);
+    const table = try std.testing.allocator.create([65536]f64);
+    defer std.testing.allocator.destroy(table);
+    decodeTable(table);
+    const before = scene.toLab(decodePixel(table, sample[0..3].*));
+    const after = scene.toLab(decodePixel(table, frame[1][0..3].*));
+    try std.testing.expect(after[0] < before[0]);
+    try std.testing.expectApproxEqAbs(before[1], after[1], 0.01);
+    try std.testing.expectApproxEqAbs(before[2], after[2], 0.01);
 }
 
 test "HE star controlled Color shadows taper with a black floor and retain endpoints" {
@@ -1187,6 +1217,8 @@ test "ZR HE star requires the entire sensor, exact crop, known mode and complete
     try std.testing.expectEqual(2, sg_zr_he_sdr(&raw, 1, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 100, 0));
     try std.testing.expectEqual(2, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6064, 4040, "", 0, "", 0, 100, 0));
     try std.testing.expectEqual(9, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 100, 3));
+    try std.testing.expectEqual(8, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 160, 0));
+    try std.testing.expectEqual(9, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 161, 0));
     try std.testing.expectEqual(9, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 399, 0));
     try std.testing.expectEqual(8, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 399, 1));
     try std.testing.expectEqual(9, sg_zr_he_sdr(&raw, count, &neutral, &lens, &v, "", 0, &pixel, 6048, 4032, "", 0, "", 0, 2801, 2));

@@ -128,8 +128,8 @@ def he_metadata(source, meta, *, imported):
     if model == "NIKKOR Z 28-135mm f/4 PZ":
         # Controlled profiles use the same processing across the measured
         # range. The higher ISO import detail model starts at ISO 400.
-        if not 100 <= iso <= 2800 or (imported and 100 < iso < 400):
-            raise ValueError("ZR HE★ 28-135mm requires ISO 100–2800, imports ISO 100 or 400–2800")
+        if not 100 <= iso <= 2800 or (imported and 160 < iso < 400):
+            raise ValueError("ZR HE★ 28-135mm requires ISO 100–2800, imports ISO 100–160 or 400–2800")
         return _validate_info(info, probe, compression=14, mandatory=True, shading=True), iso
     if model != "NIKKOR Z 24-70mm f/2.8 S":
         raise ValueError("Unsupported ZR HE★ lens")
