@@ -478,6 +478,30 @@ This predicts q of 1.71986 and 1.58886 EV against 1.72237 and 1.54955 EV from Co
 
 The estimate has limits. On the original seven photos, using each camera’s own crop and black level, the largest pivot error was 0.334 EV on the α7 IV. On the two additional R6s, we simulated the power curve on archived app resets. We applied it to Standard in linear sRGB and added the resulting luminance change to the Monochrome reset. This beat holding zero on signed response RMS for all 12 registered edits. The +75 edits still failed the old build’s registration check. Across 2,296,224 sites, pooled RMS fell from 4.146 to 2.859 L\*, but mean output ΔE00 rose from 11.009 to 11.288. The app reset was already 13.7 L\* too bright. Check absolute output alongside the signed change.
 
+#### Moving a dark strip through the crop
+
+The green average misses two effects on a synthetic GR III mosaic. Position within an eight-pixel period matters on both axes. The two green positions in an RGGB cell also give different results.
+
+```sh
+.build/metrics-env/bin/python Scripts/black_strips.py .build/black-strips
+```
+
+Use a new directory. Import each group separately into SilvergrainReference in filename order. Keep the matching controls as separate catalogue photos. In Classic 16.1 build 202612111216, process 15.4, we used Adobe Standard, As Shot 5000/+13 and zero controls including sharpening and noise reduction. For each chart export full-size SDR ProPhoto RGB16 TIFFs in this order. Export Adobe Color twice at zero, then export Adobe Monochrome at zero, twice at Contrast −100, and again at zero. All 60 repeat pairs matched exactly. Check the nine registration tiles for each Monochrome edit. Compare within each group. A separate import of the same unshifted chart in an earlier experiment changed 1,885,460 Color pixels despite matching recorded settings.
+
+Fit one q per chart by minimizing the Monochrome equation’s RMS error in D50 L\* at Contrast −100 over 0.75 to 5 EV. Use that chart’s zero as input. Sample the 252 patch centers at x = 520 + 48i and y = 568 + 48j, for i = 0…20 and j = 0…11, counting from zero in the 2000 × 1664 crop. For Color, count pixels with any changed channel in the 1008 × 576 rectangle starting at (496, 544).
+
+| Shift in raw pixels | Vertical q (EV) | Horizontal q (EV) |
+| ---: | ---: | ---: |
+| 0 | 1.8021 | 1.8021 |
+| 2 | 2.2358 | 2.2359 |
+| 4 | 2.4502 | 2.4503 |
+| 6 | 2.2439 | 2.2429 |
+| 8 | 1.8020 | 1.8021 |
+
+The first five files move the 8 × 48 black strip in a gray margin without changing any CFA histogram. File f shifts it down four and right four in the vertical group and down four only in the horizontal group. Both shared inputs between groups produced identical exports. Moving right four changed 553,112 of 580,608 central Color pixels. Moving right eight changed none. Among crop-aligned square means of side 2, 4, 8 and 16, only side 8 predicts both four-pixel jumps at the 0.01st percentile. Sort boxes from dark to light and take zero-based index floor(0.0001 × box count), the sixth of 52,000 for side 8. This tests spatial support. It does not establish an exact percentile or black correction.
+
+In the channel group, files a through h set all sites, none, both greens, red and blue, red, blue, upper green and lower green respectively to black inside the unshifted strip. Changing only blue from the unmodified margin moved q from 2.7342 to 2.6809 EV while leaving all central Color pixels unchanged. The upper and lower greens gave 2.6318 and 2.5764 EV. An equal-weight average of the two greens would give equal values in both comparisons. These are controlled Develop measurements on synthetic inputs. Keep natural photos as an independent check.
+
 #### Testing the starting brightness on the R6
 
 A separate experiment reduced both reset and Contrast errors on the
