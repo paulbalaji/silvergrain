@@ -31,7 +31,7 @@ Match Lightroom and Export Unedited TIFF accept these files:
 
 | Camera | ISO | File | Orientation |
 |---|---|---|---|
-| Leica Q3 | 100 to 500 | Full-size 60 MP DNG. Not the Q3 43 | Landscape, or portrait saved with EXIF orientation 8 |
+| Leica Q3 | 100 to 500 | Full-size 60 MP DNG. Not the Q3 43 | Landscape, or portrait rotated 90° anticlockwise (EXIF orientation 8) |
 | Canon EOS R6 Mark III | 100 | Full-size RAW CR3, or a lossless DNG made from it in Lightroom Classic. No C-RAW | Landscape |
 | Canon EOS 5D Mark IV | 100 | Full-size CR2, including Dual Pixel. No mRAW, sRAW or multiple exposures | Landscape |
 | Nikon ZR | 100 | Lossless NEF. No High Efficiency | Landscape |
@@ -75,7 +75,7 @@ A GR III file with no recorded ISO is matched without sharpening or noise reduct
 
 Use this to start from Lightroom’s colour in another editor. Select one supported original and choose **File → Export Unedited TIFF**:
 
-- **Adobe Color…** or **Adobe Monochrome…** applies the profile without Lightroom’s default sharpening or noise reduction. Monochrome approximates the profile’s Clarity. On the GR III it does so only at ISO 320 to 500.
+- **Adobe Color…** or **Adobe Monochrome…** applies the profile without Lightroom’s default sharpening or noise reduction. Monochrome approximates the profile’s Clarity. On the GR III it does so only at ISO 320 to 500. R6 Mark III and α7 IV files get no distortion or shading correction here.
 - **Adobe Color with Sharpening and Noise Reduction…** gets closer to an untouched Lightroom import. It is not available for the R6 Mark III or iPhone, a GR III file with no recorded ISO or other α7 IV lenses.
 
 **File → Export Unedited ProRAW TIFF…** uses the profile inside a supported iPhone file and does not need Lightroom.
@@ -112,10 +112,11 @@ If two cameras disagree on the time, right-click selected photos and choose **Ad
 
 ### Share Develop settings
 
-Copy with ⇧⌘C, paste with ⇧⌘V or sync the selection with ⇧⌘S. You choose which settings to include and can save that list as a subset. Lens corrections, crop and rotation start unchecked. **Auto Sync** applies each change to every selected photo. **Match Total Exposures** (⌥⇧⌘M) evens out a sequence using shutter speed, aperture and ISO. It cannot account for changing light. One Undo restores the whole batch.
+Copy with ⇧⌘C, paste with ⇧⌘V or sync the selection with ⇧⌘S. You choose which settings to include and can save that list as a subset. Lens corrections, Transform, crop and rotation start unchecked. **Auto Sync** applies each change to every selected photo. **Match Total Exposures** (⌥⇧⌘M) evens out a sequence using shutter speed, aperture and ISO. It skips photos with missing data or a change over 5 stops, and cannot account for changing light. One Undo restores the whole batch.
 
 ### Name, size and post-process exports
 
+- Exports render from the original, so highlights and colour can differ from the preview.
 - Set a prefix and starting number, or keep the original names. Existing files are skipped.
 - Set the long edge. Smaller photos are not enlarged.
 - Set a size limit in KB. Silvergrain lowers quality to as little as 10% to fit. If that is not enough, the photo fails and its dimensions stay the same.
@@ -127,7 +128,7 @@ Copy with ⇧⌘C, paste with ⇧⌘V or sync the selection with ⇧⌘S. You ch
 
 Work in the default catalogue or make a separate `.silvergrain` project with ⌘N. Edits save as you work, only in the catalogue. Silvergrain never writes sidecars or changes your originals.
 
-**File → Back Up Catalogue…** saves edits, ratings and collections, **not your photographs**. **File → Restore Catalogue…** opens a backup as a new project. Close a project before moving its file. Backups and **Export Catalogue Metadata** files contain private paths and can include camera serial numbers, so keep them private. The metadata file cannot be restored.
+**File → Back Up Catalogue…** saves edits, ratings and collections, **not your photographs**. **File → Restore Catalogue…** opens a backup as a new project. Opening the backup with ⌘O edits the backup itself. Close a project before moving its file. Backups and **Export Catalogue Metadata** files contain private paths and can include camera serial numbers, so keep them private. The metadata file cannot be restored.
 
 ### Track a shoot folder
 
