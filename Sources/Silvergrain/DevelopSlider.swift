@@ -48,6 +48,7 @@ struct DevelopSlider: View {
     @Environment(\.activeAdjustment) private var activeAdjustment
     @Environment(\.basicWidth) private var basicWidth
     @ViewState private var drag = SliderScale.Drag()
+    @GestureState private var pressed = false
     @ViewState private var editing = false
     @ViewState private var hovering = false
     @ViewState private var rendered: (RailRequest, CGImage)?
@@ -134,7 +135,7 @@ struct DevelopSlider: View {
                 .gesture(slide(width: geo.size.width))
                 .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
                 .onHover { hovering = $0 }
-                .pointer(.resizeLeftRight)
+                .pointer(.resizeLeftRight, dragging: pressed ? .resizeLeftRight : nil)
                 .accessibilityElement().accessibilityLabel(title).accessibilityValue(label)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
             }
@@ -152,7 +153,7 @@ struct DevelopSlider: View {
                             .foregroundStyle(scale.rounded(value) == scale.neutral ? Color(white: 0.78) : .white)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                             .contentShape(Rectangle()).gesture(slide(width: nil))
-                            .pointer(.resizeLeftRight)
+                            .pointer(.resizeLeftRight, dragging: pressed ? .resizeLeftRight : nil)
                             .help("Click to type a value or drag to adjust. Hold Shift for fine control.")
                     }
                 }.frame(width: row.field_width, height: row.field_height)
@@ -254,7 +255,7 @@ struct DevelopSlider: View {
     }
 
     private func slide(width: Double?) -> some Gesture {
-        DragGesture(minimumDistance: 0).onChanged { event in
+        DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true }.onChanged { event in
             if let next = scale.update(&drag, value: value, startX: event.startLocation.x,
                                        x: event.location.x, width: width, fine: NSEvent.modifierFlags.contains(.shift)) {
                 value = next

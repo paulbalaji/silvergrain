@@ -50,7 +50,7 @@ import SwiftUI
         print("PASS Locate Original preserves undo and redo across moves, reused paths and virtual copies")
         try checkFolders(root: root)
         print("PASS folder tree, scope filters, selection, verified moves and project isolation")
-        print(try checkPointer() ? "PASS drag pointers return to the arrow" : "SKIP drag pointers · no macOS GUI session")
+        print(try checkPointer() ? "PASS drag pointers across sliders, release, sheets, focus loss and removal" : "SKIP drag pointers · no macOS GUI session")
         print(try checkSliderMetal() ? "PASS Metal slider pixel readback" : "SKIP no Metal device")
         return 0
     } catch {
@@ -59,24 +59,70 @@ import SwiftUI
     }
 }
 
-// A drag can lose its view when a panel closes, a photo changes or Escape cancels.
+private final class PointerWindow: NSWindow {
+    var key = true
+    var mouse = CGPoint(x: -10, y: -10)
+    override var isKeyWindow: Bool { key }
+    override var mouseLocationOutsideOfEventStream: NSPoint { mouse }
+}
+
+// The window is never shown. It only says where the mouse is and whether it is active.
 @MainActor private func checkPointer() throws -> Bool {
     guard CGSessionCopyCurrentDictionary() != nil else { return false }
     _ = NSApplication.shared
-    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 80, height: 80), styleMask: .borderless,
-                          backing: .buffered, defer: false)
-    for ending in ["Release", "Disable", "Remove"] {
+    let window = PointerWindow(contentRect: CGRect(x: 0, y: 0, width: 80, height: 40), styleMask: .borderless,
+                               backing: .buffered, defer: false)
+    func add(_ y: CGFloat) -> PointerView {
         let view = PointerView()
+        view.frame = CGRect(x: 0, y: y, width: 80, height: 20)
         window.contentView?.addSubview(view)
-        view.show(.openHand, held: false)
-        guard NSCursor.current === NSCursor.arrow else { throw Failure("Pointer changed away from the mouse") }
-        view.show(.closedHand, held: true)
-        guard NSCursor.current === NSCursor.closedHand else { throw Failure("Drag pointer") }
-        if ending == "Release" { view.show(.openHand, held: false) }
-        if ending == "Disable" { view.show(nil, held: false) }
-        view.removeFromSuperview()
-        guard NSCursor.current === NSCursor.arrow else { throw Failure("\(ending) left the drag pointer") }
+        return view
     }
+    func expect(_ cursor: NSCursor, _ step: String) throws {
+        guard NSCursor.current === cursor else { throw Failure("Pointer after \(step)") }
+    }
+    let first = add(0), second = add(20), away = window.mouse, event = NSEvent()
+    NSCursor.arrow.set()
+    first.show(.resizeLeftRight, held: false)
+    second.show(.resizeLeftRight, held: false)
+    try expect(.arrow, "a view appeared away from the mouse")
+
+    window.mouse = CGPoint(x: 40, y: 10)
+    first.mouseEntered(with: event)
+    try expect(.resizeLeftRight, "entering a slider")
+    window.mouse = CGPoint(x: 40, y: 30)
+    second.mouseEntered(with: event)
+    first.mouseExited(with: event)
+    try expect(.resizeLeftRight, "a late exit from the slider before")
+    window.mouse = away
+    second.mouseExited(with: event)
+    try expect(.arrow, "leaving a slider")
+
+    first.show(.closedHand, held: true)
+    first.mouseExited(with: event)
+    try expect(.closedHand, "dragging outside")
+    window.mouse = CGPoint(x: 40, y: 30)
+    second.mouseEntered(with: event)
+    try expect(.closedHand, "dragging over another slider")
+    window.mouse = away
+    first.show(.openHand, held: false)
+    try expect(.arrow, "release")
+
+    first.show(.closedHand, held: true)
+    first.show(nil, held: false)
+    try expect(.arrow, "a sheet disabled the drag")
+
+    first.show(.closedHand, held: true)
+    window.key = false
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+    try expect(.arrow, "the window lost focus in a drag")
+    first.mouseMoved(with: event)
+    try expect(.arrow, "a move in an inactive window")
+    window.key = true
+    first.mouseMoved(with: event)
+    try expect(.closedHand, "the drag resumed")
+    first.removeFromSuperview()
+    try expect(.arrow, "the view went away in a drag")
     return true
 }
 

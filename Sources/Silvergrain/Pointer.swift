@@ -30,10 +30,11 @@ private struct PointerArea: NSViewRepresentable {
 
 /// Set the pointer rather than push it, so there is nothing to pop when a view goes away.
 final class PointerView: NSView {
+    // Neighbouring sliders share one cursor, so remember which view set it.
+    private static weak var owner: PointerView?
     private let round: Bool
     private var cursor: NSCursor?
     private var held = false
-    private var shown = false
 
     init(round: Bool = false) {
         self.round = round
@@ -42,15 +43,16 @@ final class PointerView: NSView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [
             .cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect
         ], owner: self))
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(settle), name: name, object: nil)
-        }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(settle), name: NSWindow.didBecomeKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(clear), name: NSWindow.didResignKeyNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    private var hovered: Bool {
+    private var wanted: Bool {
         guard let window, window.isKeyWindow else { return false }
+        if held { return true }
         let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return visibleRect.contains(point) && (!round || NSBezierPath(ovalIn: bounds).contains(point))
     }
@@ -64,23 +66,24 @@ final class PointerView: NSView {
     }
 
     private func refresh() {
-        guard let cursor, held || hovered else { return clear() }
+        guard let cursor, wanted else { return clear() }
+        // A drag keeps its pointer while it crosses other views.
+        if let owner = Self.owner, owner !== self, owner.held { return }
         cursor.set()
-        shown = true
+        Self.owner = self
     }
 
-    // Leave the pointer alone once another view has set its own.
-    private func clear() {
-        if shown, NSCursor.current === cursor { NSCursor.arrow.set() }
-        shown = false
+    @objc private func clear() {
+        guard Self.owner === self else { return }
+        Self.owner = nil
+        // A text field may already have set its own.
+        if NSCursor.current === cursor { NSCursor.arrow.set() }
     }
 
     // A view can appear, or its window can become active, under a still mouse.
     // AppKit sets the arrow after either one, so wait for it to finish.
     @objc private func settle() {
-        DispatchQueue.main.async { [weak self] in
-            if NSEvent.pressedMouseButtons == 0 { self?.refresh() }
-        }
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
     }
 
     override func viewDidMoveToWindow() {
@@ -89,7 +92,7 @@ final class PointerView: NSView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        if cursor != nil, held || hovered { refresh() } else { super.cursorUpdate(with: event) }
+        if cursor != nil, wanted { refresh() } else { super.cursorUpdate(with: event) }
     }
     override func mouseEntered(with event: NSEvent) { refresh() }
     override func mouseMoved(with event: NSEvent) { refresh() }
