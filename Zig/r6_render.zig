@@ -18,19 +18,24 @@ const Source = struct {
     cal: mosaic.Calibration,
     geometry: geometry.Geometry,
     planes: ?crx.Planes,
+
+    fn dimensions(self: *const Source) [2]usize {
+        return if (self.cal.rotated) .{ camera.height, camera.width } else .{ camera.width, camera.height };
+    }
 };
 
 fn inspect(data: []const u8) !Source {
     if (std.mem.startsWith(u8, data, "II")) {
         const cal = try mosaic.calibration(data);
-        return .{ .cal = cal, .geometry = try geometry.read(data, cal.sensitivity), .planes = null };
+        return .{ .cal = cal, .geometry = try geometry.read(data), .planes = null };
     }
     const file = try cr3.read(data);
     return .{ .cal = file.cal, .geometry = file.geometry, .planes = file.planes };
 }
 
-export fn sg_r6_supported(bytes: [*]const u8, len: usize) bool {
-    _ = inspect(bytes[0..len]) catch return false;
+export fn sg_r6_dimensions(bytes: [*]const u8, len: usize, width: *usize, height: *usize) bool {
+    const file = inspect(bytes[0..len]) catch return false;
+    width.*, height.* = file.dimensions();
     return true;
 }
 
@@ -43,11 +48,11 @@ fn reconstruct(allocator: std.mem.Allocator, raw: []u16, cal: mosaic.Calibration
     const active = raw[0 .. w * h];
     for (0..h) |y| {
         const row = raw[(y + 96) * mosaic.sensor_width + 158 ..][0..w];
-        for (row, active[y * w ..][0..w]) |sample, *dst| dst.* = @min(sample, cal.sensitivity.white());
+        for (row, active[y * w ..][0..w]) |sample, *dst| dst.* = @min(sample, cal.levels.white());
     }
     const rgb = try allocator.alloc(Pixel, active.len);
     errdefer allocator.free(rgb);
-    switch (cal.sensitivity) {
+    switch (cal.levels) {
         inline else => |s| try @import("bayer.zig").r6(s.black(), s.white(), active, w, h, rgb, cal.neutral),
     }
     return rgb;
@@ -71,7 +76,7 @@ fn cameraTransform(p: @import("dcp.zig").Profile, neutral: RGB, diagonal: RGB, s
 export fn sg_r6_lens(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
     if (w != camera.width or h != camera.height) return 1;
     const file = cr3.read(bytes[0..len]) catch return 1;
-    if (file.cal.sensitivity != .iso100) return 1;
+    if (file.cal.levels != .base or file.cal.rotated) return 1;
     const lens = @import("r6_lens.zig").fit(file.lens) catch return 1;
     const cal = file.cal;
     const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 4;
@@ -137,11 +142,12 @@ fn expand(pixels: [][4]u16) void {
 
 export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, perturbed: bool, replay_source: bool) c_int {
     if (replay_source and !mono) return 8;
-    if (w != camera.width or h != camera.height) return 1;
     const data = bytes[0..len];
     const file = inspect(data) catch return 1;
     const cal = file.cal;
-    if (cal.sensitivity == .iso640 and (perturbed or replay_source or table_len == 0 or points_len == 0)) return 1;
+    const width, const height = file.dimensions();
+    if (w != width or h != height) return 1;
+    if ((cal.levels != .base or cal.rotated) and (perturbed or replay_source or table_len == 0 or points_len == 0)) return 1;
     const g = file.geometry;
     const allocator = std.heap.page_allocator;
     const raw = if (file.planes) |planes|
@@ -167,7 +173,28 @@ export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: u
     if (mono and !replay_source) {
         @import("mono_contrast.zig").finish(allocator, rgba[0..count], camera.width, if (perturbed) .r6_plus else .r6) catch return 5;
     }
+    if (cal.rotated) {
+        const copy = allocator.dupe([4]u16, rgba[0..count]) catch return 5;
+        defer allocator.free(copy);
+        rotateLeft(copy, rgba[0..count], camera.width, camera.height);
+    }
     return 0;
+}
+
+// Lens correction, the Bayer crop and Monochrome detail all use sensor axes.
+fn rotateLeft(src: []const [4]u16, dst: [][4]u16, width: usize, height: usize) void {
+    for (0..height) |y| {
+        for (0..width) |x| dst[(width - 1 - x) * height + y] = src[y * width + x];
+    }
+}
+
+test "R6 orientation 8 rotates the finished RGBA frame left" {
+    var pixels: [6][4]u16 = undefined;
+    for (&pixels, 1..) |*p, i| p.* = @splat(@intCast(i));
+    var result: [6][4]u16 = undefined;
+    rotateLeft(&pixels, &result, 3, 2);
+    for (result, [_]u16{ 3, 6, 2, 5, 1, 4 }) |pixel, code|
+        try std.testing.expectEqual(@as([4]u16, @splat(code)), pixel);
 }
 
 test "R6 expands packed ProPhoto RGB in the same buffer" {
@@ -180,7 +207,9 @@ test "R6 expands packed ProPhoto RGB in the same buffer" {
 
 test "R6 rejects unrelated files before touching output" {
     var pixel: [4]u16 = @splat(37);
-    try std.testing.expect(!sg_r6_supported("cr3", 3));
+    var w: usize = 0;
+    var h: usize = 0;
+    try std.testing.expect(!sg_r6_dimensions("cr3", 3, &w, &h));
     try std.testing.expectEqual(@as(c_int, 1), sg_r6_sdr("cr3", 3, "", 0, @ptrCast(&pixel), camera.width, camera.height, null, 0, null, 0, false, true, false));
     try std.testing.expectEqual(@as(c_int, 8), sg_r6_sdr("cr3", 3, "", 0, @ptrCast(&pixel), camera.width, camera.height, null, 0, null, 0, false, false, true));
     try std.testing.expectEqual([4]u16{ 37, 37, 37, 37 }, pixel);

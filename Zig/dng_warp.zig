@@ -422,7 +422,7 @@ pub fn zrRatio(bytes: []const u8, offset: usize) !f64 {
 
 pub const ZrLayout = struct { root: Ifd, raw: Ifd, records: Ifd, lens: zr_lens.Lens };
 
-pub fn zrLayout(data: []const u8) !ZrLayout {
+pub fn zrLayout(data: []const u8, purpose: enum { mandatory, profile }) !ZrLayout {
     if (try byteOrder(data) != .little) return error.UnsupportedNef;
     const main = try Ifd.init(data, .little, word(data[4..], .little));
     if (main.find(50706) != null or !try main.matches(274, &.{1}) or
@@ -450,7 +450,10 @@ pub fn zrLayout(data: []const u8) !ZrLayout {
     const shift = try records.read(8, 7, 24);
     const crop = try records.read(11, 7, 14);
     const compression = try records.read(13, 7, 8);
-    if (!std.mem.startsWith(u8, d, "0100\x03\x01") or !std.mem.startsWith(u8, ca, "0100\x01\x02") or
+    // In the optional mode Lightroom keeps the lateral CA map and
+    // leaves the green plane unwarped with profile corrections off.
+    const optional = purpose == .profile and std.mem.startsWith(u8, d, "0100\x02\x01");
+    if ((!optional and !std.mem.startsWith(u8, d, "0100\x03\x01")) or !std.mem.startsWith(u8, ca, "0100\x01\x02") or
         !std.mem.startsWith(u8, shift, "0100") or !std.mem.startsWith(u8, compression, "0100\x03\x00") or
         !std.mem.startsWith(u8, crop, "0100") or short(crop[4..], .little) != 8 or short(crop[6..], .little) != 4 or
         short(crop[8..], .little) != 6048 or short(crop[10..], .little) != 4032 or
@@ -463,7 +466,7 @@ pub fn zrLayout(data: []const u8) !ZrLayout {
     if (scale <= -1) return error.InvalidWarp;
     const lens = zr_lens.Lens{
         .shift = .{ try zrRatio(shift, 4), try zrRatio(shift, 12) },
-        .radial = .{ 1 / (1 + scale), try zrRatio(d, 36), try zrRatio(d, 28), try zrRatio(d, 20) },
+        .radial = if (optional) .{ 1, 0, 0, 0 } else .{ 1 / (1 + scale), try zrRatio(d, 36), try zrRatio(d, 28), try zrRatio(d, 20) },
         .red = .{ try zrRatio(ca, 44), try zrRatio(ca, 28), try zrRatio(ca, 20) },
         .blue = .{ try zrRatio(ca, 80), try zrRatio(ca, 64), try zrRatio(ca, 56) },
     };
@@ -503,7 +506,7 @@ fn zrRectilinear(lens: zr_lens.Lens) ![17]f64 {
 }
 
 pub export fn sg_zr_rectilinear(bytes: [*]const u8, len: usize, values: *[17]f64) bool {
-    const layout = zrLayout(bytes[0..len]) catch return false;
+    const layout = zrLayout(bytes[0..len], .mandatory) catch return false;
     values.* = zrRectilinear(layout.lens) catch return false;
     return true;
 }
@@ -571,6 +574,12 @@ test "ZR geometry requires upright lossless capture and bounded per-channel map"
     try std.testing.expectApproxEqAbs(1.03125857275280, result[5], 1e-12);
     try std.testing.expectApproxEqAbs(1.03121153983034, result[9], 1e-12);
     try std.testing.expectApproxEqAbs(1.03130516443355, result[13], 1e-12);
+    info[84] = 2;
+    try std.testing.expect(!sg_zr_rectilinear(&data, data.len, &result));
+    const optional = try zrLayout(&data, .profile);
+    try std.testing.expectEqual([4]f64{ 1, 0, 0, 0 }, optional.lens.radial);
+    try std.testing.expect(optional.lens.red[0] != 0);
+    info[84] = 3;
     // Larger shifts occur in lossless frames. Reject both infeasible
     // shifts and a single channel that would sample beyond the crop.
     zrPair(info, 272, 45, 1);

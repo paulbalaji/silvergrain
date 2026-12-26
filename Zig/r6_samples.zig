@@ -8,7 +8,7 @@ const crx = @import("r6_crx.zig");
 export fn sg_r6_samples(bytes: [*]const u8, len: usize, output: [*]u16, count: usize, wide: *bool) bool {
     if (count != camera.width * camera.height) return false;
     const file = cr3.read(bytes[0..len]) catch return false;
-    if (file.cal.sensitivity != .iso100) return false;
+    if (file.cal.levels != .base or file.cal.rotated) return false;
     const allocator = std.heap.page_allocator;
     const samples = crx.decode(allocator, file.planes) catch return false;
     defer allocator.free(samples);

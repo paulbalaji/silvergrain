@@ -783,7 +783,7 @@ pub export fn sg_a7iv_import_lens(bytes: ?[*]const u8, len: usize) c_int {
 }
 
 fn sonyImportLens(input: *const arw.Input) c_int {
-    if (!input.supportsProfile()) return 0;
+    if (!input.supportsDetail()) return 0;
     // Projection checks the exact lens name for this layout and the signed
     // distortion packet, including whether the corrected crop is possible.
     _ = @import("sony_distortion.zig").polynomial(input) catch return 0;
@@ -881,7 +881,7 @@ test "Sony desktop import selects only the measured lens, layout and ISO combina
     try std.testing.expectEqual(0, sonyImportLens(&input));
     input.iso = 100;
     @memset(data[202..234], 0);
-    try std.testing.expect(input.supportsProfile());
+    try std.testing.expect(input.supportsDetail());
     try std.testing.expectEqual(0, sonyImportLens(&input));
 }
 
@@ -939,11 +939,11 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
 
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    const native_mono = mono and mode == .directional and !replay_source and input.supportsProfile();
+    const native_mono = mono and mode == .directional and !replay_source and input.supportsDetail();
     const status = runProfile(.{
         .sensor = .{ .a7iv = patch },
         .hue_projection = native_mono and input.layout == .lossless,
-        .texture = if (imported and mode == .directional and input.supportsProfile()) .a7iv else null,
+        .texture = if (imported and mode == .directional and input.supportsDetail()) .a7iv else null,
         .camera_chroma = if (imported and mode == .signed) 1 else 0,
         .look = look,
         .import_iso = if (imported) input.iso else 0,

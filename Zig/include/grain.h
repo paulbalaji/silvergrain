@@ -56,9 +56,9 @@ int32_t sg_r6_lens(const uint8_t *bytes, size_t len, const uint8_t *profile,
                    const uint8_t *table, size_t table_len, const uint8_t *points,
                    size_t points_len);
 
-// Upright R6 Mark III lossless CR3 or converted DNG. ISO 100 supports
-// 0 and +1 EV. ISO 640 requires a controlled Look at 0 EV on RF20 or RF45.
-bool sg_r6_supported(const uint8_t *bytes, size_t len);
+// Controlled R6 Mark III CR3 or DNG. Query the oriented output size first.
+// Neutral, replay and +1 EV require upright ISO 100.
+bool sg_r6_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);
 int32_t sg_r6_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                   const uint8_t *table, size_t table_len, const uint8_t *points,
@@ -135,8 +135,8 @@ int32_t sg_gr3_sdr_replay(const uint8_t *bytes, size_t len, const uint8_t *profi
                           const uint8_t *table, size_t table_len, const uint8_t *points,
                           size_t points_len, bool imported, bool perturbed);
 
-// Upright full-size CR2 at ISO 100. Controlled Dual Pixel exports also
-// accept ISO 125, 160, 400 and 640. Import detail stays at ISO 100.
+// Full-size CR2, orientations 1 and 8, ISO 100 to 6400.
+// Import detail stays at upright ISO 100.
 bool sg_5d4_profile_supported(const uint8_t *bytes, size_t len, bool imported);
 
 // Same SDR layout and Look inputs. Query the oriented 5D Mark IV crop first.
@@ -150,8 +150,8 @@ int32_t sg_5d4_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                    size_t points_len, bool monochrome, bool imported, bool perturbed, bool color_detail,
                    bool replay_source);
 
-// Desktop preflight checks the original NEF layout, correction metadata and ISO 100.
-bool sg_zr_profile_supported(const uint8_t *bytes, size_t len);
+// Desktop preflight checks the original NEF layout, correction metadata and ISO 100 to 400.
+bool sg_zr_profile_supported(const uint8_t *bytes, size_t len, bool imported);
 
 // Same SDR layout and Look inputs. Upright lossless Nikon ZR, 6048 × 4032 crop.
 // perturbed selects +1 EV for controlled renders only.
@@ -160,8 +160,8 @@ int32_t sg_zr_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   const uint8_t *table, size_t table_len, const uint8_t *points,
                   size_t points_len, bool monochrome, bool imported, bool perturbed);
 
-// Desktop profile export requires compressed ISO 250 or lossless ISO 100.
-bool sg_a7iv_profile_supported(const uint8_t *bytes, size_t len);
+// Controlled ARW exports accept ISO 100 to 250 compressed or 100 to 6400 lossless.
+bool sg_a7iv_profile_supported(const uint8_t *bytes, size_t len, bool imported);
 
 // Desktop Import Detail lens selection. 1 for the compressed FE 50mm F2.5 G,
 // 2 for the lossless FE 24-105mm F4 G OSS, 0 for unsupported metadata.

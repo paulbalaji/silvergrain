@@ -25,13 +25,14 @@ package enum ProfileCamera: String, Sendable {
                 sg_5d4_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, imported)
             }
             guard supported else {
-                let iso = imported ? "ISO 100" : "ISO 100 or Dual Pixel RAW at ISO 125, 160, 400 or 640"
-                throw Failure("Expected an upright full-size 5D Mark IV CR2 at \(iso).")
+                let scope = imported ? "upright at ISO 100" : "upright or rotated left at ISO 100–6400"
+                throw Failure("Expected a full-size 5D Mark IV CR2, \(scope).")
             }
             return "Canon EOS 5D Mark IV Adobe Standard"
         case .r6:
             let supported = raw.withUnsafeBytes { bytes in
-                sg_r6_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+                var width = 0, height = 0
+                return sg_r6_dimensions(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &width, &height)
             }
             guard supported else { throw Self.invalidR6 }
             return "Canon EOS R6 Mark III Adobe Standard"
@@ -44,15 +45,15 @@ package enum ProfileCamera: String, Sendable {
             return "LEICA Q3 Adobe Standard v2"
         case .a7iv:
             let supported = raw.withUnsafeBytes { bytes in
-                sg_a7iv_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+                sg_a7iv_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, imported)
             }
-            guard supported else { throw Failure("Expected an upright Sony α7 IV ARW, compressed at ISO 250 or lossless at ISO 100.") }
+            guard supported else { throw Failure("Expected an upright Sony α7 IV ARW, compressed at ISO 100–250 or lossless at ISO 100–6400.") }
             return "Sony ILCE-7M4 Adobe Standard"
         case .zr:
             let supported = raw.withUnsafeBytes { bytes in
-                sg_zr_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+                sg_zr_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, imported)
             }
-            guard supported else { throw Failure("Expected a supported upright lossless Nikon ZR NEF at ISO 100.") }
+            guard supported else { throw Failure("Expected a supported upright lossless Nikon ZR NEF at ISO 100–400.") }
             return "Nikon ZR Adobe Standard"
         case .iphone:
             return try raw.withUnsafeBytes { bytes in
@@ -66,7 +67,7 @@ package enum ProfileCamera: String, Sendable {
     }
 
     fileprivate static let invalidR6 = Failure(
-        "Expected a supported upright lossless R6 Mark III CR3 or converted DNG at ISO 100 (RF20mm, RF45mm or RF50mm) or ISO 640 (RF20mm or RF45mm)."
+        "Expected a lossless R6 Mark III CR3 or converted DNG, upright or rotated left at ISO 100–6400 with a supported RF lens."
     )
 }
 
@@ -106,7 +107,8 @@ extension Photo {
         let offerImport = switch camera {
         case .gr3: (1...65534).contains(cameraSettings.iso ?? 0)
         case .a7iv: SonyShading.supports(self)
-        case .canon5d4: cameraSettings.iso == 100
+        case .zr: cameraSettings.iso == 100
+        case .canon5d4: cameraSettings.iso == 100 && width >= height
         default: camera.supportsImportDetail
         }
         return offerImport ? [.color, .importColor, .monochrome] : [.color, .monochrome]
@@ -115,13 +117,13 @@ extension Photo {
     // Menu hint only. Recheck the layout and ISO on the verified original.
     package var profileCamera: ProfileCamera? {
         switch (format, camera.trimmingCharacters(in: .whitespacesAndNewlines)) {
-        case ("CR2", "Canon EOS 5D Mark IV") where [100, 125, 160, 400, 640].contains(cameraSettings.iso ?? 0): .canon5d4
-        case (let type, "Canon EOS R6 Mark III") where (type == "CR3" || type == "DNG") && (cameraSettings.iso == 100 || cameraSettings.iso == 640): .r6
+        case ("CR2", "Canon EOS 5D Mark IV") where (100...6400).contains(cameraSettings.iso ?? 0): .canon5d4
+        case (let type, "Canon EOS R6 Mark III") where (type == "CR3" || type == "DNG") && (100...6400).contains(cameraSettings.iso ?? 0): .r6
         case ("DNG", "RICOH GR III"): .gr3
         case ("DNG", "LEICA Q3") where (100...500).contains(cameraSettings.iso ?? 0): .q3
         case _ where proRAWCandidate: .iphone
-        case ("ARW", "ILCE-7M4") where cameraSettings.iso == 100 || cameraSettings.iso == 250: .a7iv
-        case ("NEF", "NIKON ZR") where cameraSettings.iso == 100: .zr
+        case ("ARW", "ILCE-7M4") where (100...6400).contains(cameraSettings.iso ?? 0): .a7iv
+        case ("NEF", "NIKON ZR") where (100...400).contains(cameraSettings.iso ?? 0): .zr
         default: nil
         }
     }
@@ -181,7 +183,9 @@ extension Imaging {
                 if replaySource && look?.monochrome != true {
                     throw Failure("R6 Mark III replay requires controlled Adobe Monochrome.")
                 }
-                (width, height) = (6960, 4640)
+                guard sg_r6_dimensions(source, bytes.count, &width, &height) else {
+                    throw ProfileCamera.invalidR6
+                }
             case .q3:
                 if replaySource && (imported || detail || monoNeutral || look?.monochrome != true) {
                     throw Failure("Q3 replay requires controlled Adobe Monochrome.")

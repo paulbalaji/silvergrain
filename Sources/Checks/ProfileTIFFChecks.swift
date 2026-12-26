@@ -54,6 +54,13 @@ extension Checks {
         record["exif"] = ["iso": 100]
         let nikon = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
         try expect(nikon.profileCamera == .zr && nikon.exportProfiles == withDetail, "ZR menu recognises an ISO 100 NEF")
+        for iso in [99, 101, 200, 320, 400, 401] {
+            var candidate = record
+            candidate["exif"] = ["iso": iso]
+            let photo = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: candidate))
+            try expect(photo.exportProfiles == ((100...400).contains(iso) ? controlled : []),
+                       "Nikon ZR profile choices at ISO \(iso)")
+        }
         do {
             try await engine.exportProfileTIFF(nikon, profile: .color, resources: root, to: output)
             throw Failure("Accepted mislabeled NEF")
@@ -90,11 +97,11 @@ extension Checks {
         record["height"] = 4480
         let canon = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
         try expect(canon.profileCamera == .canon5d4 && canon.exportProfiles == withDetail, "5D Mark IV menu recognises an ISO 100 CR2")
-        for iso in [99, 101, 125, 160, 200, 250, 400, 639, 640, 641] {
+        for iso in [99, 101, 125, 160, 200, 250, 320, 400, 640, 800, 6399, 6400, 6401] {
             var candidate = record
             candidate["exif"] = ["iso": iso]
             let photo = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: candidate))
-            let expected = [125, 160, 400, 640].contains(iso) ? controlled : []
+            let expected = (100...6400).contains(iso) ? controlled : []
             try expect(photo.exportProfiles == expected, "5D Mark IV profile choices at ISO \(iso)")
         }
         for profile in canon.exportProfiles {
@@ -123,6 +130,11 @@ extension Checks {
         }
         let sony = try sonyPhoto(100, lens: "")
         try expect(sony.profileCamera == .a7iv && sony.exportProfiles == controlled, "Sony α7 IV keeps controlled profiles without a lens")
+        for iso in [99, 101, 250, 320, 800, 6400, 6401] {
+            let photo = try sonyPhoto(iso, lens: "")
+            try expect(photo.exportProfiles == ((100...6400).contains(iso) ? controlled : []),
+                       "Sony α7 IV profile choices at ISO \(iso)")
+        }
         let prime = "FE 50mm F2.5 G", zoom = "FE 24-105mm F4 G OSS"
         try await checkSonyShading(prime: prime, zoom: zoom)
         for (lens, iso, otherISO) in [(prime, 250, 100), (zoom, 100, 250)] {
@@ -147,11 +159,11 @@ extension Checks {
         record["exif"] = ["iso": 100]
         record["width"] = 6960
         record["height"] = 4640
-        for iso in [99, 101, 639, 640, 641] {
+        for iso in [99, 101, 160, 320, 639, 640, 641, 800, 6400, 6401] {
             var candidate = record
             candidate["exif"] = ["iso": iso]
             let photo = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: candidate))
-            try expect(photo.exportProfiles == (iso == 640 ? controlled : []), "R6 Mark III profile choices at ISO \(iso)")
+            try expect(photo.exportProfiles == ((100...6400).contains(iso) ? controlled : []), "R6 Mark III profile choices at ISO \(iso)")
         }
         let r6 = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
         try expect(r6.profileCamera == .r6 && r6.exportProfiles == controlled, "R6 Mark III menu recognises an ISO 100 DNG")

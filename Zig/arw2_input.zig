@@ -28,14 +28,19 @@ pub const Input = struct {
     neutral: [3]f64,
     iso: u16,
 
-    pub fn supportsProfile(self: *const Input) bool {
+    fn controlled(self: *const Input) bool {
+        const maximum: u16 = if (self.layout == .compressed) 250 else 6400;
+        if (self.iso < 100 or self.iso > maximum) return false;
+        _ = self.lateralCA() catch return false;
+        return true;
+    }
+
+    pub fn supportsDetail(self: *const Input) bool {
         const measured = switch (self.layout) {
             .compressed => self.iso == 250,
             .lossless => self.iso == 100,
         };
-        if (!measured) return false;
-        _ = self.lateralCA() catch return false;
-        return true;
+        return measured and self.controlled();
     }
 
     pub fn rawSize(self: *const Input) [2]usize {
@@ -173,9 +178,9 @@ fn tileStarts(raw: Ifd, start: usize, size: usize) ![140]u32 {
 
 // Restrict desktop exports to the measured layouts. The offline renderer
 // also accepts other sensitivities for calibration and noise experiments.
-pub export fn sg_a7iv_profile_supported(bytes: [*]const u8, len: usize) bool {
+pub export fn sg_a7iv_profile_supported(bytes: [*]const u8, len: usize, imported: bool) bool {
     const input = parse(bytes[0..len]) catch return false;
-    return input.supportsProfile();
+    return if (imported) input.supportsDetail() else input.controlled();
 }
 
 pub fn parse(bytes: []const u8) !Input {
@@ -368,16 +373,23 @@ test "Sony lateral CA reads signed red then blue knots inside the metadata prefi
         .neutral = .{ 1, 1, 1 },
         .iso = 250,
     };
-    try std.testing.expect(!sg_a7iv_profile_supported("", 0));
-    try std.testing.expect(input.supportsProfile());
+    try std.testing.expect(!sg_a7iv_profile_supported("", 0, false));
+    try std.testing.expect(input.supportsDetail());
     var other = input;
+    for ([_]u16{ 99, 100, 160, 250, 251, 320, 800, 6400, 6401 }) |iso| {
+        other.iso = iso;
+        try std.testing.expectEqual(iso >= 100 and iso <= 250, other.controlled());
+        other.layout = .{ .lossless = @splat(0) };
+        try std.testing.expectEqual(iso >= 100 and iso <= 6400, other.controlled());
+        other = input;
+    }
     other.iso = 100;
-    try std.testing.expect(!other.supportsProfile());
+    try std.testing.expect(!other.supportsDetail());
     other.layout = .{ .lossless = @splat(0) };
-    try std.testing.expect(other.supportsProfile());
+    try std.testing.expect(other.supportsDetail());
     for ([_]u16{ 250, 12800 }) |iso| {
         other.iso = iso;
-        try std.testing.expect(!other.supportsProfile());
+        try std.testing.expect(!other.supportsDetail());
     }
     const ca = try input.lateralCA();
     try std.testing.expectEqual(-16, ca[0][0]);
@@ -387,7 +399,8 @@ test "Sony lateral CA reads signed red then blue knots inside the metadata prefi
     for ([_]usize{ 18, 38 }) |i| {
         bytes[i] ^= 1;
         try std.testing.expectError(error.UnsupportedArw, input.lateralCA());
-        try std.testing.expect(!input.supportsProfile());
+        try std.testing.expect(!input.supportsDetail());
+        try std.testing.expect(!input.controlled());
         bytes[i] ^= 1;
     }
     for ([_]usize{ 24, 26 }) |i| {
