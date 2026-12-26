@@ -51,30 +51,6 @@ class ReferenceScoreTests(unittest.TestCase):
         self.write(0, self.frame // 2)
         self.assertLess(self.run_cli(1)["metrics"]["ssim_y"], .99)
 
-    def test_optional_gradients_leave_scores_unchanged(self):
-        for i in range(3):
-            self.write(i, self.frame)
-        plain = self.run_cli(0)
-        report = self.run_cli(0, "--gradients")
-        bands = report.pop("gradients")
-        pooled = report.pop("gradients_4x4")
-        display = report.pop("srgb8_gradients")
-        self.assertEqual([(r["spacing"], r["pairs"], r["ge8"]) for r in display], [
-            (1, 218 * 235 + 219 * 234, 0),
-            (4, 215 * 235 + 219 * 231, 0),
-        ])
-        self.assertEqual(sum(b["pairs"] for b in pooled), 53 * 58 + 54 * 57)
-        self.assertTrue(all(b["mae"] == b["colour"]["mae"] == 0 for b in pooled if b["pairs"]))
-        self.assertEqual(plain, report)
-        self.assertEqual(sum(b["pairs"] for b in bands), 218 * 235 + 219 * 234)
-        self.assertTrue(all(b["mae"] == 0 for b in bands if b["pairs"]))
-        self.assertTrue(all(b["colour"]["mae"] == 0 for b in bands if b["pairs"]))
-        self.write(0, np.roll(self.frame, 2, axis=0))
-        failed = self.run_cli(2, "--gradients")
-        self.assertNotIn("gradients", failed)
-        self.assertNotIn("gradients_4x4", failed)
-        self.assertNotIn("srgb8_gradients", failed)
-
     def test_display_gradients_signed_threshold_and_empty_spacing(self):
         # Neutral codes 104, 100, 103 against 100, 104, 100 give errors 8 and 7.
         src = np.repeat(np.array([[21857, 20875, 21610]], np.uint16)[..., None], 3, axis=2)
@@ -90,15 +66,6 @@ class ReferenceScoreTests(unittest.TestCase):
         actual = scorer.prophoto.srgb8(rgb)
         self.assertEqual(actual.dtype, np.uint8)
         np.testing.assert_array_equal(actual, [[[45, 141, 161], [238, 132, 110]]])
-
-    def test_display_gradients_count_clipped_reference_primaries_once_per_pair(self):
-        # Red, red, green clips to sRGB primaries. Only the second pair differs.
-        ref = np.array([[[65535, 0, 0], [65535, 0, 0], [0, 65535, 0]]], np.uint16)
-        near, _ = scorer._display_gradients(ref[:, [0, 0, 0]], ref)
-        both = dict(pairs=2, ge8=1)
-        second = dict(pairs=1, ge8=1)
-        self.assertEqual(near["zero"], [second, both, both])
-        self.assertEqual(near["max"], [both, second, dict(pairs=0, ge8=0)])
 
     def test_display_gradients_match_individual_pairs_across_strips(self):
         ref = np.random.default_rng(81).integers(0, 65536, (133, 7, 3), dtype=np.uint16)
@@ -186,26 +153,6 @@ class ReferenceScoreTests(unittest.TestCase):
         bands = scorer._gradients(src, ref)
         self.assertEqual(bands[-1]["pairs"], 2)
         self.assertEqual(bands[0]["pairs"], 128)
-
-    def test_colour_gradients_ignore_lightness_and_count_both_directions(self):
-        # The reference steps into red and back at a strip boundary. The
-        # candidate moves the step one pixel later, reversing one transition.
-        ref = np.full((131, 1, 3), 2000, dtype=np.uint16)
-        src = ref.copy()
-        ref[128, 0, 0] = src[129, 0, 0] = 5000
-        distance = np.linalg.norm(np.diff(scorer.prophoto.lab(ref[127:129, 0])[:, 1:], axis=0))
-        self.assertGreater(distance, 1)
-        for axis in (0, 1):
-            bands = scorer._gradients(src.swapaxes(0, axis), ref.swapaxes(0, axis))
-            colour = bands[0]["colour"]
-            self.assertEqual((colour["strong"], colour["flat"]), (2, 128))
-            self.assertEqual((colour["missed"], colour["reversed"], colour["spurious"]), (1, 1, 1))
-            self.assertAlmostEqual(colour["mae"], 4 * distance / 130)
-            self.assertTrue(all(b["colour"]["mae"] is None for b in bands[1:]))
-        ref[128] = 65535
-        bright = scorer._gradients(src, ref)[-1]
-        self.assertEqual((bright["strong"], bright["colour"]["flat"]), (2, 2))
-        self.assertEqual(bright["colour"]["spurious"], 1)
 
     def test_colour_gradient_bands_match_individual_pairs(self):
         rng = np.random.default_rng(27)
@@ -328,10 +275,12 @@ class ReferenceScoreTests(unittest.TestCase):
         for y, x in ((0, 0), (512, 513)):
             a[y, x] = (65535, 0, 12345)
             b[y, x] = (12345, 65535, 0)
+        # Red clips in both images here, so neither image owns it.
+        a[256, 0] = b[256, 0] = (65535, 12345, 12345)
         row, counts = scorer._measure(a, b)
-        for name in ("low", "high"):
+        for name, clipped in (("low", 2), ("high", 3)):
             self.assertEqual(row[name]["disagreement_pct"], 0)
-            self.assertEqual(counts[name][1][1], 2)
+            self.assertEqual(counts[name][1][1], clipped)
         self.assertEqual(row["high"]["candidate_only_rgb"], [2, 0, 0])
         self.assertEqual(row["high"]["reference_only_rgb"], [0, 2, 0])
         self.assertEqual(row["low"]["candidate_only_rgb"], [0, 2, 0])

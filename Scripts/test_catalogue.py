@@ -2,8 +2,10 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
+import catalogue
 from catalogue import CRS, RDF, parse_settings, prepare, xmp
 
 
@@ -140,6 +142,18 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(desc.get(f"{{{CRS}}}LuminanceAdjustmentBlue"), "-5.0")
         for name, value in bands.items():
             self.assertEqual(desc.get(f"{{{CRS}}}GrayMixer{name}"), str(float(value)))
+
+    def test_catalogue_saved_during_the_copy_is_refused(self):
+        copy = catalogue.shutil.copyfile
+
+        def save_meanwhile(source, target):
+            copy(source, target)
+            self.db.execute("UPDATE Adobe_images SET rating = 1")
+            self.db.commit()
+
+        with patch.object(catalogue.shutil, "copyfile", save_meanwhile), \
+                self.assertRaisesRegex(ValueError, "changed during snapshot"):
+            self.rows()
 
     def test_missing_and_ambiguous_files(self):
         self.image.unlink()

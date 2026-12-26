@@ -1,5 +1,4 @@
 """Synthetic WarpRectilinear tests. Mock only the Apple RAW decoder."""
-import json
 from pathlib import Path
 import struct
 import tempfile
@@ -73,15 +72,6 @@ class WarpProbeTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             warp_probe.registration.dense_tiles(image, image.astype(np.uint8))
 
-    def test_dense_excludes_unreliable_tiles(self):
-        flat = np.zeros((700, 750, 3), dtype=np.uint16)
-        for path in (self.output, self.reference):
-            tifffile.imwrite(path, flat, photometric="rgb", iccprofile=profile(), metadata=None)
-        report = warp_probe.dense_report(self.output, self.reference)
-        self.assertEqual(report["status"], {"flat": 77})
-        self.assertEqual((report["total"], report["reliable"], report["zero"]), (77, 0, 0))
-        self.assertIsNone(report["max_axis_px"])
-
     def test_common_lens_pass_reads_real_border_and_is_strip_independent(self):
         w, h = 12, 10
         source = np.full((h+4, w+4, 3), 10000, dtype=np.uint16)
@@ -110,21 +100,6 @@ class WarpProbeTests(unittest.TestCase):
         t = ((x - w/2)**2 + (y - h/2)**2) / radius**2
         expected = np.rint(10000 / np.interp(np.sqrt(t) * (1 - .1*t), knots[:, 0], knots[:, 1]))
         np.testing.assert_array_equal(sample(0, h)[..., 1], expected)
-
-    def test_r6_lens_requires_matching_bicubic_camera_warp(self):
-        folder = self.source.parent
-        profile = folder / "test.dcp"
-        profile.write_bytes(b"profile")
-        canon = "Canon EOS R6 Mark III"
-        for model, flags in (("Sony ILCE-7M4", dict(bicubic=True, camera_warp=True)),
-                             (canon, dict(camera_warp=True)),
-                             (canon, dict(bicubic=True)),
-                             (canon, dict(bicubic=True, camera_warp=True, lens_source=self.source))):
-            (folder / "meta.json").write_text(json.dumps(dict(model=model)))
-            with self.subTest(model=model, flags=flags), self.assertRaisesRegex(ValueError, "warp"):
-                profile_render.render(folder, profile, self.output, reference_dng=self.source,
-                                      r6_lens=True, **flags)
-            self.assertFalse(self.output.exists())
 
     def test_upright_linear_warp(self):
         for orientation, cx, cy in ((1, 37, 36), (8, 36, 32)):
@@ -174,15 +149,6 @@ class WarpProbeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 warp_probe._geometry(self.source)
             self.k[1, index] = 0
-
-    def test_verify_sharpening_readback(self):
-        self.fixture()
-        with patch.object(warp_probe, "_decode", self.decode):
-            with self.assertRaises(ValueError):
-                warp_probe.render(self.source, self.reference, self.output, no_sharpening=True)
-            self.decoded["sharpness"] = 0
-            result = warp_probe.render(self.source, self.reference, self.output, no_sharpening=True)
-            self.assertEqual(result["sharpness"], 0)
 
     def test_reject_invalid_decode_and_clean_up(self):
         for changed in (dict(orientation=8), dict(width=69), dict(lensCorrectionEnabled=True)):

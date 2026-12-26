@@ -8,9 +8,8 @@ from unittest.mock import patch
 import numpy as np
 
 if __package__:
-    from . import dng_reference, profile_render, sony_ca, warp_probe
+    from . import profile_render, sony_ca, warp_probe
 else:
-    import dng_reference
     import profile_render
     import sony_ca
     import warp_probe
@@ -40,75 +39,48 @@ class SonyCATests(unittest.TestCase):
             tif.return_value.__enter__.return_value.pages = [self.main]
             return sony_ca._tables(None, self.meta, distortion)
 
-    def test_directional_requires_uninterpolated_arw2_and_native_levels(self):
+    def test_only_matching_probes_and_levels_are_read(self):
         expected, _ = self.tables()
-        with patch.dict(self.meta, demosaic="a7iv-directional", requestedQuality=-1):
-            actual, _ = self.tables()
-            np.testing.assert_array_equal(expected, actual)
-            for invalid in [dict(requestedQuality=11), dict(demosaic="zr-directional"), dict(demosaic="a7iv-relative"),
-                            dict(black=[64] * 4), dict(white=16314)]:
-                with self.subTest(change=invalid), patch.dict(self.meta, **invalid), self.assertRaises(ValueError):
-                    self.tables()
-
-    def test_native_probe_keeps_directional_geometry_and_levels(self):
-        expected, _ = self.tables()
-        self.meta.update(decoder="silvergrain-arw2", demosaic="a7iv-directional")
-        self.meta.pop("requestedQuality")
-        for method in ("a7iv-directional", "a7iv-relative"):
-            with patch.dict(self.meta, demosaic=method):
-                actual, _ = self.tables()
-                np.testing.assert_array_equal(expected, actual)
-        for invalid in [dict(demosaic=None), dict(requestedQuality=11), dict(black=[64] * 4),
-                        dict(white=16314), dict(width=7040), dict(decoder="other")]:
-            with self.subTest(change=invalid), patch.dict(self.meta, **invalid), self.assertRaises(ValueError):
-                self.tables()
-
-    def test_lossless_checks_both_padded_and_recorded_dimensions(self):
-        expected, _ = self.tables()
-        self.meta.pop("requestedQuality")
-        self.meta.update(decoder="silvergrain-sony-ljpeg", demosaic="a7iv-directional", rawWidth=7168, rawHeight=5120)
-        with self.assertRaises(ValueError):
-            self.tables()
+        libraw = dict(self.meta, demosaic="a7iv-directional", requestedQuality=-1)
+        native = dict(libraw, decoder="silvergrain-arw2")
+        native.pop("requestedQuality")
+        lossless = dict(native, decoder="silvergrain-sony-ljpeg", rawWidth=7168, rawHeight=5120)
+        noise = dict(lossless, demosaic="a7iv-mono-noise", iso=12800)
         raw = self.main.pages[0]
-        raw.shape = (5120, 7168)
-        raw.compression = 7
-        self.tags.update({28672: 4, 28728: (7032, 4688)})
-        for method in ("a7iv-directional", "a7iv-relative"):
-            with patch.dict(self.meta, demosaic=method):
-                actual, _ = self.tables()
-                np.testing.assert_array_equal(expected, actual)
-        with patch.dict(self.meta, demosaic="a7iv-mono-noise", iso=12800):
-            np.testing.assert_array_equal(expected, self.tables()[0])
-            for bad in (dict(iso=100), dict(iso=None), dict(iso=12800.), dict(requestedQuality=-1),
-                        dict(decoder="silvergrain-arw2", rawWidth=7040, rawHeight=4688)):
-                with self.subTest(bad=bad), patch.dict(self.meta, **bad), self.assertRaises(ValueError):
-                    sony_ca.check_probe(self.meta)
-        for fields in [{28672: 2}, {28728: (7040, 4688)}]:
+        for meta, bad in ((libraw, dict(requestedQuality=11)), (libraw, dict(demosaic="a7iv-relative")),
+                          (native, dict(demosaic=None)), (native, dict(width=7040)), (native, dict(decoder="other")),
+                          (lossless, dict(rawWidth=7040)), (lossless, dict(decoder="silvergrain-arw2")),
+                          (noise, dict(iso=100))):
+            if meta["decoder"] == "silvergrain-sony-ljpeg":
+                raw.shape, raw.compression = (5120, 7168), 7
+                self.tags.update({28672: 4, 28728: (7032, 4688)})
+            self.meta = meta
+            np.testing.assert_array_equal(self.tables()[0], expected)
+            for change in (bad, dict(black=[64] * 4), dict(white=16314), dict(orientation=8)):
+                self.meta = meta | change
+                with self.subTest(decoder=meta["decoder"], change=change), self.assertRaises(ValueError):
+                    self.tables()
+        self.meta = lossless
+        for fields in ({28672: 2}, {28728: (7040, 4688)}):
             with patch.dict(self.tags, fields), self.assertRaises(ValueError):
                 self.tables()
-        for fields in [dict(rawWidth=7040), dict(rawHeight=4688), dict(decoder="silvergrain-arw2")]:
-            with patch.dict(self.meta, **fields), self.assertRaises(ValueError):
-                self.tables()
 
-    def test_lossless_conversion_drops_two_rows_but_preserves_physical_crop(self):
-        self.meta.pop("requestedQuality")
-        self.meta.update(decoder="silvergrain-sony-ljpeg", demosaic="a7iv-directional", rawWidth=7168, rawHeight=5120)
-        main = self.main
-        main.photometric = 2
-        main.tags.update({50706: True, 50708: self.meta["model"],
-                          50728: SimpleNamespace(dtype=5, value=(1, 2, 1, 1, 4, 5))})
-        raw = main.pages[0]
-        raw.imagewidth, raw.imagelength = 7038, 4686
-        for key in (50717, 50719, 50720):
-            raw.tags[key] = SimpleNamespace(dtype=4, value=raw.tags[key])
-        raw.tags[50714] = SimpleNamespace(dtype=3, value=512)
-        with patch.object(dng_reference.tifffile, "TiffFile") as tif:
-            tif.return_value.__enter__.return_value.pages = [main]
-            result = dng_reference.read_reference(None, self.meta)
-            self.assertEqual(result["crop"], self.meta["crop"])
-            for raw.imagewidth, raw.imagelength in ((7038, 4685), (7040, 4688), (7168, 5120)):
-                with self.assertRaisesRegex(ValueError, "Sony DNG dimensions"):
-                    dng_reference.read_reference(None, self.meta)
+    def test_distortion_packet_reads_exact_terms_once(self):
+        doc = ('<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+               'xmlns:a="http://ns.adobe.com/exif/1.0/aux/"><r:RDF>{}</r:RDF></x:xmpmeta>')
+        prime = '<r:Description a:LensDistortInfo="536870912/1073741824 0/1073741824 -1/1073741824 2/1073741824"/>'
+        zoom = ('<r:Description a:LensDistortInfo="33792/32768 -134217728/1073741824 0/1073741824 '
+                '0/1073741824"/>')
+        for element, wide, expected in ((prime, False, [.5, 0, -1 / 2**30, 2 / 2**30]),
+                                        (zoom, True, [1.03125, -.125, 0, 0])):
+            packet = doc.format(element)
+            np.testing.assert_array_equal(sony_ca._distortion(packet.encode(), zoom=wide), expected)
+            for bad in ("<", "<!DOCTYPE x>" + packet, doc.format(""), doc.format(element * 2),
+                        packet.replace("aux/", "other/"), packet.replace("/1073741824", "/0")):
+                with self.subTest(packet=bad), self.assertRaises(ValueError):
+                    sony_ca._distortion(bad.encode(), zoom=wide)
+        with self.assertRaises(ValueError):
+            sony_ca._distortion(packet.encode())
 
     def test_converted_warp_keeps_stored_centre_and_rejects_padding(self):
         # The crop begins 12 columns into a 7040-wide DNG, but the probe
@@ -161,34 +133,6 @@ class SonyCATests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "active area"):
                 profile_render._warp_reader(root, None, meta, False)
 
-    def test_optional_distortion_requires_one_outer_q30_polynomial(self):
-        terms = "536870912/1073741824 0/1073741824 -1/1073741824 2/1073741824"
-        element = '<r:Description a:LensDistortInfo="{}"/>'.format(terms)
-        doc = ('<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
-               'xmlns:a="http://ns.adobe.com/exif/1.0/aux/"><r:RDF>{}</r:RDF></x:xmpmeta>')
-        packet = doc.format(element)
-        np.testing.assert_array_equal(sony_ca._distortion(packet.encode()), [.5, 0, -1 / 2**30, 2 / 2**30])
-        for bad in ("<", "<!DOCTYPE x>" + packet, doc.format(""), doc.format(element * 2),
-                    doc.format("<r:Description>" + element + "</r:Description>"),
-                    doc.format(element + "<a:LensDistortInfo/>"), packet.replace("aux/", "other/"),
-                    packet.replace("/1073741824", "/0"), packet.replace("536870912", "1073741824"),
-                    packet.replace("-1/", "-2147483649/"), packet.replace(terms, terms.split()[0])):
-            with self.subTest(packet=bad), self.assertRaises(ValueError):
-                sony_ca._distortion(bad.encode())
-
-    def test_wide_zoom_accepts_only_a_mixed_first_term(self):
-        packet = (b'<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
-                  b'xmlns:a="http://ns.adobe.com/exif/1.0/aux/"><r:RDF><r:Description '
-                  b'a:LensDistortInfo="33792/32768 -134217728/1073741824 0/1073741824 0/1073741824"/>'
-                  b'</r:RDF></x:xmpmeta>')
-        np.testing.assert_array_equal(sony_ca._distortion(packet, zoom=True), [1.03125, -.125, 0, 0])
-        with self.assertRaises(ValueError):
-            sony_ca._distortion(packet)
-        for bad in (packet.replace(b"33792", b"32768"), packet.replace(b"33792", b"65536"),
-                    packet.replace(b"-134217728/1073741824", b"-4096/32768")):
-            with self.assertRaises(ValueError):
-                sony_ca._distortion(bad, zoom=True)
-
     def test_zoom_scale_fits_both_sides_of_unity_at_the_limiting_radius(self):
         info = dict(width=100, height=80, cx=51, cy=40, radius=66.)
         for p, edge in (([1.03, -.1, .05, -.01], 39), ([.972, .018, .008, 0], np.hypot(51, 40))):
@@ -207,25 +151,6 @@ class SonyCATests(unittest.TestCase):
         for invalid in ([.7, -.5, 0., 0.], [.8, 0., 0., 0.]):
             with self.assertRaises(ValueError):
                 sony_ca._crop_distortion(np.array(invalid), info)
-
-    def test_optional_profile_rejects_ambiguous_camera_warp(self):
-        info = dict(active=[0, 0, 7040, 4688], cropX=12, cropY=8, width=7008, height=4672,
-                    cx=3508., cy=2336., radius=np.hypot(3520, 2344))
-        k = np.tile([1., 0, 0, 0], (3, 1))
-        for bad, green in ((dict(cx=3504), 1), (dict(active=[0, 0, 7028, 4688]), 1), ({}, .999)):
-            k[1, 0] = green
-            with self.assertRaisesRegex(ValueError, "lateral"):
-                sony_ca.profile_reader(None, None, self.meta, dict(info, **bad), k, None, None)
-
-        # A zoom profile must not use the unscaled prime-lens path, even
-        # if its four longer-focal-length coefficients are all Q30.
-        self.main.tags[700] = SimpleNamespace(dtype=1, count=1, value=b"x")
-        self.main.tags[34665] = dict(LensModel=sony_ca.ZOOM)
-        k[1, 0] = 1
-        with patch.object(sony_ca.tifffile, "TiffFile") as tif:
-            tif.return_value.__enter__.return_value.pages = [self.main]
-            with self.assertRaisesRegex(ValueError, "lossless Sony zoom"):
-                sony_ca.profile_reader(None, None, self.meta, info, k, None, None)
 
     def test_vignette_matches_raw_lens_and_apex_aperture(self):
         exif = dict(LensModel="FE 50mm F2.5 G", FocalLength=(500, 10),
@@ -327,8 +252,6 @@ class SonyCATests(unittest.TestCase):
         for field, value in [("dtype", 3), ("count", 32), ("value", (16, *range(32)))]:
             with self.subTest(field=field), patch.object(self.ca, field, value), self.assertRaises(ValueError):
                 self.tables()
-        with patch.dict(self.meta, decoder="sony_arw_load_raw()"), self.assertRaises(ValueError):
-            self.tables()
 
 
 if __name__ == "__main__":

@@ -142,68 +142,61 @@ class SDRTests(unittest.TestCase):
         self.assertEqual(set(self.root.iterdir()), before)
         return result.stderr
 
-    def test_q3_import_requires_color_and_a_new_tiff(self):
-        self.command[-1] = "--q3-import"
-        self.check_import_inputs(b"Expected a supported full-size Q3 DNG")
-
-    def test_q3_import_detail_requires_color_and_a_new_tiff(self):
-        self.command[-1] = "--q3-import-detail"
-        self.check_import_inputs(b"Expected a supported full-size Q3 DNG")
-
-    def test_q3_import_pair_requires_color_and_a_new_folder(self):
-        self.command[-1] = "--q3-import-pair"
-        raw, dcp, folder, look = (self.root / n for n in ("bad.dng", "bad.dcp", "pair", "look.xmp"))
-        raw.write_bytes(b"invalid")
+    def test_every_export_refuses_wrong_files_and_keeps_existing_output(self):
+        neutral, colour, mono = "neutral", "colour", "mono"
+        looks = {neutral: None, colour: COLOR, mono: MONO, "invalid": XML}
+        every = (neutral, colour, mono)
+        modes = (
+            ("q3-sdr", "dng", b"full-size Q3 DNG", every), ("q3-import", "dng", b"full-size Q3 DNG", [colour]),
+            ("q3-import-detail", "dng", b"full-size Q3 DNG", [colour]),
+            ("q3-import-pair", "dng", b"full-size Q3 DNG", [colour]),
+            ("q3-response-pair", "dng", b"full-size Q3 DNG", [colour]),
+            ("iphone-sdr", "dng", b"iPhone 18 Pro", every),
+            ("gr3-sdr", "dng", b"full-size GR III DNG", every), ("gr3-import", "dng", b"full-size GR III DNG", [colour]),
+            ("gr3-import-detail", "dng", b"full-size GR III DNG", [colour]),
+            ("r6-sdr", "CR3", b"R6 Mark III CR3 or converted DNG", every),
+            ("r6-sdr", "dng", b"R6 Mark III CR3 or converted DNG", every),
+            ("r6-lens", "CR3", b"R6 Mark III CR3 with a supported RF lens", [neutral, colour]),
+            ("5d4-sdr", "CR2", b"5D Mark IV CR2", every), ("5d4-color-detail", "CR2", b"5D Mark IV CR2", [colour]),
+            ("5d4-import", "CR2", b"5D Mark IV CR2", [colour]),
+            ("zr-sdr", "NEF", b"lossless Nikon ZR NEF", every), ("zr-import", "NEF", b"lossless Nikon ZR NEF", [colour]),
+            ("a7iv-sdr", "ARW", "α7 IV ARW".encode(), every),
+            ("a7iv-sdr-noise", "ARW", "α7 IV ARW".encode(), [neutral, colour]),
+            ("a7iv-mono-noise", "ARW", "α7 IV ARW".encode(), [mono]),
+            ("a7iv-import", "ARW", b"lens profile", [colour]), ("a7iv-import-noise", "ARW", b"lens profile", [colour]),
+        )
+        dcp, lens, look = (self.root / name for name in ("bad.dcp", "bad.lcp", "look.xmp"))
         dcp.write_bytes(b"invalid")
-        args = [raw, dcp, folder]
-        usage = b"--q3-import-pair ORIGINAL.dng PROFILE.dcp NEW_FOLDER COLOR.xmp [--with-detail]"
-        self.assertIn(usage, self.reject(*args))
-        self.assertIn(usage, self.reject(*args, "--perturbed"))
-        self.assertIn(usage, self.reject(*args, look, "--perturbed"))
-        self.assertIn(usage, self.reject(*args, "--with-detail"))
-        self.assertIn(usage, self.reject(*args, "--with-detail", look))
-        self.assertIn(usage, self.reject(*args, look, "--with-detail", "--with-detail"))
-        self.assertIn(usage, self.reject(*args, self.output, look))
-        look.write_text(MONO)
-        self.assertIn(b"requires Adobe Color", self.reject(*args, look))
-        look.write_text(XML)
-        self.assertIn(b"Adobe profile", self.reject(*args, look))
-        look.write_text(COLOR)
-        self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look))
-        self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look, "--with-detail"))
-        alias = self.root / "alias"
-        alias.symlink_to(folder, target_is_directory=True)
-        self.assertIn(b"already exists", self.reject(raw, dcp, alias, look))
-        folder.mkdir()
-        self.assertIn(b"already exists", self.reject(*args, look))
-        (folder / "native.tif").write_bytes(b"keep")
-        self.assertIn(b"already exists", self.reject(raw, dcp, alias, look))
-        self.assertEqual((folder / "native.tif").read_bytes(), b"keep")
-        self.assertFalse((folder / "plain.tif").exists())
-        self.assertIn(b"already exists", self.reject(raw, dcp, raw, look))
-        self.assertEqual(raw.read_bytes(), b"invalid")
+        lens.write_bytes(b"<invalid/>")
+        look.touch()
+        for mode, suffix, wrong_file, accepted in modes:
+            self.command[-1] = "--" + mode
+            raw = self.root / f"bad.{suffix}"
+            raw.write_bytes(b"invalid")
+            folder = mode.endswith("-pair")
+            output = self.root / "pair" if folder else self.output
 
-    def test_q3_response_pair_requires_color_and_a_new_folder(self):
-        self.command[-1] = "--q3-response-pair"
-        raw, dcp, folder, look = (self.root / n for n in ("bad.dng", "bad.dcp", "response", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, folder]
-        usage = b"--q3-response-pair ORIGINAL.dng PROFILE.dcp NEW_FOLDER COLOR.xmp"
-        self.assertIn(usage, self.reject(*args))
-        for flag in ("--with-detail", "--perturbed", "--replay-source", "--mono-neutral"):
-            self.assertIn(usage, self.reject(*args, flag))
-            self.assertIn(usage, self.reject(*args, look, flag))
-        look.write_text(MONO)
-        self.assertIn(b"requires Adobe Color", self.reject(*args, look))
-        look.write_text(COLOR)
-        self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look))
-        alias = self.root / "alias"
-        alias.symlink_to(folder, target_is_directory=True)
-        self.assertIn(b"already exists", self.reject(raw, dcp, alias, look))
-        folder.mkdir()
-        self.assertIn(b"already exists", self.reject(*args, look))
-        self.assertEqual(list(folder.iterdir()), [])
+            def options(kind):
+                if kind != neutral:
+                    look.write_text(looks[kind])
+                return ([] if kind == neutral else [look]) + ([lens] if wrong_file == b"lens profile" else [])
+
+            for kind in looks:
+                reason = wrong_file if kind in accepted else {
+                    neutral: f"Expected --{mode}".encode(), "invalid": b"Invalid or unsupported"}.get(kind, b" Adobe ")
+                with self.subTest(mode=mode, suffix=suffix, look=kind):
+                    self.assertIn(reason, self.reject(raw, dcp, output, *options(kind)))
+            with self.subTest(mode=mode, suffix=suffix):
+                valid = options(accepted[0])
+                if not folder:
+                    self.assertIn(b"TIFF", self.reject(raw, dcp, output.with_suffix(".jpg"), *valid))
+                output.write_bytes(b"keep")
+                self.assertIn(b"already exists", self.reject(raw, dcp, output, *valid))
+                self.assertEqual(output.read_bytes(), b"keep")
+                output.unlink()
+                output.symlink_to(self.root / "missing")
+                self.assertIn(b"already exists", self.reject(raw, dcp, output, *valid))
+                output.unlink()
 
     def q3_import(self, raw, mode, *options):
         folder = "with-detail" if options else "pair"
@@ -259,14 +252,6 @@ class SDRTests(unittest.TestCase):
         self.command[-1] = "--q3-response-pair"
         self.assertIn(b"ISO 100", self.reject(raw, os.environ["Q3_V2_DCP"], self.root / "response", os.environ["Q3_COLOR_XMP"]))
         self.check_detail(self.q3_import(raw, "--q3-import"), self.q3_import(raw, "--q3-import-detail"))
-
-    def test_gr3_import_requires_color_and_a_new_tiff(self):
-        self.command[-1] = "--gr3-import"
-        self.check_import_inputs(b"Expected a supported full-size GR III DNG")
-
-    def test_gr3_detail_requires_color_and_a_new_tiff(self):
-        self.command[-1] = "--gr3-import-detail"
-        self.check_import_inputs(b"Expected a supported full-size GR III DNG")
 
     @unittest.skipUnless(all(os.getenv(key) for key in ("GR3_DNG", "GR3_DCP", "GR3_COLOR_XMP")),
                          "requires a GR III DNG and local Adobe Color profiles")
@@ -341,66 +326,6 @@ class SDRTests(unittest.TestCase):
             for code in (0, 65535):
                 self.assertTrue(np.array_equal(a == code, b == code))
 
-    def test_zr_import_requires_color_and_a_new_tiff(self):
-        self.command[-1] = "--zr-import"
-        self.check_import_inputs(b"Expected a supported upright lossless Nikon ZR NEF", "bad.NEF")
-
-    def test_5d4_import_requires_color_and_a_new_tiff(self):
-        self.command[-1] = "--5d4-import"
-        self.check_import_inputs(b"Expected a supported full-size 5D Mark IV CR2", "bad.CR2")
-
-    def test_a7iv_import_requires_color_lens_and_a_new_tiff(self):
-        self.check_a7iv_import_inputs("--a7iv-import")
-
-    def test_a7iv_import_noise_requires_color_lens_and_a_new_tiff(self):
-        self.check_a7iv_import_inputs("--a7iv-import-noise")
-
-    def check_a7iv_import_inputs(self, mode):
-        self.command[-1] = mode
-        raw, dcp, look, lens = (self.root / n for n in ("bad.ARW", "bad.dcp", "look.xmp", "lens.lcp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output, look]
-        usage = f"{mode} ORIGINAL.ARW PROFILE.dcp NEW.tif COLOR.xmp PROFILE.lcp".encode()
-        self.assertIn(usage, self.reject(*args))
-        self.assertIn(usage, self.reject(*args, "--perturbed"))
-        self.assertIn(usage, self.reject(*args, lens, "--perturbed"))
-        self.assertIn(usage, self.reject(*args, lens, lens))
-        look.write_text(MONO)
-        self.assertIn(b"requires Adobe Color", self.reject(*args, lens))
-        look.write_text(XML)
-        self.assertIn(b"Adobe profile", self.reject(*args, lens))
-        look.write_text(COLOR)
-        lens.write_bytes(b"")
-        self.assertIn(b"Empty or oversized input", self.reject(*args, lens))
-        lens.write_bytes(b"<invalid/>")
-        self.assertIn(b"lens profile", self.reject(*args, lens))
-        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look, lens))
-        self.output.write_bytes(b"keep")
-        self.assertIn(b"already exists", self.reject(*args, lens))
-        self.assertEqual(self.output.read_bytes(), b"keep")
-
-    def check_import_inputs(self, geometry, name="bad.dng"):
-        raw, dcp, look = (self.root / n for n in (name, "bad.dcp", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        usage = f"{self.command[-1]} ORIGINAL{raw.suffix} PROFILE.dcp NEW.tif COLOR.xmp".encode()
-        self.assertIn(usage, self.reject(*args, "--perturbed"))
-        self.assertIn(usage, self.reject(*args, look, "--perturbed"))
-        self.assertIn(usage, self.reject(*args))
-        self.assertIn(usage, self.reject(*args, look, look))
-        look.write_text(MONO)
-        self.assertIn(b"Adobe Color", self.reject(*args, look))
-        look.write_text(XML)
-        self.assertIn(b"Adobe profile", self.reject(*args, look))
-        look.write_text(COLOR)
-        self.assertIn(geometry, self.reject(*args, look))
-        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look))
-        self.output.write_bytes(b"keep")
-        self.assertIn(b"already exists", self.reject(*args, look))
-        self.assertEqual(self.output.read_bytes(), b"keep")
-
     def test_q3_sdr_look_reader(self):
         # The XMP is parsed before DNG geometry. Reaching that specific failure
         # confirms acceptance of the envelope, without needing a RAW or DCP.
@@ -450,97 +375,16 @@ class SDRTests(unittest.TestCase):
         ):
             check(label, color.replace(encode(PACKED), text))
 
-    def test_q3_sdr_requires_a_new_tiff_and_a_supported_input(self):
-        self.check_sdr_inputs(b"Expected a supported full-size Q3 DNG")
-
-    def test_r6_lens_requires_an_original_and_neutral_or_color_at_zero(self):
-        self.command[-1] = "--r6-lens"
-        raw, dcp, look = (self.root / name for name in ("bad.CR3", "bad.dcp", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        usage = b"--r6-lens ORIGINAL.CR3 PROFILE.dcp NEW.tif [COLOR.xmp]"
-        self.assertIn(usage, self.reject(raw.with_suffix(".dng"), dcp, self.output))
-        for extra in (("--perturbed",), (look, "--perturbed"), (look, "--replay-source"), (look, look), ("--import",)):
-            self.assertIn(usage, self.reject(*args, *extra))
-        look.write_text(MONO)
-        self.assertIn(b"only neutral or Adobe Color", self.reject(*args, look))
-        look.write_text(COLOR)
-        for extra in ((), (look,)):
-            self.assertIn(b"R6 Mark III CR3 with a supported RF lens table", self.reject(*args, *extra))
-        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg")))
-        self.output.write_bytes(b"keep")
-        self.assertIn(b"already exists", self.reject(*args))
-        self.assertEqual(self.output.read_bytes(), b"keep")
-
-    def test_r6_sdr_requires_cr3_or_converted_dng_and_rejects_import(self):
-        for mode in ("--r6-import", "--r6-probe"):
-            self.command[-1] = mode
-            self.assertIn(b"--r6-sdr at 0 or +1 EV only", self.reject())
-        self.command[-1] = "--r6-sdr"
-        dcp, look = self.root / "bad.dcp", self.root / "look.xmp"
-        dcp.write_bytes(b"invalid")
-        usage = b"--r6-sdr ORIGINAL.CR3|CONVERTED.DNG PROFILE.dcp NEW.tif [LOOK.xmp] [--perturbed]"
-        self.assertIn(usage, self.reject(self.root / "bad.r6probe", dcp, self.output))
-        replay, plus = "--replay-source", "--perturbed"
-        self.assertIn(b"MONO.xmp --replay-source", self.reject("bad.NEF", dcp, self.output, look, replay))
-        invalid = b"R6 Mark III CR3 or converted DNG"
-        for name in ("bad.dng", "bad.CR3"):
-            raw = self.root / name
-            raw.write_bytes(b"invalid")
-            args = [raw, dcp, self.output]
-            for extra in (("--import",), ("--mono-neutral",), ("--perturbed", "--perturbed"), (look, look)):
-                self.assertIn(usage, self.reject(*args, *extra))
-            self.assertIn(invalid, self.reject(*args))
-            for extra in ([replay], [replay, plus], [look, replay, replay], [look, plus, replay],
-                          [look, replay, plus, plus], [replay, look]):
-                self.assertIn(b"Expected --r6-sdr", self.reject(*args, *extra))
-            for xml in (COLOR, MONO):
-                look.write_text(xml)
-                self.assertIn(invalid, self.reject(*args, look, "--perturbed"))
-                self.assertIn(invalid, self.reject(*args, look))
-                message = invalid if xml == MONO else b"requires Adobe Monochrome"
-                self.assertIn(message, self.reject(*args, look, replay))
-                self.assertIn(message, self.reject(*args, look, replay, plus))
-            self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg")))
-            self.output.write_bytes(b"keep")
-            self.assertIn(b"already exists", self.reject(*args))
-            self.assertEqual(self.output.read_bytes(), b"keep")
-            self.output.unlink()
-
-    def test_iphone_sdr_requires_a_new_tiff_and_a_supported_input(self):
-        self.command[-1] = "--iphone-sdr"
-        self.check_sdr_inputs(b"Expected a supported 48 MP ProRAW DNG from an iPhone 18 Pro")
-
-    def test_iphone_replay_requires_monochrome_and_excludes_mono_neutral(self):
-        raw, dcp, look = (self.root / name for name in ("bad.dng", "bad.dcp", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        replay, neutral, plus = "--replay-source", "--mono-neutral", "--perturbed"
-        usage = b"--iphone-sdr ORIGINAL.DNG PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]"
-        for flags in ([replay], [replay, plus]):
-            self.command[-1] = "--iphone-sdr"
-            for extra in ([], [neutral], [look, neutral], [look, replay], [look, plus]):
-                self.assertIn(usage, self.reject(*args, *extra, *flags))
-            for xml, message in ((MONO, b"ProRAW DNG from an iPhone 18 Pro"), (COLOR, b"requires Adobe Monochrome")):
-                look.write_text(xml)
-                self.assertIn(message, self.reject(*args, look, *flags))
-            self.command[-1] = "--iphone-import"
-            self.assertIn(usage, self.reject(raw, self.output, *flags))
-
     @unittest.skipUnless(os.getenv("R6_CR3") and os.getenv("R6_DCP"),
                          "requires an upright ISO 100 R6 Mark III original and matching local profile")
     def test_r6_cr3_sdr_prophoto_and_optional_looks(self):
         self.command[-1] = "--r6-sdr"
-        self.check_invalid_profiles(os.environ["R6_CR3"], os.environ["R6_DCP"])
         self.check_sdr_looks("R6", "R6_CR3")
 
     @unittest.skipUnless(os.getenv("R6_DNG") and os.getenv("R6_DCP"),
                          "requires an upright ISO 100 R6 Mark III conversion and matching local profile")
     def test_r6_sdr_prophoto_and_optional_looks(self):
         self.command[-1] = "--r6-sdr"
-        self.check_invalid_profiles(os.environ["R6_DNG"], os.environ["R6_DCP"])
         self.check_sdr_looks("R6")
 
     @unittest.skipUnless(os.getenv("IPHONE_DNG") and os.getenv("IPHONE_DCP"),
@@ -548,35 +392,6 @@ class SDRTests(unittest.TestCase):
     def test_iphone_sdr_prophoto_and_optional_looks(self):
         self.command[-1] = "--iphone-sdr"
         self.check_sdr_looks("IPHONE")
-
-    @unittest.skipUnless(os.getenv("IPHONE_DNG") and os.getenv("IPHONE_DCP"),
-                         "requires a rear iPhone 18 Pro linear DNG and matching local profile")
-    def test_iphone_sdr_rejects_invalid_profiles_without_fallback(self):
-        self.command[-1] = "--iphone-sdr"
-        self.check_invalid_profiles(os.environ["IPHONE_DNG"], os.environ["IPHONE_DCP"])
-
-    def test_gr3_sdr_requires_a_new_tiff_and_a_supported_input(self):
-        self.command[-1] = "--gr3-sdr"
-        self.check_sdr_inputs(b"Expected a supported full-size GR III DNG")
-
-    def test_5d4_color_detail_requires_color_and_a_new_tiff(self):
-        self.command[-1] = "--5d4-color-detail"
-        raw, dcp, look = (self.root / n for n in ("bad.CR2", "bad.dcp", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        usage = b"NEW.tif COLOR.xmp [--perturbed]"
-        for extra in ([], ["--perturbed"], ["--perturbed", look], [look, "--perturbed", "--perturbed"]):
-            self.assertIn(usage, self.reject(*args, *extra))
-        look.write_text(MONO)
-        self.assertIn(b"requires Adobe Color", self.reject(*args, look))
-        look.write_text(COLOR)
-        for suffix in ([], ["--perturbed"]):
-            self.assertIn(b"5D Mark IV CR2", self.reject(*args, look, *suffix))
-        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look))
-        self.output.write_bytes(b"keep")
-        self.assertIn(b"already exists", self.reject(*args, look))
-        self.assertEqual(self.output.read_bytes(), b"keep")
 
     @unittest.skipUnless(all(os.getenv(key) for key in (
         "CANON_CR2_HIGH_ISO", "CANON_CR2_DCP", "CANON_CR2_COLOR_XMP")),
@@ -601,247 +416,26 @@ class SDRTests(unittest.TestCase):
             lightness.append(np.mean(prophoto.y(rgb[::32, ::32])))
         self.assertGreater(lightness[1], lightness[0])
 
-    def test_5d4_sdr_requires_a_new_tiff_and_a_supported_input(self):
-        self.command[-1] = "--5d4-sdr"
-        self.check_sdr_inputs(b"Expected a supported full-size 5D Mark IV CR2", "other.CR2")
-
-    def test_q3_replay_source_requires_monochrome_at_both_exposures(self):
-        raw, dcp, look = (self.root / name for name in ("bad.dng", "bad.dcp", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        replay, plus = "--replay-source", "--perturbed"
-        usage = b"--q3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]"
-        look.write_text(MONO)
-        for extra in ([replay], [replay, plus], [replay, look], [look, replay, replay],
-                      [look, plus, replay], [look, replay, plus, plus], [look, replay, replay, plus]):
-            with self.subTest(extra=extra):
-                self.assertIn(usage, self.reject(*args, *extra))
-        for flags in ([replay], [replay, plus]):
-            self.command[-1] = "--q3-sdr"
-            self.assertIn(usage, self.reject(*args, "--mono-neutral", *flags))
-            for xml, message in ((MONO, b"full-size Q3 DNG"), (COLOR, b"requires Adobe Monochrome"),
-                                 (XML, b"Invalid or unsupported Adobe profile")):
-                look.write_text(xml)
-                self.assertIn(message, self.reject(*args, look, *flags))
-            for mode in ("--q3-import", "--q3-import-detail", "--q3-import-pair", "--q3-profile"):
-                self.command[-1] = mode
-                self.assertIn(usage, self.reject(*args, look, *flags))
-
-    def test_gr3_replay_source_requires_monochrome_at_both_exposures(self):
-        self.command[-1] = "--gr3-sdr"
-        raw, dcp, look = (self.root / name for name in ("bad.dng", "bad.dcp", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        replay, plus = "--replay-source", "--perturbed"
-        usage = b"--gr3-sdr ORIGINAL.dng PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]"
-        look.write_text(MONO)
-        for extra in ([replay], [replay, plus], [replay, look], [look, replay, replay],
-                      [look, plus, replay], [look, replay, plus, plus], [look, replay, replay, plus]):
-            with self.subTest(extra=extra):
-                self.assertIn(usage, self.reject(*args, *extra))
-        for flags in ([replay], [replay, plus]):
-            self.command[-1] = "--gr3-sdr"
-            for xml, message in ((MONO, b"full-size GR III DNG"),
-                                 (COLOR, b"GR III --replay-source requires Adobe Monochrome"),
-                                 (XML, b"Invalid or unsupported Adobe profile")):
-                look.write_text(xml)
-                self.assertIn(message, self.reject(*args, look, *flags))
-            self.command[-1] = "--gr3-import-detail"
-            self.assertIn(usage, self.reject(*args, look, *flags))
-        self.command[-1] = "--gr3-import"
-        look.write_text(MONO)
-        self.assertIn(b"import requires Adobe Color", self.reject(*args, look, replay))
-        look.write_text(COLOR)
-        self.assertIn(b"full-size GR III DNG", self.reject(*args, look, replay))
-        for extra in ([replay], [look, replay, plus], [look, plus, replay], [look, replay, replay]):
-            self.assertIn(b"--gr3-import ORIGINAL.dng", self.reject(*args, *extra))
-
-    def test_5d4_replay_source_accepts_only_neutral_or_monochrome_at_both_exposures(self):
-        self.command[-1] = "--5d4-sdr"
-        raw, dcp, look = (self.root / name for name in ("bad.CR2", "bad.dcp", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        replay = "--replay-source"
-        usage = b"--5d4-sdr ORIGINAL.CR2 PROFILE.dcp NEW.tif [MONO.xmp] --replay-source [--perturbed]"
-        look.write_text(MONO)
-        for extra in ([replay, look], [replay, replay], ["--perturbed", replay], [look, "--perturbed", replay],
-                      [replay, replay, "--perturbed"], [look, replay, "--perturbed", "--perturbed"]):
-            with self.subTest(extra=extra):
-                self.assertIn(usage, self.reject(*args, *extra))
-        for suffix in ([replay], [replay, "--perturbed"]):
-            self.command[-1] = "--5d4-sdr"
-            look.write_text(MONO)
-            for profile in ([], [look]):
-                self.assertIn(b"5D Mark IV CR2", self.reject(*args, *profile, *suffix))
-            look.write_text(COLOR)
-            self.assertIn(b"neutral or Adobe Monochrome", self.reject(*args, look, *suffix))
-            for mode in ("--5d4-import", "--5d4-color-detail"):
-                self.command[-1] = mode
-                self.assertIn(usage, self.reject(*args, look, *suffix))
-
-    def test_zr_sdr_requires_a_new_tiff_and_a_supported_input(self):
-        self.command[-1] = "--zr-sdr"
-        self.check_sdr_inputs(b"Expected a supported upright lossless Nikon ZR NEF", "other.NEF")
-
-    def test_a7iv_sdr_requires_a_new_tiff_and_a_supported_input(self):
-        self.command[-1] = "--a7iv-sdr"
-        self.check_sdr_inputs("Expected a supported upright full-size α7 IV ARW".encode(), "other.ARW")
-
-    def test_a7iv_replay_source_requires_monochrome_at_both_exposures(self):
-        raw, dcp, look = (self.root / name for name in ("bad.ARW", "bad.dcp", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        replay, plus = "--replay-source", "--perturbed"
-        usage = b"--a7iv-sdr ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp --replay-source [--perturbed]"
-        self.command[-1] = "--a7iv-sdr"
-        look.write_text(MONO)
-        for extra in ([replay], [replay, plus], [replay, look], [look, replay, replay], [look, plus, replay]):
-            with self.subTest(extra=extra):
-                self.assertIn(usage, self.reject(*args, *extra))
-        for flags in ([replay], [replay, plus]):
-            self.command[-1] = "--a7iv-sdr"
-            for xml, message in ((MONO, "full-size α7 IV ARW".encode()), (COLOR, b"requires Adobe Monochrome")):
-                look.write_text(xml)
-                self.assertIn(message, self.reject(*args, look, *flags))
-            for mode in ("--a7iv-import", "--a7iv-import-noise", "--a7iv-sdr-noise", "--a7iv-mono-noise"):
-                self.command[-1] = mode
-                self.assertIn(usage, self.reject(*args, look, *flags))
-
-    def test_a7iv_sdr_noise_accepts_only_neutral_or_color_and_a_new_tiff(self):
-        self.command[-1] = "--a7iv-sdr-noise"
-        raw, dcp, look = (self.root / n for n in ("bad.ARW", "bad.dcp", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        usage = b"--a7iv-sdr-noise ORIGINAL.ARW PROFILE.dcp NEW.tif [COLOR.xmp] [--perturbed]"
-        self.assertIn(usage, self.reject(raw, dcp))
-        self.assertIn(usage, self.reject(*args, "--perturbed", look))
-        self.assertIn(usage, self.reject(*args, "--perturbed", "--perturbed"))
-        self.assertIn(usage, self.reject(*args, look, "lens.lcp"))
-        for suffix in ([], ["--perturbed"]):
-            look.write_text(MONO)
-            self.assertIn(b"neutral or Adobe Color", self.reject(*args, look, *suffix))
-            look.write_text(COLOR)
-            self.assertIn(b"IV ARW", self.reject(*args, *suffix))
-            self.assertIn(b"IV ARW", self.reject(*args, look, *suffix))
-        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg")))
-        self.output.write_bytes(b"keep")
-        self.assertIn(b"already exists", self.reject(*args, look))
-        self.assertEqual(self.output.read_bytes(), b"keep")
-
-    def test_a7iv_mono_noise_requires_monochrome_and_a_new_tiff(self):
-        self.command[-1] = "--a7iv-mono-noise"
-        raw, dcp, look = (self.root / n for n in ("bad.ARW", "bad.dcp", "look.xmp"))
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.output]
-        usage = b"--a7iv-mono-noise ORIGINAL.ARW PROFILE.dcp NEW.tif MONO.xmp [--perturbed]"
-        for extra in ([], [look, look], ["--perturbed"], ["--perturbed", look], [look, "--perturbed", "--perturbed"]):
-            self.assertIn(usage, self.reject(*args, *extra))
-        for suffix in ([], ["--perturbed"]):
-            look.write_text(COLOR)
-            self.assertIn(b"requires Adobe Monochrome", self.reject(*args, look, *suffix))
-            look.write_text(MONO)
-            self.assertIn(b"IV ARW", self.reject(*args, look, *suffix))
-        self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look))
-        self.output.write_bytes(b"keep")
-        self.assertIn(b"already exists", self.reject(*args, look))
-        self.assertEqual(self.output.read_bytes(), b"keep")
-
-    def check_sdr_inputs(self, geometry, name="other.dng"):
-        raw = self.root / name
-        dcp = self.root / "other.dcp"
-        raw.write_bytes(b"not a supported mosaic")
-        dcp.write_bytes(b"not a camera profile")
-        usage = f"{self.command[-1]} ORIGINAL{raw.suffix} PROFILE.dcp NEW.tif [LOOK.xmp]".encode()
-        self.assertIn(usage, self.reject(raw, dcp))
-        self.assertIn(usage, self.reject(raw, dcp, self.output, "one.xmp", "two.xmp"))
-        self.assertIn(geometry, self.reject(raw, dcp, self.output))
-        args = [raw, dcp, self.output, "--perturbed"]
-        self.assertIn(geometry, self.reject(*args))
-        self.assertIn(usage, self.reject(raw, dcp, "--perturbed", self.output))
-        for extra in ("--perturbed", "look.xmp"):
-            with self.subTest(extra=extra):
-                self.assertIn(usage + b" [--perturbed]", self.reject(*args, extra))
-        if self.command[-1] in ("--q3-sdr", "--iphone-sdr"):
-            neutral = [raw, dcp, self.output, "--mono-neutral"]
-            self.assertIn(geometry, self.reject(*neutral))
-            self.assertIn(geometry, self.reject(*neutral, "--perturbed"))
-            self.assertIn(b"--mono-neutral [--perturbed]",
-                          self.reject(raw, dcp, self.output, "look.xmp", "--mono-neutral", "--perturbed"))
-        look = self.root / "look.xmp"
-        for label, xml, message in (("invalid", XML, b"Invalid or unsupported Adobe profile"),
-                                    ("color", COLOR, geometry), ("mono", MONO, geometry)):
-            with self.subTest(look=label):
-                look.write_text(xml, encoding="utf-8")
-                self.assertIn(message, self.reject(raw, dcp, self.output, look))
-                self.assertIn(message, self.reject(raw, dcp, self.output, look, "--perturbed"))
-        for suffix in (".jpg", ".png"):
-            with self.subTest(suffix=suffix):
-                self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(suffix)))
-        self.output.write_bytes(b"keep")
-        self.assertIn(b"already exists", self.reject(raw, dcp, self.output))
-        self.assertEqual(self.output.read_bytes(), b"keep")
-
-    @unittest.skipUnless(os.getenv("Q3_DNG") and os.getenv("Q3_DCP"),
-                         "requires a supported Q3 DNG and matching local profile")
-    def test_q3_sdr_rejects_invalid_profiles_without_fallback(self):
-        raw = os.environ["Q3_DNG"]
-        self.check_invalid_profiles(raw, os.environ["Q3_DCP"])
-        if mono := os.getenv("Q3_MONO_XMP"):
-            for exposure in ([], ["--perturbed"]):
-                self.assertIn(b"profile", self.reject(raw, self.root / "invalid.dcp", self.output,
-                                                     mono, "--replay-source", *exposure))
-
-    @unittest.skipUnless(os.getenv("GR3_DNG") and os.getenv("GR3_DCP"),
-                         "requires a supported GR III DNG and matching local profile")
-    def test_gr3_sdr_rejects_invalid_profiles_without_fallback(self):
-        self.command[-1] = "--gr3-sdr"
-        raw = os.environ["GR3_DNG"]
-        self.check_invalid_profiles(raw, os.environ["GR3_DCP"])
-        if mono := os.getenv("GR3_MONO_XMP"):
-            for exposure in ([], ["--perturbed"]):
-                self.assertIn(b"profile", self.reject(raw, self.root / "invalid.dcp", self.output,
-                                                     mono, "--replay-source", *exposure))
-
-    @unittest.skipUnless(os.getenv("CANON_CR2") and os.getenv("CANON_CR2_DCP"),
-                         "requires a supported 5D Mark IV CR2 and matching local profile")
-    def test_5d4_sdr_rejects_invalid_profiles_without_fallback(self):
-        self.command[-1] = "--5d4-sdr"
-        self.check_invalid_profiles(os.environ["CANON_CR2"], os.environ["CANON_CR2_DCP"])
-
-    @unittest.skipUnless(os.getenv("CANON_CR2") and os.getenv("Q3_DCP"),
-                         "requires a supported 5D Mark IV CR2 and a Q3 profile")
-    def test_5d4_rejects_another_cameras_dcp(self):
-        self.command[-1] = "--5d4-sdr"
-        self.assertIn(b"profile", self.reject(os.environ["CANON_CR2"], os.environ["Q3_DCP"], self.output))
-
-    @unittest.skipUnless(os.getenv("A7IV_ARW") and os.getenv("A7IV_DCP"),
-                         "requires an upright α7 IV ARW and matching local profile")
-    def test_a7iv_sdr_rejects_invalid_profiles_without_fallback(self):
-        self.command[-1] = "--a7iv-sdr"
-        self.check_invalid_profiles(os.environ["A7IV_ARW"], os.environ["A7IV_DCP"])
-
-    @unittest.skipUnless(all(os.getenv(key) for key in ("Q3_DNG", "Q3_DCP", "GR3_DNG", "GR3_DCP")),
-                         "requires both supported DNGs and their camera profiles")
-    def test_native_sdr_rejects_swapped_cameras_and_profiles(self):
-        for camera, other in (("GR3", "Q3"), ("Q3", "GR3")):
-            with self.subTest(camera=camera):
-                self.command[-1] = f"--{camera.lower()}-sdr"
-                self.assertIn(b"DNG", self.reject(os.environ[f"{other}_DNG"],
-                                                  os.environ[f"{camera}_DCP"], self.output))
-                self.assertIn(b"profile", self.reject(os.environ[f"{camera}_DNG"],
-                                                      os.environ[f"{other}_DCP"], self.output))
-
-    @unittest.skipUnless(os.getenv("ZR_NEF") and os.getenv("ZR_DCP"),
-                         "requires an upright lossless ZR NEF and matching local profile")
-    def test_zr_sdr_rejects_invalid_profiles_without_fallback(self):
-        self.command[-1] = "--zr-sdr"
-        self.check_invalid_profiles(os.environ["ZR_NEF"], os.environ["ZR_DCP"])
+    def test_each_camera_refuses_broken_and_foreign_profiles(self):
+        cameras = {"q3": ("Q3_DNG", "Q3_DCP"), "gr3": ("GR3_DNG", "GR3_DCP"), "5d4": ("CANON_CR2", "CANON_CR2_DCP"),
+                   "a7iv": ("A7IV_ARW", "A7IV_DCP"), "zr": ("ZR_NEF", "ZR_DCP"), "r6": ("R6_CR3", "R6_DCP"),
+                   "iphone": ("IPHONE_DNG", "IPHONE_DCP")}
+        files = {name: tuple(map(os.getenv, keys)) for name, keys in cameras.items() if all(map(os.getenv, keys))}
+        if not files:
+            self.skipTest("requires an original and its camera profile")
+        broken = self.root / "invalid.dcp"
+        broken.write_bytes(b"invalid")
+        pipe = self.root / "pipe.xmp"
+        os.mkfifo(pipe)
+        for name, (raw, dcp) in files.items():
+            self.command[-1] = f"--{name}-sdr"
+            with self.subTest(camera=name):
+                for profile in [broken] + [other for camera, (_, other) in files.items() if camera != name]:
+                    self.assertIn(b"camera profile", self.reject(raw, profile, self.output))
+                self.reject(raw, dcp, self.output, pipe)
+                for camera, (other, _) in files.items():
+                    if camera != name:
+                        self.assertIn(b"Expected a", self.reject(other, dcp, self.output))
 
     @unittest.skipUnless(os.getenv("ZR_SAMPLES") and os.getenv("ZR_DCP"),
                          "requires the ZR HE star sample and a local profile")
@@ -850,21 +444,6 @@ class SDRTests(unittest.TestCase):
         raw = Path(os.environ["ZR_SAMPLES"]) / "ZR-HEstar.NEF"
         for suffix in ([], ["--perturbed"]):
             self.assertIn(b"lossless Nikon ZR NEF", self.reject(raw, os.environ["ZR_DCP"], self.output, *suffix))
-
-    @unittest.skipUnless(os.getenv("ZR_NEF") and os.getenv("Q3_DCP"),
-                         "requires a lossless ZR NEF and a Q3 profile")
-    def test_zr_sdr_rejects_another_cameras_dcp(self):
-        self.command[-1] = "--zr-sdr"
-        for suffix in ([], ["--perturbed"]):
-            self.assertIn(b"profile", self.reject(os.environ["ZR_NEF"], os.environ["Q3_DCP"], self.output, *suffix))
-
-    def check_invalid_profiles(self, raw, dcp):
-        invalid = self.root / "invalid.dcp"
-        invalid.write_bytes(b"invalid")
-        self.assertIn(b"profile", self.reject(raw, invalid, self.output))
-        pipe = self.root / "pipe.xmp"
-        os.mkfifo(pipe)
-        self.reject(raw, dcp, self.output, pipe)
 
     @unittest.skipUnless(os.getenv("Q3_DNG") and os.getenv("Q3_DCP"),
                          "requires a supported Q3 DNG and matching local profile")

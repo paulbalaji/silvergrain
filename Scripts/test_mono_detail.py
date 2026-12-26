@@ -3,7 +3,6 @@ import math
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import numpy as np
 import tifffile
@@ -216,78 +215,6 @@ class MonoDetailTests(unittest.TestCase):
         for code in (0, 65535):
             np.testing.assert_array_equal(actual == code, native == code)
 
-    def test_five_d_neutral_change_preserves_ramp_and_endpoints(self):
-        codes = np.arange(65536, dtype=np.uint16).reshape(256, 256)
-        rgb = np.repeat(codes[..., None], 3, axis=-1)
-        table = prophoto.lab(rgb)[..., 0].ravel()
-        before = np.zeros_like(rgb)
-        after = np.full_like(rgb, 65535)
-        for pair in ((before, after), (after, before), (before, before)):
-            data = mono_detail._five_d_strips(codes, codes, table, pair)
-            pixels = np.frombuffer(b"".join(data), dtype=np.uint16).reshape(rgb.shape)
-            np.testing.assert_array_equal(pixels[..., :2], pixels[..., 1:])
-            result = pixels[..., 0].ravel()
-            self.assertTrue(np.all(result[1:] >= result[:-1]))
-            for endpoint in (0, 65535):
-                np.testing.assert_array_equal(result == endpoint, codes.ravel() == endpoint)
-            np.testing.assert_array_equal(result[table >= 80], codes.ravel()[table >= 80])
-            if pair[0] is pair[1]:
-                np.testing.assert_array_equal(pixels, rgb)
-            else:
-                sign = 1 if pair[0] is before else -1
-                change = sign * np.minimum(6, table / 2) * np.interp(table, [70, 80], [1, 0])
-                np.testing.assert_allclose(table[result], table + change, atol=.002, rtol=0)
-
-    def test_five_d_neutrals_require_matching_frames(self):
-        rgb = np.full((32, 32, 3), 12000, dtype=np.uint16)
-        self.write(rgb)
-        other = self.source.with_name("other.tif")
-        tifffile.imwrite(other, rgb[:-1], photometric="rgb", iccprofile=self.icc, metadata=None)
-        for mode, paths in ((False, (self.source, self.source)), (True, (self.source,)), (True, (other, self.source))):
-            with self.assertRaisesRegex(ValueError, "5D"):
-                mono_detail.render(self.source, self.output, replay=True, linear=self.source,
-                                   five_d=mode, five_d_neutrals=paths)
-            self.assertFalse(self.output.exists())
-
-    def test_r6_tapers_only_shadow_darkening_and_preserves_native_endpoints(self):
-        levels = np.array([10., 20., 30., 40., 50.])
-        codes = prophoto.encode(((levels + 16) / 116)**3)
-        hue = np.tile(codes[None, :, None], (130, 8, 3))
-        self.write(hue)
-        native = hue.copy()
-        native[0, 0] = 0
-        native[0, 1] = 65535
-        path = self.source.with_name("native.tif")
-        tifffile.imwrite(path, native, photometric="rgb", iccprofile=self.icc, metadata=None)
-
-        def contrast(light, size, width, height):
-            light[::2] -= 4
-            light[1::2] += 4
-            return 0
-
-        with patch.object(mono_detail.profile_render, "_library") as library:
-            library.return_value.sg_mono_replay_detail.side_effect = contrast
-            mono_detail.render(self.source, self.output, replay=True, linear=path, r6=True)
-        result = prophoto.read_tiff(self.output)
-        # The last two rows are beyond the reach of the native endpoint changes.
-        dark, bright = prophoto.lab(result[-2:, :5])[..., 0]
-        np.testing.assert_allclose(dark, levels - [1, 1, 2.5, 4, 4], atol=.003)
-        np.testing.assert_allclose(bright, levels + 4, atol=.003)
-        for code in (0, 65535):
-            np.testing.assert_array_equal(result == code, native == code)
-
-    def test_paired_canon_replay_requires_baseline_and_exclusive_correction(self):
-        self.write(np.full((32, 32, 3), 19000, dtype=np.uint16))
-        options = dict(replay=True, linear=self.source)
-        with patch.object(mono_detail.profile_render, "_library") as library:
-            for camera in (dict(r6=True), dict(five_d=True)):
-                for change in (dict(linear=None), dict(replay=False), dict(shadows=True),
-                               dict(zr=True), dict(canon_orientation=1), dict(r6=True, five_d=True)):
-                    with self.subTest(camera=camera, change=change), self.assertRaises(ValueError):
-                        mono_detail.render(self.source, self.output, **(options | camera | change))
-            library.assert_not_called()
-        self.assertFalse(self.output.exists())
-
     def test_zr_hue_detail_matches_full_frame_and_native_endpoints(self):
         def smooth(pixels):
             band = np.pad(pixels, 1, mode="reflect")
@@ -320,47 +247,6 @@ class MonoDetailTests(unittest.TestCase):
         self.assertEqual(self.icc, prophoto.reference_icc(self.output, native.shape))
         self.assertTrue(np.any(expected != codes))
         np.testing.assert_array_equal(image, np.repeat(expected[..., None], 3, axis=-1))
-
-    def test_zr_rejects_missing_baseline_or_iphone_shadow_weight(self):
-        for native, shadows in ((None, False), (self.source, True)):
-            with self.assertRaisesRegex(ValueError, "ZR"):
-                mono_detail.render(self.source, self.output, linear=native, replay=True, zr=True, shadows=shadows)
-        self.assertFalse(self.output.exists())
-
-    def test_smooth_shadows_preserve_native_edges_and_strip_boundaries(self):
-        # Use quarter L* codes so the expected lightness is exact.
-        table = np.arange(401) / 4
-        hue = np.full((259, 73, 3), 80, dtype=np.uint16)
-        native = hue.copy()
-        native[:128] -= 24
-        native[128:] += 4
-        adjusted = mono_detail._broad_difference(native, hue, table, 0, len(hue), shadows=True)
-        strips = [mono_detail._broad_difference(native, hue, table, i, min(i+128, len(hue)), shadows=True)
-                  for i in range(0, len(hue), 128)]
-        np.testing.assert_allclose(np.concatenate(strips), adjusted, atol=1e-10)
-        plain = mono_detail._broad_difference(native, hue, table, 0, len(hue))
-        np.testing.assert_allclose(adjusted[:96], -11.5)
-        np.testing.assert_allclose(adjusted[127:129], plain[127:129])
-        np.testing.assert_allclose(adjusted[160:], 1)
-        for value, gap in ((80, 2), (180, 8), (240, 12)):
-            hue.fill(value)
-            native.fill(value - gap)
-            result = mono_detail._broad_difference(native, hue, table, 0, len(hue), shadows=True)
-            np.testing.assert_allclose(result, -gap / 4)
-        with self.assertRaisesRegex(ValueError, "baseline"):
-            mono_detail.render(self.source, self.output, replay=True, shadows=True)
-
-    def test_hue_detail_requires_matching_gray_replay(self):
-        rgb = np.full((75, 53, 3), 12000, dtype=np.uint16)
-        self.write(rgb)
-        path = self.source.with_name("linear.tif")
-        with self.assertRaisesRegex(ValueError, "requires replay"):
-            mono_detail.render(self.source, self.output, linear=path)
-        for invalid in (rgb[:-1], rgb + np.array([0, 1, 0], dtype=np.uint16)):
-            tifffile.imwrite(path, invalid, photometric="rgb", iccprofile=self.icc, metadata=None)
-            with self.assertRaisesRegex(ValueError, "matching greyscale"):
-                mono_detail.render(self.source, self.output, replay=True, linear=path)
-        self.assertFalse(self.output.exists())
 
     def test_canon_matches_full_frame_across_strips_and_at_endpoints(self):
         grey = np.random.default_rng(51).integers(0, 65536, (257, 67), dtype=np.uint16)
@@ -427,28 +313,6 @@ class MonoDetailTests(unittest.TestCase):
         for code in (0, 65535):
             np.testing.assert_array_equal(result == code, rgb == code)
 
-    def test_reject_canon_with_replay(self):
-        self.write(np.full((32, 33, 3), 32000, dtype=np.uint16))
-        with self.assertRaises(ValueError):
-            mono_detail.render(self.source, self.output, canon_orientation=1, replay=True)
-        self.assertFalse(self.output.exists())
-
-    def test_short_side_limit_and_first_coarse_band(self):
-        for side in (31, 32, 33, 64, 65):
-            with self.subTest(side=side):
-                grey = np.random.default_rng(side).integers(0, 65536, (side, 68), dtype=np.uint16)
-                rgb = np.repeat(grey[..., None], 3, axis=-1)
-                self.write(rgb)
-                if side < 32:
-                    with self.assertRaises(ValueError):
-                        mono_detail.render(self.source, self.output)
-                    self.assertFalse(self.output.exists())
-                    continue
-                mono_detail.render(self.source, self.output)
-                result = prophoto.read_tiff(self.output)
-                np.testing.assert_allclose(result[..., 0], reference(rgb), atol=1, rtol=0)
-                self.output.unlink()
-
     def test_flat_grey_and_no_overwrite(self):
         rgb = np.full((129, 97, 3), 32000, dtype=np.uint16)
         self.write(rgb)
@@ -459,10 +323,22 @@ class MonoDetailTests(unittest.TestCase):
             mono_detail.render(self.source, self.output)
         self.assertEqual(self.output.read_bytes(), before)
 
-    def test_reject_colour_in_last_row(self):
-        rgb = np.full((257, 213, 3), 32000, dtype=np.uint16)
-        rgb[-1, -1, 2] += 1
-        self.write(rgb)
-        with self.assertRaises(ValueError):
-            mono_detail.render(self.source, self.output)
-        self.assertFalse(self.output.exists())
+    def test_rejected_inputs_leave_no_output(self):
+        grey = np.full((257, 33, 3), 32000, dtype=np.uint16)
+        tinted = grey.copy()
+        tinted[-1, -1, 2] += 1
+        path = self.source.with_name("linear.tif")
+        for source, linear, options, reason in (
+            (grey[:31], None, {}, "at least 32"),
+            (tinted, None, {}, "greyscale RGB16"),
+            (grey, grey[:-1], dict(replay=True), "matching greyscale"),
+            (grey, tinted, dict(replay=True), "matching greyscale"),
+            (grey, None, dict(replay=True, canon_orientation=1), "Canon detail or replay"),
+        ):
+            self.write(source)
+            if linear is not None:
+                tifffile.imwrite(path, linear, photometric="rgb", iccprofile=self.icc, metadata=None)
+                options["linear"] = path
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                mono_detail.render(self.source, self.output, **options)
+            self.assertFalse(self.output.exists())

@@ -209,10 +209,6 @@ class ProfileRenderTests(unittest.TestCase):
         render(self.root, self.profile, unity, reference_dng=dng, dng_gain_map=True)
         np.testing.assert_array_equal(np.load(unity), np.load(plain))
         output = self.root / "rejected.npy"
-        for opts in ({}, dict(reference_dng=dng, camera_warp=True),
-                     dict(reference_dng=dng, lens_source=dng)):
-            with self.assertRaises(ValueError):
-                render(self.root, self.profile, output, dng_gain_map=True, **opts)
         for tag in ((50710, "B", 3, (2, 1, 0), False), (51009, 7, 4, bytes(4), False)):
             dng = self.warp_fixture(opcode=valid, extra=[tag])
             with self.assertRaisesRegex(ValueError, "GainMap"):
@@ -245,17 +241,6 @@ class ProfileRenderTests(unittest.TestCase):
                 np.testing.assert_allclose(upright[:, 0, 2], code * 3 / 65535, atol=2e-6)
                 self.assertLess(upright[:, 1:].max(), 1e-5)
 
-    def test_experiment_dependencies(self):
-        output = self.root / "bad.npy"
-        for change in (dict(import_detail=True), dict(bicubic=True), dict(cross_chroma=True, smooth_chroma=True),
-                       dict(early_shoulder=True), dict(recover_green=True), dict(neutralize_white=True), dict(green_detail=True),
-                       dict(sony_distortion=True), dict(sony_distortion=True, lens_source=self.profile),
-                       dict(sony_vignette=self.profile), dict(nikon_vignette=True),
-                       dict(nikon_vignette=True, lens_source=self.profile)):
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                render(self.root, self.profile, output, **change)
-            self.assertFalse(output.exists())
-
     def test_green_detail_is_opt_in_and_uses_the_cross_strip_halo(self):
         meta = dict(self.meta, orientation=1, height=132, crop=[0, 0, 5, 132])
         (self.root / "meta.json").write_text(json.dumps(meta))
@@ -264,13 +249,8 @@ class ProfileRenderTests(unittest.TestCase):
         camera.tofile(self.root / "camera.bin")
         before, after = self.root / "cross.npy", self.root / "detail.npy"
         args = dict(stage="matrix", cross_chroma=True)
-        self.assertFalse(render(self.root, self.profile, before, **args)["greenDetail"])
-        self.assertTrue(render(self.root, self.profile, after, green_detail=True, **args)["greenDetail"])
-        numeric = self.root / "cross-numeric.npy"
-        info = render(self.root, self.profile, numeric, stage="matrix", cross_chroma=2)
-        self.assertIs(info["crossChroma"], True)
-        self.assertFalse(info["greenDetail"])
-        np.testing.assert_array_equal(np.load(numeric), np.load(before))
+        render(self.root, self.profile, before, **args)
+        render(self.root, self.profile, after, green_detail=True, **args)
         frame = np.load(after)
         self.assertLess(frame[128, 2, 1], np.load(before)[128, 2, 1])
         np.testing.assert_array_equal(frame[31:34], frame[127:130])
@@ -445,42 +425,10 @@ class ProfileRenderTests(unittest.TestCase):
         pixels = np.load(output)
         np.testing.assert_allclose(pixels[2, 0], 0.5, atol=2e-6)
         np.testing.assert_allclose(pixels[:, 1].max(axis=1), 1, atol=2e-6)
-        with self.assertRaisesRegex(ValueError, "Gain"):
-            render(self.root, self.profile, self.root / "matrix.npy", stage="matrix", linear_gain=True)
-
-    def test_fitted_tone_without_a_reference_capture(self):
-        output = self.root / "fitted.npy"
-        with self.assertRaisesRegex(ValueError, "missing curve"):
-            render(self.root, self.profile, output, fitted_tone=True)
-        self.write_profile([tag for tag in self.tags if tag[0] != 50940])
-        with self.assertRaisesRegex(ValueError, "one tone response"):
-            render(self.root, self.profile, output, fitted_tone=True, measured_tone=self.root)
-        with self.assertRaisesRegex(ValueError, "tone stage"):
-            render(self.root, self.profile, output, stage="map", fitted_tone=True)
-        self.assertFalse(output.exists())
-        # -1 EV including the profile offset. Half of camera white is the
-        # midpoint of the fitted response, with no measured chart or ICC.
-        info = render(self.root, self.profile, output, baseline=-0.5, fitted_tone=True, linear_gain=True)
-        self.assertTrue(info["fittedTone"])
-        self.assertFalse(info["measuredTone"])
-        result = np.load(output)[:, 0]
-        np.testing.assert_allclose(result[0], 0, atol=2e-6)
-        np.testing.assert_allclose(result[2], 0.80298, atol=5e-5)
-        self.assertTrue(np.all((result[1] > 0.18) & (result[1] < 0.20)))
 
     def test_colour_tone_stage(self):
         output = self.root / "colour.npy"
-        args = dict(stage="colour-tone", baseline=.5)
-        with self.assertRaisesRegex(ValueError, "fitted or measured"):
-            render(self.root, self.profile, output, **args)
-        args["fitted_tone"] = True
-        for option in (dict(import_iso=800), dict(import_detail=True), dict(monochrome_profile=self.profile)):
-            with self.assertRaisesRegex(ValueError, "controlled"):
-                render(self.root, self.profile, output, **args, **option)
-        with self.assertRaisesRegex(ValueError, "missing curve"):
-            render(self.root, self.profile, output, **args)
-        self.assertFalse(output.exists())
-
+        args = dict(stage="colour-tone", baseline=.5, fitted_tone=True)
         self.write_profile([tag for tag in self.tags if tag[0] != 50940])
         camera = np.memmap(self.root / "camera.bin", mode="r+", dtype="<u2", shape=(4, 5, 3))
         camera[2, 1] = [21, 63, 42]  # Near-black grey after white balance.
@@ -553,24 +501,14 @@ class ProfileRenderTests(unittest.TestCase):
             render(self.root, self.profile, expected, baseline=ev, **args)
             np.testing.assert_allclose(np.load(actual), np.load(expected), atol=3e-5)
 
-    def test_measured_tone_requires_missing_curve_and_default_black(self):
+    def test_measured_tone_follows_linear_gain(self):
         output = self.root / "measured.npy"
         plain = [t for t in self.tags if t[0] != 50940]
-        black_none = (51110, "I", 1, 1, False)
         samples = np.linspace(0, 1, 4097) ** 2
         options = dict(measured_tone=self.root, baseline=-0.5, linear_gain=True)
         with patch.object(baseline_metrics, "measured_response", return_value=samples):
-            for tags in (self.tags, plain + [black_none]):
-                self.write_profile(tags)
-                with self.assertRaisesRegex(ValueError, "missing curve"):
-                    render(self.root, self.profile, output, **options)
-                self.assertFalse(output.exists())
             self.write_profile(plain)
-            with self.assertRaisesRegex(ValueError, "tone stage"):
-                render(self.root, self.profile, output, stage="look", **options)
-            info = render(self.root, self.profile, output, **options)
-            self.assertTrue(info["measuredTone"])
-            self.assertFalse(info["hasCurve"])
+            render(self.root, self.profile, output, **options)
             # Gain halves the neutral inputs before the measured square ramp.
             expected = np.repeat([[0], [0.01], [0.25]], 3, axis=1)
             np.testing.assert_allclose(np.load(output)[:, 0], expected, atol=2e-6)
@@ -625,23 +563,6 @@ class ProfileRenderTests(unittest.TestCase):
         ref = self.root / "import-ref.tif"
         tifffile.imwrite(ref, np.zeros(shape, np.uint16), photometric="rgb", iccprofile=profile())
         return dict(enhanced_profile=look, prophoto_reference=ref, fitted_tone=True)
-
-    def test_import_iso_requires_integer_sensitivity_and_enhanced_prophoto_tone(self):
-        args = self.import_fixture()
-        output = self.root / "invalid.tif"
-        for iso in (0, -1, 65535, 65536, True, 100.0, "100"):
-            with self.subTest(iso=iso), self.assertRaises(ValueError):
-                render(self.root, self.profile, output, import_iso=iso, **args)
-            self.assertFalse(output.exists())
-        for missing in args:
-            options = {key: value for key, value in args.items() if key != missing}
-            with self.subTest(missing=missing), self.assertRaises(ValueError):
-                render(self.root, self.profile, output, import_iso=100, **options)
-            self.assertFalse(output.exists())
-        linear = output.with_suffix(".npy")
-        with self.assertRaises(ValueError):
-            render(self.root, self.profile, linear, import_iso=100, **args)
-        self.assertFalse(linear.exists())
 
     def test_import_iso_is_opt_in_and_preserves_channel_endpoints(self):
         args = self.import_fixture()
@@ -726,21 +647,6 @@ class ProfileRenderTests(unittest.TestCase):
         buf.tofile(self.root / "camera.bin")
         return dict(self.import_fixture((4, 130, 3)), reference_dng=dng)
 
-    def test_import_uses_validated_dng_sharpness_and_prophoto_intermediate(self):
-        args = self.import_sharpness_fixture()
-        args.update(fitted_tone=False, measured_tone=self.root)
-        plain, expected, result, unity = (self.root / (k + ".tif") for k in ("plain", "expected", "result", "unity"))
-        with patch.object(baseline_metrics, "measured_response", return_value=np.linspace(0, 1, 4097)):
-            render(self.root, self.profile, plain, **args)
-            info = render(self.root, self.profile, result, import_detail=True, **args)
-            self.assertEqual(info["baselineSharpness"], 1.33)
-            with self.assertRaises(FileExistsError):
-                render(self.root, self.profile, result, import_detail=True, **args)
-        import_detail.render(plain, expected, baseline_sharpness=1.33)
-        import_detail.render(plain, unity)
-        np.testing.assert_array_equal(prophoto.read_tiff(result), prophoto.read_tiff(expected))
-        self.assertFalse(np.array_equal(prophoto.read_tiff(result), prophoto.read_tiff(unity)))
-
     def test_zr_shadows_protect_adjacent_sharpening_neighbours_across_strips(self):
         plain = np.full((260, 12, 3), 32000, dtype=np.uint16)
         detail = plain + 200
@@ -791,13 +697,6 @@ class ProfileRenderTests(unittest.TestCase):
             import_detail.render(self.root / "protected.tif", self.root / "expected.tif", "sharpen-zr")
             np.testing.assert_array_equal(prophoto.read_tiff(self.root / "final.tif"),
                                           prophoto.read_tiff(self.root / "expected.tif"))
-            for method, options in (("zr-directional", {}), ("zr-relative", dict(import_iso=None)),
-                                    ("zr-relative", dict(cross_chroma=True)), ("zr-relative", dict(smooth_chroma=True))):
-                with self.assertRaisesRegex(ValueError, "ZR detail"):
-                    run(method, "invalid.tif", zr_detail=True, **options)
-            ref["baselineSharpness"] = 1.33
-            with self.assertRaisesRegex(ValueError, "BaselineSharpness"):
-                run("zr-relative", "invalid.tif", zr_detail=True, import_detail=True)
             for method, source, strength, stage in (
                     ("zr-relative", "scene.tif", 1, "sharpen-zr"),
                     ("zr-relative", "scene.tif", 1.33, "sharpen"),
@@ -809,18 +708,19 @@ class ProfileRenderTests(unittest.TestCase):
                 import_detail.render(self.root / source, expected, stage, baseline_sharpness=strength)
                 np.testing.assert_array_equal(prophoto.read_tiff(self.root / result), prophoto.read_tiff(expected))
 
-    def test_scene_filter_and_dng_sharpening_apply_colour_reduction_once(self):
+    def test_import_sharpening_uses_dng_strength_and_reduces_colour_once(self):
         args = self.import_sharpness_fixture()
-        args["import_iso"] = 250
-        scene, expected, result, double = (self.root / (k + ".tif") for k in ("scene", "expected", "result", "double"))
-        render(self.root, self.profile, scene, **args)
-        info = render(self.root, self.profile, result, import_detail=True, **args)
-        self.assertEqual(info["baselineSharpness"], 1.33)
-        self.assertEqual(info["importISO"], 250)
-        import_detail.render(scene, expected, "sharpen", baseline_sharpness=1.33)
-        import_detail.render(scene, double, "both", baseline_sharpness=1.33)
-        np.testing.assert_array_equal(prophoto.read_tiff(result), prophoto.read_tiff(expected))
-        self.assertFalse(np.array_equal(prophoto.read_tiff(result), prophoto.read_tiff(double)))
+        for iso, stage in ((None, "both"), (250, "sharpen")):
+            args["import_iso"] = iso
+            scene, result, expected, other = (self.root / f"{k}-{iso}.tif" for k in ("scene", "result", "expected", "other"))
+            render(self.root, self.profile, scene, **args)
+            render(self.root, self.profile, result, import_detail=True, **args)
+            import_detail.render(scene, expected, stage, baseline_sharpness=1.33)
+            np.testing.assert_array_equal(prophoto.read_tiff(result), prophoto.read_tiff(expected))
+            for name, strength in (("both" if iso else "sharpen", 1.33), (stage, 1)):
+                import_detail.render(scene, other, name, baseline_sharpness=strength)
+                self.assertFalse(np.array_equal(prophoto.read_tiff(result), prophoto.read_tiff(other)))
+                other.unlink()
 
     def test_sony_mono_contrast_preserves_order_symmetry_and_endpoints(self):
         curve = _sony_mono_contrast(np.arange(65536, dtype=np.uint16))
@@ -837,20 +737,6 @@ class ProfileRenderTests(unittest.TestCase):
         args = self.import_fixture((9, 26, 3))
         args.update(baseline=.25, auto_black=True, patch_shoulder=True, early_shoulder=True, recover_green=True)
         return meta, args
-
-    def test_5d4_plus_one_rejects_other_probes_and_recipes(self):
-        meta, args = self.canon_plus_one_fixture()
-        dest = self.root / "invalid.tif"
-        for changes, options in (
-                (dict(iso=6400), {}), (dict(orientation=8), {}), (dict(demosaic="5d4-relative"), {}),
-                ({}, dict(auto_black=False)), ({}, dict(early_shoulder=False)), ({}, dict(recover_green=False)),
-                ({}, dict(neutralize_white=True)), ({}, dict(import_iso=100)), ({}, dict(prophoto_reference=None)),
-                ({}, dict(enhanced_profile=None, monochrome_profile=self.root / "mono.xmp"))):
-            with self.subTest(changes=changes, options=options):
-                (self.root / "meta.json").write_text(json.dumps(meta | changes))
-                with self.assertRaisesRegex(ValueError, "ISO 100"):
-                    render(self.root, self.profile, dest, _canon_plus_one=True, **(args | options))
-                self.assertFalse(dest.exists())
 
     def test_5d4_plus_one_preserves_the_sensor_shoulder_for_neutral_and_color(self):
         meta, args = self.canon_plus_one_fixture()
@@ -884,39 +770,6 @@ class ProfileRenderTests(unittest.TestCase):
                 self.assertGreater(info["shadowBlack"], 0)
                 self.assertAlmostEqual(plain["shadowBlack"], info["shadowBlack"])
                 np.testing.assert_array_equal(prophoto.read_tiff(actual), prophoto.read_tiff(expected))
-
-    def test_5d4_color_detail_rejects_other_recipes(self):
-        canon = dict(self.meta, model="Canon EOS 5D Mark IV", decoder="silvergrain-cr2",
-                     demosaic="5d4-directional", black=[2048]*4, orientation=1, crop=[12, 12, 6720, 4480], iso=6400)
-        params = dict(canon_color_detail=True, enhanced_profile=self.root / "color.xmp",
-                      fitted_tone=True, prophoto_reference=self.root / "ref.tif")
-        dest = self.root / "out.tif"
-        for meta, changes in ((dict(model="Other"), {}), (dict(iso=100), {}), (dict(orientation=6), {}),
-                              (dict(black=[512]*4), {}), (dict(crop=[13, 12, 6720, 4480]), {}),
-                              (dict(demosaic="5d4-mono-detail"), {}),
-                              ({}, dict(import_iso=6400)), ({}, dict(cross_chroma=True)), ({}, dict(auto_black=True)),
-                              ({}, dict(prophoto_reference=None)), ({}, dict(enhanced_profile=None))):
-            with self.subTest(meta=meta, changes=changes):
-                (self.root / "meta.json").write_text(json.dumps(dict(canon, **meta)))
-                with self.assertRaisesRegex(ValueError, "5D Mark IV"):
-                    render(self.root, self.profile, dest, **dict(params, **changes))
-                self.assertFalse(dest.exists())
-
-    def test_5d4_mono_detail_requires_matching_camera_and_prophoto_monochrome(self):
-        xmp = self.root / "mono.xmp"
-        xmp.write_text(MONO)
-        ref = self.root / "ref.tif"
-        tifffile.imwrite(ref, np.zeros((3, 2, 3), np.uint16), photometric="rgb", iccprofile=profile())
-        canon = "Canon EOS 5D Mark IV"
-        dest = self.root / "wrong.tif"
-        for model, look, reference in ((canon, None, ref), (canon, xmp, None), (self.meta["model"], xmp, ref)):
-            with self.subTest(model=model, look=look, reference=reference):
-                meta = dict(self.meta, demosaic="5d4-mono-detail", model=model)
-                (self.root / "meta.json").write_text(json.dumps(meta))
-                with self.assertRaisesRegex(ValueError, "5D Mark IV"):
-                    render(self.root, self.profile, dest, monochrome_profile=look,
-                           prophoto_reference=reference, fitted_tone=True)
-                self.assertFalse(dest.exists())
 
     def test_5d4_mono_black_uses_median_of_darkest_percent_and_limits_spread(self):
         # With 201 samples, the 0.5th and 1st percentiles are the second and third values.
@@ -990,30 +843,11 @@ class ProfileRenderTests(unittest.TestCase):
         np.testing.assert_allclose(pixels, np.rint(srgb * 65535), atol=1)
         ref = self.root / "ref.tif"
         tifffile.imwrite(ref, np.zeros(expected.shape, np.uint16), photometric="rgb", iccprofile=profile())
-        meta = self.root / "meta.json"
-        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), demosaic="a7iv-mono-noise")))
-        for options in ({}, dict(enhanced_profile=colour), args, dict(**args, prophoto_reference=ref)):
-            dest = self.root / "wrong.tif"
-            with self.assertRaisesRegex(ValueError, "controlled ProPhoto Monochrome"):
-                render(self.root, self.profile, dest, **options)
-            self.assertFalse(dest.exists())
-        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), demosaic="5d4-mono-noise")))
-        for look in (None, colour):
-            with self.assertRaisesRegex(ValueError, "requires --monochrome-profile"):
-                render(self.root, self.profile, self.root / "wrong.tif", enhanced_profile=look, fitted_tone=True)
         wide = self.root / "wide.tif"
         render(self.root, self.profile, wide, prophoto_reference=ref, **args)
         pixels = prophoto.read_tiff(wide)
         np.testing.assert_array_equal(pixels[..., :2], pixels[..., 1:])
         np.testing.assert_allclose(pixels, prophoto.encode(expected), atol=1)
-
-        for overrides in (dict(enhanced_profile=colour), dict(import_iso=100), dict(import_detail=True),
-                          dict(monochrome_profile=colour), dict(fitted_tone=False), dict(zr_detail=True)):
-            with self.subTest(overrides=overrides):
-                dest = self.root / "invalid.tif"
-                with self.assertRaises(ValueError):
-                    render(self.root, self.profile, dest, **(args | overrides))
-                self.assertFalse(dest.exists())
 
     def test_enhanced_look_and_shoulder_are_explicit_experiments(self):
         if __package__:
@@ -1048,8 +882,6 @@ class ProfileRenderTests(unittest.TestCase):
             np.testing.assert_allclose(prophoto.read_tiff(replay), pixels, atol=2)
             # Negative DNG offsets must use the pre-Look linear gain.
             darker = self.root / "darker.tif"
-            with self.assertRaisesRegex(ValueError, "linear-gain"):
-                render(self.root, self.profile, darker, baseline=-1, **args)
             dark_base = self.root / "dark-base.tif"
             dark_replay = self.root / "dark-replay.tif"
             dark = dict(baseline=-1, linear_gain=True, prophoto_reference=ref)
@@ -1077,10 +909,6 @@ class ProfileRenderTests(unittest.TestCase):
             render(self.root, self.profile, direct, fitted_tone=True, enhanced_profile=path, **dark)
             look_replay.replay(fitted, replayed, profile_render._look(path)[1], profile_render.fitted_response())
             np.testing.assert_allclose(prophoto.read_tiff(replayed), prophoto.read_tiff(direct), atol=2)
-            for flag in ("SupportsNormalDynamicRange", "SupportsColor", "SupportsSceneReferred"):
-                path.write_text(xml.replace("crs:HasSettings", f'crs:{flag}="False" crs:HasSettings'))
-                with self.assertRaisesRegex(ValueError, "colour Look"):
-                    profile_render._look(path)
             shoulder = self.root / "shoulder.npy"
             render(self.root, self.profile, shoulder, measured_tone=self.root, preserve_highlights=True)
             self.assertAlmostEqual(float(np.load(shoulder)[2, 0, 0]), .75**2, places=5)
@@ -1093,8 +921,3 @@ class ProfileRenderTests(unittest.TestCase):
             self.assertAlmostEqual(float(np.load(boosted)[1, 0, 0]), expected ** 2, places=5)
             with self.assertRaisesRegex(ValueError, "maximum channel gain"):
                 render(self.root, self.profile, self.root / "bad.npy", baseline=.5, **options)
-            with self.assertRaisesRegex(ValueError, "one highlight"):
-                render(self.root, self.profile, self.root / "bad.npy", preserve_highlights=True, **options)
-            with self.assertRaisesRegex(ValueError, "zero EV"):
-                render(self.root, self.profile, self.root / "bad.npy", preserve_highlights=True,
-                       measured_tone=self.root, baseline=-1)

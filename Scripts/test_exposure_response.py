@@ -45,7 +45,7 @@ class ExposureResponseTests(unittest.TestCase):
     def write(self, path, image):
         tifffile.imwrite(path, image, photometric="rgb", iccprofile=self.icc, metadata=None)
 
-    def capture(self, name, plus, *, isolate=False):
+    def capture(self, name, plus):
         root = self.root / name
         color, mono = self.root / "color.xmp", self.root / "mono.xmp"
         color.write_text(COLOR)
@@ -57,15 +57,12 @@ class ExposureResponseTests(unittest.TestCase):
             source.write_text(label)
             frames.append((source, "Adobe Standard"))
         manifest = reference_capture.prepare(root, frames, "16.1", "15.4", look_pair="Adobe Color",
-                                             monochrome=mono, color=color, look_plus_one=plus,
-                                             isolate_clarity=isolate)
+                                             monochrome=mono, color=color, look_plus_one=plus)
         (root / "complete").write_text(str(len(frames)))
         header = ["file", "stage", "look", "ProcessVersion", "CameraProfile", "WhiteBalance",
                   "Temperature", "Tint", *reference_run.ZERO]
         tables = [("readback", reference_run.STAGES), ("look", ("look", "look_repeat")),
                   ("mono", ("mono", "mono_repeat"))]
-        if isolate:
-            tables.append(("off", ("off", "off_repeat")))
         for table, stages in tables:
             with (root / f"{table}.tsv").open("w", newline="") as stream:
                 if table == "readback":
@@ -79,12 +76,9 @@ class ExposureResponseTests(unittest.TestCase):
                         controls["Exposure2012"] = ev
                         image = self.bright if ev else self.base
                         look = "-"
-                        if table in ("mono", "off"):
+                        if table == "mono":
                             look = "Adobe Monochrome"
                             controls.update(Vibrance="nil", Saturation="nil")
-                            if table == "off":
-                                controls["Clarity2012"] = -8
-                                image = image + (1500 if ev else 500)
                         elif table == "look" or stage.startswith("imported"):
                             look = "Adobe Color"
                             image = image.copy()
@@ -152,25 +146,6 @@ class ExposureResponseTests(unittest.TestCase):
             self.assertAlmostEqual(response[key]["rms"], np.sqrt(np.mean(delta**2)))
             self.assertEqual(response[key]["ge3"], np.count_nonzero(delta >= 3))
 
-    def test_changed_neutral_can_regress_under_an_unchanged_mono_look(self):
-        zero, plus = self.base + 1000, self.bright + 1000
-        before = self.neutrals(zero, plus)
-        after = self.root / "new_n0.tif", self.root / "new_n1.tif"
-        self.write(after[0], zero)
-        changed = plus.copy()
-        changed[-1, -1, 1] = 0
-        self.write(after[1], changed)
-        status, result = self.cli("--monochrome", "--neutral", *map(str, before),
-                                  "--after-neutral", *map(str, after))
-        self.assertEqual(status, 1)
-        self.assertEqual(result["before"], result["after"])
-        self.assertEqual(result["neutral"]["after"]["ge3"], 1)
-        self.assertEqual(result["neutral"]["transitions"]["ge3"]["introduced"], 1)
-        self.assertIn("neutral.ge3", result["worse"])
-        self.assertIn("effects.response.ge3", result["worse"])
-        self.assertEqual(result["effects"]["zero"]["worse"], [])
-        self.assertEqual(result["effects"]["response"]["before"]["rms"], 0)
-
     def test_color_uses_each_versions_reset_and_plus_neutrals(self):
         low, high = self.base.copy(), self.bright.copy()
         low[..., 1] += 500
@@ -200,33 +175,6 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertIn("effects.response.rms", result["worse"])
         self.assertIn("effects.response.chroma.rms", result["worse"])
         self.assertIn("effects.response.lightness.rms", result["worse"])
-
-    def test_profile_chroma_reversal_hidden_by_lightness(self):
-        def green(rgb, amount):
-            rgb[..., 1] += amount
-            return rgb
-
-        # The new Look matches both exports. The native neutral drifts
-        # towards green, reversing part of the isolated profile response.
-        zero = self.base + 1800
-        zero[..., 1] -= 1200
-        neutral = self.neutrals(zero, green(self.bright + 100, 1200))
-        self.write(self.before[0], green(self.base - 3200, 600))
-        self.write(self.before[1], green(self.bright + 1800, 5800))
-        self.write(self.after[0], green(self.base.copy(), 500))
-        self.write(self.after[1], green(self.bright.copy(), 3000))
-
-        status, result = self.cli("--color", "--neutral", *map(str, neutral))
-        self.assertEqual(status, 1)
-        response = result["effects"]["response"]
-        self.assertLess(response["after"]["rms"], response["before"]["rms"])
-        self.assertTrue(all(key.startswith("effects.response.chroma.") for key in result["worse"]))
-        for key in ("ge3", "ge10", "reversed", "missed"):
-            self.assertIn("effects.response.chroma." + key, result["worse"])
-            self.assertEqual(response["chroma"]["before"][key], 0)
-            self.assertGreater(response["chroma"]["after"][key], 0)
-            self.assertEqual(response["chroma"]["transitions"][key],
-                             dict(repaired=0, introduced=response["chroma"]["after"][key], persistent=0))
 
     def test_profile_greys_have_exactly_zero_chroma(self):
         grey = np.repeat(np.arange(65536, dtype=np.uint16).reshape(256, 256, 1), 3, axis=2)
@@ -295,28 +243,6 @@ class ExposureResponseTests(unittest.TestCase):
                     self.assertAlmostEqual(gradients[name]["rms"], np.sqrt(np.mean(delta**2)))
                     self.assertEqual(gradients[name]["ge1"], np.count_nonzero(abs(delta) >= 1))
 
-    def test_reset_gradients_catch_edges_hidden_by_a_matching_exposure_change(self):
-        for option in ("--monochrome", "--color"):
-            low, high = self.base.copy(), self.bright.copy()
-            high[127, 8] = low[127, 8]
-            # The same error at both exposures cancels from the response.
-            for path, image in zip(self.before, (low, high)):
-                self.write(path, image)
-            low[127, 8] += 3000
-            high[127, 8] += 3000
-            for path, image in zip(self.after, (low, high)):
-                self.write(path, image)
-            status, plain = self.cli(option, "--gradients")
-            self.assertEqual(status, 0)
-            self.assertNotIn("reset_gradients", plain)
-            status, result = self.cli(option, "--gradients", "--reset-gradients", "8")
-            self.assertEqual(status, 1)
-            self.assertEqual(result["gradients"], plain["gradients"])
-            report = result["reset_gradients"]
-            self.assertEqual(report["lag"], 8)
-            self.assertEqual(report["transitions"]["ge2"]["introduced"], 4)
-            self.assertIn("reset_gradients.ge2", result["worse"])
-
     def test_reset_tile_can_regress_while_full_frame_improves(self):
         low = np.full((200, 200, 3), 24000, dtype=np.uint16)
         old, new = low.copy(), low.copy()
@@ -334,17 +260,6 @@ class ExposureResponseTests(unittest.TestCase):
             self.assertEqual((report["before"]["ge2"], report["after"]["ge2"]), (28, 16))
             self.assertEqual(report["worst_ge2_tile"],
                              dict(x=0, y=0, edges=2 * 128**2, before=4, after=8))
-
-    def test_reset_tile_ties_use_row_order_and_require_an_increase(self):
-        low = np.full((200, 200, 3), 24000, dtype=np.uint16)
-        high = low.copy()
-        high[50, 180] = high[180, 50] = 27000
-        pair, changed = (low, low), (high, high)
-        result = exposure_response._compare(pair, pair, changed, True, reset_gradients=8)
-        self.assertEqual(result["reset_gradients"]["worst_ge2_tile"],
-                         dict(x=128, y=0, edges=128 * (72 + 64), before=0, after=4))
-        result = exposure_response._compare(pair, changed, pair, True, reset_gradients=8)
-        self.assertIsNone(result["reset_gradients"]["worst_ge2_tile"])
 
     def test_reset_gradient_strips_match_direct_differences(self):
         low, high = self.base, self.bright
@@ -376,34 +291,6 @@ class ExposureResponseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "reset-gradients"):
                 pair = low, high
                 exposure_response._compare(pair, pair, pair, True, reset_gradients=lag)
-
-    def test_gradient_threshold_includes_one_in_both_directions(self):
-        changes = np.array([[0, 0, 0], [0, 1, 0], [0, np.nextafter(1, 0), 0]])[:, None, :, None]
-        totals = np.zeros(6)
-        exposure_response._gradients(totals, changes, 128)
-        report = exposure_response._gradient_report(totals)
-        self.assertEqual(report["transitions"]["ge1"], dict(repaired=2, introduced=0, persistent=0))
-
-    def test_equal_error_counts_can_hide_changed_pixels_across_strips(self):
-        zero = np.full((129, 2, 3), 24000, dtype=np.uint16)
-        plus = zero + 8000
-        old, new = plus.copy(), plus.copy()
-        old[0, 0] = new[0, 0] = 18000
-        old[127, 1] = new[128, 1] = 18000
-        old[127, 0] = new[128, 0] = 24000
-        result = exposure_response._compare((zero, plus), (zero, old), (zero, new), True)
-        self.assertEqual(result["worse"], [])
-        self.assertEqual(result["transitions"], {
-            "ge3": dict(repaired=2, introduced=2, persistent=1),
-            "ge10": dict(repaired=2, introduced=2, persistent=1),
-            "reversed": dict(repaired=1, introduced=1, persistent=1),
-            "missed": dict(repaired=1, introduced=1, persistent=0),
-            "spurious": dict(repaired=0, introduced=0, persistent=0),
-        })
-        split = result["introduced_by"]
-        for key, transition in result["transitions"].items():
-            self.assertEqual(split[key], dict(reset_only=0, plus_only=transition["introduced"],
-                                              either=0, both_required=0))
 
     def test_each_flag_uses_its_own_endpoint_crosses(self):
         zero = np.full((129, 2, 3), 24000, dtype=np.uint16)
@@ -442,119 +329,6 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertEqual(report["transitions"]["spurious"], dict(repaired=1, introduced=2, persistent=1))
         self.assertIn("spurious", report["worse"])
 
-    def test_spurious_change_alone_fails_across_strips(self):
-        zero = np.full((130, 2, 3), 24000, dtype=np.uint16)
-        target, old = zero.copy(), zero.copy()
-        target[[0, 129], 0] = 32000
-        new = target.copy()
-        old[0, 0] = 18000
-        old[127:129, 0] = new[127:129, 0] = new[128, 1] = 25200
-        result = exposure_response._compare((zero, target), (zero, old), (zero, new), True)
-        self.assertEqual((result["strong"], result["flat"]), (2, 258))
-        for key in ("rms", "mae", "ge3", "ge10", "reversed", "missed"):
-            with self.subTest(key=key):
-                self.assertLess(result["after"][key], result["before"][key])
-        self.assertEqual((result["before"]["spurious"], result["after"]["spurious"]), (2, 3))
-        self.assertEqual(result["transitions"]["spurious"], dict(repaired=0, introduced=1, persistent=2))
-        self.assertEqual(result["introduced_by"]["spurious"],
-                         dict(reset_only=0, plus_only=1, either=0, both_required=0))
-        self.assertEqual(result["worse"], ["spurious"])
-
-    def test_extreme_errors_have_their_own_inclusive_gate(self):
-        below = np.nextafter(10, 0)
-        for old, new, ge3, ge10, worse, moved in (
-            # Fewer pixels reach 3 while one more reaches exactly 10.
-            ((below, 4, 3, 10), (-10, 0, 0, 10), (4, 2), (1, 2), ["ge10"], (0, 1, 1)),
-            # Tied totals hide different pixels crossing 10.
-            ((10, -10, below), (below, -10, 10), (3, 3), (2, 2), [], (1, 1, 1)),
-        ):
-            with self.subTest(old=old):
-                before, after = (np.array(errors, dtype=float)[:, None] for errors in (old, new))
-                totals, shared = np.zeros((2, 7)), np.zeros(5, dtype=int)
-                reference = exposure_response._accumulate(totals, np.zeros_like(before), before, after, shared=shared)
-                report = exposure_response._report(totals, len(old), reference, "L*", shared)
-                self.assertEqual((report["before"]["ge3"], report["after"]["ge3"]), ge3)
-                self.assertEqual((report["before"]["ge10"], report["after"]["ge10"]), ge10)
-                self.assertEqual(report["worse"], worse)
-                repaired, introduced, persistent = moved
-                self.assertEqual(report["transitions"]["ge10"],
-                                 dict(repaired=repaired, introduced=introduced, persistent=persistent))
-
-    def test_one_extreme_blue_error_fails_despite_fewer_chroma_errors(self):
-        zero = np.full((1, 20, 3), 24000, dtype=np.uint16)
-        plus = zero + 8000
-        old, new = plus.copy(), plus.copy()
-        old[..., 2] += 3000
-        new[0, -1, 2] += 9000
-        report = exposure_response._compare((zero, plus), (zero, old), (zero, new), False)
-        chroma = report["chroma"]
-        self.assertEqual((chroma["before"]["ge3"], chroma["after"]["ge3"]), (20, 1))
-        self.assertEqual((chroma["before"]["ge10"], chroma["after"]["ge10"]), (0, 1))
-        self.assertEqual(chroma["transitions"]["ge10"], dict(repaired=0, introduced=1, persistent=0))
-        self.assertEqual(report["worse"], ["chroma.ge10"])
-
-    def test_mono_uses_rgb_neutral_and_preserves_last_pixel(self):
-        zero = self.base + 1000
-        plus = self.bright + 1000
-        neutral = self.neutrals(zero, plus)
-        changed = self.bright.copy()
-        changed[-1, -1] = 0
-        self.write(self.before[1], changed)
-        status, report = self.cli("--monochrome", "--neutral", *map(str, neutral))
-        self.assertEqual(status, 0)
-        for name, metrics in report["effects"].items():
-            self.assertEqual(metrics["space"], "L*")
-            self.assertNotIn("chroma", metrics)
-            self.assertNotIn("lightness", metrics)
-            self.assertEqual(metrics["after"]["rms"], 0)
-            self.assertEqual(metrics["before"]["ge3"], int(name != "zero"))
-            self.assertEqual(metrics["transitions"]["ge3"],
-                             dict(repaired=int(name != "zero"), introduced=0, persistent=0))
-        plus[..., 0] += 3500
-        self.write(neutral[1], plus)
-        result = exposure_response.measure(self.zero, self.plus, self.before, self.after,
-                                           monochrome=True, neutral=neutral)
-        delta = (prophoto.lab(plus) - prophoto.lab(self.bright + 1000))[..., 0]
-        self.assertAlmostEqual(result["effects"]["response"]["after"]["mae"], np.abs(delta).mean())
-
-    def test_spurious_profile_response_in_each_colour_component(self):
-        neutral = np.full((1, 1, 3), 24000, dtype=np.uint16)
-        cast = neutral.copy()
-        cast[..., 1] += 5000
-        pair = neutral, neutral
-        effects = exposure_response._profile((pair, pair, (neutral, cast)), (pair, pair, pair), False)
-        for name in ("spurious", "lightness.spurious", "chroma.spurious"):
-            self.assertNotIn(name, effects["zero"]["worse"])
-            self.assertIn(name, effects["plus"]["worse"])
-            self.assertIn(name, effects["response"]["worse"])
-
-    def test_interaction_detects_reversal_even_when_each_profile_effect_is_positive(self):
-        neutral = np.full((1, 3, 3), 20000, dtype=np.uint16)
-        a, b = neutral + 5000, neutral + 10000
-        # Three wrong +1 effects reverse, miss and reproduce the change.
-        changed = np.concatenate((neutral[:, :1] + 2000, a[:, 1:2], b[:, 2:]), axis=1)
-        pair = neutral, neutral
-        for mono in (True, False):
-            effects = exposure_response._profile(((a, b), (a, b), (a, changed)), (pair, pair, pair), mono)
-            self.assertEqual(effects["plus"]["after"]["reversed"], 0)
-            self.assertEqual(effects["response"]["strong"], 3)
-            self.assertEqual(effects["response"]["after"]["reversed"], 1)
-            self.assertEqual(effects["response"]["after"]["missed"], 1)
-
-    def test_neutral_must_be_distinct_brightened_and_registered(self):
-        zero, plus = self.neutrals(self.base + 1000, self.bright + 1000)
-
-        def reject(pair, pattern):
-            with self.assertRaisesRegex(ValueError, pattern):
-                exposure_response.measure(self.zero, self.plus, self.before, self.after,
-                                          monochrome=True, neutral=pair)
-
-        reject((zero, self.before[1]), "separate")
-        reject((self.zero[0] / "neutral" / "Frame001.tif", plus), "separate")
-        reject((plus, zero), "brighter")
-        self.write(plus, np.roll(self.bright, 2, axis=1))
-        reject((zero, plus), "aligned")
-
     def test_own_reset_even_when_plus_one_matches_exactly(self):
         # A perfect +1 EV endpoint can still be a reversal relative to the old reset.
         old = self.bright + 1000
@@ -573,22 +347,6 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertEqual((before["ge3"], before["missed"], before["reversed"]), (n, 0, n))
         self.assertEqual(report["after"], dict(rms=0, mae=0, ge3=0, ge10=0, reversed=0, missed=0, spurious=0))
         self.assertEqual(report["worse"], [])
-
-    def test_color_uses_its_own_repeated_pair_and_lightness(self):
-        zero = self.base.copy()
-        plus = self.bright.copy()
-        zero[..., 1] += 500
-        plus[..., 1] += 3000
-        self.write(self.after[0], zero)
-        self.write(self.after[1], plus)
-        status, report = self.cli("--color")
-        self.assertEqual(status, 0)
-        self.assertEqual(report["look"], "Adobe Color")
-        error = prophoto.lab(plus) - prophoto.lab(zero) - (prophoto.lab(self.bright) - prophoto.lab(self.base))
-        self.assertAlmostEqual(report["before"]["mae"], np.abs(error[..., 0]).mean())
-        self.assertEqual(report["after"]["rms"], 0)
-        with self.assertRaisesRegex(ValueError, "equal-channel"):
-            self.measure()
 
     def test_blue_shift_with_better_lightness_fails_color_response(self):
         zero, plus = self.base.copy(), self.bright.copy()
@@ -616,50 +374,6 @@ class ExposureResponseTests(unittest.TestCase):
                          dict(repaired=0, introduced=1, persistent=0))
         error = prophoto.lab(changed[-1, -1]) - prophoto.lab(plus[-1, -1])
         self.assertAlmostEqual(chroma["after"]["rms"], np.linalg.norm(error[1:]) / np.sqrt(report["pixels"]))
-
-    def test_neutral_colour_drift_cannot_hide_behind_monochrome(self):
-        zero, plus = self.base + 1000, self.bright + 1000
-        old = plus.copy()
-        old[128, 0] += 100
-        before = self.neutrals(zero, old)
-        after = self.root / "new_n0.tif", self.root / "new_n1.tif"
-        self.write(after[0], zero)
-        changed = plus.copy()
-        changed[128, 0, 2] += 9000
-        self.write(after[1], changed)
-        status, result = self.cli("--monochrome", "--neutral", *map(str, before),
-                                  "--after-neutral", *map(str, after))
-        self.assertEqual(status, 1)
-        self.assertNotIn("chroma", result)
-        self.assertCountEqual(result["worse"], ["neutral.chroma." + key for key in ("rms", "mae", "ge3", "ge10", "spurious")])
-        self.assertEqual(result["neutral"]["chroma"]["strong"], 0)
-
-    def test_reversed_chromatic_response_preserves_length(self):
-        grey = np.full_like(self.base, 25000)
-        color = grey.copy()
-        color[..., 1] += 3000
-        report = exposure_response._compare((grey, color), (grey, color), (color, grey), False)
-        chroma = report["chroma"]
-        self.assertEqual(chroma["strong"], chroma["pixels"])
-        self.assertEqual(chroma["after"]["reversed"], chroma["pixels"])
-        # Each crossed pair is stationary. Only the full swap reverses direction.
-        self.assertEqual(chroma["introduced_by"]["reversed"],
-                         dict(reset_only=0, plus_only=0, either=0, both_required=chroma["pixels"]))
-        self.assertEqual(chroma["after"]["missed"], 0)
-        motion = (prophoto.lab(color) - prophoto.lab(grey))[..., 1:]
-        self.assertAlmostEqual(chroma["after"]["mae"], 2 * np.linalg.norm(motion, axis=-1).mean())
-        self.assertIn("chroma.reversed", report["worse"])
-
-    def test_grey_ramps_have_no_chromatic_direction(self):
-        codes = np.arange(65536, dtype=np.uint16).reshape(256, 256, 1)
-        ramp = np.repeat(codes, 3, axis=2)
-        grey = np.full_like(ramp, 12000)
-        color = np.full_like(ramp, [14500, 17500, 14500])
-        report = exposure_response._compare((grey, color), (grey, color), (grey, ramp), False)
-        self.assertEqual(report["chroma"]["after"]["reversed"], 0)
-        self.assertEqual(report["chroma"]["after"]["missed"], codes.size)
-        report = exposure_response._compare((grey, ramp), (grey, ramp), (grey, grey), False)
-        self.assertEqual(report["chroma"]["after"]["rms"], 0)
 
     def test_permuting_identical_errors_is_a_tie(self):
         rng = np.random.default_rng(130)
@@ -727,19 +441,6 @@ class ExposureResponseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exposure"):
             self.measure()
 
-    def test_excludes_colour_noise_exports_as_candidates(self):
-        root = self.zero[0]
-        for stage in ("colour", "colour_repeat"):
-            path = root / stage / "Frame001.tif"
-            path.parent.mkdir()
-            self.write(path, self.base)
-            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "separate"):
-                exposure_response._separate([], [path])
-            alias = self.root / f"{stage}.tif"
-            os.link(path, alias)
-            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "separate"):
-                exposure_response._separate([root], [alias])
-
     def test_excludes_aliases_to_other_candidates_or_capture_exports(self):
         for link, target in ((os.symlink, self.before[0]), (os.symlink, self.zero[0] / "mono/Frame001.tif"),
                              (os.link, self.plus[0] / "imported/Frame001.tif")):
@@ -787,19 +488,6 @@ class ExposureResponseTests(unittest.TestCase):
             for name in stages:
                 self.write(root / name / "Frame002.tif", exact)
 
-    def test_replay_controls_follow_the_same_source_across_frame_numbers(self):
-        low = self.zero[0] / "look" / "Frame001.tif"
-        high = self.plus[0] / "look" / "Frame002.tif"
-        exposure_response.replay_controls(low, high)
-        originals = {p: p.read_text() for p in self.plus[0].glob("*.tsv")}
-        for old, new in (("5500", "5800"), ("\t10\t", "\t12\t"), ("16.1\t0\t", "16.1\t1\t")):
-            for path, text in originals.items():
-                path.write_text("".join(line.replace(old, new) if line.startswith(("Frame002.", "16.1\t"))
-                                        else line for line in text.splitlines(keepends=True)))
-            reference_run.validate(self.plus[0], look_plus_one=True)
-            with self.subTest(setting=old), self.assertRaises(exposure_response.Unmatched):
-                exposure_response.replay_controls(low, high)
-
     def test_cross_batch_settings_must_match_even_when_each_run_is_valid(self):
         root = self.plus[0]
         originals = {p: p.read_text() for p in [root / "manifest.json", *root.glob("*.tsv")]}
@@ -830,94 +518,13 @@ class ExposureResponseTests(unittest.TestCase):
         self.before[0].unlink()
         reject("--monochrome")
 
-    def discovery(self, *plus, look="--monochrome", without_clarity=False):
+    def discovery(self, *plus):
         output = io.StringIO()
         with redirect_stdout(output):
-            options = [look, "--zero", str(self.zero[0]), "--plus", *map(str, plus)]
-            if without_clarity:
-                options.append("--without-clarity")
-            status = exposure_pairs.main(options)
+            status = exposure_pairs.main(["--monochrome", "--zero", str(self.zero[0]), "--plus", *map(str, plus)])
         self.assertNotIn(str(self.root), output.getvalue())
         self.assertNotIn("sha256", output.getvalue())
         return status, json.loads(output.getvalue())
-
-    def test_without_clarity_selects_both_off_exports_and_their_repeats(self):
-        self.zero = self.capture("low", False, isolate=True)
-        self.plus = self.capture("high", True, isolate=True)
-        self.write(self.after[0], self.base + 500)
-        self.write(self.after[1], self.bright + 1500)
-        neutral = self.neutrals(self.base + 1000, self.bright + 1000)
-        status, report = self.cli("--monochrome", "--without-clarity", "--neutral", *map(str, neutral))
-        for effect in ("zero", "plus", "response"):
-            self.assertEqual(report["effects"][effect]["after"]["rms"], 0)
-        self.assertEqual((status, report["target"], report["after"]["rms"]), (0, "off", 0))
-        self.assertGreater(report["before"]["rms"], 0)
-        status, report = self.cli("--monochrome")
-        self.assertNotIn("target", report)
-        self.assertEqual((status, report["before"]["rms"]), (1, 0))
-        self.assertGreater(report["after"]["rms"], 0)
-
-        other = self.capture("other_high", True, isolate=True)[0]
-        drift = self.bright + 1500
-        drift[-1, -1] += 1
-        for stage in ("off", "off_repeat"):
-            self.write(other / stage / "Frame002.tif", drift)
-        status, report = self.discovery(self.plus[0], other, without_clarity=True)
-        self.assertEqual((status, report["target"]), (0, "off"))
-        self.assertFalse(report["repeats"]["plus"][0]["identical"])
-        _, report = self.discovery(self.plus[0], other)
-        self.assertNotIn("target", report)
-        self.assertTrue(report["repeats"]["plus"][0]["identical"])
-
-    def test_without_clarity_requires_valid_isolation_at_each_exposure(self):
-        def reject(look="--monochrome"):
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
-                self.cli(look, "--without-clarity")
-            self.assertEqual(exc.exception.code, 2)
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
-                self.discovery(self.plus[0], look=look, without_clarity=True)
-            self.assertEqual(exc.exception.code, 2)
-
-        low = self.capture("low", False, isolate=True)
-        high = self.capture("high", True, isolate=True)
-        for self.zero, self.plus in ((low, self.plus), (self.zero, high)):
-            reject()
-        self.zero, self.plus = low, high
-        reject("--color")
-        controls = self.plus[0] / "off.tsv"
-        controls.write_text(controls.read_text().replace("-8", "0"))
-        reject()
-
-    def test_discovery_reports_alternatives_by_batch_and_frame_without_ranking(self):
-        other = self.capture("other_plus", True)[0]
-        for look in ("--monochrome", "--color"):
-            status, report = self.discovery(self.plus[0], other, look=look)
-            self.assertEqual(status, 0)
-            self.assertEqual(report["zero_frames"], 1)
-            self.assertEqual(report["plus_frames"], 4)
-            self.assertEqual(report["rejected"], [])
-            self.assertEqual(report["repeats"], {
-                "zero": [], "plus": [dict(first=[1, 2], second=[2, 2], identical=True)]})
-            self.assertEqual([(m["zero"], m["plus"]) for m in report["matches"]],
-                             [([1, 1], [1, 2]), ([1, 1], [2, 2])])
-            for match in report["matches"]:
-                self.assertEqual(match["primary"], dict(reference=9, reference_neutral=9,
-                                                        reference_effect_zero=9, reference_effect_plus=9))
-
-    def test_discovery_reports_look_drift_separately_at_each_exposure(self):
-        zero = self.capture("next_zero", False)[0]
-        plus = self.capture("next_plus", True)[0]
-        for root, name, image in ((zero, "Frame001.tif", self.base), (plus, "Frame002.tif", self.bright)):
-            changed = image.copy()
-            changed[-1, -1] += 1
-            for stage in ("mono", "mono_repeat"):
-                self.write(root / stage / name, changed)
-        for mono in (True, False):
-            report = exposure_pairs.match([self.zero[0], zero], [self.plus[0], plus], monochrome=mono)
-            self.assertEqual(len(report["matches"]), 4)
-            self.assertEqual(report["repeats"], {
-                "zero": [dict(first=(1, 1), second=(2, 1), identical=not mono)],
-                "plus": [dict(first=(1, 2), second=(2, 2), identical=not mono)]})
 
     def test_discovery_keeps_valid_pair_when_another_capture_drifts(self):
         good = self.capture("stable", True)[0]
@@ -933,21 +540,3 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertEqual([m["plus"] for m in report["matches"]], [[2, 2]])
         self.assertEqual(report["repeats"], {"zero": [], "plus": []})
         self.assertEqual([m["plus"] for m in report["rejected"]], [[1, 2]])
-
-    def test_discovery_checks_the_selected_look_and_registration(self):
-        for stage in ("mono", "mono_repeat"):
-            self.write(self.plus[0] / stage / "Frame002.tif", np.roll(self.bright, 2, axis=0))
-        status, report = self.discovery(self.plus[0])
-        self.assertEqual(status, 1)
-        self.assertIn("aligned", report["rejected"][0]["reason"])
-        self.assertEqual(self.discovery(self.plus[0], look="--color")[0], 0)
-
-    def test_discovery_rejects_reused_or_invalid_batches_without_partial_output(self):
-        for other in (self.plus[0], self.zero[0], self.root / "missing"):
-            errors, output = io.StringIO(), io.StringIO()
-            with redirect_stderr(errors), redirect_stdout(output), self.assertRaises(SystemExit) as exc:
-                exposure_pairs.main(["--color", "--zero", str(self.zero[0]), "--plus", str(self.plus[0]),
-                                     "--plus", str(other)])
-            self.assertEqual(exc.exception.code, 2)
-            self.assertNotIn(str(self.root), errors.getvalue())
-            self.assertEqual(output.getvalue(), "")

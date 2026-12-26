@@ -32,14 +32,9 @@ class IPhoneImportTests(unittest.TestCase):
         self.assertEqual(set(self.root.iterdir()), before)
         return result.stderr
 
-    def test_import_accepts_only_an_original_and_a_new_tiff(self):
+    def test_import_refuses_wrong_files_and_keeps_existing_output(self):
         raw = self.root / "invalid.DNG"
         raw.write_bytes(b"invalid")
-        profile = self.root / "extra.dcp"
-        for args in ((raw,), (raw, profile, self.output), (raw, self.output, "look.xmp"),
-                     ("--perturbed", self.output), (raw, self.output, "--perturbed")):
-            with self.subTest(args=args):
-                self.assertIn(b"--iphone-import", self.reject(*args))
         self.assertIn(b"Expected a supported 48 MP ProRAW DNG from an iPhone 18 Pro", self.reject(raw, self.output))
         self.assertIn(b"TIFF", self.reject(raw, self.output.with_suffix(".jpg")))
         self.output.write_bytes(b"keep")

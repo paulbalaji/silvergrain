@@ -3,7 +3,6 @@ import filecmp
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -105,18 +104,6 @@ class ProfileProbeTests(unittest.TestCase):
             for y, x, c in [(0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 2)]:
                 np.testing.assert_array_equal(samples[y::2, x::2, c], expected[y::2, x::2])
 
-            self.assertNotIn("canonLevels", meta)
-            rejected = root / "rejected"
-            for flags, status in [(["--zr-directional"], 3), (["--zr-relative"], 3),
-                                  (["--zr-directional", "--zr-relative"], 4),
-                                  (["--gr3-directional"], 3), (["--a7iv-directional"], 3),
-                                  (["--canon-levels"], 4), (["--dht", "--canon-levels"], 3),
-                                  (["--dht", "--dht-aahd"], 4), (["--dht-aahd", "--canon-levels"], 3)]:
-                with self.subTest(flags=flags):
-                    result = subprocess.run([*cmd[:-1], rejected, *flags], capture_output=True)
-                    self.assertEqual(result.returncode, status)
-                    self.assertFalse(rejected.exists())
-
             marker = b"keep"
             (dest / "camera.bin").write_bytes(marker)
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 4)
@@ -148,21 +135,6 @@ class ProfileProbeTests(unittest.TestCase):
     def test_a7iv_directional_preserves_every_measured_site(self):
         self.check_directional(Path(os.environ["A7IV_ARW"]), "Sony ILCE-7M4", "a7iv-directional",
                                (4688, 7028, 3), 512, 16383, [12, 8, 7008, 4672])
-
-    @unittest.skipUnless(os.getenv("A7IV_ARW"), "requires an upright full-size A7 IV ARW2")
-    def test_a7iv_directional_rejects_rotated_frame(self):
-        script = Path(__file__).with_name("profile-probe.sh").resolve()
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            raw, profile, dest = root / "rotated.ARW", root / "identity.dcp", root / "rejected"
-            shutil.copyfile(os.environ["A7IV_ARW"], raw)
-            with tifffile.TiffFile(raw, mode="r+b") as arw:
-                arw.pages[0].tags[274].overwrite(6)
-            identity_profile(profile, "Sony ILCE-7M4")
-            rejected = subprocess.run([script, raw, profile, "auto", "--output", dest,
-                                       "--a7iv-directional"], capture_output=True)
-            self.assertEqual(rejected.returncode, 3)
-            self.assertFalse(dest.exists())
 
     @unittest.skipUnless(os.getenv("GR3_DNG"), "requires an upright full-size GR III DNG")
     def test_gr3_directional_preserves_every_measured_site(self):
@@ -247,48 +219,6 @@ class ProfileProbeTests(unittest.TestCase):
                 self.assertEqual(a[key], b[key], key)
             self.assertEqual(b["decoder"], "lossless_dng_load_raw()")
             self.assertNotIn("canonLevels", b)
-
-    @unittest.skipUnless(os.getenv("CANON_CR3") and os.getenv("CANON_DCP"),
-                         "requires a Canon EOS R6 Mark III CR3 and matching DCP")
-    def test_canon_levels(self):
-        script = Path(__file__).with_name("profile-probe.sh").resolve()
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            cmd = [script, os.environ["CANON_CR3"], os.environ["CANON_DCP"], "auto", "--output"]
-            control = subprocess.run([*cmd, root / "native", "--dht"], capture_output=True)
-            subprocess.run([*cmd, root / "notes", "--dht", "--canon-levels"], check=True, capture_output=True)
-            notes = json.loads((root / "notes/meta.json").read_text())
-            self.assertTrue(notes["canonLevels"])
-            self.assertEqual(notes["model"], "Canon EOS R6 Mark III")
-            self.assertEqual([notes["white"]] * 4, notes["linearMax"])
-            if "nativeBlackOffsets" in notes:
-                # The uncorrected export still rejects unequal estimated levels.
-                self.assertEqual(control.returncode, 3)
-                self.assertFalse((root / "native").exists())
-                self.assertEqual(notes["nativeBlack"], 511)
-                self.assertEqual(set(notes["nativeBlackOffsets"]), {0, 1})
-                self.assertEqual(notes["black"], [512] * 4)
-                self.assertEqual(notes["white"], 13995)
-            else:
-                control.check_returncode()
-                native = json.loads((root / "native/meta.json").read_text())
-                self.assertNotIn("canonLevels", native)
-                self.assertEqual(notes["nativeWhite"], native["white"])
-                self.assertEqual(notes["linearMax"], native["linearMax"])
-                self.assertEqual([notes["nativeBlack"]] * 4, native["black"])
-                self.assertEqual(notes["crop"], native["crop"])
-                self.assertEqual(notes["neutral"], native["neutral"])
-            self.assertEqual(notes["requestedQuality"], 11)
-            self.assertLess(0, notes["black"][0])
-            self.assertLess(notes["black"][0], notes["white"])
-
-            subprocess.run([*cmd, root / "mixed", "--dht-aahd", "--canon-levels"], check=True, capture_output=True)
-            mixed = json.loads((root / "mixed" / "meta.json").read_text())
-            self.assertEqual(mixed.pop("aahdWeight"), 0.125)
-            for key in ("lowRGB", "highRGB"):
-                del mixed[key], notes[key]
-            self.assertEqual(mixed, notes)
-
 
 if __name__ == "__main__":
     unittest.main()

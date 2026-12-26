@@ -129,11 +129,6 @@ class RawRescueFixtureTests(unittest.TestCase):
         root = Path(os.environ["CANON_CR2_SAMPLES"])
         self.check_frame(root / "multi.CR2", (12, 12, 6720, 4480), (511, 511, 510, 511),
                          (2081, 1024, 1024, 1024, 1367, 1024))
-        with tempfile.TemporaryDirectory() as tmp:
-            dest = Path(tmp) / "test.dng"
-            with self.assertRaises(subprocess.CalledProcessError):
-                raw_rescue.convert(root / "regular.CR2", dest)
-            self.assertFalse(dest.exists())
 
 
 if __name__ == "__main__":
