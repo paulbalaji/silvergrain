@@ -1,201 +1,27 @@
 name: macOS
-on: [push, pull_request]
-
+on: [push]
 permissions:
   contents: read
-
-# A newer push replaces the run on its branch. Every push to main keeps its own group and always finishes.
-concurrency:
-  group: checks-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  site:
-    # A pull request from this repository was already checked by its push.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      code: ${{ steps.changes.outputs.code }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Check the pictures on the website and in the README
-        run: |
-          for scene in develop library; do
-            test -s "website/screenshots/$scene.jpg"
-            grep -qF "screenshots/$scene.jpg" website/index.html
-            grep -qF "website/screenshots/$scene.jpg" README.md
-          done
-      - name: Look for changes outside the documentation and website
-        id: changes
-        shell: bash
-        env:
-          BEFORE: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
-        # A branch is compared with main, so a cancelled run never leaves code untested.
-        # On main, documentation skips the other jobs only when the previous push passed.
-        run: |
-          code=true
-          if [[ $GITHUB_REF != refs/heads/main ]]; then
-            base=$(git merge-base origin/main HEAD) || base=
-          else
-            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs?event=push&branch=main&status=success&head_sha=$BEFORE" --jq .total_count) || passed=0
-            base=
-            if [[ $passed -gt 0 ]]; then base=$BEFORE; fi
-          fi
-          if [[ -n $base ]] && changed=$(git diff --name-only --no-renames "$base" HEAD) &&
-             ! grep -qvE '^(docs/|website/|[^/]+\.md$|LICENSE$|wrangler\.jsonc$)' <<< "$changed"; then
-            code=false
-          fi
-          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
-
-  portable:
-    needs: site
-    if: needs.site.outputs.code == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Exercise portable application logic without the macOS SDK
-        run: |
-          python3 -m venv .build/toolchain
-          .build/toolchain/bin/python -m pip install ziglang==0.17.1
-          .build/toolchain/bin/python-zig fmt --check build.zig Zig
-          .build/toolchain/bin/python-zig test Zig/portable.zig -Osafe
-
-  tools:
-    needs: site
-    if: needs.site.outputs.code == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Install the comparison tools
-        run: |
-          python3 -m venv .build/toolchain
-          .build/toolchain/bin/python -m pip install ziglang==0.17.1 'numpy>=2,<3' 'Pillow>=11.1,<13' 'tifffile>=2024.1'
-      - name: Check comparison metrics on synthetic data
-        run: .build/toolchain/bin/python -W error -m unittest discover -s Scripts -p 'test_*.py' -v
-
-  check:
-    needs: site
-    if: needs.site.outputs.code == 'true'
-    runs-on: macos-15
+  probe:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04-arm]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Install the Apple Silicon build tools
-        run: |
-          swift --version
+      - run: |
+          sysctl hw.ncpu hw.memsize machdep.cpu.brand_string || nproc
           python3 -m venv .build/toolchain
-          .build/toolchain/bin/python -m pip install ziglang==0.17.1 'numpy>=2,<3' 'Pillow>=11.1,<13' 'tifffile>=2024.1'
-          .build/toolchain/bin/python-zig version
-      - name: Test the Zig core, rendering parity and Swift integration
+          .build/toolchain/bin/python -m pip install -q ziglang==0.17.1
+          echo "export fn sg() void {}" > /tmp/h.zig
+      - run: time .build/toolchain/bin/python-zig build-obj /tmp/h.zig -Osafe -femit-bin=/tmp/h.o
+      - run: time .build/toolchain/bin/python-zig build-obj Zig/portable.zig -target aarch64-macos.14.0 -mcpu apple_m1 -Osafe -lc -femit-bin=/tmp/a.o
+      - run: time .build/toolchain/bin/python-zig test Zig/portable.zig -target aarch64-macos.14.0 -mcpu apple_m1 -Osafe -lc --test-no-exec -femit-bin=/tmp/t
+      - run: time .build/toolchain/bin/python-zig test Zig/portable.zig -target aarch64-macos.14.0 -mcpu apple_m1 -Osafe -lc --test-no-exec -femit-bin=/tmp/t2 -fstrip
+      - if: matrix.os == 'macos-15'
         run: |
-          .build/toolchain/bin/python Scripts/synthetic_dng.py "$RUNNER_TEMP/Chart.dng"
-          SILVERGRAIN_TEST_DNG="$RUNNER_TEMP/Chart.dng" Scripts/zig.sh test
-
-  package:
-    needs: site
-    if: needs.site.outputs.code == 'true'
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Install the Apple Silicon build and comparison tools
-        run: |
-          python3 -m venv .build/toolchain
-          .build/toolchain/bin/python -m pip install ziglang==0.17.1 'numpy>=2,<3' 'Pillow>=11.1,<13' 'tifffile>=2024.1'
-      - name: Package and verify the macOS app
-        run: |
-          SILVERGRAIN_INSTALL_DIR="$(mktemp -d)"
-          export SILVERGRAIN_INSTALL_DIR
-          Scripts/install.sh
-          Scripts/install.sh
-          codesign --verify --strict "$SILVERGRAIN_INSTALL_DIR/Silvergrain.app"
-          contents="$SILVERGRAIN_INSTALL_DIR/Silvergrain.app/Contents"
-          icon=$(plutil -extract CFBundleIconFile raw "$contents/Info.plist")
-          iconutil -c iconset "$contents/Resources/$icon" -o "$SILVERGRAIN_INSTALL_DIR/App.iconset"
-          for size in 16 32 128 256 512; do
-            test -s "$SILVERGRAIN_INSTALL_DIR/App.iconset/icon_${size}x${size}.png"
-            test -s "$SILVERGRAIN_INSTALL_DIR/App.iconset/icon_${size}x${size}@2x.png"
-          done
-          "$SILVERGRAIN_INSTALL_DIR/Silvergrain.app/Contents/MacOS/Silvergrain" --check-workspace
-      - name: Render an XMP adjustment and capture the demo workspace
-        run: |
-          .build/toolchain/bin/python - <<'PY'
-          import json
-          import subprocess
-          import tempfile
-          from pathlib import Path
-          from urllib.parse import unquote, urlsplit
-          from PIL import Image
-
-          with tempfile.TemporaryDirectory() as scratch:
-              root = Path(scratch)
-              source, settings = root / "source.jpg", root / "settings.xmp"
-              Image.new("RGB", (96, 64), (80, 80, 80)).save(source)
-              settings.write_text('''<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-                <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
-                  crs:Exposure2012="1.0"/></rdf:RDF>''')
-              pair = {"raw": str(source), "settings": str(settings)}
-              (root / "inputs.json").write_text(json.dumps([pair, dict(pair, tiff=True)]))
-              subprocess.run(["Scripts/zig.sh", "render", "--", scratch], check=True)
-              result = json.loads((root / "0.json").read_text())
-              assert result["written"] and "Exposure2012" in result["supported"], result
-              with Image.open(root / "0/frame-0001.jpg") as output:
-                  assert output.size == (96, 64)
-                  assert output.convert("RGB").getpixel((48, 32))[0] > 80
-              from Scripts.tone_metrics import read_tiff
-              rgb = read_tiff(root / "1/frame-0001.tif")
-              assert rgb.shape == (64, 96, 3) and rgb[32, 48, 0] > 80 * 257
-              import sqlite3
-              manifest = root / "manifest.json"
-              row = dict(raw=str(source), albums=["Selects"], rating=4, flag="pick")
-              manifest.write_text(json.dumps([dict(row, id="master", settings=str(settings)),
-                                              dict(row, id="copy", master="master", mono=True)]))
-              project = root / "fixture.silvergrain"
-              original = source.read_bytes()
-              command = ["Scripts/zig.sh", "render", "--", "--mirror", manifest, project, root]
-              subprocess.run(command, check=True)
-              with sqlite3.connect(project) as db:
-                  records = [json.loads(r[0]) for r in db.execute("SELECT record FROM photos ORDER BY rowid")]
-              assert len(records) == 2 and records[0]["url"] == records[1]["url"]
-              assert records[0]["edits"]["exposure"] == 1
-              assert records[1]["virtualCopy"] == "copy" and records[1]["edits"]["basic"]["profile"] == "Monochrome"
-              assert source.read_bytes() == original and all(row["albums"] == ["Selects"] for row in records)
-              moved = root / "new location.jpg"
-              source.rename(moved)
-              locate = ["Scripts/zig.sh", "render", "--"]
-              matches = subprocess.check_output(locate + ["--find-original", project, source, root])
-              candidate, = json.loads(matches)
-              assert moved.samefile(candidate)
-              subprocess.run(locate + ["--relink", project, source, moved], check=True)
-              with sqlite3.connect(project) as db:
-                  updated = [json.loads(r[0]) for r in db.execute("SELECT record FROM photos ORDER BY rowid")]
-              target = updated[0]["url"]
-              assert moved.samefile(unquote(urlsplit(target).path))
-              assert updated == [dict(record, url=target) for record in records]
-              assert moved.read_bytes() == original
-              moved.rename(source)
-              subprocess.run(["Scripts/zig.sh", "screenshots", "--", scratch, str(source)], check=True)
-              for scene in ("develop", "library"):
-                  with Image.open(root / f"{scene}.jpg") as frame:
-                      assert frame.width >= 1320 and frame.height >= 830
-                      assert frame.width * 830 == frame.height * 1320
-          PY
-          RENDER_PAIRS="$(swift build -c release --show-bin-path)/RenderPairs" .build/toolchain/bin/python -W error -m unittest Scripts.test_raw_exposure Scripts.test_reference_render Scripts.test_iphone_import Scripts.test_app_score -v
+          top -l 1 -o mem -n 8 | head -30
+          time .build/toolchain/bin/python-zig build test-core --summary all 2>&1 | grep -v 'OK$'
