@@ -7,32 +7,23 @@ Clipping counts refer to luminance endpoints, not individual RGB channels.
 import argparse
 import ctypes
 import json
-import os
 from pathlib import Path
 import subprocess
-import tempfile
 
 import numpy as np
 
-from compare import ROOT, aligned
+from compare import aligned
 from exposure_sweep import preview
+from kernels import load
 from tone_metrics import _y, read_tiff
 
 
 def apply(y, highlights, shadows):
-    pinned = ROOT / ".build/toolchain/bin/python-zig"
-    zig = os.environ.get("ZIG") or (pinned if pinned.is_file() else "zig")
-    if subprocess.check_output([zig, "version"], text=True).strip() != "0.17.1":
-        raise ValueError("Expected Zig 0.17.1")
-    with tempfile.TemporaryDirectory() as tmp:
-        library = Path(tmp) / "local_tone.dylib"
-        subprocess.run([zig, "build-lib", ROOT / "Zig/local_tone.zig", "-dynamic", "-lc",
-                        "-O", "ReleaseSafe", f"-femit-bin={library}"], check=True)
-        tone = ctypes.CDLL(str(library)).sg_local_tone
-        tone.argtypes = [np.ctypeslib.ndpointer(np.float32, ndim=2, flags="C_CONTIGUOUS,WRITEABLE"),
-                         ctypes.c_size_t, ctypes.c_size_t, ctypes.c_float, ctypes.c_float]
-        if tone(y, y.shape[1], y.shape[0], highlights, shadows):
-            raise ValueError("Local tone rejected the input")
+    tone = load("local_tone.zig").sg_local_tone
+    tone.argtypes = [np.ctypeslib.ndpointer(np.float32, ndim=2, flags="C_CONTIGUOUS,WRITEABLE"),
+                     ctypes.c_size_t, ctypes.c_size_t, ctypes.c_float, ctypes.c_float]
+    if tone(y, y.shape[1], y.shape[0], highlights, shadows):
+        raise ValueError("Local tone rejected the input")
 
 
 def run(sg_reset, sg_edit, lr_reset, lr_edit, highlights, shadows):

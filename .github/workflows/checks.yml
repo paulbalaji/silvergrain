@@ -40,15 +40,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # A branch is compared with main, so a cancelled run never leaves code untested.
         # On main, documentation skips the other jobs only when the previous push passed.
+        # A tag skips them when its commit already passed on main.
         run: |
-          code=true
-          if [[ $GITHUB_REF != refs/heads/main ]]; then
-            base=$(git merge-base origin/main HEAD) || base=
-          else
-            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs?event=push&branch=main&status=success&head_sha=$BEFORE" --jq .total_count) || passed=0
-            base=
-            if [[ $passed -gt 0 ]]; then base=$BEFORE; fi
-          fi
+          passed() {
+            local runs
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs?event=push&branch=main&status=success&head_sha=$1" --jq .total_count) && [[ $runs -gt 0 ]]
+          }
+          code=true base=
+          case $GITHUB_REF in
+            refs/tags/*) if passed "$(git rev-parse HEAD)"; then code=false; fi ;;
+            refs/heads/main) if passed "$BEFORE"; then base=$BEFORE; fi ;;
+            *) base=$(git merge-base origin/main HEAD) || base= ;;
+          esac
           if [[ -n $base ]] && changed=$(git diff --name-only --no-renames "$base" HEAD) &&
              ! grep -qvE '^(docs/|website/|[^/]+\.md$|LICENSE$|wrangler\.jsonc$)' <<< "$changed"; then
             code=false

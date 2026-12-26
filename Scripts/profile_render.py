@@ -3,7 +3,6 @@ import argparse
 from contextlib import contextmanager
 import ctypes as ct
 import json
-import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -15,27 +14,14 @@ import tifffile
 
 if __package__:
     from . import prophoto, r6_lens as canon
+    from .kernels import load as _library
 else:
     import prophoto
     import r6_lens as canon
+    from kernels import load as _library
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGES = ("matrix", "map", "look", "tone", "colour-tone")
-
-
-# A single render can alternate between profile, warp and detail kernels.
-# Each caller uses a fixed Zig source. Compile each once per process.
-@lru_cache(maxsize=None)
-def _library(source):
-    pinned = ROOT / ".build/toolchain/bin/python-zig"
-    zig = os.environ.get("ZIG") or (pinned if pinned.is_file() else "zig")
-    if subprocess.check_output([zig, "version"], text=True).strip() != "0.17.1":
-        raise ValueError("Expected Zig 0.17.1")
-    with tempfile.TemporaryDirectory() as tmp:
-        lib = Path(tmp) / "profile.dylib"
-        subprocess.run([zig, "build-lib", ROOT / "Zig" / source, "-dynamic", "-lc",
-                        "-O", "ReleaseSafe", f"-femit-bin={lib}"], check=True)
-        return ct.CDLL(str(lib))
 
 
 @lru_cache(maxsize=1)
