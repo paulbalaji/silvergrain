@@ -140,7 +140,6 @@ extension Checks {
         fixture["url"] = folder.appending(path: "offline.dng").absoluteString
         fixture.removeValue(forKey: "requiresLensWarp")
         var offline = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fixture))
-        let zero = try read(#"c:Sharpness="0""#)
         let mixedDetail = try read(#"c:Sharpness="0" c:LuminanceSmoothing="5" c:ColorNoiseReduction="0""#)
         let missing = mixedDetail.support(on: offline)
         try expect(missing.supported == ["LuminanceSmoothing"] && missing.unsupported == ["ColorNoiseReduction", "Sharpness"],
@@ -149,100 +148,51 @@ extension Checks {
         try expect(ordinary.supported == mixedDetail.supported && ordinary.unsupported.isEmpty &&
                    tone.support(on: offline).supported == ["Exposure2012"],
                    "JPEG and omitted RAW controls keep ordinary preset support")
-        var jpegFrame = photo
-        zero.apply(to: &jpegFrame)
-        try expect(jpegFrame.edits.finishing == nil, "zero sharpening preserves JPEG finishing defaults")
-        var raw = offline
-        zero.apply(to: &raw)
-        let disabled = raw.edits
-        try expect(disabled.modifiedGroups == [.sharpening] &&
-                   disabled != jpegFrame.edits, "explicit XMP zero is a RAW sharpening edit")
-        jpegFrame.edits = disabled
-        try expect(jpegFrame.edits == Edits(), "pasting only RAW sharpening leaves JPEG unedited")
-        jpegFrame.edits.exposure = 1
-        jpegFrame.edits.apply(disabled, groups: [.sharpening])
-        try expect(jpegFrame.edits.finishing == nil && jpegFrame.edits.exposure == 1,
-                   "syncing RAW sharpening to JPEG preserves other edits")
-        let saved = try JSONEncoder().encode(disabled)
-        try expect(try JSONDecoder().decode(Edits.self, from: saved) == disabled, "RAW sharpening choice survives reopen")
-        var copied = Edits()
-        copied.apply(disabled, groups: [.sharpening])
-        try expect(copied == disabled, "copy sharpening includes decoder choice")
-        copied.apply(Edits(), groups: [.sharpening])
-        try expect(copied == Edits(), "reset sharpening restores decoder default")
-        tone.apply(to: &raw)
-        try expect(raw.edits.finishing == disabled.finishing, "omitted sharpening preserves decoder choice")
-        try read(#"c:Sharpness="40""#).apply(to: &raw)
-        copied.finishing = raw.edits.finishing
-        copied.sync(from: Edits(), to: disabled)
-        try expect(copied == disabled, "auto sync replaces sibling amount on explicit zero")
-        raw.edits.finishing?.sharpen = 0
-        try expect(raw.edits.finishing == FinishingEdits(), "manual amount returns to decoder default")
-        copied.sync(from: disabled, to: Edits())
-        try expect(copied == Edits(), "auto sync clears explicit zero")
-        let noColorNoise = try read(#"c:ColorNoiseReduction="0""#)
-        raw = offline
-        noColorNoise.apply(to: &raw)
-        let colorOnly = raw.edits
-        try expect(colorOnly.modifiedGroups == [.colorNoise], "zero colour noise is independent of sharpening")
-        jpegFrame.edits = colorOnly
-        try expect(jpegFrame.edits == Edits(), "RAW colour noise choice stays off JPEG copies")
-        zero.apply(to: &raw)
-        let both = raw.edits
-        try expect(both.modifiedGroups == [.sharpening, .colorNoise] &&
-                   both.finishing?.luminance == 0, "separate RAW detail presets compose")
-        let reopened = try JSONDecoder().decode(Edits.self, from: JSONEncoder().encode(both))
-        try expect(reopened == both, "both RAW detail requests persist")
-        var old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(both.finishing)) as? [String: Any] ?? [:]
-        old.removeValue(forKey: "disableRawColorNoiseReduction")
-        let oldDetail = try JSONDecoder().decode(FinishingEdits.self, from: JSONSerialization.data(withJSONObject: old))
-        try expect(oldDetail == disabled.finishing, "older zero chroma amounts keep decoder defaults")
-        copied = disabled
-        copied.apply(colorOnly, groups: [.colorNoise])
-        try expect(copied == both, "copy colour noise preserves explicit sharpening")
-        copied.apply(Edits(), groups: [.colorNoise])
-        try expect(copied == disabled, "reset only colour noise")
-        try read(#"c:ColorNoiseReduction="25""#).apply(to: &raw)
-        try expect(raw.edits.finishing?.chroma == 25, "positive XMP chroma restores manual reduction")
-        copied = raw.edits
-        copied.sync(from: disabled, to: both)
-        try expect(copied == both, "auto sync replaces sibling chroma on explicit zero")
-        copied.sync(from: both, to: disabled)
-        try expect(copied == disabled, "auto sync restores decoder colour noise alone")
-        raw.edits = both
-        raw.edits.finishing?.chroma = 0
-        try expect(raw.edits == disabled, "manual chroma reset preserves RAW sharpening")
-        let noLuma = try read(#"c:LuminanceSmoothing="0""#)
-        raw = offline
-        noLuma.apply(to: &raw)
-        let lumaOnly = raw.edits
-        try expect(lumaOnly.modifiedGroups == [.luminanceNoise], "explicit zero luminance noise is a separate RAW edit")
-        noLuma.apply(to: &jpegFrame)
-        try expect(jpegFrame.edits == Edits(), "explicit zero luminance noise leaves JPEG unedited")
-        raw.edits = both
-        noLuma.apply(to: &raw)
-        let allDetail = raw.edits
-        let savedDetail = try JSONEncoder().encode(allDetail)
-        try expect(try JSONDecoder().decode(Edits.self, from: savedDetail) == allDetail &&
-                   allDetail.modifiedGroups == [.sharpening, .luminanceNoise, .colorNoise],
-                   "all three RAW detail overrides persist together")
-        jpegFrame.edits = allDetail
-        try expect(jpegFrame.edits == Edits(), "pasting RAW detail overrides skips JPEG")
-        copied = both
-        copied.apply(lumaOnly, groups: [.luminanceNoise])
-        try expect(copied == allDetail, "copy luminance noise preserves other decoder choices")
-        copied.apply(Edits(), groups: [.luminanceNoise])
-        try expect(copied == both, "older zero luminance amounts retain decoder defaults")
-        try read(#"c:LuminanceSmoothing="25""#).apply(to: &raw)
-        try expect(raw.edits.finishing?.luminance == 25, "positive XMP restores manual luminance noise reduction")
-        copied = raw.edits
-        copied.sync(from: both, to: allDetail)
-        try expect(copied == allDetail, "auto sync replaces a positive sibling amount on explicit zero")
-        copied.sync(from: allDetail, to: both)
-        try expect(copied == both, "auto sync restores only decoder luminance noise")
-        raw.edits = allDetail
-        raw.edits.finishing?.luminance = 0
-        try expect(raw.edits == both, "manual luminance reset keeps sharpening and colour noise overrides")
+        // An explicit zero in a preset turns off one RAW decoder default. A JPEG has no such default.
+        let details: [(String, EditGroup, WritableKeyPath<FinishingEdits, Double>)] = [
+            ("Sharpness", .sharpening, \.sharpen), ("LuminanceSmoothing", .luminanceNoise, \.luminance),
+            ("ColorNoiseReduction", .colorNoise, \.chroma)
+        ]
+        var everyDetail = offline
+        for (key, group, amount) in details {
+            let zero = try read("c:\(key)=\"0\"")
+            var raw = offline, still = photo, copied = Edits()
+            zero.apply(to: &raw)
+            zero.apply(to: &everyDetail)
+            zero.apply(to: &still)
+            let disabled = raw.edits
+            try expect(disabled.modifiedGroups == [group] && still.edits == Edits(), "zero \(key) edits RAW and leaves JPEG alone")
+            still.edits = disabled
+            try expect(still.edits == Edits(), "pasting zero \(key) leaves JPEG unedited")
+            still.edits.exposure = 1
+            still.edits.apply(disabled, groups: [group])
+            try expect(still.edits.finishing == nil && still.edits.exposure == 1, "syncing zero \(key) keeps other JPEG edits")
+            copied.apply(disabled, groups: [group])
+            try expect(copied == disabled, "copying \(key) includes the decoder choice")
+            copied.apply(Edits(), groups: [group])
+            try expect(copied == Edits(), "resetting \(key) restores the decoder default")
+            tone.apply(to: &raw)
+            try expect(raw.edits.finishing == disabled.finishing, "a preset without \(key) keeps the decoder choice")
+            try read("c:\(key)=\"40\"").apply(to: &raw)
+            try expect(raw.edits.finishing?[keyPath: amount] == 40, "positive \(key) replaces the explicit zero")
+            copied.finishing = raw.edits.finishing
+            copied.sync(from: Edits(), to: disabled)
+            try expect(copied == disabled, "auto sync replaces a sibling's \(key) on explicit zero")
+            copied.sync(from: disabled, to: Edits())
+            try expect(copied == Edits(), "auto sync clears zero \(key)")
+            raw.edits.finishing?[keyPath: amount] = 0
+            try expect(raw.edits.finishing == FinishingEdits(), "a manual zero \(key) returns to the decoder default")
+        }
+        let reopened = try JSONDecoder().decode(Edits.self, from: JSONEncoder().encode(everyDetail.edits))
+        try expect(reopened == everyDetail.edits && reopened.modifiedGroups == Set(details.map(\.1)),
+                   "all three RAW detail choices persist together")
+        for (key, group, amount) in details {
+            var manual = everyDetail.edits, reset = everyDetail.edits
+            manual.finishing?[keyPath: amount] = 0
+            reset.apply(Edits(), groups: [group])
+            try expect(manual == reset && reset.modifiedGroups == Set(details.map(\.1)).subtracting([group]),
+                       "resetting \(key) keeps the other two RAW choices")
+        }
         for prior in [true, false] {
             offline.edits.lens = prior
             off.apply(to: &offline)

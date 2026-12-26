@@ -37,6 +37,8 @@ extension Checks {
         let expected: [URL: OriginalIssue] = [source: .changed]
         try expect(try await OriginalAudit(cache: cache).scan(rows) == expected,
                    "reopened audit detects a same-length replacement once for master and version")
+        try expect(try await OriginalAudit(cache: cache).scan(rows) == expected,
+                   "a changed original stays flagged when the next launch uses the saved index")
         try Data("invalid JSON".utf8).write(to: index)
         let audit = OriginalAudit(cache: cache)
         try expect(try await audit.scan(rows) == expected, "damaged audit cache falls back to verifying bytes")

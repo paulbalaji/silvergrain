@@ -112,6 +112,11 @@ extension Checks {
             guard let data = outputs[name], let source = CGImageSourceCreateWithData(data as CFData, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width == width, image.height == 32
             else { throw Failure("Wrong shoot raster for \(name).") }
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+            let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+            try expect(exif[kCGImagePropertyExifBodySerialNumber] == nil && exif[kCGImagePropertyExifDateTimeOriginal] == nil &&
+                       properties[kCGImagePropertyGPSDictionary] == nil && data.range(of: Data("camera-raw-settings".utf8)) == nil,
+                       "\(name) leaves the camera serial, capture time, location and edits out")
         }
         return outputs
     }
