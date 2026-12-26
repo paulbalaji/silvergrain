@@ -254,6 +254,54 @@ class ExposureResponseTests(unittest.TestCase):
         self.write(b, np.roll(self.bright, 2, axis=0))
         reject(old, (a, b), "aligned")
 
+    def test_gradient_gate_catches_worse_edges_despite_better_pixels(self):
+        for option in ("--monochrome", "--color"):
+            with self.subTest(option=option):
+                low, high = self.base.copy(), self.bright.copy()
+                if option == "--color":
+                    low[..., 1] += 500
+                    high[..., 1] += 3000
+                # Remove a small field bias and repair the first corner. Opposite
+                # errors straddle the strip boundary. The last corner persists.
+                old = high + 30
+                old[0, 0] += 1300
+                new_low, new_high = low.copy(), high.copy()
+                new_low[127, 1] += 1300
+                new_high[128, 1] += 1300
+                old[-1, -1] = new_high[-1, -1] = high[-1, -1] + 1300
+                self.write(self.before[0], low)
+                self.write(self.before[1], old)
+                self.write(self.after[0], new_low)
+                self.write(self.after[1], new_high)
+
+                status, plain = self.cli(option)
+                self.assertEqual(status, 0)
+                self.assertNotIn("gradients", plain)
+                self.assertLess(plain["after"]["rms"], plain["before"]["rms"])
+                status, result = self.cli(option, "--gradients")
+                self.assertEqual(status, 1)
+                for key in ("before", "after", "transitions"):
+                    self.assertEqual(result[key], plain[key])
+                self.assertEqual(result["worse"], ["gradients.rms", "gradients.ge1"])
+                gradients = result["gradients"]
+                self.assertEqual(gradients["worse"], ["rms", "ge1"])
+                self.assertEqual(gradients["transitions"]["ge1"], dict(repaired=2, introduced=7, persistent=2))
+                h, w = low.shape[:2]
+                self.assertEqual(gradients["edges"], (h - 1) * w + h * (w - 1))
+                target = prophoto.lab(high) - prophoto.lab(low)
+                for name, a, b in (("before", low, old), ("after", new_low, new_high)):
+                    error = (prophoto.lab(b) - prophoto.lab(a) - target)[..., 0]
+                    delta = np.concatenate([np.diff(error, axis=k).ravel() for k in (0, 1)])
+                    self.assertAlmostEqual(gradients[name]["rms"], np.sqrt(np.mean(delta**2)))
+                    self.assertEqual(gradients[name]["ge1"], np.count_nonzero(abs(delta) >= 1))
+
+    def test_gradient_threshold_includes_one_in_both_directions(self):
+        changes = np.array([[0, 0, 0], [0, 1, 0], [0, np.nextafter(1, 0), 0]])[:, None, :, None]
+        totals = np.zeros(6)
+        exposure_response._gradients(totals, changes, 128)
+        report = exposure_response._gradient_report(totals)
+        self.assertEqual(report["transitions"]["ge1"], dict(repaired=2, introduced=0, persistent=0))
+
     def test_equal_error_counts_can_hide_changed_pixels_across_strips(self):
         zero = np.full((129, 2, 3), 24000, dtype=np.uint16)
         plus = zero + 8000

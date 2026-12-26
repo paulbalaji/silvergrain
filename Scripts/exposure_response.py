@@ -125,7 +125,38 @@ def _accumulate(totals, target, old, new, *, shared=None):
     return np.count_nonzero(strong), np.count_nonzero(flat)
 
 
-def _compare(reference, before, after, monochrome):
+def _worse(old, new):
+    # Summing the same errors in a different pixel order can change the
+    # last few bits. Keep counts exact, including single-pixel regressions.
+    return [key for key in old if new[key] > old[key] and
+            (key not in ("rms", "mae") or not math.isclose(old[key], new[key], rel_tol=1e-14))]
+
+
+def _gradients(totals, changes, rows):
+    """Count each right/down edge of the signed L* response error once."""
+    target, before, after = (d[..., 0] for d in changes)
+    errors = (before - target, after - target)
+    for axis in (0, 1):
+        # Only vertical differences need the first row of the next strip.
+        old, new = (np.diff(e if axis == 0 else e[:rows], axis=axis) for e in errors)
+        a, b = np.abs(old) >= 1, np.abs(new) >= 1
+        totals += (old.size, np.square(old).sum(), np.square(new).sum(),
+                   np.count_nonzero(a), np.count_nonzero(b), np.count_nonzero(a & b))
+
+
+def _gradient_report(totals):
+    edges, old, new, a, b, both = totals
+
+    def metrics(squared, count):
+        return dict(rms=math.sqrt(squared / edges), ge1=int(count))
+
+    before, after = metrics(old, a), metrics(new, b)
+    ge1 = dict(repaired=int(a - both), introduced=int(b - both), persistent=int(both))
+    return dict(edges=int(edges), before=before, after=after, transitions=dict(ge1=ge1),
+                worse=_worse(before, after))
+
+
+def _compare(reference, before, after, monochrome, *, gradients=False):
     if monochrome:
         # All three channels are equal. Use the same D50 conversion once per code.
         gray = np.arange(65536, dtype=np.uint16)
@@ -145,9 +176,13 @@ def _compare(reference, before, after, monochrome):
     shared_chroma = np.zeros_like(shared)
     lightness = np.zeros(2, dtype=int)
     chromatic = np.zeros_like(lightness)
+    edges = np.zeros(6)
     for top in range(0, height, 128):
-        rows = slice(top, top + 128)
+        rows = slice(top, top + 128 + int(gradients))
         changes = [delta(pair, rows) for pair in (reference, before, after)]
+        if gradients:
+            _gradients(edges, changes, 128)
+            changes = [d[:128] for d in changes]
         lightness += _accumulate(totals, *(d[..., :1] for d in changes), shared=shared)
         if not monochrome:
             chromatic += _accumulate(chroma, *(d[..., 1:] for d in changes), shared=shared_chroma)
@@ -156,6 +191,9 @@ def _compare(reference, before, after, monochrome):
     if not monochrome:
         result["chroma"] = _report(chroma, pixels, chromatic, "a*b*", shared_chroma)
         result["worse"].extend("chroma." + key for key in result["chroma"]["worse"])
+    if gradients:
+        result["gradients"] = _gradient_report(edges)
+        result["worse"].extend("gradients." + key for key in result["gradients"]["worse"])
     return result
 
 
@@ -168,10 +206,7 @@ def _report(totals, pixels, reference, space, shared=()):
                     **dict(zip(_COUNTS, map(int, counts))))
 
     old, new = map(metrics, totals)
-    # Summing the same errors in a different pixel order can change the
-    # last few bits. Keep counts exact, including single-pixel regressions.
-    worse = [key for key in old if new[key] > old[key] and
-             (key not in ("rms", "mae") or not math.isclose(old[key], new[key], rel_tol=1e-14))]
+    worse = _worse(old, new)
     transitions = {}
     for key, both in zip(_COUNTS, shared):
         transitions[key] = dict(repaired=old[key] - int(both), introduced=new[key] - int(both),
@@ -272,7 +307,7 @@ def references(low, high, primary, *, effects):
 
 
 def measure(zero, plus, before, after, *, monochrome=False, without_clarity=False,
-            neutral=None, after_neutral=None):
+            neutral=None, after_neutral=None, gradients=False):
     if after_neutral is not None and neutral is None:
         raise ValueError("--after-neutral requires --neutral for the before renders")
     low = _target(*zero, plus=False, monochrome=monochrome, without_clarity=without_clarity)
@@ -290,7 +325,7 @@ def measure(zero, plus, before, after, *, monochrome=False, without_clarity=Fals
         _align(primary, name + "_plus", b, reference[1])
     result = dict(**low.settings, zero_frame=zero[1], plus_frame=plus[1], primary=primary,
                   look="Adobe Monochrome" if monochrome else "Adobe Color",
-                  **_compare(reference, old, new, monochrome))
+                  **_compare(reference, old, new, monochrome, gradients=gradients))
     if neutral is not None:
         def checked_neutral(files, name):
             images = _pair(files)
@@ -321,6 +356,8 @@ def main(argv=None):
     look = parser.add_mutually_exclusive_group(required=True)
     look.add_argument("--monochrome", action="store_true")
     look.add_argument("--color", action="store_true")
+    parser.add_argument("--gradients", action="store_true",
+                        help="Also check adjacent pixels' differences in the Look's L* response")
     parser.add_argument("--without-clarity", action="store_true",
                         help="Use Monochrome references with profile Clarity cancelled at both exposures")
     for name in ("zero", "plus"):
@@ -339,7 +376,7 @@ def main(argv=None):
     try:
         result = measure(zero, plus, args.before, args.after, monochrome=args.monochrome,
                          without_clarity=args.without_clarity, neutral=args.neutral,
-                         after_neutral=args.after_neutral)
+                         after_neutral=args.after_neutral, gradients=args.gradients)
     except ValueError as exc:
         parser.error(str(exc))
     except (OSError, TypeError, KeyError, IndexError, AttributeError):

@@ -1337,6 +1337,21 @@ Check `transitions` even when the totals tie. For each of `ge3`, `ge10`,
 pixels that failed in both renders. Each test is counted separately.
 The exit status still follows the aggregate metrics in `worse`.
 
+Add `--gradients` to `exposure_response.py` to check how the selected
+Look’s lightness response varies between neighbours. For each pixel,
+subtract Lightroom’s signed L* change from the renderer’s signed change.
+Take the difference of those errors across every horizontal and vertical
+edge, counting each once. A uniform error cancels here, so keep the
+pixel scores alongside the edge scores.
+
+`gradients.edges` gives the denominator. `gradients.before` and
+`gradients.after` report RMS in L* and the number of absolute differences
+of at least 1 L* (`ge1`). `gradients.transitions.ge1` counts repaired,
+introduced and persistent edges. A higher RMS or count adds
+`gradients.rms` or `gradients.ge1` to `worse` and gives exit 1. The check
+covers both Adobe Color and Adobe Monochrome. Chroma, neutral and
+profile effect scores stay unchanged.
+
 On one public GR III Adobe Monochrome pair, the change from `8af6697`
 to `d124891` reduced `ge3` from 136,337 to 9,312 of 24 million pixels.
 It repaired both errors of at least 10 L* but introduced 25 others.
