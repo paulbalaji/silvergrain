@@ -204,6 +204,37 @@ fn isotherm(kelvin: f64) !Isotherm {
     return error.InvalidTemperature;
 }
 
+fn whiteXYZ(kelvin: f64, tint: f64) !Vector {
+    const snapped = try isotherm(kelvin);
+    const u = snapped.u - tint / 3000 * snapped.du;
+    const v = snapped.v - tint / 3000 * snapped.dv;
+    const xyz: Vector = .{ 1.5 * u / v, 1, 2 / v - 0.5 * u / v - 5 };
+    for (xyz) |value| if (!std.math.isFinite(value) or value <= 0) return error.InvalidNeutral;
+    return xyz;
+}
+
+/// Project a user-selected illuminant through the same ColorMatrix pair
+/// and reciprocal-temperature weights used to interpret AsShotNeutral.
+pub fn custom(p: dcp.Profile, kelvin: f64, tint: f64) !Vector {
+    if (!(kelvin >= 2000 and kelvin <= 50000 and @abs(tint) <= 150)) return error.InvalidTemperature;
+    const first = try calibration(p.matrix1);
+    const second = if (p.matrix2) |m| try calibration(m) else first;
+    const target = interpolate(first, second, try weight(p, kelvin));
+    return matrix.cameraWhite(multiply(target, try whiteXYZ(kelvin, tint)));
+}
+
+test "custom RAW white round trips dual illuminants and signed tint" {
+    for ([_]f64{ 2856, 4000, 6504 }) |k| {
+        const neutral = try custom(dual_fixture, k, 0);
+        try std.testing.expectApproxEqAbs(k, try infer(dual_fixture, neutral), 1);
+        const green = try custom(dual_fixture, k, -20);
+        const magenta = try custom(dual_fixture, k, 20);
+        try std.testing.expect(green[0] / green[1] > magenta[0] / magenta[1]);
+    }
+    try std.testing.expectError(error.InvalidTemperature, custom(dual_fixture, 5000, std.math.nan(f64)));
+    try std.testing.expectError(error.InvalidTemperature, custom(dual_fixture, 1900, 0));
+}
+
 fn iphoneWhite(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog: Vector, comptime rounded: bool) ![4]f64 {
     if (!std.mem.eql(u8, p.model, model)) return error.WrongModel;
     for (iphone_models) |expected| {
@@ -240,11 +271,7 @@ fn iphoneWhite(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog
         // Rebuild XYZ at the rounded settings and update the DCP weight too.
         kelvin = snapped_kelvin;
         share = try weight(p, kelvin);
-        const snapped = try isotherm(kelvin);
-        const u = snapped.u - tint / 3000 * snapped.du;
-        const v = snapped.v - tint / 3000 * snapped.dv;
-        xyz = .{ 1.5 * u / v, 1, 2 / v - 0.5 * u / v - 5 };
-        for (xyz) |value| if (!std.math.isFinite(value) or value <= 0) return error.InvalidNeutral;
+        xyz = try whiteXYZ(kelvin, tint);
     }
 
     // Project that same white through the DCP before restoring AnalogBalance.

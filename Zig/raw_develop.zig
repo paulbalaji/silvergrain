@@ -1,4 +1,4 @@
-//! As Shot, controlled Adobe Color. Own only unbalanced linear camera codes
+//! Cache unbalanced linear camera codes for the supported interpolations
 //! and photo metadata. The DCP and decoded XMP are borrowed per Look call.
 const std = @import("std");
 const sdr = @import("sdr_profile.zig");
@@ -10,66 +10,96 @@ const Camera = [3]u16;
 const Pixel = [4]u16;
 const allocator = std.heap.page_allocator;
 
+const bayer = @import("bayer.zig");
+const preview = @import("raw_preview.zig");
+const Shoulder = @import("profile_headroom.zig").PatchShoulder;
+const Plane = struct {
+    storage: []Camera = &.{},
+    floor: f64 = 0,
+};
+
 const Prepared = struct {
     model: enum { q3, gr3 },
-    // A landscape GR III crop occupies the prefix of the active allocation.
-    storage: []Camera,
+    color: Plane = .{},
+    mono: Plane = .{},
+    standard: Plane = .{},
     width: usize,
     height: usize,
     neutral: [3]f64,
     baseline: f64,
-    floor: f64 = 0,
+    iso: u16 = 0,
+    black: u16 = 0,
+    white: u16 = 0,
     reverse: bool = false,
     reduced: bool = false,
 
-    fn pixels(self: *const Prepared) []Camera {
-        return self.storage[0 .. self.width * self.height];
+    // A landscape GR III crop occupies the prefix of the active allocation.
+    fn pixels(self: *const Prepared, plane: Plane) []Camera {
+        return plane.storage[0 .. self.width * self.height];
     }
 };
 
 fn decode(data: []const u8, frame: *Prepared) c_int {
     if (gr3.parse(data)) |input| {
         const w, const h = gr3.dimensions(input.orientation);
+        const ricoh = @import("gr3_frame.zig");
         frame.* = .{
             .model = .gr3,
-            .storage = @import("gr3_frame.zig").cameraFrame(allocator, input, .profile) catch return 5,
             .width = w,
             .height = h,
             .neutral = input.neutral,
             .baseline = input.baseline,
             .reverse = input.orientation == 6,
+            .iso = gr3.importIso(data) catch 0,
+            .black = input.black,
+            .white = input.white,
         };
+        frame.color.storage = ricoh.cameraFrame(allocator, input, .profile) catch return 5;
+        frame.mono.storage = ricoh.cameraFrame(allocator, input, .edge_green) catch return 5;
     } else |_| {
         var geometry: [17]f64 = undefined;
         if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return 1;
         const w: usize = @intFromFloat(geometry[0]);
         const h: usize = @intFromFloat(geometry[1]);
         const cal = dng.q3Calibration(data) catch return 3;
-        // The Q3 v2 profile selects the low ISO green interpolation.
-        const noise = sdr.q3Noise(.prophoto, true, dng.q3ImportIso(data) catch 0, true);
+        const iso = dng.q3ImportIso(data) catch 0;
         frame.* = .{
             .model = .q3,
-            .storage = sdr.corrected(allocator, data, geometry, cal.neutral, w, h, true, noise) catch return 5,
             .width = w,
             .height = h,
             .neutral = cal.neutral,
             .baseline = 0,
+            .iso = iso,
         };
+        const color = sdr.q3Noise(.prophoto, true, iso, true);
+        frame.color.storage = sdr.corrected(allocator, data, geometry, cal.neutral, w, h, true, color) catch return 5;
+        // Monochrome uses local green directions. At higher sensitivities
+        // Standard also omits the ISO-dependent interpolation.
+        if (color.low_iso_colour or bayer.isoStrength(iso) > 0)
+            frame.mono.storage = sdr.corrected(allocator, data, geometry, cal.neutral, w, h, true, sdr.q3Noise(.monochrome, true, iso, true)) catch return 5;
+        if (bayer.isoStrength(iso) > 0)
+            frame.standard.storage = sdr.corrected(allocator, data, geometry, cal.neutral, w, h, true, sdr.q3Noise(.prophoto, false, iso, true)) catch return 5;
     }
     return 0;
 }
 
 pub export fn sg_raw_prepare(bytes: [*]const u8, len: usize, out: *?*Prepared, w: *usize, h: *usize) c_int {
     const frame = allocator.create(Prepared) catch return 5;
+    frame.color = .{};
+    frame.mono = .{};
+    frame.standard = .{};
     const status = decode(bytes[0..len], frame);
     if (status != 0) {
-        allocator.destroy(frame);
+        sg_raw_release(frame);
         return status;
     }
-    frame.floor = sdr.estimateBlack(allocator, frame.pixels(), frame.width, frame.neutral) catch {
-        sg_raw_release(frame);
-        return 6;
-    };
+    for ([_]*Plane{ &frame.color, &frame.mono, &frame.standard }) |plane| {
+        if (plane.storage.len == 0) continue;
+        plane.floor = sdr.estimateBlack(allocator, frame.pixels(plane.*), frame.width, frame.neutral) catch {
+            sg_raw_release(frame);
+            return 6;
+        };
+    }
     w.* = frame.width;
     h.* = frame.height;
     out.* = frame;
@@ -78,7 +108,7 @@ pub export fn sg_raw_prepare(bytes: [*]const u8, len: usize, out: *?*Prepared, w
 
 pub export fn sg_raw_release(frame: ?*Prepared) void {
     const f = frame orelse return;
-    allocator.free(f.storage);
+    for ([_]Plane{ f.color, f.mono, f.standard }) |p| allocator.free(p.storage);
     allocator.destroy(f);
 }
 
@@ -104,11 +134,11 @@ const Reduction = struct {
                     const dy = @min(bottom, (sy + 1) * dst.height) - @max(top, sy * dst.height);
                     for (left / dst.width..(right - 1) / dst.width + 1) |sx| {
                         const dx = @min(right, (sx + 1) * dst.width) - @max(left, sx * dst.width);
-                        const pixel = src.storage[sy * src.width + sx];
+                        const pixel = src.color.storage[sy * src.width + sx];
                         inline for (0..3) |c| sum[c] += pixel[c] * dx * dy;
                     }
                 }
-                const out = &dst.storage[y * dst.width + x];
+                const out = &dst.color.storage[y * dst.width + x];
                 inline for (0..3) |c| out[c] = @intCast((sum[c] + area / 2) / area);
             }
         }
@@ -123,7 +153,10 @@ pub export fn sg_raw_reduce(src: *const Prepared, w: usize, h: usize, out: *?*Pr
     dst.width = w;
     dst.height = h;
     dst.reduced = true;
-    dst.storage = allocator.alloc(Camera, w * h) catch {
+    // The preview shares one area-averaged plane across treatments.
+    dst.mono = .{};
+    dst.standard = .{};
+    dst.color.storage = allocator.alloc(Camera, w * h) catch {
         allocator.destroy(dst);
         return 5;
     };
@@ -136,136 +169,97 @@ pub export fn sg_raw_reduce(src: *const Prepared, w: usize, h: usize, out: *?*Pr
     return 0;
 }
 
-pub export fn sg_raw_look(frame: *const Prepared, dcp: [*]const u8, dcp_len: usize, rgba: [*]Pixel, w: usize, h: usize, table: [*]const u8, table_len: usize, points: [*]const u8, points_len: usize, exposure: f64) c_int {
+const Settings = extern struct {
+    exposure_ev: f64 = 0,
+    temperature: f64 = 0,
+    tint: f64 = 0,
+    monochrome: bool = false,
+};
+
+// Both calibrations see the actual slider exposure. Only the projection
+// and local contrast recipe differ between the two measured endpoints.
+fn render(frame: *const Prepared, settings: sdr.Render, plus: bool) c_int {
+    var job = settings;
+    const mono = job.treatment == .monochrome;
+    if (frame.model == .gr3) {
+        if (!plus) job.sensor = .{ .gr3 = .standard };
+        if (mono) {
+            job.gr3_mono_pass = frame.iso == 100;
+            job.gr3_hue = @import("gr3_mono.zig").projection(frame.iso, frame.black, frame.white, plus);
+            if (!plus and frame.iso == 200 and job.ramp > 1 and frame.black == 64 and frame.white == 16312)
+                job.gr3_whites = sdr.gr3Shoulder(job.transform.neutral, job.ramp, .prophoto, 0, false) catch return 4;
+        }
+    }
+    if (frame.reduced) {
+        preview.render(&job) catch return 7;
+        return 0;
+    }
+    const status = sdr.finishProfile(job);
+    if (!mono or status != 0) return status;
+    if (frame.model == .gr3) return sdr.finishGr3Mono(job.rgba, job.width, frame.iso, plus);
+    if (frame.iso >= 100 and frame.iso <= 500)
+        @import("mono_contrast.zig").finish(allocator, job.rgba, job.width, if (plus) .q3_plus else .q3) catch return 7;
+    return 0;
+}
+
+pub export fn sg_raw_look(frame: *const Prepared, dcp: [*]const u8, dcp_len: usize, rgba: [*]Pixel, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, options: *const Settings) c_int {
     if (w != frame.width or h != frame.height) return 2;
-    if (exposure != 0) return 8;
+    const edits = options.*;
+    if (!(@abs(edits.exposure_ev) <= 5) or (edits.temperature == 0 and edits.tint != 0)) return 8;
     const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 4;
     const q3 = frame.model == .q3;
     const name = if (q3) "Adobe Standard v2" else "Adobe Standard";
     if (!std.mem.eql(u8, p.name, name) or p.curve != null or p.disable_black) return 4;
-    const ev = frame.baseline + p.exposure_offset + exposure;
-    if (!std.math.isFinite(ev) or @abs(ev) > 32 or (q3 and ev < 0)) return 4;
-    const transform = Transform.init(p, if (q3) "LEICA Q3" else "RICOH GR III", 0, frame.neutral) catch return 4;
-    const look = @import("enhanced_profile.zig").init(table[0..table_len], points[0..points_len]) catch return 8;
-    defer look.deinit();
+    const base = frame.baseline + p.exposure_offset;
+    if (!std.math.isFinite(base) or @abs(base) > 32 or (q3 and base < 0)) return 4;
+    const white = if (edits.temperature == 0) frame.neutral else @import("dcp_neutral.zig").custom(p, edits.temperature, edits.tint) catch return 8;
+    const transform = Transform.init(p, if (q3) "LEICA Q3" else "RICOH GR III", edits.temperature, white) catch return 4;
+    const look = sdr.readLook(table, table_len, points, points_len, edits.monochrome) catch return 8;
+    defer if (look) |l| l.deinit();
+    const requested = if (edits.monochrome) frame.mono else if (look == null) frame.standard else frame.color;
+    const plane = if (requested.storage.len == 0) frame.color else requested;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    const ramp = @exp2(ev);
+    const ramp = @exp2(base + edits.exposure_ev);
+    const n = transform.neutral;
+    const minimum = @min(n[0], n[1], n[2]);
+    const patch = Shoulder.atPeak(ramp / minimum);
     const job = sdr.Render{
-        .sensor = if (q3)
-            .{ .q3 = (sdr.controlledExposure(transform.neutral, ev, false) catch return 4)[1] }
-        else if (sdr.gr3Shoulder(transform.neutral, ramp, .prophoto, 0, false) catch return 4) |patch|
-            .{ .gr3_shoulder = patch }
-        else
-            .{ .gr3 = .standard },
-        .treatment = .prophoto,
-        .camera = frame.pixels(),
+        .sensor = if (q3) .{ .q3 = patch } else .{ .gr3_shoulder = patch },
+        .treatment = if (edits.monochrome) .monochrome else .prophoto,
+        .mono_noise = if (q3) bayer.isoStrength(frame.iso) else 0,
+        .camera = frame.pixels(plane),
         .rgba = rgba[0 .. w * h],
         .width = w,
         .transform = transform,
         .ramp = ramp,
-        .black = @min(1.0 / 256.0, ramp * frame.floor),
+        .black = @min(1.0 / 256.0, ramp * plane.floor),
         .look = look,
         .response = &response,
     };
-    if (frame.reduced) {
-        tryPreview(&job) catch return 7;
-    } else {
-        const status = sdr.finishProfile(job);
-        if (status != 0) return status;
+    // Preserve the reset projection below zero. Interpolate continuously
+    // towards the +1 calibration only where the two paths differ.
+    const changes = if (q3)
+        edits.monochrome and !frame.reduced and frame.iso >= 100 and frame.iso <= 500
+    else
+        edits.monochrome or @exp2(base) / minimum < 1.5;
+    const t = if (changes) std.math.clamp(edits.exposure_ev, 0, 1) else 1;
+    const status = render(frame, job, t == 1);
+    if (status != 0) return status;
+    if (t > 0 and t < 1) {
+        const end = allocator.alloc(Pixel, w * h) catch return 5;
+        defer allocator.free(end);
+        var alternate = job;
+        alternate.rgba = end;
+        const result = render(frame, alternate, true);
+        if (result != 0) return result;
+        const weight: u32 = @intFromFloat(@round(t * 65535));
+        for (job.rgba, end) |*dst, other| {
+            inline for (0..3) |i| dst[i] = @intCast((dst[i] * (65535 - weight) + other[i] * weight + 32767) / 65535);
+        }
     }
     if (frame.reverse) std.mem.reverse(Pixel, job.rgba);
     return 0;
-}
-
-// The preview samples the same point transform on a tetrahedral grid.
-// Space knots more closely in shadows and evaluate only occupied vertices.
-// A vertex is a uniform patch: no sensor-scale green or colour detail halo.
-const steps = 128;
-const side = steps + 1;
-const Axis = struct { lo: usize, fraction: f32 };
-const Vec = @Vector(4, f32);
-
-fn knot(i: usize) u16 {
-    return @intCast(i + (65535 - steps) * i * i * i / (steps * steps * steps));
-}
-
-const Preview = struct {
-    job: *const sdr.Render,
-    axis: []const Axis,
-    cube: []u64,
-
-    fn vertex(self: *const Preview, point: *sdr.Render, index: usize) !Vec {
-        // Workers may compute the same vertex. Publish the entire opaque
-        // pixel in one word, reserving zero for an unevaluated vertex.
-        const slot = &self.cube[index];
-        var word = @atomicLoad(u64, slot, .monotonic);
-        if (word == 0) {
-            point.camera[0] = .{ knot(index % side), knot(index / side % side), knot(index / (side * side)) };
-            const rgb = @import("import_scene.zig").proPhotoCodes(try point.develop(0));
-            word = @bitCast(Pixel{ rgb[0], rgb[1], rgb[2], 65535 });
-            @atomicStore(u64, slot, word, .monotonic);
-        }
-        return @floatFromInt(@as(@Vector(4, u16), @bitCast(word)));
-    }
-
-    fn sample(self: *const Preview, point: *sdr.Render, rgb: Camera) !Pixel {
-        const r = self.axis[rgb[0]];
-        const g = self.axis[rgb[1]];
-        const b = self.axis[rgb[2]];
-        const base = r.lo + g.lo * side + b.lo * side * side;
-        // Descending fractions select the four corners of one tetrahedron.
-        const Step = struct { stride: usize, t: f32 };
-        var order = [3]Step{
-            .{ .stride = 1, .t = r.fraction },
-            .{ .stride = side, .t = g.fraction },
-            .{ .stride = side * side, .t = b.fraction },
-        };
-        inline for (.{ 0, 1, 0 }) |k| {
-            if (order[k].t < order[k + 1].t) std.mem.swap(Step, &order[k], &order[k + 1]);
-        }
-        var value = try self.vertex(point, base);
-        var previous = value;
-        var index = base;
-        for (order) |step| {
-            index += step.stride;
-            const next = try self.vertex(point, index);
-            value += (next - previous) * @as(Vec, @splat(step.t));
-            previous = next;
-        }
-        return @as(@Vector(4, u16), @intFromFloat(@round(value)));
-    }
-
-    fn run(self: *const Preview, index: usize, ok: *bool) void {
-        var pixel: [1]Camera = undefined;
-        var point = self.job.*;
-        point.camera = &pixel;
-        point.width = 1;
-        const n = self.job.camera.len;
-        const start = index * n / sdr.workers;
-        const end = (index + 1) * n / sdr.workers;
-        for (self.job.camera[start..end], self.job.rgba[start..end]) |rgb, *dst| {
-            dst.* = self.sample(&point, rgb) catch return;
-        }
-        ok.* = true;
-    }
-};
-
-fn tryPreview(job: *const sdr.Render) !void {
-    const axis = try allocator.alloc(Axis, 65536);
-    defer allocator.free(axis);
-    for (0..steps) |i| {
-        const lo = knot(i);
-        const hi = knot(i + 1);
-        const span: f32 = @floatFromInt(hi - lo);
-        for (lo..hi) |code| axis[code] = .{ .lo = i, .fraction = @as(f32, @floatFromInt(code - lo)) / span };
-    }
-    axis[65535] = .{ .lo = steps - 1, .fraction = 1 };
-    const cube = try allocator.alloc(u64, side * side * side);
-    defer allocator.free(cube);
-    @memset(cube, 0);
-    const preview = Preview{ .job = job, .axis = axis, .cube = cube };
-    try sdr.parallel(&preview, Preview.run);
 }
 
 test "RAW prepare rejects incomplete input without publishing a partial frame" {
@@ -302,12 +296,12 @@ test "RAW prepare decodes a constant GR III strip and keeps the active crop afte
         try std.testing.expectEqual(0, sg_raw_prepare(data.ptr, data.len, &frame, &w, &h));
     }
     const f = frame.?;
-    try std.testing.expect(w == gr3.width and h == gr3.height and f.pixels().len == w * h);
+    try std.testing.expect(w == gr3.width and h == gr3.height and f.pixels(f.color).len == w * h);
     try std.testing.expect(f.model == .gr3 and !f.reverse and !f.reduced);
-    try std.testing.expectEqual(@as(f64, 0), f.floor);
+    try std.testing.expectEqual(@as(f64, 0), f.color.floor);
     const code = @as(u16, @intFromFloat(@as(f32, 8192 - 64) * (65535.0 / (16314.0 - 64.0))));
-    try std.testing.expectEqual(code, f.pixels()[0][0]);
-    try std.testing.expectEqual(code, f.pixels()[w * h - 1][2]);
+    try std.testing.expectEqual(code, f.pixels(f.color)[0][0]);
+    try std.testing.expectEqual(code, f.pixels(f.color)[w * h - 1][2]);
 }
 
 test "RAW reduction shares fractional footprints and preserves full-size calibration" {
@@ -315,11 +309,11 @@ test "RAW reduction shares fractional footprints and preserves full-size calibra
     var pixels = row ++ row;
     const src = Prepared{
         .model = .q3,
-        .storage = &pixels,
+        .color = .{ .storage = &pixels, .floor = 0.001 },
         .width = 3,
         .height = 2,
         .neutral = .{ 0.5, 1, 0.75 },
-        .floor = 0.001,
+
         .baseline = 0,
     };
     var out: ?*Prepared = null;
@@ -328,8 +322,8 @@ test "RAW reduction shares fractional footprints and preserves full-size calibra
     try std.testing.expectEqual(2, sg_raw_reduce(&src, 4, 1, &out));
     try std.testing.expectEqual(0, sg_raw_reduce(&src, 2, 1, &out));
     @memset(&pixels, @splat(0));
-    try std.testing.expectEqualSlices(Camera, &.{ @splat(4), @splat(44) }, out.?.pixels());
-    try std.testing.expectEqual(src.floor, out.?.floor);
+    try std.testing.expectEqualSlices(Camera, &.{ @splat(4), @splat(44) }, out.?.pixels(out.?.color));
+    try std.testing.expectEqual(src.color.floor, out.?.color.floor);
     try std.testing.expectEqual(src.neutral, out.?.neutral);
     try std.testing.expect(out.?.reduced);
 }
@@ -352,11 +346,11 @@ fn testProfile(model: []const u8, name: []const u8) [192]u8 {
 }
 
 test "RAW Look validates the profile and EV, preserves camera samples and reverses a GR III portrait" {
-    const original = [_]Camera{ @splat(0), @splat(knot(48)), @splat(knot(80)), @splat(65535) };
+    const original = [_]Camera{ @splat(0), @splat(preview.knot(48)), @splat(preview.knot(80)), @splat(65535) };
     var pixels = original;
     var frame = Prepared{
         .model = .gr3,
-        .storage = &pixels,
+        .color = .{ .storage = &pixels },
         .width = 2,
         .height = 2,
         .neutral = @splat(1),
@@ -369,20 +363,77 @@ test "RAW Look validates the profile and EV, preserves camera samples and revers
     @import("enhanced_profile.zig").fixture(&table);
     const points = std.mem.asBytes(&[_]f32{ 0, 0, 1, 1 });
     var out: [4]Pixel = @splat(@splat(1));
-    try std.testing.expectEqual(2, sg_raw_look(&frame, &gr, gr.len, &out, 1, 4, &table, table.len, points, points.len, 0));
-    try std.testing.expectEqual(8, sg_raw_look(&frame, &gr, gr.len, &out, 2, 2, &table, table.len, points, points.len, 1));
-    try std.testing.expectEqual(4, sg_raw_look(&frame, &q, q.len, &out, 2, 2, &table, table.len, points, points.len, 0));
-    try std.testing.expectEqual(8, sg_raw_look(&frame, &gr, gr.len, &out, 2, 2, "", 0, points, points.len, 0));
+    try std.testing.expectEqual(2, sg_raw_look(&frame, &gr, gr.len, &out, 1, 4, &table, table.len, points, points.len, &.{}));
+    try std.testing.expectEqual(8, sg_raw_look(&frame, &gr, gr.len, &out, 2, 2, &table, table.len, points, points.len, &.{ .exposure_ev = 5.01 }));
+    try std.testing.expectEqual(4, sg_raw_look(&frame, &q, q.len, &out, 2, 2, &table, table.len, points, points.len, &.{}));
+    try std.testing.expectEqual(8, sg_raw_look(&frame, &gr, gr.len, &out, 2, 2, "", 0, points, points.len, &.{}));
     try std.testing.expectEqual(@as(Pixel, @splat(1)), out[0]);
-    try std.testing.expectEqual(0, sg_raw_look(&frame, &gr, gr.len, &out, 2, 2, &table, table.len, points, points.len, 0));
+    try std.testing.expectEqual(0, sg_raw_look(&frame, &gr, gr.len, &out, 2, 2, &table, table.len, points, points.len, &.{}));
     try std.testing.expect(out[0][0] > out[1][0] and out[1][0] > out[2][0] and out[2][0] > out[3][0]);
     for (out) |pixel| try std.testing.expectEqual(65535, pixel[3]);
     frame.model = .q3;
     frame.reverse = false;
     frame.reduced = true;
-    var preview: [4]Pixel = undefined;
-    try std.testing.expectEqual(0, sg_raw_look(&frame, &q, q.len, &preview, 2, 2, &table, table.len, points, points.len, 0));
+    var reduced: [4]Pixel = undefined;
+    try std.testing.expectEqual(0, sg_raw_look(&frame, &q, q.len, &reduced, 2, 2, &table, table.len, points, points.len, &.{}));
     std.mem.reverse(Pixel, &out);
-    try std.testing.expectEqual(out, preview);
+    try std.testing.expectEqual(out, reduced);
     try std.testing.expectEqual(original, pixels);
+}
+
+test "RAW exposure spans five stops each way with continuous reset and optional Look" {
+    var pixels: [4]Camera = @splat(@splat(1800));
+    var frame = Prepared{
+        .model = .gr3,
+        .color = .{ .storage = &pixels },
+        .width = 2,
+        .height = 2,
+        .neutral = @splat(1),
+        .baseline = -1,
+    };
+    const p = testProfile("RICOH GR III", "Adobe Standard");
+    var out: [4]Pixel = undefined;
+    for ([_]bool{ false, true }) |reduced| {
+        frame.reduced = reduced;
+        var prior: u16 = 0;
+        for ([_]f64{ -5, -4, -3, -2, -1, -0.01, 0, 0.01, 0.5, 1, 2, 3, 4, 5 }) |ev| {
+            try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, 2, 2, null, 0, null, 0, &.{ .exposure_ev = ev }));
+            try std.testing.expect(out[0][0] > prior);
+            if (ev == 0 or ev == 0.01) try std.testing.expect(out[0][0] - prior < 100);
+            prior = out[0][0];
+        }
+    }
+    const original = out;
+    for ([_]Settings{ .{ .temperature = 0, .tint = 10 }, .{ .temperature = 5000, .tint = 151 }, .{ .exposure_ev = std.math.nan(f64) }, .{ .exposure_ev = -5.1 }, .{ .monochrome = true } }) |bad| {
+        try std.testing.expectEqual(8, sg_raw_look(&frame, &p, p.len, &out, 2, 2, null, 0, null, 0, &bad));
+    }
+    try std.testing.expectEqual(original, out);
+}
+
+test "RAW custom white changes colour without affecting As Shot and Monochrome stays grey" {
+    var pixels: [4]Camera = @splat(.{ 9000, 12000, 7000 });
+    var frame = Prepared{
+        .model = .q3,
+        .color = .{ .storage = &pixels },
+        .width = 2,
+        .height = 2,
+        .neutral = @splat(1),
+        .baseline = 0,
+    };
+    const p = testProfile("LEICA Q3", "Adobe Standard v2");
+    var table: [24 + 36 * 16 * 16 * 12]u8 = undefined;
+    @import("enhanced_profile.zig").fixture(&table);
+    const points = std.mem.asBytes(&[_]f32{ 0, 0, 1, 1 });
+    var out: [4]Pixel = undefined;
+    for ([_]bool{ false, true }) |reduced| {
+        frame.reduced = reduced;
+        try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, 2, 2, &table, table.len, points, points.len, &.{}));
+        const original = out;
+        try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, 2, 2, &table, table.len, points, points.len, &.{ .temperature = 4500, .tint = 10 }));
+        try std.testing.expect(!std.mem.eql(u16, &out[0], &original[0]));
+        try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, 2, 2, &table, table.len, points, points.len, &.{ .monochrome = true }));
+        for (out) |px| try std.testing.expect(px[0] == px[1] and px[1] == px[2] and px[3] == 65535);
+        try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, 2, 2, &table, table.len, points, points.len, &.{}));
+        try std.testing.expectEqual(original, out);
+    }
 }

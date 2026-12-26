@@ -315,6 +315,22 @@ pub const Render = struct {
         return linear;
     }
 
+    pub fn gr3HueCode(self: *const Render, i: usize, projection: gr3_mono.Projection) !u16 {
+        const look = self.look.?;
+        const src = try self.linearPixel(i);
+        const mapped = look.map(src);
+        const early = look.finish(@splat(profile.lookup(self.response, maps.chartGray(mapped))))[0];
+        const late = look.finish(curves.applyTone(mapped, self.response, profile.lookup));
+        const plus = self.sensor == .gr3_shoulder;
+        const neutral = if (projection == .guarded) scene.luminance(curves.applyTone(src, self.response, profile.lookup)) else null;
+        return gr3_mono.hueCode(if (plus) gr3MonoLuminance(late) else scene.luminance(late), early, plus, neutral);
+    }
+
+    pub fn monoCode(self: *const Render, linear: RGB) u16 {
+        const shoulder = self.sensor == .gr3_shoulder;
+        return proPhoto(if (shoulder) gr3MonoLuminance(linear) else monoLuminance(scene.luminance(linear), self.mono_noise));
+    }
+
     pub fn develop(self: *const Render, i: usize) !RGB {
         if (self.sensor == .iphone) {
             if (self.sensor.iphone) |curve| {
@@ -643,14 +659,7 @@ pub const Render = struct {
                         continue;
                     }
                     if (self.gr3_hue) |projection| {
-                        const look = self.look.?;
-                        const src = plain.linearPixel(i) catch return;
-                        const mapped = look.map(src);
-                        const early = look.finish(@splat(profile.lookup(self.response, maps.chartGray(mapped))))[0];
-                        const late = look.finish(curves.applyTone(mapped, self.response, profile.lookup));
-                        const plus = self.sensor == .gr3_shoulder;
-                        const neutral = if (projection == .guarded) scene.luminance(curves.applyTone(src, self.response, profile.lookup)) else null;
-                        const code = gr3_mono.hueCode(if (plus) gr3MonoLuminance(late) else scene.luminance(late), early, plus, neutral);
+                        const code = plain.gr3HueCode(i, projection) catch return;
                         out.* = .{ code, code, code, 65535 };
                         continue;
                     }
@@ -668,7 +677,7 @@ pub const Render = struct {
                         .srgb => encode(linear),
                         .monochrome => blk: {
                             const shoulder = self.sensor == .gr3_shoulder;
-                            const code = proPhoto(if (shoulder) gr3MonoLuminance(linear) else monoLuminance(scene.luminance(linear), self.mono_noise));
+                            const code = self.monoCode(linear);
                             if (self.gr3_mono_pass) {
                                 out.* = if (shoulder) gr3_mono.packRed(linear, code) else gr3_mono.packBlue(linear, code);
                                 continue;
@@ -1696,15 +1705,22 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
     });
     allocator.free(frame);
     if (status != 0) return status;
-    if (mono_pass) {
+    const result = finishGr3Mono(rgba[0 .. w * h], w, mono_iso, perturbed);
+    if (result != 0) return result;
+    if (input.orientation == 6) std.mem.reverse([4]u16, rgba[0 .. w * h]);
+    return 0;
+}
+
+pub fn finishGr3Mono(rgba: [][4]u16, w: usize, mono_iso: u16, perturbed: bool) c_int {
+    const allocator = std.heap.page_allocator;
+    if (mono_iso == 100) {
         const table = allocator.create([65536]f64) catch return 7;
         defer allocator.destroy(table);
         decodeTable(table);
-        if (perturbed) gr3_mono.finish(true, rgba[0 .. w * h], w, table) else gr3_mono.finish(false, rgba[0 .. w * h], w, table);
+        if (perturbed) gr3_mono.finish(true, rgba, w, table) else gr3_mono.finish(false, rgba, w, table);
     } else if (mono_iso >= 320 and mono_iso <= 500) {
-        @import("mono_contrast.zig").finish(allocator, rgba[0 .. w * h], w, if (perturbed) .gr3_plus else .gr3) catch return 7;
+        @import("mono_contrast.zig").finish(allocator, rgba, w, if (perturbed) .gr3_plus else .gr3) catch return 7;
     }
-    if (input.orientation == 6) std.mem.reverse([4]u16, rgba[0 .. w * h]);
     return 0;
 }
 
