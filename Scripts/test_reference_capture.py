@@ -120,8 +120,8 @@ class ReferenceCaptureTests(unittest.TestCase):
         other = catalogue.with_name("Other.lrcat")
         other.write_bytes(b"SQLite format 3\0")
 
-        def reject(path):
-            with self.assertRaises(ValueError):
+        def reject(path, reason="unaliased"):
+            with self.assertRaisesRegex(ValueError, reason):
                 prepare(root, self.frames, "16.1", "15.4", reuse_catalogue=path)
             self.assertFalse(root.exists())
 
@@ -135,12 +135,14 @@ class ReferenceCaptureTests(unittest.TestCase):
         alias = base.parent / "alias"
         alias.symlink_to(base)
         reject(alias)
-        for path, bad in ((base / "complete", b"2\n"), (base / "inputs/Frame001.dng", b"changed"),
-                          (base / "SilvergrainReference.lua", b"unrelated"), (catalogue, b"not SQLite")):
+        for path, bad, reason in ((base / "complete", b"2\n", "completed original"),
+                                  (base / "inputs/Frame001.dng", b"changed", "original input"),
+                                  (base / "SilvergrainReference.lua", b"unrelated", "script and manifest"),
+                                  (catalogue, b"not SQLite", "catalogue file")):
             good = path.read_bytes()
             path.write_bytes(bad)
             with self.subTest(path=path.name):
-                reject(base)
+                reject(base, reason)
             path.write_bytes(good)
 
         # The same run is accepted once restored, and only its own catalogue is named.
@@ -148,6 +150,7 @@ class ReferenceCaptureTests(unittest.TestCase):
         source.write_bytes(b"original")
         manifest = prepare(root, [(source, "Adobe Standard")], "16.1", "15.4", reuse_catalogue=base)
         self.assertEqual(manifest["frames"][0]["file"], "Frame001.CR2")
+        self.assertIs(manifest["reuse_catalogue"], True)
         self.assertEqual((root / "inputs/Frame001.CR2").read_bytes(), b"original")
         self.assertIn(f'local reuseCatalogue = "{catalogue}"', (root / "SilvergrainReference.lua").read_text())
 
@@ -166,11 +169,26 @@ class ReferenceCaptureTests(unittest.TestCase):
         options = dict(reuse_catalogue=base, look_pair="Adobe Color", color=color, monochrome=mono,
                        isolate_clarity=True, isolate_color_noise=True)
         root = base.parent / "pair"
+        for paired, change, reason in (
+                (True, dict(reuse_catalogue=None), "paired-look requires"), (True, dict(color=None), "paired-look requires"),
+                (True, dict(monochrome=None), "paired-look requires"), (True, dict(look_pair="Other"), "paired-look requires"),
+                (True, dict(look_plus_one=True), "excludes"), (True, dict(lens_sweep=True), "excludes"),
+                (True, dict(reverse_lens_sweep=True), "excludes"),
+                (False, dict(color=None), "requires --color"), (False, dict(monochrome=None), "requires --monochrome"),
+                (False, dict(monochrome=None, isolate_clarity=False, look_plus_one=True), "requires both"),
+                (False, dict(color=None, isolate_color_noise=False, look_plus_one=True), "requires both"),
+                (False, dict(lens_sweep=True, reverse_lens_sweep=True), "one lens sweep"),
+                (False, dict(lens_sweep=True), "no lens sweep"), (False, dict(look_pair="-"), "named Look"),
+                (False, dict(look_pair="Other"), "Local profiles")):
+            with self.subTest(paired=paired, change=change), self.assertRaisesRegex(ValueError, reason):
+                prepare(root, frames, "16.1", "15.4", paired_look=paired, **(options | change))
+            self.assertFalse(root.exists())
         prepare(root, frames, "16.1", "15.4", paired_look=True, **options)
         for index in (0, 1):
             single, arm = base.parent / f"single{index}", root / f"ev{index}"
             expected = prepare(single, frames, "16.1", "15.4", look_plus_one=bool(index), **options)
             self.assertEqual(json.loads((arm / "manifest.json").read_text()), expected)
+            self.assertEqual(expected.get("look_exposure_ev"), 1 if index else None)
             self.assertEqual({p.name for p in arm.iterdir()},
                              {p.name for p in single.iterdir()} - {"SilvergrainReference.lua"})
             for frame, (source, _) in zip(expected["frames"], frames):
@@ -269,16 +287,21 @@ class ReferenceCaptureTests(unittest.TestCase):
         chart = response.chart()
         root = self.root.parent / "invalid"
         xmp = self.root.parent / "fixture.xmp"
-        for key, good, base, xml in (
-                ("color", COLOR, "Apple Embedded Color Profile", COLOR), ("monochrome", MONO, "Other", MONO),
-                ("color", COLOR, "Adobe Standard", MONO), ("monochrome", MONO, "Adobe Standard", COLOR),
-                ("color", COLOR, "Adobe Standard", COLOR.replace("Adobe Standard", "Other")),
-                ("monochrome", MONO, "Adobe Standard", MONO.replace("Adobe Standard", "Other")),
-                ("color", COLOR, "Adobe Standard", COLOR.replace("UUID=", 'Clarity2012="+1" UUID=')),
-                ("monochrome", MONO, response.PROFILE, MONO)):
+        color, mono = "fixed Adobe Color", "fixed Adobe Monochrome"
+        for key, base, xml, reason in (
+                ("color", "Apple Embedded Color Profile", COLOR, "Local profiles"), ("monochrome", "Other", MONO, "Local profiles"),
+                ("color", "Adobe Standard", MONO, color), ("monochrome", "Adobe Standard", COLOR, mono),
+                ("color", "Adobe Standard", COLOR.replace("Adobe Color", "Other"), color),
+                ("color", "Adobe Standard", COLOR.replace("Adobe Standard", "Other"), color),
+                ("color", "Adobe Standard", COLOR.replace('Grayscale="False"', 'Grayscale="True"'), color),
+                ("color", "Adobe Standard", COLOR.replace('Amount="False"', 'Amount="True"'), color),
+                ("color", "Adobe Standard", COLOR.replace("UUID=", 'Clarity2012="+1" UUID='), color),
+                ("monochrome", "Adobe Standard", MONO.replace("Adobe Monochrome", "Other"), mono),
+                ("monochrome", "Adobe Standard", MONO.replace("Adobe Standard", "Other"), mono),
+                ("monochrome", response.PROFILE, MONO, "Local profiles")):
             xmp.write_text(xml)
             self.source.write_bytes(chart[:-1] + bytes([chart[-1] ^ 1]))
-            with self.subTest(key=key, base=base), self.assertRaises(ValueError):
+            with self.subTest(key=key, base=base), self.assertRaisesRegex(ValueError, reason):
                 prepare(root, [(self.source, base)], "16.1", "15.4", look_pair="Adobe Color",
                         isolate_clarity=key == "monochrome", **{key: xmp})
             self.assertFalse(root.exists())
