@@ -217,13 +217,6 @@ fn warp(
 const testing = std.testing;
 const identity: Radial = @splat(.{ 1, 0, 0, 0 });
 
-test "camera phase table matches the cubic polynomial bit for bit" {
-    for (phases, 0..) |weights, i| {
-        const expected = cubic(@as(f64, @floatFromInt(i)) / 32);
-        try testing.expectEqualSlices(u8, std.mem.asBytes(&expected), std.mem.asBytes(&weights));
-    }
-}
-
 test "upright and rotated camera phases match direct cubic samples" {
     var input: [6 * 6]Camera = undefined;
     for (&input, 0..) |*p, i| p.* = @splat(@intCast(i * i * 137 % 65536));

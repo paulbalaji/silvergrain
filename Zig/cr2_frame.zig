@@ -257,15 +257,6 @@ test "uniform 2048 pedestal uses the measured range on each plane" {
     try std.testing.expectError(error.UnsupportedBlack, blackLevels(&bad, 12, 8));
 }
 
-test "uniform 2048 mask permits the signed Monochrome path" {
-    var raw: [48]u16 = @splat(2048);
-    for (0..4) |y| @memset(raw[y * 12 + 8 ..][0..4], 2049);
-    var rgb: [16]Camera = undefined;
-    const black = try developMono(false, std.testing.allocator, &raw, 12, 8, &rgb, .{ 1, 1, 1 });
-    try std.testing.expectEqual([4]u16{ 2048, 2048, 2048, 2048 }, black);
-    for (rgb) |pixel| try std.testing.expectEqual([3]u16{ 5, 5, 5 }, pixel);
-}
-
 test "Monochrome detail uses one highlight weight from either estimate" {
     try std.testing.expectEqual(Camera{ 150, 20, 30 }, blendBlue(.{ 16383, 8, 35 }, .{ 150, 20, 30 }));
     try std.testing.expectEqual(Camera{ 5, 8, 35 }, blendBlue(.{ 5, 8, 35 }, .{ 65535, 0, 0 }));

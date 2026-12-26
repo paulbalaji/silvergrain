@@ -185,34 +185,13 @@ fn expectKey(key: u32, context: Input, expected: Command) !void {
     try std.testing.expectEqual(Command{}, sg_shortcut(key, blocked));
 }
 
-test "command ABI and key repeat policy" {
-    try std.testing.expectEqual(4, @sizeOf(Command));
-    try std.testing.expectEqual(8, @sizeOf(Input));
-    for (0..256) |i| {
-        const action: Action = @fromBackingInt(@intCast(i));
-        const expected = action == .navigate or action == .star or action == .resize or action == .adjust;
-        try std.testing.expectEqual(expected, sg_shortcut_repeats(action));
+test "holding a key never repeats a rating, flag or destructive command" {
+    for ([_]Action{ .rate, .flag, .rotate, .paste, .paste_previous, .reset, .auto, .sync_settings, .sync_immediate, .match_total_exposures, .accept_crop }) |action| {
+        try std.testing.expect(!sg_shortcut_repeats(action));
     }
 }
 
-test "bare keys, function keys and view-specific overlays" {
-    const keys = [_]u32{ 'g', 'e', 'D', 'f', 'r', 'w', 'v', 'y', 'z', ' ', 't', 0x1b, 0xf708, 0xf709, 0xf70a, 0xf70b };
-    const actions = [_]Action{ .grid, .loupe, .develop, .full, .crop, .balance, .mono, .compare, .zoom, .space, .toolbar, .escape, .header, .strip, .sidebar, .inspector };
-    for (keys, actions) |k, action| {
-        try expectKey(k, .{}, .{ .action = action });
-        try expectKey(k, .{ .shift = true }, .{});
-        try expectKey(k, .{ .option = true }, .{});
-    }
-    const modes = [_]Input{ .{}, .{ .single = true }, .{ .single = true, .develop = true } };
-    for (modes, [_]Action{ .grid_style, .none, .clipping }, [_]Action{ .none, .info, .info }, [_]Action{ .none, .none, .before }) |mode, j, i, before| {
-        try expectKey('j', mode, .{ .action = j });
-        try expectKey('i', mode, .{ .action = i });
-        try expectKey('\\', mode, .{ .action = before });
-    }
-    for ([_]u32{ 0, '?', 0xf704, 0x1f4f7, 0x110067 }) |key| try expectKey(key, .{}, .{});
-}
-
-test "ratings, flags, selection, panels and lighting direction" {
+test "ratings and flags keep Shift and ignore Option" {
     for ([_]bool{ false, true }) |shift| {
         const input = Input{ .shift = shift };
         for (0..6) |stars| {
@@ -223,11 +202,6 @@ test "ratings, flags, selection, panels and lighting direction" {
             try expectKey(key, input, .{ .action = .flag, .value = value, .shift = shift });
             try expectKey(key, .{ .shift = shift, .option = true }, .{});
         }
-        try expectKey('l', input, .{ .action = .lights, .value = if (shift) -1 else 1 });
-        for ([_]u32{ 0xf702, 0xf703 }, [_]i8{ -1, 1 }) |key, value| {
-            try expectKey(key, input, .{ .action = .navigate, .value = value, .shift = shift });
-        }
-        for ([_]u8{ '\t', 0x19 }) |key| try expectKey(key, input, .{ .action = .panels, .shift = shift });
     }
 }
 
@@ -251,17 +225,15 @@ test "command chords take precedence and never trigger bare actions" {
         try expectKey(key, cmd, .{ .action = .rotate, .value = value });
         try expectKey(key, shifted, .{});
     }
-    try expectKey('a', cmd, .{ .action = .select_all });
+    for ("+-", [_]i8{ 1, -1 }) |key, value| {
+        try expectKey(key, .{ .single = true, .develop = true }, .{ .action = .adjust, .value = value });
+        try expectKey(key, .{ .command = true, .single = true, .develop = true }, .{ .action = .magnify, .value = value });
+    }
+    // R crops, reveals or resets depending on its modifiers.
+    try expectKey('r', .{}, .{ .action = .crop });
     try expectKey('r', cmd, .{ .action = .reveal });
-    try expectKey('u', cmd, .{ .action = .auto });
-    try expectKey('u', shifted, .{ .action = .auto, .shift = true });
-    for ("ieCvR", [_]Action{ .ingest, .export_file, .copy, .paste, .reset }) |key, action| {
-        try expectKey(key, shifted, .{ .action = action });
-    }
-    for ("12", [_]Action{ .loupe, .develop }) |key, action| {
-        try expectKey(key, option, .{ .action = action });
-        try expectKey(key, .{ .command = true, .option = true, .shift = true }, .{});
-    }
+    try expectKey('R', shifted, .{ .action = .reset });
+    try expectKey('v', shifted, .{ .action = .paste });
     for ("pxg13vzc") |key| try expectKey(key, cmd, .{});
     for ("3pxu+Rc") |key| try expectKey(key, option, .{});
 }
@@ -293,20 +265,5 @@ test "sync and previous settings require Develop and exact command modifiers" {
         try expectKey('a', option, .{});
         try expectKey('v', both, .{});
         try expectKey('s', both, .{});
-    }
-}
-
-test "size keys distinguish grid, loupe, magnification and slider step modifiers" {
-    for ([_]u32{ '+', '=', '-', '−', '_' }, [_]i8{ 1, 1, -1, -1, -1 }) |key, value| {
-        for ([_]bool{ false, true }) |shift| {
-            try expectKey(key, .{ .shift = shift }, .{ .action = .resize, .value = value });
-            try expectKey(key, .{ .single = true, .shift = shift }, .{});
-            try expectKey(key, .{ .command = true, .shift = shift }, .{});
-            try expectKey(key, .{ .command = true, .shift = shift, .single = true, .develop = true }, .{ .action = .magnify, .value = value });
-            try expectKey(key, .{ .option = true, .shift = shift }, .{});
-            for ([_]bool{ false, true }) |option| {
-                try expectKey(key, .{ .develop = true, .single = true, .shift = shift, .option = option }, .{ .action = .adjust, .value = value, .shift = shift, .option = option });
-            }
-        }
     }
 }

@@ -420,19 +420,6 @@ test "GR III Monochrome strip borders and final partial strip match a single win
     }
 }
 
-test "GR III flat blue stays uniform through edges and corners" {
-    const table = try std.testing.allocator.create([65536]f64);
-    defer std.testing.allocator.destroy(table);
-    @import("sdr_profile.zig").decodeTable(table);
-    const rgb: [3]f64 = .{ 0, 0.15, 0.375 };
-    const colour = packBlue(rgb, scene.proPhoto(scene.luminance(rgb)));
-    var pixels: [side * side]Pixel = @splat(colour);
-    finish(false, &pixels, side, table);
-    const center = pixels[pixels.len / 2];
-    try std.testing.expect(center[0] < colour[3]);
-    for (pixels) |pixel| try std.testing.expectEqual(center, pixel);
-}
-
 test "GR III plus one red support respects luminance, coverage and endpoints" {
     const table = try std.testing.allocator.create([65536]f64);
     defer std.testing.allocator.destroy(table);

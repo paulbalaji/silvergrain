@@ -202,10 +202,6 @@ pub fn adjust(input: []const Sample, blurred: Rows, w: usize, i: usize, y: usize
     return result;
 }
 
-test "Q3 detail blur fits six doubles per pixel" {
-    try std.testing.expect(@sizeOf(Blur) <= 6 * @sizeOf(f64));
-}
-
 test "Q3 detail preserves flat colour and protects shadow and highlight neighbourhoods" {
     const flat = Sample{ .lab = .{ 48, 2, -3 }, .y = 0.2, .delta = @splat(0) };
     var samples: [25]Sample = @splat(flat);

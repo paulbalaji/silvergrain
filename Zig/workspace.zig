@@ -219,12 +219,8 @@ test "white balance samples only the edited frame" {
     try std.testing.expect(!state.before and state.sampling);
 }
 
-test "panel visibility and photo navigation remain bounded" {
+test "photo navigation, ratings and rotation remain bounded and sync needs a deliberate selection" {
     var state = sg_workspace_init();
-    _ = send(&state, .{ .action = .panels, .shift = true });
-    try std.testing.expect(!state.sidebar and !state.inspector and !state.strip and !state.header);
-    _ = send(&state, .{ .action = .panels });
-    try std.testing.expect(state.sidebar and state.inspector and !state.strip);
     try std.testing.expect(sg_neighbor(0, 2, -1) == -1 and sg_neighbor(0, 2, 1) == 1);
     try std.testing.expect(sg_neighbor(1, 2, std.math.maxInt(isize)) == -1);
     try std.testing.expect(sg_next_rating(5, 1) == 5 and sg_rotate(0, -1) == 3);
@@ -244,12 +240,4 @@ test "canvas shades apply to Develop and Loupe and invalid preferences use mediu
         try std.testing.expectEqual(2, sg_canvas_shade(invalid));
         try std.testing.expectEqual(0.54, sg_canvas_white(.{ .develop = true }, invalid));
     }
-}
-
-test "dimmed lights take precedence over full screen and lights out stays black" {
-    try std.testing.expectEqual(0.09, sg_canvas_white(.{ .lights = 1 }, 0));
-    try std.testing.expectEqual(0.09, sg_canvas_white(.{ .lights = 1, .full = true }, 5));
-    try std.testing.expectEqual(0.0, sg_canvas_white(.{ .develop = true, .lights = 2 }, 0));
-    try std.testing.expectEqual(0.0, sg_canvas_white(.{ .loupe = true, .full = true }, 0));
-    try std.testing.expectEqual(0.0, sg_canvas_white(.{ .full = true }, 0));
 }

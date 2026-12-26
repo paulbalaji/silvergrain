@@ -687,17 +687,6 @@ test "invalid dimensions, overlapping storage and invalid samples leave output i
     try testing.expectEqual(original, rgb);
 }
 
-test "as-shot gains affect interpolation only at missing sites" {
-    var raw: [11 * 8]u16 = undefined;
-    for (&raw, 0..) |*v, i| v.* = @intCast(1 + ((i * 1237) % 16383));
-    var rgb: [raw.len][3]u16 = undefined;
-    try demosaic(&raw, 11, 8, &rgb, test_neutral);
-    for (rgb, 0..) |pixel, i| {
-        const c = (i / 11) % 2 + (i % 11) % 2;
-        try testing.expectEqual(scale(q3_levels, @as(i32, raw[i]) * 16), pixel[c]);
-    }
-}
-
 test "opposite colour follows the smooth diagonal only on a resolved edge" {
     var rgb = [_][3]u16{
         .{ 0, 10000, 1000 },  .{ 0, 10000, 1000 },

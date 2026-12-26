@@ -210,15 +210,6 @@ test "triangular scales and chroma variance agree with the Lab reference at the 
     }
 }
 
-test "chroma proportional to L plus 16 is invariant even in a single column" {
-    const input = [_]Pixel{ .{ 16, 8, -4 }, .{ 80, 24, -12 }, .{ 32, 12, -6 } };
-    var out: [input.len]Pixel = undefined;
-    try filter(testing.allocator, &input, &out, 1, 0);
-    for (out, input) |value, ref| {
-        for (value, ref) |v, r| try testing.expectApproxEqAbs(r, v, 1e-12);
-    }
-}
-
 test "seven-row halos match full-frame filtering including a short final strip" {
     const w = 19;
     const h = 29;

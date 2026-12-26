@@ -151,3 +151,11 @@ test "iPhone rejects incomplete tiles, invalid DC tables and malformed scans" {
         if (unpack(&altered, 3, &pixels)) |_| return error.ExpectedRejection else |_| {}
     }
 }
+
+test "iPhone table that promises more codes than it holds stops at its end" {
+    // Two 2-bit codes, one category, and no byte after the segment.
+    var bytes: [22]u8 = @splat(0);
+    @memcpy(bytes[0..7], "\xff\xc4\x00\x14\x00\x00\x02");
+    var table: Table = undefined;
+    try std.testing.expectError(error.InvalidTable, readTable(&bytes, 0, &table));
+}

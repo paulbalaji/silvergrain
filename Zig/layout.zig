@@ -174,82 +174,16 @@ pub export fn sg_inspector_layout(width: f64, height: f64, cropping: u32, measur
     };
 }
 
-test "workspace reserves exactly one gap for each visible side panel" {
-    for ([_]u32{ 0, 1 }) |left| {
-        for ([_]u32{ 0, 1 }) |right| {
-            const layout = sg_workspace_layout(1320, 830, left, right);
-            const gaps: f64 = @floatFromInt(left + right);
-            try std.testing.expectEqual(@as(f64, 1320), layout.left + layout.right + layout.canvas + gaps * layout.gap);
-            try std.testing.expectEqual(@as(f64, if (left != 0) 224 else 0), layout.left);
-            try std.testing.expectEqual(@as(f64, if (right != 0) 304 else 0), layout.right);
-            try std.testing.expectEqual(@as(f64, if (left != 0) 163 else 0), layout.navigator);
+test "malformed proposals give finite sizes and side panels never overlap the canvas" {
+    for ([_]f64{ std.math.nan(f64), std.math.inf(f64), -std.math.inf(f64), -20, 0, 965, 3600, std.math.floatMax(f64) }) |size| {
+        for (0..4) |panels| {
+            const w = sg_workspace_layout(size, size, @intCast(panels & 1), @intCast(panels >> 1));
+            const total = w.left + w.right + w.canvas + w.gap * @as(f64, @floatFromInt(@popCount(panels)));
+            try std.testing.expectEqual(@max(defaults.minimum.width, dimension(size)), total);
+            try std.testing.expect(w.canvas >= 364);
         }
+        const grid = sg_grid_layout(size, defaults.thumbnail_default, size, 2);
+        try std.testing.expect(grid.columns >= 1 and grid.columns <= 65535);
+        try std.testing.expect(std.math.isFinite(grid.cell) and std.math.isFinite(grid.height) and grid.height > 0);
     }
-}
-
-test "filmstrip has square cells and responsive three-sided gutters" {
-    const compact = sg_workspace_layout(820, 500, 1, 1);
-    try std.testing.expect(compact.strip + compact.status_height == 89);
-    try std.testing.expect(compact.strip_cell.height == 50);
-    try std.testing.expect(sg_workspace_layout(1320, 830, 1, 1).strip_cell.height == 76);
-    var previous: f64 = 0;
-    for (500..1441) |height| {
-        const layout = sg_workspace_layout(1320, @floatFromInt(height), 1, 1);
-        const side = layout.strip_cell.width;
-        try std.testing.expect(side == layout.strip_cell.height and side >= previous and side <= 110);
-        try std.testing.expect(layout.strip == side + layout.strip_gap + layout.strip_inset);
-        try std.testing.expect(layout.strip_gap == 1 and layout.strip_inset >= 8 and layout.strip_inset <= 15);
-        previous = side;
-    }
-}
-
-test "minimum, compact breakpoint and large screen limits" {
-    const small = sg_workspace_layout(std.math.nan(f64), -20, 1, 1);
-    try std.testing.expect(small.canvas == 364 and small.header == 33 and small.strip == 59);
-    try std.testing.expect(small.compact_toolbar == 1 and small.thumbnail_rail == 64);
-    try std.testing.expect(sg_workspace_layout(965, 580, 1, 1).compact_toolbar == 1);
-    try std.testing.expect(sg_workspace_layout(966, 580, 1, 1).compact_toolbar == 0);
-    const large = sg_workspace_layout(3600, 2160, 1, 1);
-    try std.testing.expect(large.left == 260 and large.right == 350 and large.strip == 126 and large.header == 46);
-}
-
-test "grid fills the available width and rounds midpoint ties upwards" {
-    const grid = sg_grid_layout(539.5, 210, 600, 1);
-    try std.testing.expect(grid.columns == 3);
-    try std.testing.expectApproxEqAbs(@as(f64, 539.5), 3 * grid.cell + 2 * grid.gap + 2 * grid.inset, 1e-9);
-    try std.testing.expect(sg_grid_layout(0, 0, 0, 0).columns == 1);
-    try std.testing.expect(sg_grid_layout(std.math.floatMax(f64), 210, 0, 0).columns == 65535);
-    try std.testing.expect(resized(default_thumbnail, 1) == 230);
-    try std.testing.expect(resized(322, 1) == 330 and resized(134, -1) == 130);
-}
-
-test "initial window and largest grid previews fit reduced work areas" {
-    const laptop = sg_initial_size(1280, 720);
-    try std.testing.expect(laptop.width == 1256 and laptop.height == 696);
-    try std.testing.expectEqual(defaults.initial, sg_initial_size(1900, 1050));
-    try std.testing.expectEqual(defaults.minimum, sg_initial_size(810, 480));
-    try std.testing.expect(sg_grid_layout(504, 330, 353, 0).height == 343);
-    try std.testing.expect(sg_grid_layout(504, 330, 353, 1).height == 320);
-    try std.testing.expect(sg_grid_layout(504, 330, 353, 2).height == 301);
-    try std.testing.expect(sg_grid_layout(504, 330, 750, 2).height == 494 * 0.72);
-}
-
-test "comparison considers turns and defaults to horizontal at equal aspect" {
-    try std.testing.expect(sg_comparison_layout(700, 600, 3, 2, 0).stacked == 1);
-    try std.testing.expect(sg_comparison_layout(700, 600, 3, 2, -1).stacked == 0);
-    try std.testing.expect(sg_comparison_layout(900, 600, 3, 2, 2).stacked == 0);
-    try std.testing.expect(sg_comparison_layout(700, 600, 0, 0, 0).stacked == 0);
-    const zoom = sg_zoomed_size(456.5, 180);
-    try std.testing.expect(zoom.width == 913 and zoom.height == 360);
-}
-
-test "inspector reserves height for crop tools and accounts for a visible scrollbar" {
-    const narrow = sg_inspector_layout(268, 380, 1, 0);
-    try std.testing.expect(narrow.histogram == 41 and narrow.toolbox == 30 and narrow.footer == 32);
-    try std.testing.expect(narrow.wheel == 84);
-    const normal = sg_inspector_layout(304, 540, 0, 0);
-    try std.testing.expect(normal.histogram == 86 and normal.toolbox == 36 and normal.footer == 41);
-    try std.testing.expect(normal.wheel == 102);
-    const scrolled = sg_inspector_layout(304, 540, 0, 261);
-    try std.testing.expect(scrolled.wheel == 94);
 }

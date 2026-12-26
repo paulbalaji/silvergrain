@@ -334,13 +334,19 @@ test "green detail damps a nonneutral impulse with the same strip halo" {
     try testing.expectEqual(input[4], out[4]);
 }
 
-test "green detail leaves deep shadows and saturated colours alone" {
-    const input = [_]Pixel{ .{ 200, 200, 200 }, .{ 500, 10000, 10000 }, .{ 64000, 64000, 64000 } };
-    var before: [3]Pixel = undefined;
-    var after: [3]Pixel = undefined;
-    try cross(&input, &before, 3, 0, unity, false);
-    try cross(&input, &after, 3, 0, unity, true);
-    try testing.expectEqualSlices(Pixel, &before, &after);
+test "green detail leaves deep shadows, saturated colours and coloured steps alone" {
+    const cases = [_][]const Pixel{
+        &.{ .{ 200, 200, 200 }, .{ 500, 10000, 10000 }, .{ 64000, 64000, 64000 } },
+        &.{ .{ 8000, 10000, 6000 }, .{ 8000, 10000, 6000 }, .{ 16000, 20000, 12000 }, .{ 16000, 20000, 12000 } },
+    };
+    for (cases) |input| {
+        var before: [4]Pixel = undefined;
+        var after: [4]Pixel = undefined;
+        const n = input.len;
+        try cross(input, before[0..n], n, 0, unity, false);
+        try cross(input, after[0..n], n, 0, unity, true);
+        try testing.expectEqualSlices(Pixel, before[0..n], after[0..n]);
+    }
 }
 
 test "green detail leaves balanced ramps, steps and impulses neutral" {
@@ -362,15 +368,6 @@ test "green detail leaves balanced ramps, steps and impulses neutral" {
         try cross(&input, &after, 9, 0, wb, true);
         try testing.expectEqualSlices(Pixel, &before, &after);
     }
-}
-
-test "green detail preserves a coloured brightness step" {
-    const input = [_]Pixel{ .{ 8000, 10000, 6000 }, .{ 8000, 10000, 6000 }, .{ 16000, 20000, 12000 }, .{ 16000, 20000, 12000 } };
-    var before: [input.len]Pixel = undefined;
-    var after: [input.len]Pixel = undefined;
-    try cross(&input, &before, input.len, 0, unity, false);
-    try cross(&input, &after, input.len, 0, unity, true);
-    try testing.expectEqualSlices(Pixel, &before, &after);
 }
 
 test "ZR detail preserves flat colours, shadow codes and endpoints" {

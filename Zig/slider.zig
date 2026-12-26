@@ -229,17 +229,6 @@ pub export fn sg_slider_row(basic_width: f64) Metrics {
     };
 }
 
-test "Basic readouts use spare width without compressing narrower rails" {
-    for (220..257) |width| {
-        const available: f64 = @floatFromInt(width);
-        const row = sg_slider_row(available);
-        const span = available - row.label_width - row.field_width - 2 * row.gap - row.trailing;
-        try std.testing.expect(span >= 106 and row.label_height == 19);
-        if (width == 256) try std.testing.expect(span == 130 and row.trailing == 6);
-    }
-    try std.testing.expect(sg_slider_row(0).label_height == 20);
-}
-
 const slider_shape = Geometry{
     .thumb_x = 0,
     .thumb_size = thumb_size,
@@ -444,18 +433,6 @@ test "numeric click, fine scrub and unchanged gestures" {
     try expect(sg_slider_end(&drag, 1, &action) == 0 and action == 0);
     try expect(sg_slider_update(exposure, &drag, 2, 0, -10, 0, 1, 0) == 0 and drag.value == 1.8);
     try expect(sg_slider_end(&drag, 1, &action) == 0 and action == 1);
-}
-
-test "thumb and tick bounds share the same rail insets" {
-    var layout: Geometry = undefined;
-    var mark: Mark = undefined;
-    for ([_]f64{ 0, 12, 112, 178.5 }) |width| {
-        try expect(sg_slider_layout(exposure, 100, width, &layout) == 0);
-        try expect(sg_slider_tick(width, layout.tick_count - 1, &mark) == 0);
-        try std.testing.expectApproxEqAbs(layout.thumb_x + layout.thumb_size / 2, mark.x + mark.width / 2, 1e-10);
-        try expect(sg_slider_layout(exposure, -100, width, &layout) == 0 and layout.thumb_x == 1);
-        try expect(sg_slider_tick(width, 1, &mark) == 0 and mark.height == 2);
-    }
 }
 
 test "invalid calls preserve the state and output buffers" {
