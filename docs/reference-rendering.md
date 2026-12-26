@@ -1735,6 +1735,55 @@ Without the black strips the neutral levels differed, invalidating that
 comparison. Check the cancelled pixels before attributing a difference
 to Clarity.
 
+#### Compare identical neighbourhoods at two exposures
+
+On two full-size synthetic GR III charts, a 559 × 559 window matched
+between charts in the cropped mosaic and in Adobe Standard, Adobe Color
+and cancelled Monochrome at both 0 and +1 EV. Normal Monochrome differed
+at the centre at both exposures. At reset alone, the matching window
+extended to 1993 × 1993 at another location. A renderer that uses only
+these local inputs cannot reproduce both outputs. A global adjustment
+could also explain a difference, so these sizes do not measure a filter
+radius.
+
+Lightroom Classic 16.1 build 202612111216, process 15.4, used As Shot
+5350 K and tint +10. For the controlled SDR comparison, set Clarity
+to 0 for normal Adobe Monochrome and −8 for cancelled Monochrome.
+All 20 repeats matched exactly. The 12 registration comparisons per
+chart each gave nine reliable zero shifts. Coordinates
+are zero-based in the 6000 × 4000 export. Codes are one ProPhoto RGB16
+channel of the grayscale output.
+
+| Window | Centre (x, y) | EV | Cancelled A and B | Normal A | Normal B |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 559 × 559 | (385, 3720) | 0 | 12954 | 12962 | 12972 |
+| 559 × 559 | (385, 3720) | +1 | 25176 | 25187 | 25203 |
+| 319 × 319 | (2287, 1999) | 0 | 12954 | 12972 | 12929 |
+| 319 × 319 | (2287, 1999) | +1 | 25176 | 25203 | 25130 |
+| 1993 × 1993 | (4000, 2849) | 0 | 12954 | 12958 | 12950 |
+
+The 559-pixel square touches the bottom edge. The 319-pixel square
+checks the same result in the interior. The 1993-pixel square fails
+the +1 EV Standard comparison. Check every channel throughout each
+window before comparing centre codes.
+
+To repeat the layout, use ISO 320, AsShotNeutral (256/721, 1, 256/424)
+and BaselineExposure 31981/65536 EV. Use a 6112 × 4064 RGGB mosaic
+with black 128, white 16249 and crop origin (68, 40). Fill the active
+area of 6020 × 4024 pixels at (58, 28) with (332, 703, 475) and leave the margins black. Centre
+1792 × 1280 rectangles at crop x = 1000, 3000, 5000 and y = 1200, 2800.
+Fill each with (638, 1565, 996). Number them 1 through 6 in row order.
+In chart A, paint the right half of 1 and the left halves of 3 and 5
+with (2005, 5415, 3320). In chart B, paint the right halves of 2 and 6
+and the left half of 4 with those codes. Each Bayer position retains its histogram.
+
+For registration, centre marks at each combination of x = 900, 3000,
+5100 and y = 496, 2000, 3504. Read the SHA-256 digest of the ASCII
+string `sg202-{x}-{y}` with decimal coordinates as eight rows of 32 bits,
+most significant bit first within each byte. Paint each set bit as an
+8 × 12 block of the high codes. Leave the other bits at the surround
+level.
+
 #### Change distant stripe widths at a fixed histogram
 
 On synthetic Leica Q3 mosaics, changing the width of distant stripes
