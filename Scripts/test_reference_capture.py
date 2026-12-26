@@ -158,11 +158,12 @@ class ReferenceCaptureTests(unittest.TestCase):
         (base / "SilvergrainReference.lua").write_text("unrelated")
         reject(base)
 
-    def look_capture(self, monochrome=None, *, color=None, imported=None, look_plus_one=False, isolate_clarity=False):
+    def look_capture(self, monochrome=None, *, color=None, imported=None, look_plus_one=False,
+                     isolate_clarity=False, isolate_color_noise=False):
         self.root = self.root.parent / "paired"
         self.manifest = prepare(self.root, self.frames, "16.1", "15.4", look_pair="Adobe Color",
                                 color=color, monochrome=monochrome, look_plus_one=look_plus_one,
-                                isolate_clarity=isolate_clarity)
+                                isolate_clarity=isolate_clarity, isolate_color_noise=isolate_color_noise)
         self.capture(imported)
         _, header, _, _, neutral, perturbed, _ = (self.root / "readback.tsv").read_text().splitlines()
         if look_plus_one:
@@ -172,14 +173,23 @@ class ReferenceCaptureTests(unittest.TestCase):
             for stage in ("look", "look_repeat"):
                 print(neutral.replace("neutral\t-", stage + "\tAdobe Color"), file=stream)
                 self.write(stage, 28000)
+        if isolate_color_noise:
+            row = dict(zip(header.split("\t"), neutral.split("\t")))
+            with (self.root / "colour.tsv").open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=row, delimiter="\t")
+                writer.writeheader()
+                for stage in ("colour", "colour_repeat"):
+                    writer.writerow(dict(row, stage=stage, look="Adobe Color", ColorNoiseReduction="25"))
+                    self.write(stage, 28000)
         return header, neutral
 
-    def mono_capture(self, base, *, color=None, look_plus_one=False, isolate_clarity=False):
+    def mono_capture(self, base, *, color=None, look_plus_one=False, isolate_clarity=False,
+                     isolate_color_noise=False):
         path = self.root.parent / "fixture.xmp"
         path.write_text(MONO)
         self.frames = [(self.source, base)]
         header, neutral = self.look_capture(monochrome=path, color=color, look_plus_one=look_plus_one,
-                                            isolate_clarity=isolate_clarity)
+                                            isolate_clarity=isolate_clarity, isolate_color_noise=isolate_color_noise)
         self.assertEqual(self.manifest["monochrome"], sha256(path.read_bytes()).hexdigest())
         row = dict(zip(header.split("\t"), neutral.split("\t")))
         with (self.root / "mono.tsv").open("w", newline="") as stream:
@@ -197,6 +207,58 @@ class ReferenceCaptureTests(unittest.TestCase):
                                          Vibrance="nil", Saturation="nil"))
                     self.write(stage, 29000)
         self.assertEqual(validate(self.root, look_plus_one=look_plus_one), (self.manifest, "123"))
+
+    def noise_capture(self):
+        color = self.root.parent / "color.xmp"
+        color.write_text(COLOR)
+        self.frames = [(self.source, "Adobe Standard")]
+        self.look_capture(color=color, isolate_color_noise=True)
+
+    def test_color_noise_requires_explicit_color_and_allows_unchanged_pixels(self):
+        with self.assertRaisesRegex(ValueError, "requires --color"):
+            prepare(self.root.parent / "invalid", self.frames, "16.1", "15.4", isolate_color_noise=True)
+        self.noise_capture()
+        self.assertIs(self.manifest["isolate_color_noise"], True)
+        self.assertIn("local isolateColorNoise = true", (self.root / "SilvergrainReference.lua").read_text())
+        self.assertEqual(validate(self.root), (self.manifest, "123"))
+        (self.root / "manifest.json").write_text(json.dumps(dict(self.manifest, isolate_color_noise=1)))
+        with self.assertRaisesRegex(ValueError, "noise control"):
+            validate(self.root)
+
+    def test_color_noise_plus_one_preserves_other_controls(self):
+        color = self.root.parent / "color.xmp"
+        color.write_text(COLOR)
+        self.mono_capture("Adobe Standard", color=color, look_plus_one=True, isolate_clarity=True,
+                          isolate_color_noise=True)
+        self.assertEqual(validate(self.root, look_plus_one=True), (self.manifest, "123"))
+        path = self.root / "colour.tsv"
+        original = path.read_text()
+        for key, bad in (("ColorNoiseReduction", "0"), ("Sharpness", "40"), ("Exposure2012", "0"),
+                         ("look", "Adobe Monochrome")):
+            fields = [row.split("\t") for row in original.splitlines()]
+            fields[2][fields[0].index(key)] = bad
+            path.write_text("".join("\t".join(row) + "\n" for row in fields))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Color noise controls"):
+                validate(self.root, look_plus_one=True)
+
+    def test_color_noise_requires_independent_exact_repeat(self):
+        self.noise_capture()
+        for stage in ("colour", "colour_repeat"):
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "separate"):
+                look_replay._check_neutral_inputs(self.root, self.manifest, [self.root / stage / "Frame001.tif"])
+        self.write("colour_repeat", 28001)
+        with self.assertRaisesRegex(ValueError, "repeat pixels"):
+            validate(self.root)
+        for stage in ("colour", "colour_repeat"):
+            tifffile.imwrite(self.root / stage / "Frame001.tif", np.full((16, 19, 3), 28000, np.uint16),
+                             iccprofile=profile(), photometric="rgb", metadata=None)
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            validate(self.root)
+        repeat = self.root / "colour_repeat" / "Frame001.tif"
+        repeat.unlink()
+        os.link(self.root / "colour" / repeat.name, repeat)
+        with self.assertRaisesRegex(ValueError, "Reused export"):
+            validate(self.root)
 
     def test_clarity_cancellation_requires_a_monochrome_profile_and_exact_repeat(self):
         with self.assertRaisesRegex(ValueError, "requires --monochrome"):
@@ -251,18 +313,19 @@ class ReferenceCaptureTests(unittest.TestCase):
                     prepare(root, self.frames, "16.1", "15.4", paired_look=True, **(options | override))
                 self.assertFalse(root.exists())
 
-    def test_paired_look_isolates_clarity_at_both_exposures(self):
+    def test_paired_look_isolates_color_noise_and_clarity_at_both_exposures(self):
+        controls = dict(isolate_clarity=True, isolate_color_noise=True)
         options = self.paired_options()
         root = self.root.parent / "pair"
-        prepare(root, self.frames, "16.1", "15.4", paired_look=True, isolate_clarity=True, **options)
+        prepare(root, self.frames, "16.1", "15.4", paired_look=True, **controls, **options)
         script = (root / "SilvergrainReference.lua").read_text()
         self.assertIn("local isolateClarity = true", script)
         for index in (0, 1):
             arm = root / f"ev{index}"
             expected = prepare(root.parent / f"single{index}", self.frames, "16.1", "15.4",
-                               look_plus_one=bool(index), isolate_clarity=True, **options)
+                               look_plus_one=bool(index), **controls, **options)
             self.assertEqual(json.loads((arm / "manifest.json").read_text()), expected)
-            for stage in ("off", "off_repeat"):
+            for stage in ("off", "off_repeat", "colour", "colour_repeat"):
                 self.assertEqual(list((arm / stage).iterdir()), [])
 
     def test_paired_look_rejects_zero_ev_only_hue_chart(self):

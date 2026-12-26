@@ -80,7 +80,8 @@ local function capture(photo, name, stage, settings, lensBase)
         if not temperature then temperature, tint = actual.Temperature, actual.Tint end
         assert(actual.Temperature == temperature and actual.Tint == tint, 'White balance changed in ' .. stage)
     end
-    local isLook = stage == 'look' or stage == 'look_repeat'
+    local isColour = stage == 'colour' or stage == 'colour_repeat'
+    local isLook = isColour or stage == 'look' or stage == 'look_repeat'
     local off = stage == 'off' or stage == 'off_repeat'
     local isMono = off or stage == 'mono' or stage == 'mono_repeat'
     local look = type(actual.Look) == 'table' and actual.Look.Name or '-'
@@ -91,7 +92,7 @@ local function capture(photo, name, stage, settings, lensBase)
     -- The two switch columns are last. Preserve every other recorded field,
     -- including the actual imported Look, even if it differs between frames.
     local fixed = table.concat(fields, '\t', 3, #fields - 2)
-    local file = off and 'off.tsv' or isMono and 'mono.tsv' or isLook and 'look.tsv'
+    local file = isColour and 'colour.tsv' or off and 'off.tsv' or isMono and 'mono.tsv' or isLook and 'look.tsv'
                  or lensBase and 'lens.tsv' or 'readback.tsv'
     local trace = assert(io.open(output .. file, 'a'))
     trace:write(record, '\n')
@@ -162,7 +163,11 @@ local function startReadback(output, v)
     trace:write(header)
     trace:close()
     if lookPair then
-        for _, file in ipairs({'look.tsv', monochrome and 'mono.tsv', isolateClarity and 'off.tsv' or nil}) do
+        local traces = {'look.tsv'}
+        if isolateColorNoise then table.insert(traces, 'colour.tsv') end
+        if monochrome then table.insert(traces, 'mono.tsv') end
+        if isolateClarity then table.insert(traces, 'off.tsv') end
+        for _, file in ipairs(traces) do
             assert(not files.exists(output .. file), 'Look readback exists')
             local extra = assert(io.open(output .. file, 'w'))
             extra:write(header)
@@ -219,9 +224,16 @@ local function run()
                 settings.Look = copyLook(colorLook)
                 local withLook = capture(photo, name, 'look', settings)
                 assert(capture(photo, name, 'look_repeat') == withLook, 'Look readback changed')
+                if isolateColorNoise then
+                    settings.ColorNoiseReduction = 25
+                    local colour = capture(photo, name, 'colour', settings)
+                    assert(capture(photo, name, 'colour_repeat') == colour, 'Color noise readback changed')
+                    settings.ColorNoiseReduction = 0
+                end
                 if monochrome then
                     local gray = capture(photo, name, 'mono', {
-                        CameraProfile = profile, Exposure2012 = lookExposure, ConvertToGrayscale = true, Look = copyLook(monochrome)})
+                        CameraProfile = profile, Exposure2012 = lookExposure, ColorNoiseReduction = 0,
+                        ConvertToGrayscale = true, Look = copyLook(monochrome)})
                     assert(capture(photo, name, 'mono_repeat') == gray, 'Monochrome readback changed')
                     if isolateClarity then
                         local cancelled = capture(photo, name, 'off', {Clarity2012 = -8})

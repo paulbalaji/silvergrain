@@ -570,6 +570,19 @@ class ExposureResponseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exposure"):
             self.measure()
 
+    def test_excludes_colour_noise_exports_as_candidates(self):
+        root = self.zero[0]
+        for stage in ("colour", "colour_repeat"):
+            path = root / stage / "Frame001.tif"
+            path.parent.mkdir()
+            self.write(path, self.base)
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "separate"):
+                exposure_response._separate([], [path])
+            alias = self.root / f"{stage}.tif"
+            os.link(path, alias)
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "separate"):
+                exposure_response._separate([root], [alias])
+
     def test_excludes_aliases_to_other_candidates_or_capture_exports(self):
         for link, target in ((os.symlink, self.before[0]), (os.symlink, self.zero[0] / "mono/Frame001.tif"),
                              (os.link, self.plus[0] / "imported/Frame001.tif")):

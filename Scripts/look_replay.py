@@ -68,6 +68,8 @@ def _check_neutral_inputs(root, manifest, paths, baselines=None):
     if len(supplied) != len(paths):
         raise ValueError("Supply separate neutral images for different frames")
     stages = reference_run.STAGES + ("look", "look_repeat")
+    if manifest.get("isolate_color_noise"):
+        stages += ("colour", "colour_repeat")
     if "monochrome" in manifest:
         stages += ("mono", "mono_repeat")
     if manifest.get("isolate_clarity"):
@@ -81,7 +83,8 @@ def _check_neutral_inputs(root, manifest, paths, baselines=None):
         # A second capture can have identical targets but different inodes.
         for path in (*paths, *baselines):
             folder = path.resolve().parent
-            if folder.name in (*stages, "off", "off_repeat") and (folder.parent / "manifest.json").is_file():
+            if (folder.name in (*stages, "off", "off_repeat", "colour", "colour_repeat")
+                    and (folder.parent / "manifest.json").is_file()):
                 raise ValueError("Supply renders separate from Lightroom captures")
 
     allowed = ("perturbed",) if manifest.get("look_exposure_ev") == 1 else ("neutral", "repeat")

@@ -168,6 +168,9 @@ class LookEffectTests(unittest.TestCase):
             return folder / "Frame001.tif"
 
         neutral = [self.neutral[0], export("neutral"), export("repeat")]
+        for stage in ("colour", "colour_repeat"):
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "two perturbed"):
+                look_effect._check_exposure([neutral[1], export(stage)])
         look = [self.look[0], export("look"), export("look_repeat")]
         self.write(neutral, self.image, self.image)
         self.write(look, self.image + 4000, self.image + 4000)

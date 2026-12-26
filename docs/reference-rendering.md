@@ -960,6 +960,14 @@ separately. Add `--isolate-clarity` to capture Monochrome with Develop
 Clarity at −8 twice at each exposure (`off` and `off_repeat`). Paired
 runs exclude lens sweeps and the 0 EV-only hue chart.
 
+To measure colour noise reduction, add `--isolate-color-noise` to a
+capture with `--color`. Compare `look` (0) with `colour` (25) at the
+same exposure. Both use Adobe Color with sharpening and luminance
+noise reduction at zero. Validation checks `colour.tsv` against the
+recorded controls and requires an exact `colour_repeat`. A flat field
+can stay unchanged. Measure the effect separately from untouched
+import, which can also include sharpening.
+
 On Photography Blog R6 Mark III sample 32 in Classic 16.1 build
 202612111216, process 15.4, all eight controlled repeat pairs matched.
 Both untouched import repeats differed, at 136 and 152 pixels respectively.

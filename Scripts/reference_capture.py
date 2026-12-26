@@ -104,12 +104,14 @@ def adobe_look(path, *, mono):
 
 def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalogue=None,
             look_pair=None, color=None, monochrome=None, reverse_lens_sweep=False,
-            look_plus_one=False, isolate_clarity=False, paired_look=False):
+            look_plus_one=False, isolate_clarity=False, paired_look=False, isolate_color_noise=False):
     if paired_look:
         if reuse_catalogue is None or color is None or monochrome is None or look_pair != "Adobe Color":
             raise ValueError("--paired-look requires --reuse-catalogue, --look-pair 'Adobe Color', --color and --monochrome")
         if look_plus_one or lens_sweep or reverse_lens_sweep:
             raise ValueError("--paired-look excludes --look-plus-one and lens sweeps")
+    if isolate_color_noise and color is None:
+        raise ValueError("--isolate-color-noise requires --color")
     if isolate_clarity and monochrome is None:
         raise ValueError("--isolate-clarity requires --monochrome")
     if look_plus_one and (color is None or monochrome is None):
@@ -160,6 +162,9 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     if monochrome is not None:
         manifest["monochrome"] = mono_sha
         stages.extend(("mono", "mono_repeat"))
+    if isolate_color_noise:
+        manifest["isolate_color_noise"] = True
+        stages.extend(("colour", "colour_repeat"))
     if isolate_clarity:
         manifest["isolate_clarity"] = True
         stages.extend(("off", "off_repeat"))
@@ -193,6 +198,7 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     header += f"local colorLook = {color_look}\n"
     header += f"local monochrome = {mono_look}\n"
     header += f"local isolateClarity = {'true' if isolate_clarity else 'false'}\n"
+    header += f"local isolateColorNoise = {'true' if isolate_color_noise else 'false'}\n"
     header += lens_line(switches) + "\n"
     header += "local outputs = {root" + (", " + quote(str(outputs[1]) + "/") if paired_look else "") + "}\n"
     script = Path(__file__).with_name("reference_capture.lua").read_text()
@@ -215,6 +221,8 @@ if __name__ == "__main__":
                         help="Set Adobe Color explicitly for --look-pair 'Adobe Color' when import uses another Look")
     parser.add_argument("--monochrome", type=Path, metavar="XMP",
                         help="Add a controlled Adobe Monochrome pair using a local profile with --look-pair 'Adobe Color'")
+    parser.add_argument("--isolate-color-noise", action="store_true",
+                        help="Repeat Adobe Color with color noise reduction 25 and sharpening 0")
     parser.add_argument("--isolate-clarity", action="store_true",
                         help="Also export Monochrome twice with Develop Clarity -8 to cancel the profile's +8")
     sweep = parser.add_mutually_exclusive_group()
@@ -227,5 +235,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     prepare(args.root, args.frame, args.lightroom, args.process, lens_sweep=args.lens_sweep,
             reverse_lens_sweep=args.reverse_lens_sweep, look_plus_one=args.look_plus_one,
+            isolate_color_noise=args.isolate_color_noise,
             isolate_clarity=args.isolate_clarity, paired_look=args.paired_look,
             reuse_catalogue=args.reuse_catalogue, look_pair=args.look_pair, color=args.color, monochrome=args.monochrome)

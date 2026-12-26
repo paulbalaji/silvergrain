@@ -76,7 +76,8 @@ def _target(root, index, *, plus, monochrome, without_clarity):
 
 
 def _separate(roots, candidates=()):
-    stages = reference_run.STAGES + ("look", "look_repeat", "mono", "mono_repeat", "off", "off_repeat")
+    stages = reference_run.STAGES + ("look", "look_repeat", "colour", "colour_repeat",
+                                     "mono", "mono_repeat", "off", "off_repeat")
     seen = set()
 
     def check(path):

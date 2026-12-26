@@ -41,7 +41,7 @@ def _check_exposure(paths):
             continue
         if stage in ("neutral", "repeat", "perturbed"):
             settings.add(int(stage == "perturbed"))
-        elif stage in ("off", "off_repeat", "look", "look_repeat", "mono", "mono_repeat"):
+        elif stage in ("off", "off_repeat", "look", "look_repeat", "colour", "colour_repeat", "mono", "mono_repeat"):
             capture = json.loads(manifest.read_text())
             if not isinstance(capture, dict):
                 raise ValueError("Invalid capture manifest")
