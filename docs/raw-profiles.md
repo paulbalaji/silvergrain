@@ -6157,10 +6157,11 @@ illuminant with the two embedded colour matrices, then projects it
 through the matching DCP matrices and restores AnalogBalance. The
 estimated temperatures were 5,333 K, 5,161 K and 5,335 K in camera
 order. The renderer uses each file’s baseline exposure, automatic black
-estimate and fitted SDR response. At 0 EV the neutral and Adobe Color
-renders start compressing highlights at one quarter of the linear
-range. Above that point, blend the gain-dependent response halfway
-toward the fixed shoulder wherever the new response is darker.
+estimate and fitted SDR response. The [current highlight comparison](#compare-iphone-highlight-compression-at-both-exposures)
+covers Adobe Standard and Adobe Color at 0 and +1 EV. The earlier
+0 EV comparison below used a fixed shoulder above one quarter of the
+linear range, blended halfway toward a gain-dependent curve where
+that curve was darker.
 Monochrome keeps the fixed shoulder, as does the separate neutral
 input to the [paired Monochrome replay](reference-rendering.md#check-the-native-iphone-monochrome-baseline).
 
@@ -6379,11 +6380,12 @@ The renderer adds one stop to the DNG baseline before the profile
 tone response. The report keeps the recorded `baselineEV` and the
 requested `exposureEV` separate. For this neutral control, omit both Adobe Looks.
 
-At +1 EV, neutral and Adobe Color use a gain-dependent shoulder after
-the DCP tables and before black adjustment. The fit uses exposure and
+The earlier +1 EV neutral and Adobe Color comparison used a
+gain-dependent shoulder after the DCP tables and before black
+adjustment. The fit used exposure and
 the smallest normalized camera white component. Peak gains on these
-frames ranged from 3.17 to 40.37. Only the fit stops at 40. The curve
-samples inside the RGB range, extends back to the endpoints and keeps
+frames ranged from 3.17 to 40.37. Only the fit stopped at 40. The curve
+sampled inside the RGB range, extended back to the endpoints and kept
 the middle channel's relative position. Mixing three eighths of this
 response with the fixed shoulder reduced missed edges. The full
 replacement lost luminance detail. Monochrome retains the fixed
@@ -6439,7 +6441,8 @@ scoring commands to check RenderPairs directly.
   "$plus/mono/$frame.tif" "$plus/mono_repeat/$frame.tif" --gradients
 ```
 
-The table uses the earlier Monochrome projection before local contrast.
+This table predates the shared highlight curve and uses the earlier
+Monochrome projection before local contrast.
 All 15 control exports matched the earlier capture in RGB16. All six
 profile pairs repeated exactly, with 54 required and 462 additional
 tiles aligned at zero displacement. Each row covers 48,771,072 pixels.
@@ -6466,15 +6469,12 @@ With the highlight curve held fixed, the adjustment reduced pixels
 at ΔE00 ≥ 3 from 6,858 to 4,175 across the three Color frames.
 Of 144 brightness-band gradient checks, 89 improved and 55 tied.
 
-On the same three frames, reversing the camera LookTable and highlight
-compression added 30,853 false luminance edges on Main Color. Instead,
-for bright saturated pixels, sample the table in both orders. Transfer
-five eighths of the hue difference at the rendered channel span, with
-a gradual transition in chroma and saturation. Subtract 255/256 of the
-resulting linear Y change from each channel. Fade the correction near
-zero and limit it to half the available channel headroom to smooth the
-transition to clipped pixels. The correction applies to
-+1 EV neutral and Adobe Color only.
+With the earlier curve, reversing the camera LookTable and highlight
+compression added 30,853 false luminance edges on Main Color. The
+previous +1 EV renderer sampled the table in both orders for neutral
+and Adobe Color. It transferred five eighths of the hue difference
+in bright saturated pixels and compensated for the resulting change
+in linear Y.
 
 This reduced pixels at ΔE00 ≥ 3 from 4,175 to 676 in Color and from
 2,079 to 1,431 in neutral. Each treatment covers 146,313,216 pixels.
@@ -6504,6 +6504,52 @@ See the [Clarity comparison](reference-rendering.md#isolate-the-clarity-built-in
 These are offline results from one public
 scene per lens. See the [separate Apple ProRaw test](#compare-an-untouched-iphone-18-pro-import)
 for untouched imports. Desktop editing remains open.
+
+#### Compare iPhone highlight compression at both exposures
+
+The iPhone 18 Pro profile TIFF and offline renderer now use one
+gain-dependent highlight curve for Adobe Standard and Adobe Color.
+The app exports at 0 EV. The offline comparison also covers +1 EV.
+Use the same DNG, camera DCP and repeated Classic exports as above.
+
+Divide the exposure multiplier by the smallest normalized camera white
+component. Limit this gain to 1.58–40.38 only when fitting the curve.
+Keep the toe linear. Join the inverse fifth-power shoulder to an
+inverse square tail with the same slope. Evaluate the brightest
+channel directly so extrapolation cannot push it past white. Use an
+interior secant to estimate the darkest channel and preserve the
+middle channel’s relative position.
+
+Below a linear peak of 0.5, apply the camera LookTable before
+compression. From 0.5 to 1, gradually move the table after compression
+using the peak of the uncompressed table output. This replaces the
+separate +1 EV hue correction. Black adjustment and the optional Adobe
+Color Look follow the blend. Monochrome and its calibration input
+keep the fixed shoulder.
+
+The same three public rear-camera DNGs at both exposures give
+292,626,432 pixels per profile. Each lens improved mean ΔE00 at both
+exposures. Black and white mismatch counts stayed unchanged.
+
+| Profile | Mean ΔE00 before | Mean ΔE00 after | Pixels ≥3 before | Pixels ≥3 after |
+| --- | ---: | ---: | ---: | ---: |
+| Adobe Standard | 0.458215 | 0.314083 | 1,470 | 0 |
+| Adobe Color | 0.485977 | 0.348122 | 676 | 56 |
+
+All 56 remaining Color errors at ΔE00 ≥3 are on Telephoto at +1 EV.
+Across 585,168,192 adjacent pairs per profile, reversed linear Y
+edges fell from 459 to 114 in Color. In Standard, reversals rose
+from 109 to 155, misses from 5,679 to 5,953 and false edges from
+5,328 to 5,523.
+
+Use [the one-stop response check](../Scripts/exposure_response.py)
+with `--gradients` to compare the change from 0 to +1 EV. Across
+292,584,096 adjacent pairs per profile, errors of at least 1 L* in
+the spatial gradient of that change fell from 634,885 to 108 for
+Adobe Color and from 515,271 to 85 for Adobe Standard.
+
+These are development frames from one shoot. Other scenes, untouched
+imports and desktop Develop edits require separate checks.
 
 ### Compare a reduced GR III preview
 

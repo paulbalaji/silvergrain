@@ -1519,7 +1519,7 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     const status = runProfile(.{
         .response = &response,
         .hue_projection = mono and !replay_source,
-        .sensor = .{ .iphone = if (!mono and !mono_neutral) headroom.PhoneShoulder.init(transform.neutral, @exp2(ev), perturbed) else null },
+        .sensor = .{ .iphone = if (!mono and !mono_neutral) headroom.PhoneShoulder.init(transform.neutral, @exp2(ev)) else null },
         .look = look,
         .treatment = if (mono) .monochrome else .prophoto,
         .camera = frame,

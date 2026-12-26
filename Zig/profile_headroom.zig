@@ -168,35 +168,39 @@ pub fn develop(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Ta
 pub const PhoneShoulder = struct {
     knee: f64,
     width: f64,
-    inset: f64,
+    join: f64,
 
-    pub fn init(neutral: RGB, ramp: f64, perturbed: bool) PhoneShoulder {
-        // The measured peak gains at 0 and +1 EV range from 1.59 to 40.37.
-        // Limit the fit, leaving the actual exposure gain untouched.
-        const peak = @min(40, ramp / @min(neutral[0], neutral[1], neutral[2]));
-        const knee = if (perturbed) 0.2 + peak / 512 else 0.25;
-        return .{ .knee = knee, .width = 1 - knee + 0.625 / (peak * peak), .inset = if (perturbed) @min(0.5, 2 / peak) else 0 };
+    pub fn init(neutral: RGB, ramp: f64) PhoneShoulder {
+        // Fit to the measured range of white-balanced gains without
+        // limiting the exposure applied to the actual camera samples.
+        const gain = std.math.clamp(ramp / @min(neutral[0], neutral[1], neutral[2]), 1.58, 40.38);
+        const square = gain * gain;
+        const fourth = square * square;
+        const knee = 0.2 + gain / 640 + (5.0 / 16.0) / fourth;
+        return .{
+            .knee = knee,
+            .width = 1 - knee + 0.5 / square + 3 / fourth,
+            .join = gain / 2 / @sqrt(@sqrt(1 + fourth / 625)),
+        };
     }
 
     fn eval(self: PhoneShoulder, x: f64) f64 {
         if (x <= self.knee) return x;
-        // The inverse fifth power starts at unit slope, with a slower
-        // approach to white than the exponential patch curve.
+        if (x > self.join) {
+            // Continue the inverse fifth power at the same slope and
+            // approach white asymptotically instead of clipping.
+            const u = 1 + (self.join - self.knee) / (5 * self.width);
+            const fifth = u * u * u * u * u;
+            const room = 1 - self.knee - self.width * (1 - 1 / fifth);
+            const v = 1 + (x - self.join) / (fifth * u * 2 * room);
+            return 1 - room / (v * v);
+        }
         const t = 1 / (1 + (x - self.knee) / (5 * self.width));
         const square = t * t;
-        const target = self.knee + self.width * (1 - square * square * t);
-        return @min(1, target);
-    }
-
-    // At 0 EV avoid lifting the exposed peak above the fixed response.
-    // The upper tail already approaches sensor white on the lower gains.
-    fn standard(self: PhoneShoulder, x: f64) f64 {
-        const fixed = shoulder(0.5, x);
-        return fixed + 0.5 * @min(0, self.eval(x) - fixed);
+        return self.knee + self.width * (1 - square * square * t);
     }
 
     fn apply(self: PhoneShoulder, rgb: RGB) RGB {
-        if (self.inset == 0) return curves.applyTone(rgb, self, standard);
         const lo = @min(rgb[0], rgb[1], rgb[2]);
         const hi = @max(rgb[0], rgb[1], rgb[2]);
         if (hi <= self.knee) return rgb;
@@ -205,60 +209,37 @@ pub const PhoneShoulder = struct {
         for (rgb) |c| {
             if (c > lo and c < hi) t = (c - lo) / span;
         }
-        // Sample slightly inside the channel range, then extend that
-        // secant back to the endpoints. Reduce the inset above 4x gain.
-        const weight = self.inset * t * (1 - t);
+        // Lift the low channel along the interior secant. Limit the
+        // inset in bright colours so they keep their saturation.
+        const inset = (7.0 / 16.0) * @min(1, 0.5 / hi);
+        const weight = inset * t * (1 - t);
         const left = weight * (1 - t);
         const right = weight * t;
         const a = self.eval(lo + left * span);
         const b = self.eval(hi - right * span);
         const slope = (b - a) / (1 - weight);
-        // A full replacement loses luminance edges. Retain five eighths
-        // of the fixed shoulder and the original middle-channel fraction.
-        const blend = 3.0 / 8.0;
-        const dark = (1 - blend) * shoulder(0.5, lo) + blend * @max(0, a - left * slope);
-        const light = (1 - blend) * shoulder(0.5, hi) + blend * @min(1, b + right * slope);
+        const dark = @max(0, a - left * slope);
+        // Extrapolating the bright end can overshoot white and then
+        // darken as exposure increases. Use the curve directly here.
+        const light = self.eval(hi);
         var result: RGB = undefined;
         for (&result, rgb) |*out, c| out.* = if (c == hi) light else dark + (light - dark) * ((c - lo) / span);
         return result;
     }
 
-    pub const Sample = struct {
-        linear: RGB,
-        alternate: ?RGB = null,
-        weight: f64 = 0,
-    };
-
-    fn fade(x: f64) f64 {
-        const t = std.math.clamp(x, 0, 1);
-        return t * t * (3 - 2 * t);
-    }
-
-    fn hueWeight(rgb: RGB) f64 {
-        const peak = @max(rgb[0], rgb[1], rgb[2]);
-        const span = peak - @min(rgb[0], rgb[1], rgb[2]);
-        // Fade in over the measured high-chroma range. Near white a
-        // large absolute span alone can still select low saturation.
-        if (span <= 0.5625) return 0;
-        return fade((span - 0.5625) / 0.1875) * fade((span / peak - 0.625) / 0.125);
-    }
-
-    pub fn render(self: PhoneShoulder, transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table) !Sample {
+    pub fn render(self: PhoneShoulder, transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table) !RGB {
         const raw = try beforeLook(transform, camera, ramp, null, false);
-        const rgb = try finishExposure(raw, look, false);
-        const primary = Sample{ .linear = self.apply(rgb) };
-        const table = look orelse return primary;
-        if (self.inset == 0) return primary;
-        // With a one-stop lift the LookTable can rotate saturated highlights
-        // too far. Sample it at the compressed value for a second hue estimate.
-        const weight = hueWeight(rgb);
-        if (weight == 0) return primary;
-        // Fade out over the last saturation interval of the measured
-        // eight-node table. Never feed signed channels to the alternate.
-        const low = @min(raw[0], raw[1], raw[2]);
-        if (low <= 0) return primary;
-        const strength = weight * fade(7 * low / @max(raw[0], raw[1], raw[2]));
-        return .{ .linear = primary.linear, .alternate = maps.apply(table, self.apply(raw)), .weight = strength };
+        const mapped_rgb = try finishExposure(raw, look, false);
+        var result = self.apply(mapped_rgb);
+        // In the last stop before white, move the DCP LookTable after
+        // compression. Use the uncompressed table output for the fade.
+        const peak = @max(mapped_rgb[0], mapped_rgb[1], mapped_rgb[2]);
+        if (peak <= 0.5) return result;
+        const late = try finishExposure(self.apply(raw), look, true);
+        const t = @min(1, (peak - 0.5) * 2);
+        const weight = t * t * (3 - 2 * t);
+        for (&result, late) |*v, other| v.* += weight * (other - v.*);
+        return result;
     }
 };
 
@@ -487,16 +468,44 @@ test "extended shoulder is tangent to the final patch and still reaches white" {
     try std.testing.expectEqual(1.0, last);
 }
 
-test "iPhone plus one holds the toe and rolls equal channels toward white" {
-    const curve = PhoneShoulder.init(.{ 0.75, 1, 0.875 }, 3, true);
+test "iPhone moves the DCP LookTable after the shoulder across the last stop of its output" {
+    const forward = [9]f64{
+        0.7977791548308091, 0.13521341573664958, 0.03130310586210897,
+        0.288,              0.7119,              0.0001,
+        0,                  0,                   0.8251046025104602,
+    };
+    const p = dcp.Profile{ .model = "Test", .matrix1 = forward, .forward1 = forward };
+    const transform = try probe.Transform.init(p, "Test", 5000, @splat(1));
+    const gain = 4;
+    const curve = PhoneShoulder.init(transform.neutral, gain);
+    // The table halves saturated blue. A peak of 1.25 therefore gives
+    // a fade coordinate of 0.25 and a smoothstep weight of 5/32.
+    const table = fixture(1, 0.5);
+    const peaks = [_]f64{ 0.75, 1, 1.25, 1.5, 2, 3 };
+    const weights = [_]f64{ 0, 0, 5.0 / 32.0, 0.5, 1, 1 };
+    for (peaks, weights) |peak, weight| {
+        const pixel = RGB{ 0, 0, peak / gain };
+        const early = curve.eval(peak / 2);
+        const late = curve.eval(peak) / 2;
+        const rgb = try curve.render(transform, pixel, gain, table);
+        try std.testing.expectApproxEqAbs(early + weight * (late - early), rgb[2], 1e-12);
+        const plain = try curve.render(transform, pixel, gain, null);
+        try std.testing.expectApproxEqAbs(curve.eval(peak), plain[2], 1e-12);
+    }
+}
+
+test "iPhone shoulder holds the toe and rolls equal channels toward white" {
+    const curve = PhoneShoulder.init(.{ 0.75, 1, 0.875 }, 3);
     const shadow: RGB = .{ 0, 0.15, curve.knee };
     try std.testing.expectEqual(shadow, curve.apply(shadow));
     const mid = curve.apply(@splat(0.7));
-    for (mid) |v| try std.testing.expectApproxEqAbs(0.6133044836177226, v, 1e-14);
+    for (mid) |v| try std.testing.expectApproxEqAbs(0.564416710885008, v, 1e-14);
 
-    const high = PhoneShoulder.init(@splat(1), 40, true);
-    try std.testing.expectEqual(high, PhoneShoulder.init(.{ 0.8, 1, 1 }, 36, true));
-    for ([_]PhoneShoulder{ curve, high }) |fit| {
+    const low = PhoneShoulder.init(@splat(1), 1.58);
+    try std.testing.expectEqual(low, PhoneShoulder.init(@splat(1), 1));
+    const high = PhoneShoulder.init(@splat(1), 40.38);
+    try std.testing.expectEqual(high, PhoneShoulder.init(.{ 0.8, 1, 1 }, 36));
+    for ([_]PhoneShoulder{ low, curve, high }) |fit| {
         var previous: f64 = 0;
         for (0..4097) |i| {
             const x = @as(f64, @floatFromInt(i)) / 64;
@@ -509,8 +518,8 @@ test "iPhone plus one holds the toe and rolls equal channels toward white" {
     }
 }
 
-test "iPhone plus one preserves the middle channel fraction, ties and ordering" {
-    const curve = PhoneShoulder.init(@splat(1), 4, true);
+test "iPhone shoulder preserves the middle channel fraction, ties and ordering" {
+    const curve = PhoneShoulder.init(@splat(1), 4);
     for ([_]RGB{ .{ 0.4, 0.9, 2.4 }, .{ 0.3, 0.3, 0.85 }, .{ 0.4, 0.6, 0.6 } }) |input| {
         const out = curve.apply(input);
         const t = (input[1] - input[0]) / (input[2] - input[0]);
@@ -519,60 +528,32 @@ test "iPhone plus one preserves the middle channel fraction, ties and ordering" 
         try std.testing.expectEqual(RGB{ out[2], out[0], out[1] }, curve.apply(.{ input[2], input[0], input[1] }));
         try std.testing.expectEqual(RGB{ out[1], out[0], out[2] }, curve.apply(.{ input[1], input[0], input[2] }));
     }
-    const expected: RGB = .{ 0.4141361612842593, 0.5393810186308243, 0.9151155906705195 };
+    const expected: RGB = .{ 0.3882120638166694, 0.5244881589824363, 0.9333164444797368 };
     const sample = curve.apply(.{ 0.4, 0.9, 2.4 });
     for (sample, expected) |v, ref| try std.testing.expectApproxEqAbs(ref, v, 1e-14);
 }
 
-test "iPhone zero EV limits compression to the darker response, including at high baseline gain" {
-    const wide = PhoneShoulder.init(@splat(1), 1.7, false);
-    const main = PhoneShoulder.init(@splat(1), 20, false);
-    const plus_one = PhoneShoulder.init(@splat(1), 20, true);
-    for ([_]PhoneShoulder{ wide, main }) |curve| {
-        const toe: RGB = .{ 0, 0.25, 0.125 };
-        try std.testing.expectEqual(toe, curve.apply(toe));
-        var previous: f64 = 0;
-        for (0..4097) |i| {
-            const x = @as(f64, @floatFromInt(i)) / 128;
-            const out = curve.apply(@splat(x));
-            try std.testing.expect(out[0] >= previous and out[0] <= shoulder(0.5, x));
-            previous = out[0];
+test "iPhone shoulder joins the toe and highlight tail without a slope change" {
+    const step = 1e-5;
+    for ([_]f64{ 1.58, 4, 20, 40.38 }) |gain| {
+        const fit = PhoneShoulder.init(@splat(1), gain);
+        for ([_]f64{ fit.knee, fit.join }) |x| {
+            // One-sided second-order differences avoid comparing the
+            // curvature of adjacent segments at the join.
+            const left = (3 * fit.eval(x) - 4 * fit.eval(x - step) + fit.eval(x - 2 * step)) / (2 * step);
+            const right = (-3 * fit.eval(x) + 4 * fit.eval(x + step) - fit.eval(x + 2 * step)) / (2 * step);
+            try std.testing.expect(left > 0);
+            try std.testing.expectApproxEqAbs(left, right, 1e-6);
+        }
+        // A secant extrapolated at the bright end could exceed white
+        // and reverse direction as the peak continued to increase.
+        var last: f64 = 0;
+        for (0..1025) |i| {
+            const peak = 1 + @as(f64, @floatFromInt(i)) / 32;
+            const out = fit.apply(.{ 0.05, peak / 2, peak });
+            try std.testing.expect(out[2] >= last and out[2] < 1);
+            try std.testing.expectEqual(fit.eval(peak), out[2]);
+            last = out[2];
         }
     }
-    const mid: RGB = @splat(0.5);
-    try std.testing.expect(main.apply(mid)[0] < wide.apply(mid)[0]);
-    try std.testing.expect(main.apply(mid)[0] != plus_one.apply(mid)[0]);
-    try std.testing.expectEqual(shoulder(0.5, 2), wide.apply(@splat(2))[0]);
-}
-
-test "iPhone hue correction needs both high chroma and high saturation" {
-    const weight = PhoneShoulder.hueWeight;
-    try std.testing.expectEqual(0, weight(@splat(0)));
-    try std.testing.expectEqual(0, weight(.{ 0.625, 0.25, 0.0625 }));
-    try std.testing.expectEqual(0, weight(.{ 2, 1, 0.75 }));
-    try std.testing.expectEqual(0.5, weight(.{ 2, 0.625, 1 }));
-    try std.testing.expectEqual(0.5, weight(.{ 0.09375, 0.75, 0.5 }));
-    try std.testing.expectEqual(1, weight(.{ 0.25, 0.5, 1 }));
-}
-
-test "iPhone alternate samples the LookTable after compression only at plus one" {
-    const forward = [9]f64{ 0.7977, 0.1352, 0.0313, 0.2880, 0.7119, 0.0001, 0, 0, 0.8249 };
-    const p = dcp.Profile{ .model = "Test", .matrix1 = forward, .forward1 = forward };
-    const t = try probe.Transform.init(p, "Test", 5000, @splat(1));
-    const pixel = RGB{ 0.75, 0.25, 0.1 };
-    const gain = 2;
-    const zero = PhoneShoulder.init(t.neutral, gain, false);
-    const plus = PhoneShoulder.init(t.neutral, gain, true);
-    const table = fixture(1, 0.75);
-    try std.testing.expect((try zero.render(t, pixel, gain, table)).alternate == null);
-    try std.testing.expect((try plus.render(t, pixel, gain, null)).alternate == null);
-    const result = try plus.render(t, pixel, gain, table);
-    const raw = try exposed(t, pixel, gain, null, null, false);
-    try std.testing.expectEqual(plus.apply(try exposed(t, pixel, gain, table, null, false)), result.linear);
-    try std.testing.expectEqual(maps.apply(table, plus.apply(raw)), result.alternate.?);
-    try std.testing.expect(result.weight > 0);
-    const near = try plus.render(t, .{ 0.75, 0.25, 0.001 }, gain, table);
-    try std.testing.expect(near.weight >= 0 and near.weight < 0.001);
-    const signed = try plus.render(t, .{ 0.75, 0.25, -0.1 }, gain, table);
-    try std.testing.expect(signed.alternate == null);
 }

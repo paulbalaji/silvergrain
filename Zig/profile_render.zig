@@ -115,38 +115,9 @@ pub fn applyLook(look: enhanced.Look, samples: *const Response, linear: RGB) RGB
     return look.finish(curves.applyTone(mapped, samples, lookup));
 }
 
-// Blend toward the alternate hue at the original channel span. This can
-// soften chroma across hue sectors. Taking the alternate endpoints or
-// changing hue before the tone curve loses fine edges.
-fn phoneHue(original: RGB, alternate: RGB, weight: f64) RGB {
-    if (scene.atEndpoint(original)) return original;
-    const low = @min(original[0], original[1], original[2]);
-    const span = @max(original[0], original[1], original[2]) - low;
-    const base = @min(alternate[0], alternate[1], alternate[2]);
-    const range = @max(alternate[0], alternate[1], alternate[2]) - base;
-    if (span == 0 or range <= 0) return original;
-    var delta: RGB = undefined;
-    for (&delta, original, alternate) |*d, a, b| d.* = span * ((b - base) / range) - (a - low);
-    // Retain a small fraction of the luminance change. Locking it
-    // completely raises RGB16 edge errors on the measured +1 EV set.
-    const shift = (255.0 / 256.0) * scene.luminance(delta);
-    // A hard fallback at the gamut boundary makes a smooth hue ramp
-    // jump. Taper all three channels together as either endpoint nears.
-    const room = @min(low, 1 - @max(original[0], original[1], original[2]));
-    const change = @max(@abs(delta[0] - shift), @abs(delta[1] - shift), @abs(delta[2] - shift));
-    if (change == 0) return original;
-    const strength = @min((5.0 / 8.0) * weight, 0.5 * room / change);
-    var result: RGB = undefined;
-    for (&result, original, delta) |*v, a, d| v.* = a + strength * (d - shift);
-    return if (scene.atEndpoint(result)) original else result;
-}
-
-pub fn developPhone(sample: headroom.PhoneShoulder.Sample, black: f64, samples: *const Response, look: ?enhanced.Look) RGB {
-    const linear = adjustBlack(sample.linear, black);
-    const primary = if (look) |l| applyLook(l, samples, linear) else curves.applyTone(linear, samples, lookup);
-    const other = adjustBlack(sample.alternate orelse return primary, black);
-    // Both tone curves preserve the middle channel fraction.
-    return phoneHue(primary, if (look) |l| l.map(other) else other, sample.weight);
+pub fn developPhone(sample: RGB, black: f64, samples: *const Response, look: ?enhanced.Look) RGB {
+    const linear = adjustBlack(sample, black);
+    return if (look) |l| applyLook(l, samples, linear) else curves.applyTone(linear, samples, lookup);
 }
 
 pub const SensorGuide = struct {
@@ -395,7 +366,7 @@ export fn sg_profile_render(
     // The 5D IV patch fit describes sensor headroom at baseline. Apply the
     // extra stop to the scene and black point but leave its lookup unchanged.
     const patch_ramp = if (canon_plus_one) ramp * 0.5 else ramp;
-    const phone = if (is_phone) headroom.PhoneShoulder.init(transform.neutral, ramp, mode == .iphone_plus_one) else null;
+    const phone = if (is_phone) headroom.PhoneShoulder.init(transform.neutral, ramp) else null;
     const patch = if (preserve and mode != .fixed and !is_phone) headroom.PatchShoulder.init(transform.neutral, patch_ramp) catch return 8 else null;
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)
@@ -497,35 +468,26 @@ test "automatic black fades with peak and leaves highlights intact" {
     try std.testing.expectEqual(highlight, adjustBlack(highlight, black));
 }
 
-test "iPhone hue transfer limits the luminance change after tone" {
-    const a = RGB{ 0.75, 0.5, 0.25 };
-    const b = RGB{ 0.9, 0.3, 0.1 };
-    const result = phoneHue(a, b, 1);
-    const delta = RGB{ 0, -0.125, 0 };
-    try std.testing.expectApproxEqAbs(0.5, result[0] - result[2], 1e-14);
-    try std.testing.expectApproxEqAbs(0.25 - 0.625 * 0.125, result[1] - result[2], 1e-14);
-    try std.testing.expectApproxEqAbs(scene.luminance(a) + 0.625 * scene.luminance(delta) / 256, scene.luminance(result), 1e-14);
-    try std.testing.expectEqual(a, phoneHue(a, b, 0));
-    try std.testing.expectEqual(a, phoneHue(a, @splat(0.5), 1));
-    const gray: RGB = @splat(0.5);
-    try std.testing.expectEqual(gray, phoneHue(gray, b, 1));
-    const clipped = RGB{ 1, 0.5, 0.25 };
-    try std.testing.expectEqual(clipped, phoneHue(clipped, b, 1));
-    const bright = RGB{ 0.99, 0.75, 0.1 };
-    const limited = phoneHue(bright, b, 1);
-    try std.testing.expect(limited[0] > bright[0]);
-    for (limited, bright) |v, source| try std.testing.expect(@abs(v - source) <= 0.005000000001);
-    const cross = phoneHue(.{ 0.65, 0.55, 0.35 }, .{ 0.55, 0.65, 0.35 }, 1);
-    try std.testing.expect(cross[1] > cross[0] and cross[1] - cross[2] < 0.3);
-}
+test "iPhone applies black before the response and the optional enhanced Look" {
+    var response: Response = undefined;
+    sg_fitted_response(&response);
+    const pixel: RGB = .{ 0, 0, 0.125 };
+    const black: f64 = 1.0 / 256.0;
+    const adjusted = pixel[2] - black / 4;
+    const neutral = developPhone(pixel, black, &response, null);
+    try std.testing.expectEqual(lookup(&response, adjusted), neutral[2]);
 
-test "iPhone high chroma hue correction fades continuously toward clipping" {
-    const target = RGB{ 0.9, 0.3, 0.1 };
-    var previous = phoneHue(.{ 0.8, 0.75, 0.1 }, target, 1);
-    for (1..2001) |i| {
-        const peak = 0.8 + 0.0001 * @as(f64, @floatFromInt(i));
-        const result = phoneHue(.{ peak, 0.75, 0.1 }, target, 1);
-        for (previous, result) |a, b| try std.testing.expect(@abs(a - b) < 0.0002);
-        previous = result;
-    }
+    // Halve saturated blue before the fitted response, then apply
+    // an identity point curve in encoded coordinates.
+    const endian = @import("builtin").cpu.arch.endian();
+    const entries = [_]f32{ 0, 1, 1, 0, 1, 0.5 };
+    const points = [_]f32{ 0, 0, 1, 1 };
+    const look = enhanced.Look{
+        .table = .{ .hues = 1, .sats = 2, .vals = 1, .srgb = false, .bytes = std.mem.sliceAsBytes(&entries), .endian = endian },
+        .curve = try curves.Curve.init(std.testing.allocator, .{ .bytes = std.mem.sliceAsBytes(&points), .endian = endian }),
+        .mode = .iphone,
+    };
+    defer look.curve.deinit(std.testing.allocator);
+    const color = developPhone(pixel, black, &response, look);
+    try std.testing.expectApproxEqAbs(lookup(&response, adjusted / 2), color[2], 1e-12);
 }
