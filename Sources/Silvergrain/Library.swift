@@ -210,6 +210,10 @@ final class Library {
     var checkingOriginals = false
     private(set) var originalRevision = 0
 
+    // Retry a preview when its original comes back, not on every check while
+    // it is still unavailable.
+    func revision(for photo: Photo) -> Int { issue(for: photo) == nil ? originalRevision : 0 }
+
     func issue(for photo: Photo) -> OriginalIssue? { originalIssues[photo.url] }
 
     func showOriginalIssues(_ issues: [URL: OriginalIssue]) {
@@ -277,7 +281,7 @@ final class Library {
         self.catalogue = catalogue
         viewer = Imaging(previews: catalogue.previews)
         worker = Imaging(previews: catalogue.previews)
-        photos = try catalogue.load()
+        photos = try catalogue.loadUpdated()
         trackedFolders = try catalogue.trackedFolders()
         savedFilters = try catalogue.savedFilters()
         index()

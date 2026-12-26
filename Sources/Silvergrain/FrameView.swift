@@ -11,7 +11,7 @@ struct FrameView: View {
     var clipping = false
     var cropEditor: Library?
     var sampling: ((CGPoint) -> Void)?
-    @ViewState private var rendered: (request: Request, image: CGImage)?
+    @ViewState private var rendered: (request: Request, image: CGImage, outdated: Bool, revision: Int)?
     @ViewState private var failure: (request: Request, revision: Int, reason: String)?
     @ViewState private var loading: Request?
 
@@ -48,7 +48,8 @@ struct FrameView: View {
         let request = Request(path: photo.id, digest: photo.digest, edge: edge,
                               originalRevision: photo.retryPreviewOnReconnect(edge: edge, original: before) ? originalRevision : 0,
                               before: before, edits: before ? Edits() : photo.edits)
-        let ready = rendered?.request == request ? rendered?.image
+        let outdated = rendered?.request == request && rendered?.outdated == true && rendered?.revision != originalRevision
+        let ready = outdated ? nil : rendered?.request == request ? rendered?.image
             : engine.cachedPreview(photo, edge: edge, original: before)
         // Keep the last complete edit until its replacement arrives. Across
         // selections, use only the new photograph's matching filmstrip pixels.
@@ -57,7 +58,7 @@ struct FrameView: View {
         let failed = failure?.request == request ? failure : nil
         let retry = photo.retryFailedThumbnail(edge: edge, failedAt: failed?.revision, revision: originalRevision)
         let error = retry ? nil : failed?.reason
-        let task = retry ? Work.retry(request, originalRevision) : work(request, ready: ready != nil)
+        let task = retry || outdated ? Work.retry(request, originalRevision) : work(request, ready: ready != nil)
 
         #if TIMING
         let input = WindowTiming.input
@@ -98,13 +99,20 @@ struct FrameView: View {
                         } catch { /* The frame arrived or the request changed. */ }
                     }
             }
+            if error == nil, rendered?.request.sameSource(as: request) == true, rendered?.outdated == true {
+                Label("Preview out of date", systemImage: "clock.arrow.circlepath")
+                    .font(.system(size: 11)).foregroundStyle(.orange)
+                    .padding(4).background(.black.opacity(0.65))
+                    .help("Silvergrain can’t read the original, so this preview may differ from your export. Reconnect the original to update it.")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(4)
+            }
             if let error {
                 Label("Preview unavailable", systemImage: "exclamationmark.triangle")
                     .padding(4).background(.black.opacity(0.65)).help(error)
             }
         }
         .task(id: task, priority: edge == 2048 ? .userInitiated : .medium) {
-            guard error == nil, rendered?.request != request else { return }
+            guard error == nil, outdated || rendered?.request != request else { return }
             loading = nil
             #if TIMING
             let requested = CACurrentMediaTime()
@@ -115,21 +123,21 @@ struct FrameView: View {
             }
             #endif
             do {
-                let result: CGImage
-                if let ready { result = ready }
+                let result: Imaging.Preview
+                if let ready { result = (ready, false) }
                 else {
                     // Keep Navigator from starting a second RAW decode during a drag.
                     if edge == 512, photo.isRaw, request.edits.exposure != 0, retained != nil {
                         try await Task.sleep(for: .milliseconds(100))
                     }
-                    result = try await engine.preview(photo, edge: edge, original: before)
+                    result = try await engine.load(photo, edge: edge, original: before)
                 }
                 try Task.checkCancellation()
                 #if TIMING
                 if ready == nil { WindowTiming.rendered(result, edge: edge, input: input, requested: requested) }
                 #endif
                 failure = nil
-                rendered = (request, result)
+                rendered = (request, result.image, result.outdated, originalRevision)
             } catch {
                 if !Task.isCancelled { failure = (request, originalRevision, error.localizedDescription) }
             }

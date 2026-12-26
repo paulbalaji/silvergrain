@@ -31,7 +31,7 @@ struct DetailPanel: View {
             if zoom {
                 Color(white: 0.13).aspectRatio(1, contentMode: .fit)
                     .overlay {
-                        FrameView(engine: lib.viewer, photo: photo, edge: 2048, originalRevision: lib.originalRevision)
+                        FrameView(engine: lib.viewer, photo: photo, edge: 2048, originalRevision: lib.revision(for: photo))
                             .frame(width: layout.detailMagnified, height: layout.detailMagnified)
                     }
                     .clipped().border(.black).padding(.horizontal, layout.detailInset).padding(.bottom, 10)

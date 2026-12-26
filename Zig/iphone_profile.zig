@@ -96,6 +96,14 @@ pub const Profile = struct {
         };
     }
 
+    pub fn clone(self: Profile, allocator: std.mem.Allocator) !Profile {
+        var copy = self;
+        copy.grid = try allocator.dupe(f32, self.grid);
+        errdefer allocator.free(copy.grid);
+        copy.curve.knots = try allocator.dupe(@TypeOf(self.curve.knots[0]), self.curve.knots);
+        return copy;
+    }
+
     pub fn deinit(self: Profile, allocator: std.mem.Allocator) void {
         allocator.free(self.grid);
         self.curve.deinit(allocator);
@@ -158,6 +166,19 @@ fn readFixture(data: []const u8) !Profile {
     const root = try dng.Ifd.init(data, .big, 8);
     const raw = try dng.Ifd.init(data, .big, 26);
     return Profile.fromTags(std.testing.allocator, root, raw, 1);
+}
+
+pub fn testProfile(comptime quadratic: bool) !Profile {
+    const data = try fixture();
+    defer std.testing.allocator.free(data);
+    if (quadratic) {
+        for (0..points) |i| {
+            const x = @as(f32, @floatFromInt(i)) / (points - 1);
+            putFloat(data[tone_offset + 8 * i + 4 ..], x * x);
+        }
+    }
+    for (0..samples) |i| putFloat(data[map_offset + 64 + 4 * i ..], 1);
+    return readFixture(data);
 }
 
 test "Apple profile rotates the grid, interpolates all axes and preserves unbounded RGB" {

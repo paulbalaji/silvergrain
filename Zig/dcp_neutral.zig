@@ -204,6 +204,98 @@ fn isotherm(kelvin: f64) !Isotherm {
     return error.InvalidTemperature;
 }
 
+fn signedTint(kelvin: f64, xyz: Vector) !f64 {
+    const line = try isotherm(kelvin);
+    const denominator = xyz[0] + 15 * xyz[1] + 3 * xyz[2];
+    const du = 4 * xyz[0] / denominator - line.u;
+    const dv = 6 * xyz[1] / denominator - line.v;
+    return -3000 * (du * line.du + dv * line.dv);
+}
+
+pub fn asShot(p: dcp.Profile, neutral: Vector) ![2]f64 {
+    const kelvin = try infer(p, neutral);
+    const target = try calibrationAt(p, kelvin);
+    return .{ kelvin, try signedTint(kelvin, try solveLinear(target, neutral)) };
+}
+
+fn calibrationAt(p: dcp.Profile, kelvin: f64) !Matrix {
+    const first = try calibration(p.matrix1);
+    const second = if (p.matrix2) |m| try calibration(m) else first;
+    return interpolate(first, second, try weight(p, kelvin));
+}
+
+fn whiteXYZ(kelvin: f64, tint: f64) !Vector {
+    const line = try isotherm(kelvin);
+    const u = line.u - tint / 3000 * line.du;
+    const v = line.v - tint / 3000 * line.dv;
+    return .{ 1.5 * u / v, 1, 2 / v - 0.5 * u / v - 5 };
+}
+
+pub fn sliderPosition(k: f64, tint: f64) [2]f64 {
+    return .{ std.math.clamp(k, 2000, 50000), std.math.clamp(tint, -150, 150) };
+}
+
+// Blend gains from the exact capture to the bounded white eight slider
+// steps away in the selected direction. Using one endpoint along each
+// ray keeps the first moves linear even for a nearly zero cone response.
+pub fn slider(shot: [2]f64, selected: [2]f64) struct { [2]f64, f64 } {
+    const k, const t = sliderPosition(shot[0], shot[1]);
+    const dk = selected[0] - k;
+    const dt = selected[1] - t;
+    const mix = @min(1, @sqrt(dk * dk / (25 * 25) + dt * dt) / 8);
+    const target = if (mix == 0 or mix == 1) selected else sliderPosition(k + dk / mix, t + dt / mix);
+    return .{ target, mix };
+}
+
+// A warm isotherm can cross Z = 0. Keep moving along the edge at the
+// requested X/Y instead of freezing every channel at the crossing.
+fn sliderXYZ(kelvin: f64, tint: f64) !Vector {
+    if (!(kelvin >= 2000 and kelvin <= 50000 and @abs(tint) <= 150)) return error.InvalidTemperature;
+    var xyz = try whiteXYZ(kelvin, tint);
+    xyz[2] = @max(0, xyz[2]);
+    return xyz;
+}
+
+// Limit the spread to four stops in the space where we divide. A
+// positive XYZ alone does not guarantee a positive Bradford response.
+fn boundedResponse(response: Vector) !Vector {
+    const peak = @max(response[0], response[1], response[2]);
+    if (peak <= 0) return error.InvalidNeutral;
+    // Round the knee over half the floor so adjacent slider positions
+    // cross it with a continuous slope. Leave larger responses exact.
+    const floor = peak / 16;
+    const width = floor / 2;
+    var result = response;
+    for (&result) |*v| {
+        if (!std.math.isFinite(v.*)) return error.InvalidNeutral;
+        const offset = @max(0, v.* - (floor - width / 2));
+        if (offset < width) v.* = floor + offset * offset / (2 * width);
+    }
+    return result;
+}
+
+pub fn custom(p: dcp.Profile, kelvin: f64, tint: f64, analog: Vector) !Vector {
+    const xyz = try sliderXYZ(kelvin, tint);
+    var camera = multiply(try calibrationAt(p, kelvin), xyz);
+    for (&camera, analog) |*v, gain| v.* *= gain;
+    return matrix.cameraWhite(try boundedResponse(camera));
+}
+
+test "custom RAW white round trips dual illuminants and signed tint" {
+    for ([_]f64{ 2856, 4000, 6504 }) |k| {
+        const neutral = try custom(dual_fixture, k, 0, @splat(1));
+        try std.testing.expectApproxEqAbs(k, try infer(dual_fixture, neutral), 1);
+        const green = try custom(dual_fixture, k, -20, @splat(1));
+        const magenta = try custom(dual_fixture, k, 20, @splat(1));
+        try std.testing.expect(green[0] / green[1] > magenta[0] / magenta[1]);
+    }
+    // Even beyond Z = 0 the red/green balance should keep moving.
+    const warm = try custom(dual_fixture, 2000, 50, @splat(1));
+    const end = try custom(dual_fixture, 2000, 150, @splat(1));
+    try std.testing.expect(warm[0] / warm[1] > end[0] / end[1]);
+    try std.testing.expectError(error.InvalidTemperature, custom(dual_fixture, 5000, std.math.nan(f64), @splat(1)));
+}
+
 fn iphoneWhite(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog: Vector, comptime rounded: bool) ![4]f64 {
     if (!std.mem.eql(u8, p.model, model)) return error.WrongModel;
     for (iphone_models) |expected| {
@@ -222,8 +314,7 @@ fn iphoneWhite(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog
     const first = try calibration(a);
     const second = try calibration(d65);
     var kelvin = try dualTemperature(p, white, first, second);
-    var share = try weight(p, kelvin);
-    var xyz = try solveLinear(interpolate(first, second, share), white);
+    var xyz = try solveLinear(interpolate(first, second, try weight(p, kelvin)), white);
     for (xyz) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
 
     // A valid embedded white just inside the last line can snap to 1650 K.
@@ -231,25 +322,16 @@ fn iphoneWhite(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog
     const snapped_kelvin = 50 * @round(kelvin / 50);
     if (rounded and 1e6 / snapped_kelvin <= lines[lines.len - 1][0]) {
         // Measure signed tint in CIE 1960 uv at the unrounded temperature.
-        const line = try isotherm(kelvin);
-        const denominator = xyz[0] + 15 * xyz[1] + 3 * xyz[2];
-        const du = 4 * xyz[0] / denominator - line.u;
-        const dv = 6 * xyz[1] / denominator - line.v;
-        const tint = @round(-3000 * (du * line.du + dv * line.dv));
+        const tint = @round(try signedTint(kelvin, xyz));
 
         // Rebuild XYZ at the rounded settings and update the DCP weight too.
         kelvin = snapped_kelvin;
-        share = try weight(p, kelvin);
-        const snapped = try isotherm(kelvin);
-        const u = snapped.u - tint / 3000 * snapped.du;
-        const v = snapped.v - tint / 3000 * snapped.dv;
-        xyz = .{ 1.5 * u / v, 1, 2 / v - 0.5 * u / v - 5 };
-        for (xyz) |value| if (!std.math.isFinite(value) or value <= 0) return error.InvalidNeutral;
+        xyz = try whiteXYZ(kelvin, tint);
+        for (xyz) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
     }
 
     // Project that same white through the DCP before restoring AnalogBalance.
-    const target = interpolate(try calibration(p.matrix1), try calibration(p.matrix2), share);
-    var neutral = multiply(target, xyz);
+    var neutral = multiply(try calibrationAt(p, kelvin), xyz);
     for (&neutral, analog) |*v, gain| {
         v.* *= gain;
         if (!std.math.isFinite(v.*) or v.* <= 0) return error.InvalidNeutral;
@@ -326,11 +408,27 @@ pub fn cameraToProPhoto(p: dcp.Profile, neutral: Vector) !Matrix {
     const xyz = try solveLinear(m, white);
     for (xyz) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
     const source = multiply(bradford_matrix, xyz);
-    const target = multiply(bradford_matrix, pcs_white);
     for (source) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
+    return adaptWhite(m, white, source);
+}
+
+// Use the requested temperature directly. Re-inferring it from a bounded
+// camera white can move the illuminant or leave the Robertson table.
+pub fn customToProPhoto(p: dcp.Profile, kelvin: f64, tint: f64) !Matrix {
+    var xyz = try sliderXYZ(kelvin, tint);
+    const m = try calibrationAt(p, kelvin);
+    const camera = try boundedResponse(multiply(m, xyz));
+    const peak = @max(camera[0], camera[1], camera[2]);
+    for (&xyz) |*v| v.* /= peak;
+    const source = try boundedResponse(multiply(bradford_matrix, xyz));
+    return adaptWhite(m, try matrix.cameraWhite(camera), source);
+}
+
+fn adaptWhite(m: Matrix, white: Vector, source: Vector) !Matrix {
+    const target = multiply(bradford_matrix, pcs_white);
 
     // Adapt inverse ColorMatrix to D50 in Bradford cone space. Scaling each
-    // column by camera white cancels the white division in matrix.convert.
+    // column by camera white cancels the white division in applyForward.
     var forward: Matrix = undefined;
     for (0..3) |col| {
         var camera = Vector{ 0, 0, 0 };
@@ -344,7 +442,7 @@ pub fn cameraToProPhoto(p: dcp.Profile, neutral: Vector) !Matrix {
     for (0..3) |col| {
         var unit = Vector{ 0, 0, 0 };
         unit[col] = 1;
-        const rgb = try matrix.convert(forward, forward, 1, white, unit);
+        const rgb = try matrix.applyForward(forward, white, unit);
         for (rgb, 0..) |v, row| result[3 * row + col] = v;
     }
     return result;
@@ -569,4 +667,35 @@ test "inverse ColorMatrix rejects invalid endpoints and camera white" {
 
 test "iPhone rejects singular calibration before normalisation rounds the rows" {
     try std.testing.expectError(error.InvalidMatrix, calibration(.{ 1, 0, 0, 0, 1, 0.2, 0.5, 0.5, 0.1 }));
+}
+
+test "adjacent RAW white balance steps keep grey continuous across the Bradford limit" {
+    const identity = Matrix{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    var p = dual_fixture;
+    p.matrix1 = identity;
+    p.matrix2 = identity;
+    const temperatures = [_]f64{ 2000, 2500, 3000, 6500, 50000 };
+    const tints = [_]f64{ -150, 0, 150 };
+    for (0..temperatures.len + tints.len) |i| {
+        const vary_tint = i < temperatures.len;
+        const count: usize = if (vary_tint) 301 else 1921;
+        var previous: Vector = undefined;
+        var before: f64 = 0;
+        var last: f64 = 0;
+        for (0..count) |step| {
+            const k = if (vary_tint) temperatures[i] else @as(f64, @floatFromInt(2000 + step * 25));
+            const tint = if (vary_tint) @as(f64, @floatFromInt(step)) - 150 else tints[i - temperatures.len];
+            const m = try customToProPhoto(p, k, tint);
+            const patch = multiply(m, @splat(998.0 / 65535.0));
+            if (step > 0) {
+                var squared: f64 = 0;
+                for (patch, previous) |a, b| squared += (a - b) * (a - b);
+                const distance = @sqrt(squared);
+                if (step >= 3) try std.testing.expect(last <= 2 * @max(before, distance));
+                before = last;
+                last = distance;
+            }
+            previous = patch;
+        }
+    }
 }
