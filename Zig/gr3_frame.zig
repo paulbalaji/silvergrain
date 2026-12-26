@@ -65,10 +65,12 @@ fn crop(active: []const Camera, stride: usize, out: []Camera, width: usize, heig
 
 pub fn cameraFrame(allocator: std.mem.Allocator, input: dng.Input, interpolation: Interpolation) ![]Camera {
     const camera = try activeFrame(allocator, input, interpolation);
-    if (input.orientation == 8) {
+    // Both portrait tags share the orientation 8 sampling grid and Bayer
+    // phase. The caller reverses orientation 6 after all strip filters.
+    if (input.orientation == 8 or input.orientation == 6) {
         defer allocator.free(camera);
         const upright = try allocator.alloc(Camera, dng.width * dng.height);
-        crop(camera, dng.active_width, upright, dng.width, dng.height, input.orientation);
+        crop(camera, dng.active_width, upright, dng.width, dng.height, 8);
         return upright;
     }
     // Preserve the in-place crop. The caller frees the whole allocation.

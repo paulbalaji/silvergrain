@@ -49,6 +49,29 @@ int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
 bool sg_q3_profile_supported(const uint8_t *bytes, size_t len);
 bool sg_q3_profile_v2(const uint8_t *dcp, size_t len);
 
+// Controlled Adobe Color, As Shot. A prepared Q3 or GR III owns its linear
+// camera RGB16 and scene black estimate. Input bytes are borrowed only for
+// the call. On success (0) the caller owns *out. Release each handle once,
+// after outstanding reads finish. On failure *out is unchanged.
+typedef struct sg_raw_frame sg_raw_frame;
+int32_t sg_raw_prepare(const uint8_t *bytes, size_t len, sg_raw_frame **out,
+                       size_t *width, size_t *height);
+// Area-average both axes to smaller dimensions, e.g. 2048 x 1366.
+// The reduced frame can outlive the source. Use a distinct output slot.
+int32_t sg_raw_reduce(const sg_raw_frame *source, size_t width, size_t height,
+                      sg_raw_frame **out);
+void sg_raw_release(sg_raw_frame *frame);
+
+// Supply Adobe Standard (v2 for Q3), decoded Adobe Color table and native
+// Float32 curve pairs. Lengths are bytes. Only 0 EV is supported.
+// Supply disjoint width * height * 4 words matching the frame dimensions.
+// Output is upright opaque ProPhoto RGBA16. Reduced frames use interpolation
+// without native-scale detail. Discard the output on any nonzero status.
+int32_t sg_raw_look(const sg_raw_frame *frame, const uint8_t *profile,
+                    size_t profile_len, uint16_t *rgba, size_t width, size_t height,
+                    const uint8_t *table, size_t table_len, const uint8_t *points,
+                    size_t points_len, double exposure_ev);
+
 // Edited lens-on, automatic CA off. Original R6 Mark III CR3 at ISO 100.
 // Supply Adobe Color for default detail, or omit the Look for neutral.
 int32_t sg_r6_lens(const uint8_t *bytes, size_t len, const uint8_t *profile,

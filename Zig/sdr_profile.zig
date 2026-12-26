@@ -24,7 +24,7 @@ const curves = @import("dcp_curve.zig");
 const Transform = @import("profile_probe.zig").Transform;
 const Camera = [3]u16;
 const RGB = [3]f64;
-const workers = 8;
+pub const workers = 8;
 const enhanced = @import("enhanced_profile.zig");
 const detail = @import("colour_detail.zig");
 const scene = @import("import_scene.zig");
@@ -89,7 +89,7 @@ fn canonColorBlend(plain: Camera, recovered: Camera, weight: f64) Camera {
 
 // Keep the full active area until bicubic correction has sampled the margins.
 // Only the upright crop and one strip of floating point codes are needed here.
-fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, neutral: RGB, w: usize, h: usize, relative: bool, noise: bayer.Q3Noise) ![]Camera {
+pub fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, neutral: RGB, w: usize, h: usize, relative: bool, noise: bayer.Q3Noise) ![]Camera {
     const frame = if (relative)
         try q3.relativeFrame(allocator, data, h > w, neutral, noise)
     else
@@ -315,7 +315,7 @@ pub const Render = struct {
         return linear;
     }
 
-    fn develop(self: *const Render, i: usize) !RGB {
+    pub fn develop(self: *const Render, i: usize) !RGB {
         if (self.sensor == .iphone) {
             if (self.sensor.iphone) |curve| {
                 return curve.develop(self.transform, headroom.unpack(self.camera[i]), self.ramp, self.black, self.response, self.look);
@@ -695,20 +695,24 @@ pub const Render = struct {
     }
 
     pub fn render(self: *const Render) !void {
-        var ok: [workers]bool = @splat(false);
-        var threads: [workers - 1]std.Thread = undefined;
-        var started: usize = 0;
-        {
-            defer for (threads[0..started]) |thread| thread.join();
-            for (&threads, 0..) |*thread, i| {
-                thread.* = try std.Thread.spawn(.{}, run, .{ self, i, &ok[i] });
-                started += 1;
-            }
-            self.run(workers - 1, &ok[workers - 1]);
-        }
-        for (ok) |success| if (!success) return error.InvalidSample;
+        try parallel(self, run);
     }
 };
+
+pub fn parallel(context: anytype, comptime worker: anytype) !void {
+    var ok: [workers]bool = @splat(false);
+    var threads: [workers - 1]std.Thread = undefined;
+    var started: usize = 0;
+    {
+        defer for (threads[0..started]) |thread| thread.join();
+        for (&threads, 0..) |*thread, i| {
+            thread.* = try std.Thread.spawn(.{}, worker, .{ context, i, &ok[i] });
+            started += 1;
+        }
+        worker(context, workers - 1, &ok[workers - 1]);
+    }
+    for (ok) |success| if (!success) return error.InvalidSample;
+}
 
 // Caller owns disjoint, tightly packed upright RGBA16 sRGB. Discard on failure.
 pub export fn sg_q3_profile(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize) c_int {
@@ -1013,7 +1017,7 @@ test "Sony rejects mismatched dimensions, treatments and malformed originals bef
 const zr = @import("zr_correct.zig");
 const nef = @import("zr_frame.zig");
 
-fn controlledExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
+pub fn controlledExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
     const exposure: f64 = if (perturbed) 1 else 0;
     const ramp = @exp2(ev + exposure);
     // Preserve the full exposure. Only the shoulder lookup stops at the
@@ -1662,11 +1666,7 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
         .edge_green
     else
         .profile;
-    // Both portrait tags share the orientation 8 sampling grid and Bayer
-    // phase. They differ by a half turn after all strip filters finish.
-    var working = input;
-    if (input.orientation == 6) working.orientation = 8;
-    const frame = ricoh.cameraFrame(allocator, working, interpolation) catch return 5;
+    const frame = ricoh.cameraFrame(allocator, input, interpolation) catch return 5;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
     // Keep controlled black estimation independent of import defaults.
@@ -1758,7 +1758,7 @@ test "Q3 Monochrome sensor response fades in and leaves white fixed" {
 
 const Q3Output = union(enum) { standard, mono_replay, pair: struct { plain: [*][4]u16, detail: ?[*][4]u16 }, detail, controlled: [*][4]u16 };
 
-fn q3Noise(treatment: Treatment, has_look: bool, iso: u16, v2: bool) bayer.Q3Noise {
+pub fn q3Noise(treatment: Treatment, has_look: bool, iso: u16, v2: bool) bayer.Q3Noise {
     // Share the green estimate between Standard and Color before applying
     // the Look. Native Monochrome keeps its calibrated green plane.
     return .{
@@ -1857,6 +1857,13 @@ fn runProfile(settings: Render) c_int {
     if (job.camera_chroma > 0) {
         @import("camera_guide.zig").filter(allocator, job.camera, job.width, job.transform.neutral, job.camera_chroma) catch return 6;
     }
+    return finishProfile(job);
+}
+
+// The prepared Develop path has already measured black at sensor resolution.
+pub fn finishProfile(settings: Render) c_int {
+    const allocator = std.heap.page_allocator;
+    var job = settings;
     if (job.treatment == .imported or ((job.sensor == .q3 or job.sensor == .zr or job.sensor == .gr3_shoulder) and job.treatment == .prophoto)) {
         const table = allocator.create([65536]f64) catch return 7;
         decodeTable(table);
