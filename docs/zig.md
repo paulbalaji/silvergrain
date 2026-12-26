@@ -39,6 +39,7 @@ A one-pixel Metal layer goes into the same Core Animation commit as each change,
 
 - **Total** runs from the event's timestamp to the first displayed frame that includes that input or a newer one. Drags send one input per refresh. A busy app gets the newest one, as with a real mouse.
 - **Render** is time with a preview request open, including requests that are then discarded. **SwiftUI** is the rest up to the commit: queued input, view updates and saving the edit. **Screen** is from the commit to the display.
+- Commit times come from a private Core Animation call that only this tool makes. A later macOS could remove it, and the tool then stops with an error.
 - **Missing:** the mouse and window server before the app gets the event, the panel's own response, and the cost of each view. Scrolling calls the scroll view directly. Cold means a new process with the photo dropped from the file cache. macOS may still have the shaders cached.
 
 ### Baseline before the shared pipeline
