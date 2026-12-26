@@ -12,7 +12,7 @@
 body { width: min(91%, 94rem); margin: auto }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .25em }
 a:hover { color: #a3411e }
-header, nav, .brand, .strip, .grades, footer {
+header, nav, .brand, footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -30,7 +30,7 @@ nav a, .button { text-decoration: none }
   padding: clamp(1.25rem, 5svh, 4rem) 0;
   border-bottom: 1px solid var(--rule);
 }
-.eyebrow, .frame, .hint {
+.eyebrow {
   font: 500 .72rem/1.4 "SFMono-Regular", Menlo, monospace;
   letter-spacing: .08em;
   text-transform: uppercase;
@@ -60,26 +60,10 @@ figure, fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
 #develop:focus-visible ~ .switch [for=develop],
 #library:focus-visible ~ .switch [for=library] { outline: 2px solid currentColor; outline-offset: 2px }
 
-.study { background: var(--ink); border-radius: 10px; overflow: hidden; color: var(--paper) }
 legend, input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden }
-.picture img { display: block; width: 100%; height: clamp(17rem, 30vw, 30rem); object-fit: cover; object-position: 61% center }
-#neutral:checked ~ .picture { filter: saturate(.55) hue-rotate(-12deg) brightness(.95) }
-#mono:checked ~ .picture { filter: grayscale(1) contrast(1.12) }
-.strip { padding: 14px 22px; gap: .7rem; flex-wrap: wrap }
-.frame, .hint { flex: 1; font-size: .67rem; color: #dfdcd4 }
-.hint { text-align: right }
-.grades { gap: 4px; font-size: .855rem }
-.grades label { padding: .45rem .95rem; border-radius: 2rem; color: #d2cec3; cursor: pointer }
-.grades label:hover { color: white; background: #393938 }
-#neutral:checked ~ .strip [for=neutral],
-#warm:checked ~ .strip [for=warm],
-#mono:checked ~ .strip [for=mono] { background: #ffb27b; color: #201b18 }
-#neutral:focus-visible ~ .strip [for=neutral],
-#warm:focus-visible ~ .strip [for=warm],
-#mono:focus-visible ~ .strip [for=mono] { outline: 2px solid white; outline-offset: 2px }
 
 .workflow, #roadmap, #build { display: grid; gap: clamp(1.5rem, 4vw, 5rem); padding: clamp(2rem, min(5vw, 7svh), 5rem) 0; border-bottom: 1px solid var(--rule) }
-.workflow { grid-template-columns: repeat(3, minmax(0, 1fr)); border: 0 }
+.workflow { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 h2 { line-height: 1.1; letter-spacing: -.04em; font-size: clamp(1.8rem, 2.5vw, 2.5rem); margin: .85rem 0 }
 .workflow p, #build p { color: #55534e; line-height: 1.6; margin: .8rem 0 0; max-width: 48ch }
 #roadmap, #build { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) }
@@ -110,9 +94,6 @@ footer .brand { font-size: 1rem }
 @media (max-width: 44rem) {
   .workflow, #roadmap { grid-template-columns: minmax(0, 1fr); gap: 1.25rem }
   .eyebrow { font-size: .65rem; margin-bottom: .85rem }
-  .picture img { height: auto; aspect-ratio: 1.5 }
-  .strip { justify-content: center; padding: .65rem }
-  .hint { display: none }
   .workflow h2 { margin: .35rem 0 }
   .workflow p { margin-top: .4rem }
   footer { flex-wrap: wrap; gap: .75rem; padding: 1rem 0 }
@@ -124,9 +105,7 @@ footer .brand { font-size: 1rem }
   header, footer { font-size: .8rem }
   .brand, footer .brand { font-size: 1rem }
   .brand img { width: 24px; height: 24px }
-  .frame { display: none }
   .switch { font-size: .82rem; gap: 1rem; padding-top: .25rem }
-  .grades label { padding: .6rem .75rem }
   nav { gap: .75rem }
   .button { padding: .65rem 1.1rem; font-size: .9rem }
 }
