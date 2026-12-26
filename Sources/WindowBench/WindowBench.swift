@@ -421,7 +421,7 @@ private final class Inbox: NSObject, NSMachPortDelegate, @unchecked Sendable {
                 for slider in ["Exposure", "Contrast"] {
                     let times = try await drag(slider)
                     record("\(slider) drag, " + pass, "canvas", times)
-                    record("Histogram, \(slider) drag, " + pass, "histogram", times)
+                    record("Histogram after the last input of a drag", "histogram", times.suffix(1), stream: false)
                 }
             }
         }
