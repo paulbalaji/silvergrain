@@ -648,14 +648,18 @@ test "RAW dense exposure and white sweeps preserve lightness and neutral ramps a
     const points = std.mem.asBytes(&[_]f32{ 0, 0, 0.5, 0.625, 1, 1 });
     const identity = [9]f64{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
     const sites: [16]Camera = @splat(@splat(0));
+    var embedded: [pixels.len]Pixel = undefined;
+    for (&embedded, pixels) |*base, sample| base.* = sample ++ [1]u16{65535};
     const phone: Model = .{ .iphone = .{
         .model = wb.iphone_models[0],
         .analog = @splat(1),
         .first = identity,
         .second = identity,
         .sites = &sites,
-        .embedded = &.{},
+        .embedded = &embedded,
     } };
+    const Treatment = enum { standard, colour, monochrome, embedded };
+    const profiles = [_]Treatment{ .standard, .colour, .monochrome, .embedded };
     for ([_]Model{ .q3, .gr3, .{ .a7iv = .compressed }, .{ .a7iv = .lossless }, .zr, phone }) |model| {
         const name: []const u8 = switch (model) {
             .q3 => "LEICA Q3",
@@ -674,20 +678,26 @@ test "RAW dense exposure and white sweeps preserve lightness and neutral ramps a
         };
         for ([_]bool{ false, true }) |reduced| {
             frame.reduced = reduced;
-            for (0..3) |treatment| for ([_]bool{ true, false }) |exposure| {
+            const available: []const Treatment = if (model == .iphone) &profiles else profiles[0..3];
+            for (available) |treatment| for ([_]bool{ true, false }) |exposure| {
                 // Native Monochrome detail on Sony and ProRAW needs a
                 // neighbourhood. Its uniform patch projection runs in preview.
-                if (!reduced and treatment == 2 and (model == .a7iv or model == .iphone)) continue;
+                if (!reduced and treatment == .monochrome and (model == .a7iv or model == .iphone)) continue;
+                const enhanced = treatment == .colour or treatment == .monochrome;
                 const linear = &sdr.tables().decode;
                 for (0..@as(usize, if (exposure) 201 else 401)) |step| {
                     const edits = Settings{
                         .exposure_ev = if (exposure) @as(f64, @floatFromInt(step)) / 20 - 5 else 0,
                         .custom_white = !exposure,
                         .temperature = if (exposure) 0 else @floatFromInt(2000 + 25 * step),
-                        .monochrome = treatment == 2,
+                        .monochrome = treatment == .monochrome,
                     };
-                    try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, pixels.len, 1, len, len, if (treatment == 0) null else &table, if (treatment == 0) 0 else table.len, if (treatment == 0) null else points, if (treatment == 0) 0 else points.len, &edits));
-                    if (exposure and treatment == 0) {
+                    const status = if (treatment == .embedded)
+                        sg_raw_look(&frame, null, 0, &out, pixels.len, 1, len, len, null, 0, null, 0, &edits)
+                    else
+                        sg_raw_look(&frame, &p, p.len, &out, pixels.len, 1, len, len, if (enhanced) &table else null, if (enhanced) table.len else 0, if (enhanced) points else null, if (enhanced) points.len else 0, &edits);
+                    try std.testing.expectEqual(0, status);
+                    if (exposure and !enhanced) {
                         try std.testing.expectEqual(0, out[0][0]);
                         if (step > 0) try std.testing.expect(out[3][0] > prior[3][0]);
                         if (step == 200) try std.testing.expectEqual(@as(Pixel, @splat(65535)), out[9]);
