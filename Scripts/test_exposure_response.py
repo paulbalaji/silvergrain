@@ -45,7 +45,7 @@ class ExposureResponseTests(unittest.TestCase):
     def write(self, path, image):
         tifffile.imwrite(path, image, photometric="rgb", iccprofile=self.icc, metadata=None)
 
-    def capture(self, name, plus):
+    def capture(self, name, plus, *, isolate=False):
         root = self.root / name
         color, mono = self.root / "color.xmp", self.root / "mono.xmp"
         color.write_text(COLOR)
@@ -57,12 +57,15 @@ class ExposureResponseTests(unittest.TestCase):
             source.write_text(label)
             frames.append((source, "Adobe Standard"))
         manifest = reference_capture.prepare(root, frames, "16.1", "15.4", look_pair="Adobe Color",
-                                             monochrome=mono, color=color, look_plus_one=plus)
+                                             monochrome=mono, color=color, look_plus_one=plus,
+                                             isolate_clarity=isolate)
         (root / "complete").write_text(str(len(frames)))
         header = ["file", "stage", "look", "ProcessVersion", "CameraProfile", "WhiteBalance",
                   "Temperature", "Tint", *reference_run.ZERO]
         tables = [("readback", reference_run.STAGES), ("look", ("look", "look_repeat")),
                   ("mono", ("mono", "mono_repeat"))]
+        if isolate:
+            tables.append(("off", ("off", "off_repeat")))
         for table, stages in tables:
             with (root / f"{table}.tsv").open("w", newline="") as stream:
                 if table == "readback":
@@ -76,9 +79,12 @@ class ExposureResponseTests(unittest.TestCase):
                         controls["Exposure2012"] = ev
                         image = self.bright if ev else self.base
                         look = "-"
-                        if table == "mono":
+                        if table in ("mono", "off"):
                             look = "Adobe Monochrome"
                             controls.update(Vibrance="nil", Saturation="nil")
+                            if table == "off":
+                                controls["Clarity2012"] = -8
+                                image = image + (1500 if ev else 500)
                         elif table == "look" or stage.startswith("imported"):
                             look = "Adobe Color"
                             image = image.copy()
@@ -441,6 +447,19 @@ class ExposureResponseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exposure"):
             self.measure()
 
+    def test_excludes_colour_noise_exports_as_candidates(self):
+        root = self.zero[0]
+        for stage in ("colour", "colour_repeat"):
+            path = root / stage / "Frame001.tif"
+            path.parent.mkdir()
+            self.write(path, self.base)
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "separate"):
+                exposure_response._separate([], [path])
+            alias = self.root / f"{stage}.tif"
+            os.link(path, alias)
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "separate"):
+                exposure_response._separate([root], [alias])
+
     def test_excludes_aliases_to_other_candidates_or_capture_exports(self):
         for link, target in ((os.symlink, self.before[0]), (os.symlink, self.zero[0] / "mono/Frame001.tif"),
                              (os.link, self.plus[0] / "imported/Frame001.tif")):
@@ -488,6 +507,19 @@ class ExposureResponseTests(unittest.TestCase):
             for name in stages:
                 self.write(root / name / "Frame002.tif", exact)
 
+    def test_replay_controls_follow_the_same_source_across_frame_numbers(self):
+        low = self.zero[0] / "look" / "Frame001.tif"
+        high = self.plus[0] / "look" / "Frame002.tif"
+        exposure_response.replay_controls(low, high)
+        originals = {p: p.read_text() for p in self.plus[0].glob("*.tsv")}
+        for old, new in (("5500", "5800"), ("\t10\t", "\t12\t"), ("16.1\t0\t", "16.1\t1\t")):
+            for path, text in originals.items():
+                path.write_text("".join(line.replace(old, new) if line.startswith(("Frame002.", "16.1\t"))
+                                        else line for line in text.splitlines(keepends=True)))
+            reference_run.validate(self.plus[0], look_plus_one=True)
+            with self.subTest(setting=old), self.assertRaises(exposure_response.Unmatched):
+                exposure_response.replay_controls(low, high)
+
     def test_cross_batch_settings_must_match_even_when_each_run_is_valid(self):
         root = self.plus[0]
         originals = {p: p.read_text() for p in [root / "manifest.json", *root.glob("*.tsv")]}
@@ -517,6 +549,18 @@ class ExposureResponseTests(unittest.TestCase):
         self.zero = zero
         self.before[0].unlink()
         reject("--monochrome")
+
+    def test_without_clarity_scores_the_exports_with_clarity_off(self):
+        self.zero = self.capture("low", False, isolate=True)
+        self.plus = self.capture("high", True, isolate=True)
+        self.write(self.after[0], self.base + 500)
+        self.write(self.after[1], self.bright + 1500)
+        status, report = self.cli("--monochrome", "--without-clarity")
+        self.assertEqual((status, report["target"], report["after"]["rms"]), (0, "off", 0))
+        self.assertGreater(report["before"]["rms"], 0)
+        status, report = self.cli("--monochrome")
+        self.assertNotIn("target", report)
+        self.assertEqual((status, report["before"]["rms"]), (1, 0))
 
     def discovery(self, *plus):
         output = io.StringIO()

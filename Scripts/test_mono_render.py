@@ -3,15 +3,16 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from PIL import Image, TiffImagePlugin
 
 if __package__:
     from . import mono_render
-    from .test_reference_capture import COLOR
+    from .test_reference_capture import COLOR, MONO
 else:
     import mono_render
-    from test_reference_capture import COLOR
+    from test_reference_capture import COLOR, MONO
 
 
 class MonoRenderTests(unittest.TestCase):
@@ -110,3 +111,23 @@ class MonoRenderTests(unittest.TestCase):
                 self.source(model, compression, iso, dng=converted)
                 with self.assertRaisesRegex(ValueError, reason):
                     self.render()
+
+    def test_both_renders_use_the_requested_exposure_and_source(self):
+        self.profile.write_text(MONO)
+        with patch.object(mono_render.baseline_metrics, "measured_response"), \
+                patch.object(mono_render.profile_render, "_kernel", return_value=(None, None, None)), \
+                patch.object(mono_render.mono_response, "calibrate", return_value=(None, None)), \
+                patch.object(mono_render.subprocess, "run") as run, \
+                patch.object(mono_render.look_replay, "replay"), patch.object(mono_render.mono_detail, "render"):
+            for model, mode in (("LEICA Q3", "--q3-sdr"), ("RICOH GR III", "--gr3-sdr"), ("iPhone 18 Pro", "--iphone-sdr")):
+                self.source(model)
+                for ev in (False, True):
+                    run.reset_mock()
+                    self.render(perturbed=ev)
+                    neutral, native = (c.args[0] for c in run.call_args_list)
+                    with self.subTest(mode=mode, ev=ev):
+                        for command in (neutral, native):
+                            self.assertEqual(command[1:4], [mode, self.raw, self.dcp])
+                            self.assertEqual("--perturbed" in command, ev)
+                        self.assertNotIn(self.profile, neutral)
+                        self.assertIn(self.profile, native)

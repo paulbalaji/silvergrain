@@ -197,6 +197,13 @@ class SDRTests(unittest.TestCase):
                 output.symlink_to(self.root / "missing")
                 self.assertIn(b"already exists", self.reject(raw, dcp, output, *valid))
                 output.unlink()
+                if folder:
+                    output.mkdir()
+                    (output / "native.tif").write_bytes(b"keep")
+                    self.assertIn(b"already exists", self.reject(raw, dcp, output, *valid))
+                    self.assertEqual([(p.name, p.read_bytes()) for p in output.iterdir()], [("native.tif", b"keep")])
+                    (output / "native.tif").unlink()
+                    output.rmdir()
 
     def q3_import(self, raw, mode, *options):
         folder = "with-detail" if options else "pair"

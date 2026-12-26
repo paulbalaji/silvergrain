@@ -48,6 +48,7 @@ class ReferenceScoreTests(unittest.TestCase):
             self.assertEqual(q["metrics"][key], 0)
         self.assertEqual(q["metrics"]["ssim_y"], 1)
         self.assertEqual(sum(q["metrics"]["delta_e_00_ge_3"].values()), 0)
+        self.assertEqual(sum(b["pairs"] for b in self.run_cli(0, "--gradients")["gradients"]), 218 * 235 + 219 * 234)
         self.write(0, self.frame // 2)
         self.assertLess(self.run_cli(1)["metrics"]["ssim_y"], .99)
 

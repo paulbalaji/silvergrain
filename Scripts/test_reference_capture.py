@@ -176,7 +176,7 @@ class ReferenceCaptureTests(unittest.TestCase):
             for frame, (source, _) in zip(expected["frames"], frames):
                 copy = arm / "inputs" / frame["file"]
                 self.assertEqual(copy.read_bytes(), source.read_bytes())
-                self.assertEqual(copy.stat().st_nlink, 1)
+                self.assertEqual((copy.is_symlink(), copy.stat().st_nlink), (False, 1))
 
     def test_any_changed_lightroom_setting_is_rejected(self):
         for plus in (True, False):

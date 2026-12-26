@@ -50,13 +50,19 @@ class PairTests(unittest.TestCase):
         rows = [row, row, dict(row, crop=True)]
         for i in range(3):
             (self.root / f"{i}.json").write_text(json.dumps(
-                dict(written=True, supported=["Exposure2012"], unsupported=[])))
+                dict(written=True, supported=["Exposure2012"], unsupported=[], lens=dict(
+                    requested=["LensProfileEnable"], appleToggleAvailable=True, appleToggleMapped=False,
+                    embeddedWarpRequired=i != 0, profileApplied=False, pixelEffectVerified=False, name="Private"))))
         (self.root / "0").mkdir()
         (self.root / "0/frame-0001.jpg").write_bytes(self.ref.read_bytes())
         result = evaluate(rows, Counter(), self.root)
         self.assertEqual(result["exact_full_size"], 1)
         self.assertEqual(result["scored"], 1)
         self.assertEqual(result["excluded"], {"additional version of same RAW": 1, "cropped or straightened": 1})
+        self.assertEqual(result["lens"], dict(frames=3, requested={"LensProfileEnable": 3}, appleToggleAvailable=3,
+                                              appleToggleMapped=0, embeddedWarpRequired=2, profileApplied=0,
+                                              pixelEffectVerified=0))
+        self.assertNotIn("Private", json.dumps(result))
 
     def test_project_version_matching_and_ambiguous_edits(self):
         ref = self.root / "input.xmp"
@@ -201,6 +207,9 @@ class PairTests(unittest.TestCase):
         self.assertEqual(pairs[0]["raw"], str(self.raw.resolve()))
         self.assertEqual(Path(pairs[0]["settings"]).read_bytes(), original)
         self.assertEqual(sidecar.read_bytes(), original)
+        pairs, skipped = prepare(self.root, self.root, self.root, sidecars=settings, stage="wb")
+        self.assertFalse(pairs)
+        self.assertEqual(skipped, {"embedded Develop XMP": 1})
         sidecar.unlink()
         pairs, skipped = prepare(self.root, self.root, self.root, sidecars=settings)
         self.assertFalse(pairs)
