@@ -9,9 +9,10 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import contrast_scale, profile_patches as patches, warp_controls
+    from . import contrast_scale, mono_surround, profile_patches as patches, warp_controls
 else:
     import contrast_scale
+    import mono_surround
     import profile_patches as patches
     import warp_controls
 
@@ -30,6 +31,46 @@ class PatchTests(unittest.TestCase):
                 (50735, "s", 0, "Private serial")]
         tifffile.imwrite(self.source, np.zeros((2, 2), np.uint16), metadata=None,
                          extratags=[(*t, False) for t in tags])
+
+    def test_mono_surround_changes_only_stripe_width(self):
+        root = self.root / "surround"
+        original = self.source.read_bytes()
+        mono_surround.generate(root, self.source)
+        self.assertEqual(self.source.read_bytes(), original)
+        with self.assertRaises(FileExistsError):
+            mono_surround.generate(root, self.source)
+        self.assertEqual({p.name for p in root.iterdir()}, {"q8.dng", "q16.dng", "q128.dng"})
+
+        for width in (8, 16, 128):
+            path = root / f"q{width}.dng"
+            self.assertEqual(patches.camera_tags(path), patches.camera_tags(self.source))
+            with tifffile.TiffFile(path) as dng:
+                page = dng.pages[0]
+                self.assertNotIn(50735, page.tags)
+                self.assertEqual(page.tags.valueof(50719), (4, 4))
+                self.assertEqual(page.tags.valueof(50720), (1024, 1024))
+                self.assertEqual(page.tags.valueof(50728), (1024, 2241, 1024, 1024, 1024, 1711))
+                raw = page.asarray()
+            self.assertEqual(raw.shape, (1032, 1040))
+            crop = raw[4:1028, 4:1028]
+            np.testing.assert_array_equal(crop[:2, :2], [[746, 1026], [1025, 820]])
+            # Check both waves on green, where the gain is unity.
+            np.testing.assert_array_equal(crop[:, 64:], crop[:, :-64])
+            np.testing.assert_array_equal(crop[0, [1, 15, 31, 47]], [1026, 1040, 1025, 1008])
+            np.testing.assert_array_equal(crop[384, [1, 15, 31, 47]], [2551, 2496, 2557, 2624])
+            dark = crop[:, 1] < 1500
+            edges = np.flatnonzero(dark[1:] != dark[:-1]) + 1
+            np.testing.assert_array_equal(edges, [384, *range(672, 928, width)])
+
+            if width == 8:
+                reference = raw
+                continue
+            # Include all sensor margins when checking the protected region.
+            y, x = np.nonzero(raw != reference)
+            self.assertTrue(np.all((672 <= y-4) & (y-4 < 928) & (0 <= x-4) & (x-4 < 1024)))
+            for i, j in np.ndindex(2, 2):
+                np.testing.assert_array_equal(np.bincount(raw[i::2, j::2].ravel()),
+                                              np.bincount(reference[i::2, j::2].ravel()))
 
     def test_contrast_scale_changes_only_crop_and_dark_squares(self):
         root = self.root / "controls"

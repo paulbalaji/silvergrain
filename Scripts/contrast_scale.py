@@ -40,6 +40,24 @@ def chart(width, height, start, rows):
     return raw
 
 
+def write_chart(path, raw, calibration):
+    height, width = raw.shape
+    tags = [
+        (274, "H", 1, 1, False),
+        (33421, "H", 2, (2, 2), False), (33422, "B", 4, (0, 1, 1, 2), False),
+        (50706, "B", 4, (1, 4, 0, 0), False), (50707, "B", 4, (1, 1, 0, 0), False),
+        (50714, "H", 1, 512, False), (50717, "I", 1, 16383, False),
+        (50718, "2I", 2, (1, 1, 1, 1), False), (50719, "I", 2, (4, 4), False),
+        (50720, "I", 2, (width - 16, height - 8), False),
+        (50728, "2I", 3, (1024, 2241, 1024, 1024, 1024, 1711), False),
+        (50730, "2i", 1, (0, 100), False),
+        (50829, "I", 4, (0, 0, height, width), False),
+    ]
+    with path.open("xb") as out:
+        tifffile.imwrite(out, raw, photometric="CFA", metadata=None, software=False,
+                         subfiletype=0, byteorder="<", extratags=calibration + tags)
+
+
 def generate(directory, source):
     calibration = camera_tags(source)
     directory.mkdir()
@@ -47,21 +65,7 @@ def generate(directory, source):
         batch = directory / name
         batch.mkdir()
         for index, (width, height, start, rows) in enumerate(controls, 1):
-            tags = [
-                (274, "H", 1, 1, False),
-                (33421, "H", 2, (2, 2), False), (33422, "B", 4, (0, 1, 1, 2), False),
-                (50706, "B", 4, (1, 4, 0, 0), False), (50707, "B", 4, (1, 1, 0, 0), False),
-                (50714, "H", 1, 512, False), (50717, "I", 1, 16383, False),
-                (50718, "2I", 2, (1, 1, 1, 1), False), (50719, "I", 2, (4, 4), False),
-                (50720, "I", 2, (width, height), False),
-                (50728, "2I", 3, (1024, 2241, 1024, 1024, 1024, 1711), False),
-                (50730, "2i", 1, (0, 100), False),
-                (50829, "I", 4, (0, 0, height + 8, width + 16), False),
-            ]
-            with (batch / f"Frame{index:03d}.dng").open("xb") as out:
-                tifffile.imwrite(out, chart(width, height, start, rows), photometric="CFA",
-                                 metadata=None, software=False, subfiletype=0, byteorder="<",
-                                 extratags=calibration + tags)
+            write_chart(batch / f"Frame{index:03d}.dng", chart(width, height, start, rows), calibration)
 
 
 if __name__ == "__main__":

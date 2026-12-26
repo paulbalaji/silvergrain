@@ -1475,6 +1475,48 @@ Without the black strips the neutral levels differed, invalidating that
 comparison. Check the cancelled pixels before attributing a difference
 to Clarity.
 
+#### Change distant stripe widths at a fixed histogram
+
+On synthetic Leica Q3 mosaics, changing the width of distant stripes
+changed the strength of Monochrome Clarity across a fixed dark patch.
+The closest changed row was 457 pixels from the patch. The sample
+histogram of each Bayer plane stayed identical. A local filter with
+a radius of 456 pixels and those four histograms would receive the same
+inputs for all three patches.
+
+Use a Q3 DNG for camera identity and calibration and a new output directory.
+The generator reads no source pixels.
+
+```sh
+.build/metrics-env/bin/python Scripts/mono_surround.py "$q3" .build/mono-surround
+```
+
+Run a [paired capture](#check-adobe-color-and-adobe-monochrome-together)
+with `--isolate-clarity` on `q8.dng`, `q16.dng` and `q128.dng` in that order.
+Use Adobe Standard v2, As Shot (5450 K, tint +14), SDR at 0 EV.
+In Lightroom Classic 16.1 build 202612111216, process 15.4, all 15 repeat
+pairs matched exactly. In the 1024 × 1024 default crop, take columns
+128 through 895 and rows 160 through 223, counting from zero. Across
+the three inputs, every RGB16 pixel in this region matched for each of
+Standard, Standard at +1 EV, Adobe Color and cancelled Monochrome.
+Normal Monochrome changed at all 49,152 pixels in each comparison to q8.
+
+For each Monochrome export convert ProPhoto RGB16 to D50 L\* and average
+the 64 rows. The patch contains 12 cycles of a 64-pixel wave. Divide
+the complex Fourier coefficient at bin 12 of the normal row by that of
+its own cancelled row and take the real part. The mean shift is the
+average normal minus cancelled L\* over the patch.
+
+| Distant dark stripe width (px) | Wave gain | Mean shift (L\*) |
+| ---: | ---: | ---: |
+| 8 | 1.007338 | −0.003969 |
+| 16 | 1.603215 | −0.754560 |
+| 128 | 1.219647 | −0.542842 |
+
+The strongest response occurred at the intermediate width. This rules
+out a monotone dependence on the number of distant edges for this test.
+It does not identify the filter or predict the size of the effect in a photograph.
+
 #### Check the placement of a distant highlight
 
 In this synthetic test, an 8 × 8 highlight changed normal Adobe Monochrome more than 600 pixels
