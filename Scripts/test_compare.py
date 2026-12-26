@@ -50,7 +50,8 @@ class PairTests(unittest.TestCase):
         rows = [row, row, dict(row, crop=True)]
         for i in range(3):
             (self.root / f"{i}.json").write_text(json.dumps(
-                dict(written=True, supported=["Exposure2012"], unsupported=[], lens=dict(
+                dict(written=True, supported=["Exposure2012"], unsupported=["CameraProfile"],
+                     profile=dict(requested=["CameraProfile"], applied=[], nativeLook="Standard"), lens=dict(
                     requested=["LensProfileEnable"], appleToggleAvailable=True, appleToggleMapped=False,
                     embeddedWarpRequired=i != 0, profileApplied=False, pixelEffectVerified=False, name="Private"))))
         (self.root / "0").mkdir()
@@ -63,6 +64,8 @@ class PairTests(unittest.TestCase):
                                               appleToggleMapped=0, embeddedWarpRequired=2, profileApplied=0,
                                               pixelEffectVerified=0))
         self.assertNotIn("Private", json.dumps(result))
+        self.assertEqual(result["profile"], dict(requested={"CameraProfile": 3}, applied={}, nativeLook={"Standard": 3}))
+        self.assertEqual(result["unmapped_counts"], {"CameraProfile": 3})
 
     def test_project_version_matching_and_ambiguous_edits(self):
         ref = self.root / "input.xmp"
@@ -236,6 +239,22 @@ class PairTests(unittest.TestCase):
         sidecar.write_bytes(self.packet(nested='<c:RawFileName>negative.dng</c:RawFileName><c:CropAngle>0.2</c:CropAngle>'))
         pairs, _ = prepare(self.root, self.root, self.root, sidecars=settings)
         self.assertTrue(pairs[0]["crop"])
+
+    def test_stage_controls_preserve_curves_without_promoting_masks(self):
+        from compare import CRS, STAGES, description, stage_packet
+        desc = description(self.packet(
+            'c:LensProfileEnable="1" c:CameraProfile="test" c:Temperature="4000" c:Exposure2012="1" '
+            'c:Vibrance="33" c:Sharpness="50"',
+            '<c:ToneCurvePV2012><r:Seq><r:li>0, 0</r:li><r:li>255, 255</r:li></r:Seq></c:ToneCurvePV2012>'
+            '<c:Mask><r:Description c:Tint="100"/></c:Mask>'))
+        for index, stage in enumerate(STAGES):
+            subset = description(stage_packet(desc, stage))
+            for n, key in enumerate(("LensProfileEnable", "CameraProfile", "Temperature", "Exposure2012",
+                                     "Vibrance", "Sharpness")):
+                self.assertEqual(CRS + key in subset.attrib, n <= index)
+            self.assertNotIn(CRS + "Tint", subset.attrib)
+            self.assertEqual(subset.find(CRS + "ToneCurvePV2012") is not None, index >= 3)
+            self.assertEqual(subset.find(CRS + "Mask") is not None, stage == "mapped")
 
     def test_stages_compare_corresponding_references_and_share_cohort(self):
         from unittest.mock import patch

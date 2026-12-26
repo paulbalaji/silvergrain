@@ -1,9 +1,10 @@
 """Check the offline Monochrome renderer without a Lightroom export of the subject."""
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from PIL import Image, TiffImagePlugin
 
@@ -111,23 +112,99 @@ class MonoRenderTests(unittest.TestCase):
                 self.source(model, compression, iso, dng=converted)
                 with self.assertRaisesRegex(ValueError, reason):
                     self.render()
+        self.raw = self.raw.rename(self.raw.with_suffix(".CR3"))
+        with self.assertRaisesRegex(ValueError, "CR3"):
+            self.render()
 
-    def test_both_renders_use_the_requested_exposure_and_source(self):
+    def test_cr2_probe_requires_5d_plus_one(self):
+        for model, iso, ev in (("Canon EOS 5D Mark IV", 100, False), ("iPhone 18 Pro", None, True)):
+            self.source(model, iso=iso)
+            with self.assertRaisesRegex(ValueError, "CR2 probe"):
+                self.render(cr2_probe=Path("probe"), perturbed=ev)
+
+    def test_cr2_probe_uses_the_same_raw_and_profile(self):
+        self.source("Canon EOS 5D Mark IV", iso=100)
         self.profile.write_text(MONO)
+        probe = self.raw.with_name("cr2_render")
         with patch.object(mono_render.baseline_metrics, "measured_response"), \
-                patch.object(mono_render.profile_render, "_kernel", return_value=(None, None, None)), \
-                patch.object(mono_render.mono_response, "calibrate", return_value=(None, None)), \
-                patch.object(mono_render.subprocess, "run") as run, \
-                patch.object(mono_render.look_replay, "replay"), patch.object(mono_render.mono_detail, "render"):
-            for model, mode in (("LEICA Q3", "--q3-sdr"), ("RICOH GR III", "--gr3-sdr"), ("iPhone 18 Pro", "--iphone-sdr")):
-                self.source(model)
+             patch.object(mono_render.profile_render, "_kernel", return_value=(None, None, "kernel")), \
+             patch.object(mono_render.mono_response, "calibrate", return_value=("weights", ("16", "15", "1"))), \
+             patch.object(mono_render.subprocess, "run") as run, \
+             patch.object(mono_render.canon_color, "render") as correct, \
+             patch.object(mono_render.look_replay, "replay") as replay, \
+             patch.object(mono_render.mono_detail, "render") as detail:
+            self.render(perturbed=True, cr2_probe=probe)
+            neutral, corrected = detail.call_args.kwargs["five_d_neutrals"]
+            self.assertTrue(detail.call_args.kwargs["five_d"])
+            self.assertEqual(neutral, replay.call_args.args[0])
+            for command in run.call_args_list[:2]:
+                self.assertEqual(command.args[0][-2:], ["--replay-source", "--perturbed"])
+            self.assertEqual(neutral, run.call_args_list[0].args[0][4])
+            self.assertNotEqual(neutral, corrected)
+            frame = correct.call_args.args[0]
+            run.assert_called_with([probe.resolve(), self.raw, frame], check=True)
+            correct.assert_called_once_with(frame, self.dcp, None, neutral, corrected, perturbed=True)
+            self.assertFalse(frame.parent.exists())
+
+    def test_matching_inputs_and_exposure(self):
+        self.profile.write_text(MONO)
+        look, args = mono_render.profile_render._look(self.profile, monochrome=True)
+        with patch.object(mono_render.baseline_metrics, "measured_response", return_value="samples") as tone, \
+             patch.object(mono_render.profile_render, "_kernel", return_value=(None, None, "kernel")), \
+             patch.object(mono_render.mono_response, "calibrate", return_value=("weights", ("16", "15", "1"))) as chart, \
+             patch.object(mono_render.subprocess, "run") as run, \
+             patch.object(mono_render.look_replay, "replay") as replay, \
+             patch.object(mono_render.mono_detail, "render") as detail:
+            for model, mode, *sensor in (
+                ("LEICA Q3", "--q3-sdr", None, 100),
+                ("LEICA Q3", "--q3-sdr", None, 3200),
+                ("RICOH GR III".ljust(19), "--gr3-sdr"),  # Padded TIFF Model tag.
+                ("iPhone 18 Pro", "--iphone-sdr"),
+                ("ILCE-7M4", "--a7iv-sdr", 32767, 250),
+                ("ILCE-7M4", "--a7iv-sdr", 7, 100),
+                ("NIKON ZR", "--zr-sdr", None, 100),
+                ("Canon EOS 5D Mark IV", "--5d4-sdr", None, 100),
+                ("Canon EOS R6 Mark III", "--r6-sdr"),
+                (None, "--r6-sdr"),
+            ):
+                if model is None:
+                    self.raw = self.raw.with_suffix(".cr3")
+                    self.raw.write_bytes(b"\x00\x00\x00\x18ftypcrx ")
+                elif mode == "--r6-sdr":
+                    self.raw = self.raw.with_suffix(".dng")
+                    self.source(model, dng=True)
+                else:
+                    self.source(model, *sensor)
                 for ev in (False, True):
                     run.reset_mock()
                     self.render(perturbed=ev)
-                    neutral, native = (c.args[0] for c in run.call_args_list)
-                    with self.subTest(mode=mode, ev=ev):
-                        for command in (neutral, native):
-                            self.assertEqual(command[1:4], [mode, self.raw, self.dcp])
-                            self.assertEqual("--perturbed" in command, ev)
-                        self.assertNotIn(self.profile, neutral)
-                        self.assertIn(self.profile, native)
+                    tone.assert_called_with(self.options["measured_tone"], expected=("16", "15", "1"))
+                    chart.assert_called_with(self.options["hue_chart"], look["sha256"], args, "kernel")
+                    neutral, hue = replay.call_args.args[:2]
+                    native = detail.call_args.kwargs["linear"]
+                    self.assertEqual(len({neutral, native, hue}), 3)
+                    self.assertFalse(neutral.parent.exists())
+                    base = [self.options["renderer"].resolve(), mode, self.raw, self.dcp]
+                    control = ["--mono-neutral"] if mode in ("--q3-sdr", "--iphone-sdr") else []
+                    exposure = ["--perturbed"] if ev else []
+                    neutral_flags = ["--replay-source"] if mode == "--5d4-sdr" else []
+                    replay_source = mode in ("--q3-sdr", "--gr3-sdr", "--5d4-sdr", "--a7iv-sdr", "--r6-sdr", "--iphone-sdr")
+                    mono_flags = ["--replay-source"] if replay_source else []
+                    self.assertEqual(run.call_args_list, [
+                        call([*base, neutral, *control, *neutral_flags, *exposure], check=True),
+                        call([*base, native, self.profile, *mono_flags, *exposure], check=True),
+                    ])
+                    replay.assert_called_with(neutral, hue, args, "samples", monochrome=True, weights="weights")
+                    detail.assert_called_with(hue, self.out, replay=True, linear=native,
+                                              shadows=mode == "--iphone-sdr", zr=mode == "--zr-sdr",
+                                              r6=mode == "--r6-sdr", five_d=mode == "--5d4-sdr", five_d_neutrals=None)
+
+            replay.reset_mock()
+            detail.reset_mock()
+            run.side_effect = [None, subprocess.CalledProcessError(1, "RenderPairs")]
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.render()
+            replay.assert_not_called()
+            detail.assert_not_called()
+            self.assertFalse(run.call_args.args[0][4].parent.exists())
+            self.assertFalse(self.out.exists())

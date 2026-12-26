@@ -6,11 +6,11 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from .lens_sweep import HEADER, STAGES, ZERO, report
+    from .lens_sweep import HEADER, LENS_SWITCHES, STAGES, ZERO, lens_line, report
     from .reference_capture import prepare
     from .test_prophoto import profile
 else:
-    from lens_sweep import HEADER, STAGES, ZERO, report
+    from lens_sweep import HEADER, LENS_SWITCHES, STAGES, ZERO, lens_line, report
     from reference_capture import prepare
     from test_prophoto import profile
 
@@ -55,6 +55,16 @@ class LensReportTests(unittest.TestCase):
         self.assertEqual(pairs["imported/I11a"]["differing_pixels"], 0)
         self.assertEqual(sum(p["differing_pixels"] for p in pairs.values()), 2)
 
+        # The same capture with the switches run in reverse gives the same report.
+        script = self.root / "SilvergrainReference.lua"
+        source = script.read_text()
+        self.assertIn(lens_line(LENS_SWITCHES), source)
+        script.write_text(source.replace(lens_line(LENS_SWITCHES), lens_line(LENS_SWITCHES[::-1])))
+        header, *rows = self.trace.read_text().splitlines()
+        groups = [rows[i:i + 3] for i in range(0, 24, 3)]
+        self.trace.write_text("\n".join([header, *sum(groups[3::-1] + groups[:3:-1], [])]))
+        self.assertEqual(report(self.root)["frames"], [frame])
+
     def test_changed_control_missing_or_reused_export_is_refused(self):
         rows = self.trace.read_text().splitlines()
         for column in (4, 6, 8, -1):
@@ -63,6 +73,9 @@ class LensReportTests(unittest.TestCase):
             self.trace.write_text("\n".join([rows[0], "\t".join(row), *rows[2:]]))
             with self.subTest(column=column), self.assertRaisesRegex(ValueError, "lens readback"):
                 report(self.root)
+        self.trace.write_text("\n".join([*rows, rows[-1]]))
+        with self.assertRaisesRegex(ValueError, "Extra lens readback"):
+            report(self.root)
         self.trace.write_text("\n".join(rows))
         path = self.root / "N11c/Frame001.tif"
         path.unlink()
