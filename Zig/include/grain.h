@@ -63,7 +63,7 @@ int32_t sg_raw_reduce(const sg_raw_frame *source, size_t width, size_t height,
                       sg_raw_frame **out);
 void sg_raw_release(sg_raw_frame *frame);
 
-// Zero-initialize for As Shot at 0 EV. For a custom white supply both
+// Zero-initialise for As Shot at 0 EV. For a custom white supply both
 // temperature in K (2000..50000) and tint (-150..150). The selected white
 // must map to positive camera channels in the supplied profile.
 typedef struct {
@@ -80,16 +80,14 @@ typedef struct {
 int32_t sg_raw_as_shot(const sg_raw_frame *frame, const uint8_t *profile,
                        size_t profile_len, sg_raw_settings *out);
 
-// Supply Adobe Standard (v2 for Q3), decoded Adobe Color or Adobe Monochrome
-// table and native Float32 curve pairs. Lengths are bytes. For no Look,
+// Supply Adobe Standard (v2 for Q3). For Adobe Color or Adobe Monochrome,
+// also pass the decoded table and native Float32 curve pairs. Otherwise
 // pass NULL and zero for both blobs and leave monochrome false.
 // Supply disjoint output matching the frame dimensions. rgba_len and
 // row_bytes are bytes. Each row needs width * 8 bytes, with an even stride.
 // The last row needs no trailing padding. Padding is left untouched.
-// Full-size As Shot with the dual-map Adobe profiles preserves the original
-// 0 and +1 EV exports. Where a channel falls between those exports, it also
-// falls across the intervening stops. Other settings use monotone exposure.
-// Output is upright opaque ProPhoto RGBA16. Reduced frames share the Color
+// Exposure applies scene gain with a fixed capture shoulder at both sizes.
+// Output is upright opaque ProPhoto RGBA16. Reduced frames share the colour
 // interpolation and omit native-scale detail. Discard output on failure.
 int32_t sg_raw_look(const sg_raw_frame *frame, const uint8_t *profile,
                     size_t profile_len, uint16_t *rgba, size_t width, size_t height,

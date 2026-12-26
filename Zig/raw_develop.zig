@@ -1,5 +1,5 @@
 //! Cache unbalanced linear camera codes for the supported interpolations
-//! and photo metadata. The DCP and decoded XMP are borrowed per Look call.
+//! and photo metadata. Each render borrows the camera profile and decoded XMP.
 const std = @import("std");
 const sdr = @import("sdr_profile.zig");
 const dng = @import("dng_warp.zig");
@@ -41,7 +41,7 @@ const Prepared = struct {
 };
 
 // Keep one plane for Develop. A full-size export borrows its own
-// alternative interpolation for the duration of that Look only.
+// alternative interpolation for the duration of that render only.
 fn alternate(frame: *const Prepared, mono: bool, standard: bool) !?Plane {
     const high_iso_standard = standard and frame.model == .q3 and bayer.isoStrength(frame.iso) > 0;
     if (frame.raw.len == 0 or !(mono or high_iso_standard)) return null;
@@ -243,9 +243,9 @@ pub export fn sg_raw_look(source: ?*const Prepared, dcp: ?[*]const u8, dcp_len: 
         else => return 4,
     };
     const transform = Transform.init(p, p.model, if (edits.custom_white) edits.temperature else 0, white) catch return 4;
-    const look = sdr.readLook(table, table_len, points, points_len, edits.monochrome) catch return 8;
-    defer if (look) |l| l.deinit();
-    const extra = alternate(frame, edits.monochrome, look == null) catch return 5;
+    const selected = sdr.readLook(table, table_len, points, points_len, edits.monochrome) catch return 8;
+    defer if (selected) |l| l.deinit();
+    const extra = alternate(frame, edits.monochrome, selected == null) catch return 5;
     defer if (extra) |plane| allocator.free(plane.storage);
     const plane = extra orelse frame.colour;
     const temp = if (row_bytes == packed_bytes) null else allocator.alloc(Pixel, w * h) catch return 5;
@@ -268,7 +268,7 @@ pub export fn sg_raw_look(source: ?*const Prepared, dcp: ?[*]const u8, dcp_len: 
         .recovery_neutral = frame.neutral,
         .ramp = ramp,
         .black = @min(1.0 / 256.0, ramp * plane.floor),
-        .look = look,
+        .look = selected,
         .response = &sdr.tables().response,
     };
     const status = render(frame, job);
@@ -326,7 +326,7 @@ fn syntheticRaw(q3: bool) ![]u8 {
     return data;
 }
 
-test "RAW split matches the original Q3 and GR III SDR exports after input release" {
+test "RAW reset matches the original Q3 and GR III SDR exports after input release" {
     for ([_]bool{ false, true }) |q3| {
         var frame: ?*Prepared = null;
         defer sg_raw_release(frame);
@@ -410,7 +410,7 @@ fn testProfile(model: []const u8, name: []const u8) [192]u8 {
     return bytes;
 }
 
-test "RAW Look validates the profile and EV, preserves camera samples and reverses a GR III portrait" {
+test "RAW render validates the profile and EV, preserves camera samples and reverses a GR III portrait" {
     const original = [_]Camera{ @splat(0), @splat(preview.knot(48)), @splat(preview.knot(80)), @splat(65535) };
     var pixels = original;
     var frame = testFrame(.gr3, &pixels, 2);
@@ -473,7 +473,7 @@ test "RAW Q3 Monochrome uses the ISO blend and requests only its native interpol
     var frame = testFrame(.q3, &pixels, 1);
     const p = testProfile("LEICA Q3", "Adobe Standard v2");
     var table: TestTable = undefined;
-    testLook(&table);
+    testTable(&table);
     const points = std.mem.asBytes(&[_]f32{ 0, 0, 1, 1 });
     var grey: [3]u16 = undefined;
     for ([_]u16{ 800, 2000, 3200 }, &grey) |iso, *value| {
@@ -495,7 +495,7 @@ test "RAW Q3 Monochrome uses the ISO blend and requests only its native interpol
 
 const TestTable = [24 + 36 * 16 * 16 * 12]u8;
 
-fn testLook(table: *TestTable) void {
+fn testTable(table: *TestTable) void {
     @import("enhanced_profile.zig").fixture(table);
     // Desaturate in HSV independently of the composite point curve.
     for (0..36 * 16 * 16) |i| std.mem.writeInt(u32, table[24 + i * 12 ..][0..4], @bitCast(@as(f32, 0.625)), .little);
@@ -510,7 +510,7 @@ test "RAW dense exposure and white sweeps preserve lightness and neutral ramps a
     var prior: @TypeOf(out) = undefined;
     const len = @sizeOf(@TypeOf(out));
     var table: TestTable = undefined;
-    testLook(&table);
+    testTable(&table);
     const points = std.mem.asBytes(&[_]f32{ 0, 0, 0.5, 0.625, 1, 1 });
     for ([_]bool{ true, false }) |q3| {
         const p = if (q3) testProfile("LEICA Q3", "Adobe Standard v2") else testProfile("RICOH GR III", "Adobe Standard");
@@ -518,17 +518,17 @@ test "RAW dense exposure and white sweeps preserve lightness and neutral ramps a
         if (!q3) frame.baseline = -1;
         for ([_]bool{ false, true }) |reduced| {
             frame.reduced = reduced;
-            for (0..3) |look| for ([_]bool{ true, false }) |exposure| {
+            for (0..3) |treatment| for ([_]bool{ true, false }) |exposure| {
                 const linear = &sdr.tables().decode;
                 for (0..@as(usize, if (exposure) 201 else 401)) |step| {
                     const edits = Settings{
                         .exposure_ev = if (exposure) @as(f64, @floatFromInt(step)) / 20 - 5 else 0,
                         .custom_white = !exposure,
                         .temperature = if (exposure) 0 else @floatFromInt(2000 + 25 * step),
-                        .monochrome = look == 2,
+                        .monochrome = treatment == 2,
                     };
-                    try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, pixels.len, 1, len, len, if (look == 0) null else &table, if (look == 0) 0 else table.len, if (look == 0) null else points, if (look == 0) 0 else points.len, &edits));
-                    if (exposure and look == 0) {
+                    try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, pixels.len, 1, len, len, if (treatment == 0) null else &table, if (treatment == 0) 0 else table.len, if (treatment == 0) null else points, if (treatment == 0) 0 else points.len, &edits));
+                    if (exposure and treatment == 0) {
                         try std.testing.expectEqual(0, out[0][0]);
                         if (step > 0) try std.testing.expect(out[3][0] > prior[3][0]);
                         if (step == 200) try std.testing.expectEqual(65535, out[9][0]);
@@ -586,7 +586,7 @@ test "RAW boundary rejects nulls, mismatched Q3 calibration and short or overflo
     try std.testing.expect(out[4] == 123 and out[9] == 123);
 }
 
-test "RAW off-grid Look uses all four tetrahedron vertices in RGB order" {
+test "RAW off-grid profile uses all four tetrahedron vertices in RGB order" {
     // R, B, G fractions 3/4, 1/2, 1/4 give each vertex weight 1/4.
     const r = preview.knot(79);
     const g = preview.knot(68);
@@ -599,7 +599,7 @@ test "RAW off-grid Look uses all four tetrahedron vertices in RGB order" {
     frame.baseline = -1;
     const p = testProfile("RICOH GR III", "Adobe Standard");
     var table: TestTable = undefined;
-    testLook(&table);
+    testTable(&table);
     const points = std.mem.asBytes(&[_]f32{ 0, 0, 1, 1 });
     var direct: [4]Pixel = undefined;
     try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &direct, 4, 1, 32, 32, &table, table.len, points, points.len, &.{}));
@@ -626,9 +626,7 @@ test "RAW GR III white has no jump across the 1.5 shoulder threshold" {
     const p = testProfile("RICOH GR III", "Adobe Standard");
     var codes: [2]Pixel = undefined;
     for ([_]f64{ 4106, 4107 }, &codes) |k, *code| {
-        var out: [1]Pixel = undefined;
-        try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, 1, 1, 8, 8, null, 0, null, 0, &.{ .custom_white = true, .temperature = k }));
-        code.* = out[0];
+        try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, @ptrCast(code), 1, 1, 8, 8, null, 0, null, 0, &.{ .custom_white = true, .temperature = k }));
     }
     for (codes[0], codes[1]) |a, b| {
         try std.testing.expect(a > 63000 and @max(a, b) - @min(a, b) <= 4);
