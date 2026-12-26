@@ -56,6 +56,17 @@ class SweepTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Regenerate Chart"):
                 sweep.prepare(root, root, invalid)
 
+    def test_frame_identity(self):
+        rgb = np.zeros((1152, 1664, 3), dtype=np.uint16)
+        rgb[:, 832:] = 65535
+        self.assertEqual(sweep.check_frame("Left", rgb).shape, (288, 416, 3))
+        with self.assertRaisesRegex(ValueError, "Wrong dimensions"):
+            sweep.check_frame("Left", rgb[:-1])
+        with self.assertRaisesRegex(ValueError, "Wrong surround"):
+            sweep.check_frame("Right", rgb)
+        with self.assertRaisesRegex(ValueError, "Missing colour wedges"):
+            sweep.check_frame("Chart", rgb)
+
     def test_registration_and_exact_repeat(self):
         rgb = np.zeros((1152, 1664, 3), dtype=np.uint16)
         rgb[:, 832:] = 65535
