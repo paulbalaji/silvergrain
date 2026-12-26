@@ -86,7 +86,7 @@ pub const Profile = struct {
         errdefer allocator.free(grid);
         for (grid, 0..) |*value, i| {
             value.* = @bitCast(dng.word(data[64 + 4 * i ..], .big));
-            if (!(value.* > 0 and value.* <= 16)) return error.UnsupportedDng;
+            if (!(value.* > 0 and value.* <= 16)) return error.InvalidGain;
         }
         return .{
             .curve = try Curve.init(allocator, tone),
@@ -196,8 +196,8 @@ test "Apple profile rejects a malformed curve, map, weights and black mode" {
         map[i] = saved;
     }
     putFloat(map[64..], 0);
-    try std.testing.expectError(error.UnsupportedDng, readFixture(data));
+    try std.testing.expectError(error.InvalidGain, readFixture(data));
     putFloat(map[64..], 1);
     putFloat(map[map_bytes - 4 ..], std.math.nan(f32));
-    try std.testing.expectError(error.UnsupportedDng, readFixture(data));
+    try std.testing.expectError(error.InvalidGain, readFixture(data));
 }

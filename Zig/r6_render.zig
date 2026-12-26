@@ -96,8 +96,8 @@ export fn sg_r6_lens(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: 
         const pixels = allocator.alloc(Pixel, count) catch return 5;
         defer allocator.free(pixels);
         {
-            const raw = crx.decode(allocator, file.planes) catch return 1;
-            const rgb = reconstruct(allocator, raw, cal.neutral) catch return 1;
+            const raw = crx.decode(allocator, file.planes) catch return 5;
+            const rgb = reconstruct(allocator, raw, cal.neutral) catch return 5;
             defer allocator.free(rgb);
             camera.correct(allocator, rgb, pixels, file.geometry.planes, file.geometry.radius, lens) catch return 5;
         }
@@ -156,12 +156,12 @@ export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: u
     }
     const allocator = std.heap.page_allocator;
     const raw = if (file.planes) |planes|
-        crx.decode(allocator, planes) catch return 1
+        crx.decode(allocator, planes) catch return 5
     else
-        mosaic.decode(allocator, data) catch return 1;
+        mosaic.decode(allocator, data) catch return 5;
     const output: [*]Pixel = @ptrCast(rgba);
     const floor = blk: {
-        const rgb = reconstruct(allocator, raw, cal.neutral) catch return 1;
+        const rgb = reconstruct(allocator, raw, cal.neutral) catch return 5;
         defer allocator.free(rgb);
         break :blk camera.prepare(allocator, rgb, output[0..count], g.planes, g.radius, cal.neutral) catch return 5;
     };

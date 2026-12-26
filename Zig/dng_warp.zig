@@ -294,7 +294,8 @@ pub export fn sg_q3_profile_supported(bytes: [*]const u8, len: usize) bool {
     const iso = q3ImportIso(data) catch return false;
     _ = q3Geometry(data) catch return false;
     _ = q3Calibration(data) catch return false;
-    _ = q3Strip(data) catch return false;
+    // A strip outside the file is damage, not another layout.
+    _ = q3Strip(data) catch |err| if (err != error.InvalidOffset) return false;
     return iso >= 100 and iso <= 500;
 }
 
@@ -968,6 +969,7 @@ test "Q3 desktop profiles require ISO 100 to 500 without restricting calibration
         _ = try q3Calibration(&file);
     }
     field(&file, 1094, .little, 34855, 3, 1, 100);
+    try std.testing.expect(sg_q3_profile_supported(&file, 1373)); // Truncated strip.
     for (rows) |*row| switch (short(row, .little)) {
         // Another bit depth, compression, strip layout or white level.
         258, 259, 278, 50717 => {

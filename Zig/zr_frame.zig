@@ -56,11 +56,14 @@ const Strip = struct {
     }
 };
 
+// NEFInfo record 14 carries the same F0 data as MakerNote 0x96.
+// Accept four 2048 predictors and a 34-byte trailer on this layout.
+pub fn supported(compression: []const u8) bool {
+    return compression.len == 46 and std.mem.startsWith(u8, compression, "F0\x00\x08\x00\x08\x00\x08\x00\x08\x22\x00");
+}
+
 fn unpack(payload: []const u8, compression: []const u8, w: usize, raw: []u16) !void {
-    // NEFInfo record 14 carries the same F0 data as MakerNote 0x96.
-    // Accept four 2048 predictors and a 34-byte trailer on this layout.
-    if (compression.len != 46 or !std.mem.startsWith(u8, compression, "F0\x00\x08\x00\x08\x00\x08\x00\x08\x22\x00"))
-        return error.UnsupportedNef;
+    if (!supported(compression)) return error.UnsupportedNef;
     var strip = Strip{ .rest = payload };
     for (raw, 0..) |*sample, i| {
         // Predict from the previous site in this Bayer phase. At the
