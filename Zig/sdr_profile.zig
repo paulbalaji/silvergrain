@@ -260,6 +260,7 @@ pub const Render = struct {
     plain: ?[][4]u16 = null,
     q3_detail_output: ?[][4]u16 = null,
     q3_detail_pass: bool = false,
+    q3_weights: ?RGB = null,
     texture: ?import_texture.Mode = null,
     import_iso: u16 = 0,
     canon_bias: f64 = 0,
@@ -327,7 +328,7 @@ pub const Render = struct {
         return curves.applyTone(linear, self.response, profile.lookup);
     }
 
-    const PlainStrip = struct { offset: usize, pixels: [][4]u16 };
+    const PlainStrip = struct { offset: usize, pixels: [][4]u16, guide: ?profile.SensorGuide };
 
     fn importCodes(self: *const Render, allocator: std.mem.Allocator, first: usize, rgb: []Camera, output: ?PlainStrip) !void {
         const w = self.width;
@@ -337,7 +338,7 @@ pub const Render = struct {
         const linear = try allocator.alloc(RGB, high - low);
         defer allocator.free(linear);
         for (linear, low..) |*pixel, i| pixel.* = try self.linearPixel(i);
-        const plain = try profile.applyImportLook(allocator, linear, w, first - low, last - low, self.import_iso, self.look.?, self.response);
+        const plain = try profile.applyImportLook(allocator, linear, w, first - low, last - low, self.import_iso, self.look.?, self.response, if (output) |out| out.guide else null);
         defer allocator.free(plain);
         if (output) |out| {
             // Neighbouring strips share the sharpening halo. Only publish
@@ -382,6 +383,15 @@ pub const Render = struct {
         return self.sensor == .gr3 and self.sensor.gr3 == .iso500;
     }
 
+    fn sharpenStrip(self: *const Render, rgb: []const Camera, light: []f64, output: []Camera, top: usize, sharpness: f64) !void {
+        for (rgb, light) |pixel, *y| y.* = scene.luminance(decodePixel(self.decode.?, pixel));
+        const status = if (self.sensor == .zr)
+            sharpen.sg_import_sharpen_zr(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, self.width, top)
+        else
+            sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, self.width, top, sharpness);
+        if (status != 0) return error.InvalidSample;
+    }
+
     fn importStrip(self: *const Render, allocator: std.mem.Allocator, begin: usize, finish: usize) !void {
         const w = self.width;
         // Two response rows, one blur row and three for the wider colour comparison.
@@ -419,24 +429,33 @@ pub const Render = struct {
         const detail_plain = if (paired_detail) try allocator.alloc([4]u16, end - start) else null;
         defer if (detail_plain) |ref| allocator.free(ref);
         const plain = detail_plain orelse if (self.plain) |out| out[start..end] else null;
+        const replay = if (self.q3_weights != null and self.plain != null) try allocator.alloc(Camera, rgb.len) else null;
+        defer if (replay) |codes| allocator.free(codes);
+        const transfer = if (self.q3_weights != null) try allocator.alloc(f64, rgb.len) else null;
+        defer if (transfer) |t| allocator.free(t);
         if (self.sensor == .zr)
             try self.zrImportCodes(allocator, first, rgb)
         else
             try self.importCodes(allocator, first, rgb, if (plain) |out| .{
                 .offset = start - first,
                 .pixels = out,
+                .guide = if (self.q3_weights) |weights| .{ .weights = weights, .replay = replay, .transfer = transfer.? } else null,
             } else null);
         const light = try allocator.alloc(f64, rgb.len);
         defer allocator.free(light);
-        for (rgb, light) |pixel, *y| y.* = scene.luminance(decodePixel(table, pixel));
         const output = try allocator.alloc(Camera, end - start);
         defer allocator.free(output);
         const top = (start - first) / w;
-        const status = if (self.sensor == .zr)
-            sharpen.sg_import_sharpen_zr(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, top)
-        else
-            sharpen.sg_import_sharpen(rgb.ptr, light.ptr, rgb.len, output.ptr, output.len, w, top, sharpness);
-        if (status != 0) return error.InvalidSample;
+        if (replay) |codes| {
+            // Replay still uses the post-Look lightness lock. Reuse the
+            // sharpening buffers before processing the sensor-guided strip.
+            try self.sharpenStrip(codes, light, output, top, sharpness);
+            for (self.rgba[begin..finish], begin..) |*pixel, i| {
+                const code = sharpenLightness(table, codes[i - first], output[i - start]);
+                pixel.* = .{ code[0], code[1], code[2], 65535 };
+            }
+        }
+        try self.sharpenStrip(rgb, light, output, top, sharpness);
         if (self.q3_detail_pass or self.texture != null) {
             for (output, rgb[start - first .. end - first]) |*sharp, original| {
                 sharp.* = sharpenLightness(table, original, sharp.*);
@@ -459,11 +478,12 @@ pub const Render = struct {
             // Neighbouring workers compute the same halo but never publish it.
             if (self.plain) |dst| {
                 @memcpy(dst[begin..finish], ref[begin - start .. finish - start]);
-                for (self.rgba[begin..finish], output[begin - start .. finish - start]) |*pixel, code| {
+                if (replay == null) for (self.rgba[begin..finish], output[begin - start .. finish - start]) |*pixel, code| {
                     pixel.* = .{ code[0], code[1], code[2], 65535 };
-                }
+                };
             }
-            return self.importDetail(allocator, output, ref, start, begin, finish);
+            const blend = if (transfer) |t| t[start - first .. end - first] else null;
+            return self.importDetail(allocator, output, ref, blend, start, begin, finish);
         }
         for (self.rgba[start..end], rgb[start - first .. end - first], output) |*dst, original, sharp| {
             const code = switch (self.sensor) {
@@ -476,17 +496,24 @@ pub const Render = struct {
         }
     }
 
-    fn importDetail(self: *const Render, allocator: std.mem.Allocator, sharp: []Camera, unfiltered: []const [4]u16, first: usize, begin: usize, end: usize) !void {
+    fn importDetail(self: *const Render, allocator: std.mem.Allocator, sharp: []Camera, unfiltered: []const [4]u16, transfer: ?[]const f64, first: usize, begin: usize, end: usize) !void {
         const mode: gr3_detail.Chroma = if (self.sensor == .gr3 and self.sensor.gr3 == .detail) .adaptive else .local;
         const table = self.decode.?;
         const samples = try allocator.alloc(scene.DetailSample, sharp.len);
         defer allocator.free(samples);
-        for (sharp, samples, unfiltered) |pixel, *sample, code| {
+        for (sharp, samples, unfiltered, 0..) |pixel, *sample, code, i| {
             const plain = code[0..3].*;
             const linear = decodePixel(table, pixel);
             const lab = scene.toLab(linear);
             const reference = scene.toLab(decodePixel(table, plain));
-            sample.* = .{ .lab = lab, .delta = @as(@Vector(3, f64), lab) - @as(@Vector(3, f64), reference), .y = scene.luminance(linear) };
+            // Retain the share of (4Δb* − Δa*)/32 not already handled
+            // by the sensor guide. Keep sharp minus plain L* intact.
+            var delta: RGB = @as(@Vector(3, f64), lab) - @as(@Vector(3, f64), reference);
+            if (transfer) |t| {
+                delta[1] *= 1 - t[i];
+                delta[2] *= 1 - t[i];
+            }
+            sample.* = .{ .lab = lab, .delta = delta, .y = scene.luminance(linear) };
         }
         const scratch = if (self.sensor == .q3) try allocator.alloc(q3_detail.Blur, 3 * self.width) else null;
         defer if (scratch) |buf| allocator.free(buf);
@@ -1708,8 +1735,10 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb, noise) catch return 5;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
+    const guided = low_iso and q3ProfileV2(p) and (output != .pair or detail_output != null);
     const result = runProfile(.{
         .sensor = .{ .q3 = patch },
+        .q3_weights = if (guided) q3_detail.sensorWeights(transform.forward, transform.neutral) catch null else null,
         .plain = if (output == .pair) output.pair.plain[0 .. w * h] else null,
         .q3_detail_output = if (detail_output) |dst| dst[0 .. w * h] else null,
         .q3_detail_pass = detail_output != null or output == .detail or (output == .standard and low_iso and q3ProfileV2(p)),
@@ -2104,8 +2133,24 @@ test "imports at both sharpening radii match one continuous pass across every wo
     var native: [count]Camera = undefined;
     for (&native, expected) |*pixel, rgba| pixel.* = rgba[0..3].*;
     job.rgba = &expected;
-    try job.importDetail(alloc, &native, &plain, 0, 0, count);
+    try job.importDetail(alloc, &native, &plain, null, 0, 0, count);
     try std.testing.expectEqualSlices([4]u16, &expected, &actual);
+    // A combined request keeps the original sharp and plain replay
+    // pixels, but the detail must match a standalone sensor-guided render.
+    job.q3_weights = try q3_detail.sensorWeights(transform.forward, transform.neutral);
+    try job.importStrip(alloc, 0, count);
+    try std.testing.expect(!std.mem.eql([4]u16, &expected, &actual));
+    combined.q3_weights = job.q3_weights;
+    @memset(&combined_native, @splat(0));
+    @memset(&combined_plain, @splat(0));
+    @memset(&combined_detail, @splat(0));
+    try combined.render();
+    try std.testing.expectEqualSlices([4]u16, &plain, &combined_plain);
+    try std.testing.expectEqualSlices([4]u16, &expected, &combined_detail);
+    job.q3_weights = null;
+    job.q3_detail_pass = false;
+    try job.importStrip(alloc, 0, count);
+    try std.testing.expectEqualSlices([4]u16, &expected, &combined_native);
     // Feed the high-ISO filter a complete, independently sharpened
     // render. Compare every worker seam and the final short strip.
     job.q3_detail_pass = false;

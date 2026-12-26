@@ -75,16 +75,48 @@ pub fn filter(allocator: std.mem.Allocator, input: []const RGB, width: usize, fi
     for (input, lab) |rgb, *dst| dst.* = toLab(rgb);
     try chroma.filterStrip(allocator, lab, output, width, first / width, iso);
     for (input[first..last], output) |src, *dst| {
-        const rgb = fromLab(dst.*);
-        dst.* = rgb;
-        for (src, rgb) |a, b| {
-            if (!(a > 0 and a < 1 and b > 0 and b < 1)) {
-                dst.* = src;
-                break;
-            }
-        }
+        dst.* = guard(src, fromLab(dst.*));
     }
     return output;
+}
+
+fn guard(original: RGB, candidate: RGB) RGB {
+    for (original, candidate) |a, b| {
+        if (!(a > 0 and a < 1 and b > 0 and b < 1)) return original;
+    }
+    return candidate;
+}
+
+fn dot(a: RGB, b: RGB) f64 {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+pub fn keepSensorBrightness(original: RGB, filtered: RGB, weights: RGB) RGB {
+    const gain = dot(original, weights) / @max(dot(filtered, weights), 1e-8);
+    var scaled: RGB = undefined;
+    for (&scaled, filtered) |*out, value| out.* = value * gain;
+    return guard(original, scaled);
+}
+
+// Fade using the linear gamut. Preserve every RGB16 endpoint in the
+// final blend so the paired sharp and detail exports have identical clips.
+pub fn sensorFade(original: RGB, result: RGB) RGB {
+    const candidate = guard(original, result);
+    const room, const change = headroom(original, candidate);
+    const t = std.math.clamp(room / @max(change, 1e-30), 0, 1);
+    var blended: RGB = undefined;
+    for (&blended, original, candidate) |*dst, a, b| dst.* = a + (b - a) * t * t * (3 - 2 * t);
+    return if (atEndpoint(original) or atEndpoint(blended)) original else blended;
+}
+
+fn headroom(original: RGB, candidate: RGB) struct { f64, f64 } {
+    var room: f64 = 1;
+    var change: f64 = 0;
+    for (original, candidate) |a, b| {
+        room = @min(room, a, 1 - a);
+        change = @max(change, @abs(b - a));
+    }
+    return .{ room, change };
 }
 
 // Hold final L* fixed. Preserve the candidate's a* and b* after the Look.
@@ -97,12 +129,7 @@ pub fn keepLightness(original: RGB, result: RGB) RGB {
     // Endpoint pixels bypass the filter. Fade towards that same result
     // when the colour change exceeds the nearest channel's headroom.
     // Use one smoothstep for all channels to retain linear luminance.
-    var room: f64 = 1;
-    var change: f64 = 0;
-    for (original, locked) |a, b| {
-        room = @min(room, a, 1 - a);
-        change = @max(change, @abs(b - a));
-    }
+    const room, const change = headroom(original, locked);
     if (change <= room) return locked;
     const t = room / change;
     const weight = t * t * (3 - 2 * t);
@@ -150,4 +177,19 @@ test "near an endpoint chroma changes fade without varying lightness" {
         try std.testing.expect(change < room and change > previous);
         previous = change;
     }
+}
+
+test "sensor brightness scales all channels and guards both sides of the Look" {
+    const w = RGB{ 0.25, 0.5, 0.25 };
+    const original = RGB{ 0.25, 0.375, 0.5 };
+    const scaled = keepSensorBrightness(original, .{ 0.125, 0.25, 0.375 }, w);
+    try std.testing.expectEqual(RGB{ 0.1875, 0.375, 0.5625 }, scaled);
+    try std.testing.expectEqual(original, keepSensorBrightness(original, .{ 0.75, 0.125, 0.125 }, w));
+    try std.testing.expectEqual(original, sensorFade(original, .{ 1, 0.25, 0.125 }));
+    try std.testing.expectEqual(RGB{ 0.5, 0.3125, 0.375 }, sensorFade(original, .{ 0.75, 0.25, 0.25 }));
+    const clipped = RGB{ 0.999987, 0.4, 0.5 };
+    const inside = RGB{ 0.999980, 0.4, 0.5 };
+    try std.testing.expect(atEndpoint(clipped) and !atEndpoint(inside));
+    try std.testing.expectEqual(clipped, sensorFade(clipped, inside));
+    try std.testing.expectEqual(inside, sensorFade(inside, clipped));
 }

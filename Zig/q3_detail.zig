@@ -8,6 +8,36 @@ const Vec = @Vector(3, f64);
 // the fourth lane of padding and use vectors for arithmetic only.
 pub const Blur = struct { lab: [3]f64, delta: f64, power: f64, square: f64 };
 
+// Project camera R+2G+B into linear ProPhoto. Each transformed basis
+// vector gives one row of Mᵀ. Beyond the matrix stage this is a proxy
+// because the shoulder, profile tables and black adjustment are nonlinear.
+pub fn sensorWeights(forward: [9]f64, neutral: [3]f64) ![3]f64 {
+    var transpose: [9]f64 = undefined;
+    for (0..3) |i| {
+        var basis: [3]f64 = @splat(0);
+        basis[i] = 1;
+        transpose[i * 3 ..][0..3].* = try @import("dcp_matrix.zig").applyForward(forward, neutral, basis);
+    }
+    const w = try @import("dcp_neutral.zig").solveLinear(transpose, .{ 0.25, 0.5, 0.25 });
+    const total = w[0] + w[1] + w[2];
+    if (!std.math.isFinite(total) or @min(w[0], w[1], w[2]) <= 0) return error.InvalidMatrix;
+    return .{ w[0] / total, w[1] / total, w[2] / total };
+}
+
+test "Q3 projected brightness follows camera samples before white balance" {
+    const forward = [9]f64{ 0.68, 0.24, 0.04, 0.13, 0.93, -0.06, -0.02, 0.11, 0.73 };
+    const neutral = [3]f64{ 0.55, 1, 0.34 };
+    const w = try sensorWeights(forward, neutral);
+    try std.testing.expectApproxEqAbs(1.0, w[0] + w[1] + w[2], 1e-14);
+    const matrix = @import("dcp_matrix.zig");
+    const camera = [3]f64{ 0.4125, 0.25, 0.1275 };
+    const scene = try matrix.applyForward(forward, neutral, camera);
+    const white = try matrix.applyForward(forward, neutral, neutral);
+    const ratio = (scene[0] * w[0] + scene[1] * w[1] + scene[2] * w[2]) / (white[0] * w[0] + white[1] * w[1] + white[2] * w[2]);
+    try std.testing.expectApproxEqAbs((0.4125 + 2 * 0.25 + 0.1275) / (0.55 + 2 + 0.34), ratio, 1e-14);
+    try std.testing.expectError(error.InvalidMatrix, sensorWeights(@splat(0), neutral));
+}
+
 fn scale(a: Vec, b: f64) Vec {
     return a * @as(Vec, @splat(b));
 }
@@ -22,6 +52,48 @@ fn indices(i: usize, w: usize, n: usize) [9]usize {
 }
 
 const weights = [_]f64{ 1, 2, 1, 2, 4, 2, 1, 2, 1 };
+
+fn shadowGuard(low: f64, high: f64) f64 {
+    // Widen the shadow protection alongside bright edges. A dark site
+    // near a highlight can be much brighter here than in the reference.
+    const floor = (1 + std.math.clamp(16 * (high - low) - 1, 0, 1)) / 64;
+    return std.math.clamp(192 * (low - floor), 0, 1);
+}
+
+pub const Plain = struct { rgb: [3]f64, y: f64, light: f64 };
+
+// Use unfiltered Look contrast so the colour correction cannot feed
+// back into its own weight. Only shadows suppress the edge response.
+pub fn sensorTransfer(window: [3][]const Plain, x: usize) f64 {
+    const columns = [3]usize{ x -| 1, x, @min(x + 1, window[1].len - 1) };
+    var low: f64 = 1;
+    var high: f64 = 0;
+    var mean: f64 = 0;
+    var square: f64 = 0;
+    inline for (weights, 0..) |c, tap| {
+        const p = window[tap / 3][columns[tap % 3]];
+        low = @min(low, p.y);
+        high = @max(high, p.y);
+        mean += p.light * c / 16;
+        square += p.light * p.light * c / 16;
+    }
+    const variance = @max(0, square - mean * mean);
+    return shadowGuard(low, high) * (variance / (8 + variance));
+}
+
+test "Q3 sensor transfer tracks plain contrast and protects dark neighbours" {
+    var line: [3]Plain = @splat(.{ .rgb = undefined, .y = 0.2, .light = 48 });
+    const window = [3][]const Plain{ &line, &line, &line };
+    try std.testing.expectEqual(0.0, sensorTransfer(window, 1));
+    line[1].light = 56;
+    try std.testing.expectApproxEqAbs(2.0 / 3.0, sensorTransfer(window, 1), 1e-14);
+    line[2].y = 1;
+    try std.testing.expectApproxEqAbs(2.0 / 3.0, sensorTransfer(window, 1), 1e-14);
+    line[0].y = 1.0 / 32.0 + 1.0 / 384.0;
+    try std.testing.expectApproxEqAbs(1.0 / 3.0, sensorTransfer(window, 1), 1e-14);
+    line[0].y = 1.0 / 32.0;
+    try std.testing.expectEqual(0.0, sensorTransfer(window, 1));
+}
 
 // First separable [1 2 1]/4 blur. The second pass below estimates
 // contrast over 5x5 and chroma detail energy over 3x3.
@@ -95,11 +167,9 @@ pub fn adjust(input: []const Sample, blurred: Rows, w: usize, i: usize, y: usize
         low = @min(low, input[j].y);
         high = @max(high, input[j].y);
     }
-    // Widen the shadow protection alongside bright edges. A dark site
-    // near a highlight can be much brighter here than in the reference.
-    const floor = (1 + std.math.clamp(16 * (high - low) - 1, 0, 1)) / 64;
-    if (low <= floor or high >= 0.9375) return lab;
-    const guard = @min(1, 192 * (low - floor)) * @min(1, 8 * (0.9375 - high));
+    const shadow = shadowGuard(low, high);
+    if (shadow == 0 or high >= 0.9375) return lab;
+    const guard = shadow * @min(1, 8 * (0.9375 - high));
     const narrow: Vec = blurred[1][x].lab;
     const local_delta = blurred[1][x].delta;
     const edge = lab - narrow;

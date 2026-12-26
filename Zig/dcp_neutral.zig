@@ -100,7 +100,7 @@ fn determinant(a: Vector, b: Vector, c: Vector) f64 {
         a[2] * (b[0] * c[1] - b[1] * c[0]);
 }
 
-fn solveLinear(m: Matrix, rhs: Vector) !Vector {
+pub fn solveLinear(m: Matrix, rhs: Vector) !Vector {
     const x: Vector = .{ m[0], m[3], m[6] };
     const y: Vector = .{ m[1], m[4], m[7] };
     const z: Vector = .{ m[2], m[5], m[8] };

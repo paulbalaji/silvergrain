@@ -9,6 +9,7 @@ const RGB = probe.RGB;
 const enhanced = @import("enhanced_profile.zig");
 const headroom = @import("profile_headroom.zig");
 const scene = @import("import_scene.zig");
+const q3_detail = @import("q3_detail.zig");
 const wb = @import("dcp_neutral.zig");
 const Stage = enum(u8) { matrix, map, look, tone, colour_tone };
 const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_recover, early_white, canon_plus_one, iphone, iphone_plus_one };
@@ -148,21 +149,71 @@ pub fn developPhone(sample: headroom.PhoneShoulder.Sample, black: f64, samples: 
     return phoneHue(primary, if (look) |l| l.map(other) else other, sample.weight);
 }
 
+pub const SensorGuide = struct {
+    weights: RGB,
+    transfer: []f64,
+    // Optional original sharpen input when replay and detail share a strip.
+    replay: ?[][3]u16,
+};
+
+fn lockedLook(look: enhanced.Look, response: *const Response, original: RGB, filtered: RGB) RGB {
+    if (scene.atEndpoint(original)) return original;
+    const result = applyLook(look, response, filtered);
+    if (scene.atEndpoint(result)) return original;
+    return scene.keepLightness(original, result);
+}
+
 // Render the requested whole rows in place. Reuse the scene filter's
 // allocation for the plain Look before noise reduction. Caller frees it.
-pub fn applyImportLook(allocator: std.mem.Allocator, strip: []RGB, width: usize, first: usize, last: usize, iso: u16, look: enhanced.Look, response: *const Response) ![]RGB {
+pub fn applyImportLook(allocator: std.mem.Allocator, strip: []RGB, width: usize, first: usize, last: usize, iso: u16, look: enhanced.Look, response: *const Response, guide: ?SensorGuide) ![]RGB {
     const plain = try scene.filter(allocator, strip, width, first, last, iso);
-    for (strip[first..last], plain) |*dst, *slot| {
-        const candidate = slot.*;
-        const original = applyLook(look, response, dst.*);
-        slot.* = original;
-        dst.* = original;
-        if (scene.atEndpoint(original)) continue;
-        const result = applyLook(look, response, candidate);
-        if (scene.atEndpoint(result)) continue;
-        // The nonlinear Look can turn a chroma edit into a change
-        // in edge contrast. Restore rendered lightness before sharpening.
-        dst.* = scene.keepLightness(original, result);
+    errdefer allocator.free(plain);
+    const g = guide orelse {
+        for (strip[first..last], plain) |*dst, *slot| {
+            const original = applyLook(look, response, dst.*);
+            dst.* = lockedLook(look, response, original, slot.*);
+            slot.* = original;
+        }
+        return plain;
+    };
+
+    // Read the plain Look one row ahead, including the scene halo.
+    // Clamp at the frame edges only, never at a worker boundary.
+    const scratch = try allocator.alloc(q3_detail.Plain, 3 * width);
+    defer allocator.free(scratch);
+    const bottom = strip.len / width - 1;
+    var next = first / width -| 1;
+    for (first / width..last / width) |y| {
+        const below = @min(y + 1, bottom);
+        while (next <= below) : (next += 1) {
+            const row = scratch[next % 3 * width ..][0..width];
+            for (strip[next * width ..][0..width], row) |src, *p| {
+                const rgb = applyLook(look, response, src);
+                p.* = .{ .rgb = rgb, .y = scene.luminance(rgb), .light = scene.toLab(rgb)[0] };
+            }
+        }
+        const window = [3][]const q3_detail.Plain{
+            scratch[(y -| 1) % 3 * width ..][0..width],
+            scratch[y % 3 * width ..][0..width],
+            scratch[below % 3 * width ..][0..width],
+        };
+        for (window[1], 0..) |p, x| {
+            const i = y * width + x - first;
+            const candidate = plain[i];
+            plain[i] = p.rgb;
+            const locked = lockedLook(look, response, p.rgb, candidate);
+            if (g.replay) |rgb| rgb[i] = scene.proPhotoCodes(locked);
+            const t = q3_detail.sensorTransfer(window, x);
+            g.transfer[i] = t;
+            const dst = &strip[first + i];
+            if (t == 0) {
+                dst.* = locked;
+                continue;
+            }
+            const adjusted = scene.keepSensorBrightness(dst.*, candidate, g.weights);
+            const sensor = scene.sensorFade(p.rgb, applyLook(look, response, adjusted));
+            for (dst, locked, sensor) |*v, a, b| v.* = a + (b - a) * t;
+        }
     }
     return plain;
 }
@@ -420,7 +471,7 @@ export fn sg_profile_render(
         dst.* = rgb;
     }
     if (import_iso != 0) {
-        const plain = applyImportLook(allocator, output[0..count], width, 0, count, import_iso, look.?, response.?) catch return 9;
+        const plain = applyImportLook(allocator, output[0..count], width, 0, count, import_iso, look.?, response.?, null) catch return 9;
         allocator.free(plain);
     }
     return 0;
