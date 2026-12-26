@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -74,6 +75,7 @@ class AppScoreTests(unittest.TestCase):
                     except SystemExit as exc:
                         code = exc.code
             finally:
+                ctypes.CDLL(None).fflush(None)
                 for fd, copy in zip((1, 2), saved):
                     os.dup2(copy, fd)
                     os.close(copy)
@@ -147,6 +149,9 @@ class AppScoreTests(unittest.TestCase):
             self.assertIn("Row 2", self.score(2))
         self.rows = [good, dict(good)]
         self.assertIn("Row 2 repeats", self.score(2))
+        self.rows = [good]
+        with patch.object(app_score, "FIELDS", (*app_score.FIELDS, "original")):
+            self.assertIn("repeats a column", self.score(2))
         self.rows = []
         self.assertIn("nonempty", self.score(2))
 
@@ -163,6 +168,47 @@ class AppScoreTests(unittest.TestCase):
 
         self.assertEqual(self.score(0, render=noisy(0))["passed"], 1)
         self.assertEqual(self.score(2, render=noisy(1))["excluded"], {"renderer did not build or crashed": 1})
+
+    def test_buffered_output_stays_private_and_earlier_output_survives(self):
+        self.add()
+        libc = ctypes.CDLL(None)
+
+        def buffered(path):
+            libc.puts(os.fsencode(path))
+            sys.__stdout__.write(f"{path}\n")
+            return self.models[path], None
+
+        self.assertEqual(self.score(0, identify=buffered)["passed"], 1)
+        with tempfile.TemporaryFile() as out:
+            sys.stdout.flush()
+            libc.fflush(None)
+            saved = os.dup(1)
+            try:
+                os.dup2(out.fileno(), 1)
+                libc.puts(b"earlier")
+                with app_score.silenced():
+                    libc.puts(b"hidden")
+                libc.fflush(None)
+            finally:
+                os.dup2(saved, 1)
+                os.close(saved)
+            out.seek(0)
+            self.assertEqual(out.read(), b"earlier\n")
+
+    def test_missing_dependency_prints_one_line(self):
+        for command in ([app_score.__file__], ["-m", "Scripts.app_score"]):
+            result = subprocess.run([sys.executable, "-S", *command, "/holiday"], capture_output=True, text=True,
+                                    cwd=Path(app_score.__file__).resolve().parents[1])
+            self.assertEqual((result.returncode, result.stdout), (2, ""))
+            self.assertEqual(result.stderr, "Missing a Python dependency for scoring\n")
+
+    def test_missing_sips_has_its_own_reason(self):
+        self.add()
+
+        def missing(path):
+            raise FileNotFoundError(2, "No such file", "sips")
+
+        self.assertEqual(self.score(2, identify=missing)["excluded"], {"cannot run sips to identify the original": 1})
 
     def test_one_crash_keeps_the_other_rows(self):
         self.add()

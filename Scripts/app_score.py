@@ -21,22 +21,30 @@ import argparse
 from collections import Counter
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import csv
+import ctypes
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 
-if __package__:
-    from .camera_check import REQUIRED, identify
-    from .compare import render
-    from .reference_run import write_settings
-    from .reference_score import score
-else:
-    from camera_check import REQUIRED, identify
-    from compare import render
-    from reference_run import write_settings
-    from reference_score import score
+try:
+    if __package__:
+        from .camera_check import REQUIRED, identify
+        from .compare import render
+        from .reference_run import write_settings
+        from .reference_score import score
+    else:
+        from camera_check import REQUIRED, identify
+        from compare import render
+        from reference_run import write_settings
+        from reference_score import score
+except ImportError:
+    if __name__ != "__main__":
+        raise
+    # A traceback would contain checkout paths.
+    print("Missing a Python dependency for scoring", file=sys.stderr)
+    raise SystemExit(2)
 
 
 FIELDS = ("original", "reference", "repeat", "treatment", "camera")
@@ -64,14 +72,25 @@ class Parser(argparse.ArgumentParser):
 @contextmanager
 def silenced():
     """Discard Python, native library and child process output."""
-    sys.stdout.flush()
-    sys.stderr.flush()
+    streams = [s for s in (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__) if s is not None]
+    libc = ctypes.CDLL(None)
+
+    def flush():
+        for stream in streams:
+            stream.flush()
+        libc.fflush(None)
+
+    flush()
     saved = [os.dup(fd) for fd in (1, 2)]
     try:
         with open(os.devnull, "w") as null, redirect_stdout(null), redirect_stderr(null):
             for fd in (1, 2):
                 os.dup2(null.fileno(), fd)
-            yield
+            try:
+                yield
+            finally:
+                # Buffered text must drain before the descriptors come back.
+                flush()
     finally:
         for fd, copy in zip((1, 2), saved):
             os.dup2(copy, fd)
@@ -83,7 +102,10 @@ def read_manifest(path):
     if path.suffix.lower() == ".json":
         rows = json.loads(text)
     else:
-        rows = list(csv.DictReader(text.splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE))
+        reader = csv.DictReader(text.splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE)
+        if len(set(reader.fieldnames or ())) != len(reader.fieldnames or ()):
+            raise ManifestError("The header repeats a column")
+        rows = list(reader)
     if not isinstance(rows, list) or not rows:
         raise ManifestError("Expected a nonempty manifest")
     seen, result = set(), []
@@ -111,11 +133,15 @@ def render_pair(row, path, scratch):
     return pair
 
 
-def original_matches(row):
+def original_problem(row):
     try:
-        return identify(row["original"])[0] == row["camera"]
+        if identify(row["original"])[0] == row["camera"]:
+            return None
+    except OSError:
+        return "cannot run sips to identify the original"
     except Exception:
-        return False
+        pass
+    return "original is not a RAW file from the listed camera"
 
 
 def measure(row, candidate):
@@ -134,8 +160,8 @@ def measure(row, candidate):
 def score_row(row, path):
     if not all(os.path.isfile(row[key]) for key in FIELDS[:3]):
         return dict(excluded="missing file")
-    if not original_matches(row):
-        return dict(excluded="original is not a RAW file from the listed camera")
+    if problem := original_problem(row):
+        return dict(excluded=problem)
     if path == "matched" and row["treatment"] not in MATCHED:
         return dict(excluded="no matched export for this treatment")
     with tempfile.TemporaryDirectory(prefix="silvergrain-score-") as folder:
