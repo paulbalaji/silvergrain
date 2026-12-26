@@ -98,13 +98,6 @@ fn reconstruct(allocator: std.mem.Allocator, raw: []const u16, w: usize, pixels:
     }
 }
 
-pub fn cameraFrame(allocator: std.mem.Allocator, payload: []const u8, compression: []const u8, neutral: [3]f64, directions: DirectionMode) ![]Camera {
-    const raw = try allocator.alloc(u16, width * height);
-    defer allocator.free(raw);
-    try decode(payload, compression, raw);
-    return fromMosaic(allocator, raw, neutral, directions);
-}
-
 pub fn fromMosaic(allocator: std.mem.Allocator, raw: []const u16, neutral: [3]f64, directions: DirectionMode) ![]Camera {
     if (raw.len != width * height) return error.InvalidDimensions;
     const pixels = try allocator.alloc(Camera, raw.len);

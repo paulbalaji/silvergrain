@@ -3,6 +3,7 @@
 const std = @import("std");
 const sdr = @import("sdr_profile.zig");
 const dng = @import("dng_warp.zig");
+const zr = @import("zr_correct.zig");
 const gr3 = @import("gr3_dng.zig");
 const profile = @import("profile_render.zig");
 const Transform = @import("profile_probe.zig").Transform;
@@ -24,6 +25,7 @@ const Prepared = struct {
         gr3,
         iphone: @import("raw_iphone.zig").Calibration,
         a7iv: enum { compressed, lossless },
+        zr,
     },
     color: Plane = .{},
     mono: Plane = .{},
@@ -87,6 +89,26 @@ fn decode(data: []const u8, frame: *Prepared) c_int {
         };
         frame.color.storage = sony.corrected(allocator, &input, .directional, null, null) catch |err|
             return if (err == error.OutOfMemory) 5 else 1;
+    } else |_| if (zr.parse(data)) |input| {
+        if (!zr.sg_zr_profile_supported(data.ptr, data.len)) return 1;
+        const crop = @import("zr_frame.zig").crop;
+        const iso = dng.importIso(input.root) catch return 1;
+        frame.* = .{
+            .model = .zr,
+            .width = crop[2],
+            .height = crop[3],
+            .neutral = input.neutral,
+            .baseline = sdr.zr_baseline,
+            .iso = iso,
+        };
+        // Share the lossless decode across the distinct green interpolations.
+        const mosaic = zr.losslessMosaic(allocator, input) catch |err| return if (err == error.OutOfMemory) 5 else 1;
+        defer allocator.free(mosaic);
+        const color = sdr.zrLosslessDirections(iso, true);
+        const standard = sdr.zrLosslessDirections(iso, false);
+        frame.color.storage = zr.fromMosaic(allocator, input, mosaic, color) catch return 5;
+        if (standard != color)
+            frame.standard.storage = zr.fromMosaic(allocator, input, mosaic, standard) catch return 5;
     } else |_| {
         var geometry: [17]f64 = undefined;
         if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return 1;
@@ -126,7 +148,8 @@ pub export fn sg_raw_prepare(bytes: [*]const u8, len: usize, out: *?*Prepared, w
         return status;
     }
     for ([_]*Plane{ &frame.color, &frame.mono, &frame.standard }) |plane| {
-        if (frame.model == .iphone or plane.storage.len == 0) continue;
+        // Controlled ZR uses sensor black alone. ProRAW resolves its white per DCP.
+        if (frame.model == .iphone or frame.model == .zr or plane.storage.len == 0) continue;
         plane.floor = sdr.estimateBlack(allocator, frame.pixels(plane.*), frame.width, frame.neutral) catch {
             sg_raw_release(frame);
             return 6;
@@ -240,8 +263,12 @@ const Settings = extern struct {
 fn render(frame: *const Prepared, settings: sdr.Render, plus: bool) c_int {
     var job = settings;
     const mono = job.treatment == .monochrome;
-    if (frame.model == .iphone and !mono) {
-        if (job.look) |*look| look.mode = if (plus) .iphone_plus_one else .iphone;
+    if (!mono) {
+        if (job.look) |*look| switch (frame.model) {
+            .iphone => look.mode = if (plus) .iphone_plus_one else .iphone,
+            .zr => look.mode = sdr.zrLookMode(frame.iso, plus),
+            else => {},
+        };
     }
     if (frame.model == .gr3) {
         if (!plus) job.sensor = .{ .gr3 = .standard };
@@ -253,11 +280,12 @@ fn render(frame: *const Prepared, settings: sdr.Render, plus: bool) c_int {
         }
     }
     if (frame.reduced) {
-        preview.render(&job) catch return 7;
+        preview.render(&job, null) catch return 7;
         return 0;
     }
     const status = sdr.finishProfile(job);
     if (!mono or status != 0) return status;
+    if (frame.model == .zr) return sdr.finishZrMono(job.rgba, job.width, frame.iso);
     if (frame.model == .a7iv)
         return sdr.finishSonyMono(job.rgba, job.width, frame.model.a7iv == .lossless, plus);
     if (frame.model == .iphone) {
@@ -283,19 +311,20 @@ pub export fn sg_raw_look(frame: *const Prepared, dcp: ?[*]const u8, dcp_len: us
     const q3 = frame.model == .q3;
     if (p.curve != null or p.disable_black) return 4;
     switch (frame.model) {
-        .a7iv => if (table_len != 0 and !sdr.supportsLook(p.name)) return 8,
+        .a7iv, .zr => if (table_len != 0 and !sdr.supportsLook(p.name)) return 8,
         .q3 => if (!std.mem.eql(u8, p.name, "Adobe Standard v2")) return 4,
         .gr3, .iphone => if (!std.mem.eql(u8, p.name, "Adobe Standard")) return 4,
     }
     const baseline = if (phone and !edits.monochrome) @import("dcp_neutral.zig").iphoneBaseline(frame.baseline) else frame.baseline;
     const base = baseline + p.exposure_offset;
-    if (!std.math.isFinite(base) or @abs(base) > 32 or ((q3 or frame.model == .a7iv) and base < 0)) return 4;
+    if (!std.math.isFinite(base) or @abs(base) > 32 or ((q3 or frame.model == .a7iv or frame.model == .zr) and base < 0)) return 4;
     const transform = if (phone) frame.model.iphone.transform(p, edits) catch return 4 else blk: {
         const white = if (edits.temperature == 0) frame.neutral else @import("dcp_neutral.zig").custom(p, edits.temperature, edits.tint) catch return 8;
         const model: []const u8 = switch (frame.model) {
             .q3 => "LEICA Q3",
             .gr3 => "RICOH GR III",
             .a7iv => "Sony ILCE-7M4",
+            .zr => "Nikon ZR",
             .iphone => unreachable,
         };
         break :blk Transform.init(p, model, edits.temperature, white) catch return 4;
@@ -322,6 +351,7 @@ pub export fn sg_raw_look(frame: *const Prepared, dcp: ?[*]const u8, dcp_len: us
             .iphone => .{ .iphone = if (edits.monochrome) null else profile.Phone.init(transform, ramp, transform.look, look, &storage) },
             .q3 => .{ .q3 = patch },
             .gr3 => .{ .gr3_shoulder = patch },
+            .zr => .{ .zr = patch },
             // Match sonyExposure: the shoulder stays at base gain as the slider moves.
             .a7iv => .{ .a7iv = Shoulder.atPeak(@exp2(base) / minimum) },
         },
@@ -340,11 +370,19 @@ pub export fn sg_raw_look(frame: *const Prepared, dcp: ?[*]const u8, dcp_len: us
     // towards the +1 calibration only where the two paths differ.
     const changes = switch (frame.model) {
         .iphone => look != null and !edits.monochrome,
+        .zr => look != null and !edits.monochrome and sdr.zrLookMode(frame.iso, false) != sdr.zrLookMode(frame.iso, true),
         .q3 => edits.monochrome and !frame.reduced and frame.iso >= 100 and frame.iso <= 500,
         .gr3 => edits.monochrome or @exp2(base) / minimum < 1.5,
         .a7iv => |layout| edits.monochrome and !frame.reduced and layout == .compressed,
     };
     const t = if (changes) std.math.clamp(edits.exposure_ev, 0, 1) else 1;
+    const weight: u32 = @intFromFloat(@round(t * 65535));
+    if (frame.reduced and frame.model == .zr and t > 0 and t < 1) {
+        var start = job;
+        start.look.?.mode = sdr.zrLookMode(frame.iso, false);
+        preview.render(&start, .{ .mode = sdr.zrLookMode(frame.iso, true), .weight = weight }) catch return 7;
+        return 0;
+    }
     const status = render(frame, job, t == 1);
     if (status != 0) return status;
     if (t > 0 and t < 1) {
@@ -354,10 +392,7 @@ pub export fn sg_raw_look(frame: *const Prepared, dcp: ?[*]const u8, dcp_len: us
         alternate.rgba = end;
         const result = render(frame, alternate, true);
         if (result != 0) return result;
-        const weight: u32 = @intFromFloat(@round(t * 65535));
-        for (job.rgba, end) |*dst, other| {
-            inline for (0..3) |i| dst[i] = @intCast((dst[i] * (65535 - weight) + other[i] * weight + 32767) / 65535);
-        }
+        for (job.rgba, end) |*dst, other| dst[0..3].* = preview.mix(dst[0..3].*, other[0..3].*, weight);
     }
     if (frame.reverse) std.mem.reverse(Pixel, job.rgba);
     return 0;
@@ -626,4 +661,42 @@ test "RAW Sony uses the base shoulder at every EV for both layouts" {
             try std.testing.expectEqual(expected, out[0][0..3].*);
         }
     }
+}
+
+test "RAW lossless ZR uses the local plane without a Look and never subtracts a scene floor" {
+    var shared: [16 * 16]Camera = @splat(@splat(0));
+    var local: [16 * 16]Camera = @splat(@splat(1500));
+    const p = testProfile("Nikon ZR", "Adobe Standard");
+    var frame = Prepared{
+        .model = .zr,
+        .width = 16,
+        .height = 16,
+        .neutral = .{ 0.75, 1, 0.9 },
+        .baseline = sdr.zr_baseline,
+        .iso = 100,
+        .color = .{ .storage = &shared },
+        .standard = .{ .storage = &local },
+    };
+    var table: [24 + 36 * 16 * 16 * 12]u8 = undefined;
+    @import("enhanced_profile.zig").fixture(&table);
+    const points = std.mem.asBytes(&[_]f32{ 0, 0, 1, 1 });
+    var output: [16 * 16]Pixel = undefined;
+    var previous: u16 = 0;
+    for ([_]f64{ -2, 0, 0.5, 1, 2 }) |ev| {
+        const edits = Settings{ .exposure_ev = ev };
+        try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &output, 16, 16, null, 0, null, 0, &edits));
+        try std.testing.expect(output[0][0] > previous);
+        previous = output[0][0];
+        try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &output, 16, 16, &table, table.len, points, points.len, &edits));
+        try std.testing.expectEqual(Pixel{ 0, 0, 0, 65535 }, output[0]);
+    }
+    // At a grid vertex blending the two Looks must reproduce the full
+    // uniform patch including a fractional exposure.
+    @memset(&shared, .{ preview.knot(26), preview.knot(25), preview.knot(24) });
+    const edits = Settings{ .exposure_ev = 0.5 };
+    try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &output, 16, 16, &table, table.len, points, points.len, &edits));
+    const expected = output[0];
+    frame.reduced = true;
+    try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &output, 16, 16, &table, table.len, points, points.len, &edits));
+    try std.testing.expectEqual(expected, output[0]);
 }

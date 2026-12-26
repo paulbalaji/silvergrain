@@ -16,10 +16,22 @@ pub fn knot(i: usize) u16 {
     return @intCast(i + (65535 - steps) * i * i * i / (steps * steps * steps));
 }
 
+pub const Blend = struct {
+    mode: @import("dcp_map.zig").LookMode,
+    weight: u32,
+};
+
+pub fn mix(a: Camera, b: Camera, weight: u32) Camera {
+    var out: Camera = undefined;
+    inline for (0..3) |i| out[i] = @intCast((a[i] * (65535 - weight) + b[i] * weight + 32767) / 65535);
+    return out;
+}
+
 const Preview = struct {
     job: *const sdr.Render,
     axis: []const Axis,
     cube: []u64,
+    blend: ?Blend,
 
     fn vertex(self: *const Preview, point: *sdr.Render, index: usize) !Vec {
         // Workers may compute the same vertex. Publish the entire opaque
@@ -28,7 +40,17 @@ const Preview = struct {
         var word = @atomicLoad(u64, slot, .monotonic);
         if (word == 0) {
             point.camera[0] = .{ knot(index % side), knot(index / side % side), knot(index / (side * side)) };
-            const rgb: Camera = if (point.gr3_hue) |projection|
+            const rgb: Camera = if (self.blend) |blend| blk: {
+                // Only the Look differs. Share the camera transform and mix
+                // the endpoints before interpolating the four vertices.
+                const apply = @import("profile_render.zig").applyLook;
+                const codes = @import("import_scene.zig").proPhotoCodes;
+                const linear = try point.linearPixel(0);
+                var look = point.look.?;
+                const first = codes(apply(look, point.response, linear));
+                look.mode = blend.mode;
+                break :blk mix(first, codes(apply(look, point.response, linear)), blend.weight);
+            } else if (point.gr3_hue) |projection|
                 @splat(try point.gr3HueCode(0, projection))
             else if (point.hue_projection) blk: {
                 const mono = @import("mono_projection.zig");
@@ -86,7 +108,7 @@ const Preview = struct {
     }
 };
 
-pub fn render(job: *const sdr.Render) !void {
+pub fn render(job: *const sdr.Render, blend: ?Blend) !void {
     const axis = try allocator.alloc(Axis, 65536);
     defer allocator.free(axis);
     for (0..steps) |i| {
@@ -99,6 +121,6 @@ pub fn render(job: *const sdr.Render) !void {
     const cube = try allocator.alloc(u64, side * side * side);
     defer allocator.free(cube);
     @memset(cube, 0);
-    const preview = Preview{ .job = job, .axis = axis, .cube = cube };
+    const preview = Preview{ .job = job, .axis = axis, .cube = cube, .blend = blend };
     try sdr.parallel(&preview, Preview.run);
 }

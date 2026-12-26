@@ -1237,7 +1237,9 @@ test "HE star controlled Color shadows taper with a black floor and retain endpo
     try std.testing.expectEqual(grey, frame[2]);
 }
 
-fn zrLosslessDirections(iso: u16, has_look: bool) bayer.DirectionMode {
+pub const zr_baseline = 0.25;
+
+pub fn zrLosslessDirections(iso: u16, has_look: bool) bayer.DirectionMode {
     return if (iso == 100 and has_look) .shared else .local;
 }
 
@@ -1248,17 +1250,27 @@ test "ZR lossless shares green directions only for ISO 100 with a Look" {
         try std.testing.expectEqual(.local, zrLosslessDirections(iso, true));
 }
 
+pub fn zrLookMode(iso: u16, plus: bool) @import("dcp_map.zig").LookMode {
+    if (iso != 100) return .standard;
+    return if (plus) .zr_plus_one else .zr;
+}
+
+pub fn finishZrMono(rgba: [][4]u16, width: usize, iso: u16) c_int {
+    if (iso == 100)
+        @import("mono_texture.zig").finish(std.heap.page_allocator, rgba, width, .zr) catch return 7;
+    return 0;
+}
+
 fn finishZr(source: ZrSource, calibration_iso: u16, dcp: []const u8, rgba: [][4]u16, source_look: ?enhanced.Look, mono: bool, imported: bool, perturbed: bool) c_int {
     var look = source_look;
     if (look) |*l| {
-        if (!mono and !imported and calibration_iso == 100)
-            l.mode = if (perturbed) .zr_plus_one else .zr;
+        if (!mono and !imported) l.mode = zrLookMode(calibration_iso, perturbed);
     }
     const p = profiles.parse(dcp) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
     // The six matched lossless conversions have identity calibration
     // and +0.25 EV baseline exposure. Use the original NEF white balance.
-    const ev = 0.25 + p.exposure_offset;
+    const ev = zr_baseline + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const neutral = switch (source) {
         .lossless => |input| input.neutral,
@@ -1290,9 +1302,7 @@ fn finishZr(source: ZrSource, calibration_iso: u16, dcp: []const u8, rgba: [][4]
     });
     allocator.free(camera);
     if (status != 0 or !mono) return status;
-    if (calibration_iso == 100)
-        @import("mono_texture.zig").finish(allocator, rgba, w, .zr) catch return 7;
-    return 0;
+    return finishZrMono(rgba, w, calibration_iso);
 }
 
 test "ZR HE star requires the entire sensor, exact crop, known mode and complete Look" {

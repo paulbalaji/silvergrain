@@ -80,6 +80,12 @@ fn scaleWhite(code: f64) u16 {
 }
 
 pub fn cameraFrame(allocator: std.mem.Allocator, input: Metadata, directions: frame.DirectionMode) ![]Camera {
+    const mosaic = try losslessMosaic(allocator, input);
+    defer allocator.free(mosaic);
+    return fromMosaic(allocator, input, mosaic, directions);
+}
+
+pub fn losslessMosaic(allocator: std.mem.Allocator, input: Metadata) ![]u16 {
     const raw = input.raw;
     if (dng.word(try raw.read(278, 4, 1), .little) != frame.height or
         !try raw.matches(284, &.{1})) return error.UnsupportedNef;
@@ -88,7 +94,14 @@ pub fn cameraFrame(allocator: std.mem.Allocator, input: Metadata, directions: fr
     const payload = try dng.region(raw.data, offset, size);
     const compression = try input.records.read(14, 7, 52);
     if (!std.mem.startsWith(u8, compression, "0100")) return error.UnsupportedNef;
-    const full = try frame.cameraFrame(allocator, payload, compression[4..50], input.neutral, directions);
+    const mosaic = try allocator.alloc(u16, frame.width * frame.height);
+    errdefer allocator.free(mosaic);
+    try frame.decode(payload, compression[4..50], mosaic);
+    return mosaic;
+}
+
+pub fn fromMosaic(allocator: std.mem.Allocator, input: Metadata, mosaic: []const u16, directions: frame.DirectionMode) ![]Camera {
+    const full = try frame.fromMosaic(allocator, mosaic, input.neutral, directions);
     defer allocator.free(full);
     return corrected(allocator, full, input.lens, input.vignette, .lossless);
 }
