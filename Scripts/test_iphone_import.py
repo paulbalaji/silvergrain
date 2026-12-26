@@ -58,7 +58,7 @@ class IPhoneImportTests(unittest.TestCase):
             self.assertEqual(stream.read(2), b"\xff\xd9")
             stream.seek(end - 1)
             stream.write(b"\0")
-        self.assertIn(b"Could not render", self.reject(raw, self.output))
+        self.assertIn(b"Could not apply the profile", self.reject(raw, self.output))
 
     @unittest.skipUnless(os.getenv("IPHONE_DNG"), "requires a rear iPhone 18 Pro linear DNG")
     def test_embedded_profile_errors_never_fall_back(self):

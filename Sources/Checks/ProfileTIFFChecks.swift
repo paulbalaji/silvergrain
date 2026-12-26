@@ -252,7 +252,7 @@ extension Checks {
                 try await engine.exportProfileTIFF(photo, profile: .importColor, resources: missing, to: output)
                 throw Failure("Accepted Sony import without shading")
             } catch {
-                try expect(error.localizedDescription.contains("RAW lens profile") && !files.fileExists(atPath: output.path),
+                try expect(error.localizedDescription.contains("lens profile") && !files.fileExists(atPath: output.path),
                            "Sony import detail requires a local lens profile and leaves no TIFF when missing")
             }
         }

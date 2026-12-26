@@ -152,7 +152,7 @@ class SDRTests(unittest.TestCase):
         look.write_text(MONO)
         self.assertIn(b"requires Adobe Color", self.reject(*args, look))
         look.write_text(XML)
-        self.assertIn(b"Look", self.reject(*args, look))
+        self.assertIn(b"Adobe profile", self.reject(*args, look))
         look.write_text(COLOR)
         self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look))
         self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look, "--with-detail"))
@@ -354,7 +354,7 @@ class SDRTests(unittest.TestCase):
         look.write_text(MONO)
         self.assertIn(b"requires Adobe Color", self.reject(*args, lens))
         look.write_text(XML)
-        self.assertIn(b"Look", self.reject(*args, lens))
+        self.assertIn(b"Adobe profile", self.reject(*args, lens))
         look.write_text(COLOR)
         lens.write_bytes(b"")
         self.assertIn(b"Empty or oversized input", self.reject(*args, lens))
@@ -378,7 +378,7 @@ class SDRTests(unittest.TestCase):
         look.write_text(MONO)
         self.assertIn(b"Adobe Color", self.reject(*args, look))
         look.write_text(XML)
-        self.assertIn(b"Look", self.reject(*args, look))
+        self.assertIn(b"Adobe profile", self.reject(*args, look))
         look.write_text(COLOR)
         self.assertIn(geometry, self.reject(*args, look))
         self.assertIn(b"TIFF", self.reject(raw, dcp, self.output.with_suffix(".jpg"), look))
@@ -393,7 +393,7 @@ class SDRTests(unittest.TestCase):
         raw.write_bytes(b"invalid")
         dcp.write_bytes(b"invalid")
 
-        def check(label, xml, message=b"Invalid or unsupported fixed SDR Look"):
+        def check(label, xml, message=b"Invalid or unsupported Adobe profile"):
             with self.subTest(case=label):
                 look.write_text(xml, encoding="utf-8")
                 self.assertIn(message, self.reject(raw, dcp, out, look))
@@ -508,7 +508,7 @@ class SDRTests(unittest.TestCase):
             self.command[-1] = "--iphone-sdr"
             for extra in ([], [neutral], [look, neutral], [look, replay], [look, plus]):
                 self.assertIn(usage, self.reject(*args, *extra, *flags))
-            for xml, message in ((MONO, b"linear iPhone 18 Pro DNG"), (COLOR, b"requires Adobe Monochrome")):
+            for xml, message in ((MONO, b"ProRAW DNG from an iPhone 18 Pro"), (COLOR, b"requires Adobe Monochrome")):
                 look.write_text(xml)
                 self.assertIn(message, self.reject(*args, look, *flags))
             self.command[-1] = "--iphone-import"
@@ -606,7 +606,7 @@ class SDRTests(unittest.TestCase):
             self.command[-1] = "--q3-sdr"
             self.assertIn(usage, self.reject(*args, "--mono-neutral", *flags))
             for xml, message in ((MONO, b"full-size Q3 DNG"), (COLOR, b"requires Adobe Monochrome"),
-                                 (XML, b"Invalid or unsupported fixed SDR Look")):
+                                 (XML, b"Invalid or unsupported Adobe profile")):
                 look.write_text(xml)
                 self.assertIn(message, self.reject(*args, look, *flags))
             for mode in ("--q3-import", "--q3-import-detail", "--q3-import-pair", "--q3-profile"):
@@ -630,7 +630,7 @@ class SDRTests(unittest.TestCase):
             self.command[-1] = "--gr3-sdr"
             for xml, message in ((MONO, b"full-size GR III DNG"),
                                  (COLOR, b"GR III --replay-source requires Adobe Monochrome"),
-                                 (XML, b"Invalid or unsupported fixed SDR Look")):
+                                 (XML, b"Invalid or unsupported Adobe profile")):
                 look.write_text(xml)
                 self.assertIn(message, self.reject(*args, look, *flags))
             self.command[-1] = "--gr3-import-detail"
@@ -759,7 +759,7 @@ class SDRTests(unittest.TestCase):
             self.assertIn(b"--mono-neutral [--perturbed]",
                           self.reject(raw, dcp, self.output, "look.xmp", "--mono-neutral", "--perturbed"))
         look = self.root / "look.xmp"
-        for label, xml, message in (("invalid", XML, b"Invalid or unsupported fixed SDR Look"),
+        for label, xml, message in (("invalid", XML, b"Invalid or unsupported Adobe profile"),
                                     ("color", COLOR, geometry), ("mono", MONO, geometry)):
             with self.subTest(look=label):
                 look.write_text(xml, encoding="utf-8")
