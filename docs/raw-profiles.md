@@ -9961,6 +9961,54 @@ rectangle, the isolated black adjustment before local filtering
 predicted +0.134 and +0.130 L* for the two 56-site patterns. Lightroom
 gave +0.270 and +0.873 L*. The desktop renderer remains unchanged.
 
+#### Check brightness at Q3 colour edges
+
+The **Adobe Color with Import Detail** TIFF export and `--q3-import`
+use this correction with Adobe Standard v2 at ISO 100 to 500. They
+estimate brightness before white balance with one red, two green and
+one blue sample. The renderer maps those weights through the camera
+transform, then rescales the filtered scene colour before applying the
+Look. The weights approximate sensor brightness after nonlinear profile
+corrections. The plain Look supplies local contrast over a 3×3 window.
+The correction fades in shadows and areas of uniform lightness. Only
+the remaining share of the colour correction contributes to lightness
+after sharpening.
+
+To isolate the effect, add `--isolate-color-noise` to a
+[reference capture](reference-rendering.md#check-adobe-color-and-adobe-monochrome-together)
+with explicit Adobe Color. Keep sharpening at zero. In Lightroom Classic
+16.1 build 202612111216, process 15.4, we compared signed single-pixel
+colour changes with a matching neutral change on a synthetic Q3 LinearRaw
+chart. At an As Shot neutral of 13:16:6, the predicted sensor brightness
+ratio came within 0.05 of the measured ratio in all 180 cases. Applying
+the same weights after white balance passed 20. Larger patches retain
+more colour, which changes the measured lightness response.
+
+We compared 17 full-size untouched Q3 imports from two shoots. Each
+Lightroom reference repeated exactly within its batch. The 17 originals
+informed development. We excluded the second batches for Q2 and Q4 from
+the totals and scored those separately. The first three rows average
+per-frame measurements. The counts cover 1,025,418,240 pixels per renderer.
+
+| Measure | Previous detail | Sensor brightness |
+|---|---:|---:|
+| Mean ΔE00 | 0.713426 | 0.712297 |
+| p95 ΔE00 | 1.988108 | 1.984044 |
+| Linear Y SSIM | 0.9980386 | 0.9980660 |
+| Pixels at ΔE00 ≥ 3 | 18,648,208 | 18,504,651 |
+| Pixels at ΔE00 ≥ 10 | 136,129 | 132,254 |
+
+Mean ΔE00 fell on 16 frames and p95 fell on 17. All per-channel
+clipping masks matched the previous renderer. Fifteen of 17 imports met
+the comparison thresholds with either version. D and Q4 still missed.
+
+On X1, mean ΔE00 rose from 0.649954 to 0.650788 and Y SSIM fell
+from 0.997521 to 0.997514. Q8 had 379 pixels at ΔE00 ≥ 10, up
+from 377. Across all 17 frames, the number of pixels at ΔE00 ≥ 3
+where Lightroom linear Y was at least 0.9375 rose from 9,272 to
+9,512. All 153 standard registration tiles aligned. A denser check
+found three unreliable tiles and no shifts.
+
 ### Replay Q3 detail residuals
 
 This offline experiment keeps the normal low-ISO correction as a starting
@@ -9968,7 +10016,9 @@ point. For a full-size Leica Q3 DNG at ISO 100 to 500, add `--with-detail`
 to the pair command. A single decode produces three ProPhoto RGB16 TIFFs.
 The usual `native.tif` and `plain.tif` are unchanged. The additional
 `detail.tif` matches `--q3-import` with Adobe Standard v2 and Adobe Color.
-Use a new folder for each exposure. The desktop export stays unchanged.
+Use a new folder for each exposure. Regenerate all three files together
+when the import renderer changes. Models trained on earlier detail files
+need a new comparison before their results apply to this input.
 
 ```sh
 Scripts/zig.sh render -- --q3-import-pair "$raw" "$dcp" "$dir" "$color_xmp" --with-detail
