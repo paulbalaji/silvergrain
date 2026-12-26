@@ -25,22 +25,36 @@ fn encode(light: f64, original: u16) u16 {
     if (original == 0 or original == 65535) return original;
     const f = (light + 16) / 116;
     const code = scene.proPhoto(if (light > 8) f * f * f else light * (27.0 / 24389.0));
-    return if (code == 0 or code == 65535) original else code;
+    // A projection crossing black or white must stay next to the boundary.
+    // Reverting to the input there introduces a step as exposure changes.
+    return std.math.clamp(code, 1, 65534);
 }
 
 fn combine(table: []const f64, pixel: Pixel, mean: box.Pair, camera: Camera) u16 {
     const base = pixel[0];
     const hue = table[pixel[1]];
     const contrast = table[pixel[2]];
+    return project(base, table[base], hue, contrast, mean, camera);
+}
+
+fn project(base: u16, value: f64, hue: f64, contrast: f64, mean: box.Pair, camera: Camera) u16 {
     const light = switch (camera) {
-        .iphone => phoneLight(table[base], hue, contrast, mean),
-        .a7iv => sonyLight(table[base], hue, contrast, mean[0]),
+        .iphone => phoneLight(value, hue, contrast, mean),
+        .a7iv => sonyLight(value, hue, contrast, mean[0]),
     };
     const proposed = encode(light, base);
     // Fade in code space so clipped plateaus keep their original masks.
     const weight = @as(f64, @floatFromInt(@min(2048, base, 65535 - base))) / 2048;
     const original: f64 = @floatFromInt(base);
     return @import("warp_probe.zig").quantize(original + weight * (@as(f64, @floatFromInt(proposed)) - original));
+}
+
+// For a uniform patch, the box means equal the point and local contrast
+// is zero. Use the same projection and endpoint protection as finish().
+pub fn uniform(pixel: Pixel, camera: Camera) u16 {
+    const original = lightness(pixel[0]);
+    const hue = lightness(pixel[1]);
+    return project(pixel[0], original, hue, hue, .{ original - hue, hue }, camera);
 }
 
 fn phoneLight(original: f64, hue: f64, contrast: f64, mean: box.Pair) f64 {
@@ -70,15 +84,17 @@ fn reflect(i: usize, size: usize) usize {
     return if (pos < size) pos else 2 * (size - 1) - pos;
 }
 
+fn lightness(code: usize) f64 {
+    const y = std.math.pow(f64, @as(f64, @floatFromInt(code)) / 65535, 461.0 / 256.0);
+    return scene.toLab(@splat(y))[0];
+}
+
 pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, camera: Camera) !void {
     const height = pixels.len / width;
     if (@min(width, height) <= box.radius or pixels.len % width != 0) return error.InvalidDimensions;
     const table = try allocator.alloc(f64, 65536);
     defer allocator.free(table);
-    for (table, 0..) |*l, i| {
-        const y = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 65535, 461.0 / 256.0);
-        l.* = scene.toLab(@splat(y))[0];
-    }
+    for (table, 0..) |*l, i| l.* = lightness(i);
     {
         const light = try allocator.alloc(f32, pixels.len);
         defer allocator.free(light);
@@ -131,7 +147,14 @@ fn finishRows(pixels: []Pixel, width: usize, table: []const f64, buffers: []box.
     }
 }
 
-test "phone monochrome keeps flat midtones and eases bright grays" {
+test "Monochrome keeps the clipping mask without jumping back to the input" {
+    try std.testing.expectEqual(0, encode(1, 0));
+    try std.testing.expectEqual(1, encode(-0.01, 677));
+    try std.testing.expectEqual(65534, encode(100.01, 65000));
+    try std.testing.expectEqual(65535, encode(99, 65535));
+}
+
+test "phone monochrome keeps flat midtones and eases bright greys" {
     const width = 65;
     for ([_]u16{ 0, 1, 20000, 35000, 60000, 65534, 65535 }) |code| {
         var frame: [width * 67]Pixel = @splat(.{ code, code, 0, 513 });
@@ -173,7 +196,7 @@ test "lossless Sony separates broad tone, fine hue and local contrast" {
     try std.testing.expectEqual(33, sonyLight(30, 38, 38, 0));
 }
 
-test "phone monochrome does not reverse a one-code gray step" {
+test "phone monochrome does not reverse a one-code grey step" {
     const width = 65;
     var frame: [width * 65]Pixel = undefined;
     for (&frame, 0..) |*p, i| {

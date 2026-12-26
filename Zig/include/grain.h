@@ -49,9 +49,11 @@ int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
 bool sg_q3_profile_supported(const uint8_t *bytes, size_t len);
 bool sg_q3_profile_v2(const uint8_t *dcp, size_t len);
 
-// A prepared Q3 or GR III owns one linear RGB16 plane, its black estimate
+// Prepare Q3, GR III, linear iPhone 18 Pro and supported Sony a7 IV or
+// lossless Nikon ZR originals. The frame owns RGB16, black calibration
 // and, when another interpolation is needed, a copy of the compressed RAW.
-// The caller may release the input bytes when preparation returns.
+// ProRAW may also retain the embedded SDR base. The caller may release
+// the input bytes when preparation returns.
 // On success (0) the caller owns *out. Release each handle once, after
 // outstanding reads finish. On failure *out is unchanged.
 typedef struct sg_raw_frame sg_raw_frame;
@@ -76,19 +78,23 @@ typedef struct {
 
 // Initialise the sliders from the capture and profile at 0 EV. Set
 // custom_white when either slider moves, preserving the other value.
-// With custom_white false both slider values are ignored.
+// With custom_white false both slider values are ignored. For the embedded
+// ProRAW profile pass NULL and zero here and in sg_raw_look.
 int32_t sg_raw_as_shot(const sg_raw_frame *frame, const uint8_t *profile,
                        size_t profile_len, sg_raw_settings *out);
 
 // Supply Adobe Standard (v2 for Q3). For Adobe Color or Adobe Monochrome,
 // also pass the decoded table and native Float32 curve pairs. Otherwise
 // pass NULL and zero for both blobs and leave monochrome false.
+// For ProRAW use the matching rear camera profile or pass NULL and zero
+// for all three blobs to edit the embedded Apple base with monochrome false.
 // Supply disjoint output matching the frame dimensions. rgba_len and
 // row_bytes are bytes. Each row needs width * 8 bytes, with an even stride.
 // The last row needs no trailing padding. Padding is left untouched.
 // Exposure applies scene gain with a fixed capture shoulder at both sizes.
 // Output is upright opaque ProPhoto RGBA16. Reduced frames share the colour
-// interpolation and omit native-scale detail. Discard output on failure.
+// interpolation and omit native-scale detail except for detail already
+// in the embedded base. Discard output on failure.
 int32_t sg_raw_look(const sg_raw_frame *frame, const uint8_t *profile,
                     size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                     size_t rgba_len, size_t row_bytes,

@@ -14,17 +14,28 @@ const width = frame.width;
 const height = frame.height;
 
 fn transform(input: *const phone.Input) !Matrix {
-    // These DNGs store unity-neutral RGB. Solve the white in the space
-    // of the embedded ColorMatrix tags, then undo AnalogBalance once.
-    var reciprocal: Pixel = undefined;
-    for (&reciprocal, input.analog) |*v, gain| v.* = 1 / gain;
-    const white = try matrix.cameraWhite(reciprocal);
-    var m = try neutral.cameraToProPhoto(.{
-        .matrix1 = input.first,
-        .matrix2 = input.second,
+    return embeddedMatrix(input.first, input.second, input.analog, null);
+}
+
+pub fn embeddedWhite(first: Matrix, second: Matrix, analog: Pixel) !struct { @import("dcp.zig").Profile, Pixel } {
+    const calibration = @import("dcp.zig").Profile{
+        .matrix1 = first,
+        .matrix2 = second,
         .illuminant1 = 17,
         .illuminant2 = 21,
-    }, white);
+    };
+    // The linear DNG is already balanced. Adapt to the requested white,
+    // but always undo the original AnalogBalance exactly once.
+    var reciprocal: Pixel = undefined;
+    for (&reciprocal, analog) |*v, gain| v.* = 1 / gain;
+    const white = try matrix.cameraWhite(reciprocal);
+    return .{ calibration, white };
+}
+
+pub fn embeddedMatrix(first: Matrix, second: Matrix, analog: Pixel, custom: ?[2]f64) !Matrix {
+    const calibration, const white = try embeddedWhite(first, second, analog);
+    const target = if (custom) |pair| try neutral.custom(calibration, pair[0], pair[1]) else white;
+    var m = try neutral.cameraToProPhoto(calibration, target);
     for (&m, 0..) |*v, i| v.* *= white[i % 3];
     return m;
 }
@@ -252,6 +263,26 @@ const Render = struct {
     }
 };
 
+// Reuse the native gain map, tone, sharpening and colour smoothing once.
+// The resulting ProPhoto base also supports area reduction before edits.
+pub fn prepared(bytes: []const u8, input: *const phone.Input, camera: []const Camera) ![][4]u16 {
+    const allocator = std.heap.page_allocator;
+    const profile = try Profile.init(allocator, bytes, input);
+    defer profile.deinit(allocator);
+    const m = try transform(input);
+    const output = try allocator.alloc([4]u16, width * height);
+    errdefer allocator.free(output);
+    for (camera, output) |rgb, *dst| dst[0..3].* = rgb;
+    try finish(output.ptr, profile, m, input.baseline);
+    return output;
+}
+
+fn finish(rgba: [*][4]u16, profile: Profile, m: Matrix, baseline: f64) !void {
+    const rows: *[height]Row = @ptrCast(rgba);
+    const job = Render{ .profile = profile, .m = m, .exposure = @exp2(baseline), .output = rows };
+    try job.run(std.heap.page_allocator);
+}
+
 // Validate the layout and colour processing without decoding tiles or
 // allocating either full-resolution frame. Tile decoding can still fail.
 pub export fn sg_iphone_import_check(raw: [*]const u8, len: usize) c_int {
@@ -274,9 +305,7 @@ fn render(bytes: []const u8, output: ?[*][4]u16) c_int {
         error.OutOfMemory => 3,
         else => 1,
     };
-    const rows: *[height]Row = @ptrCast(rgba);
-    const job = Render{ .profile = profile, .m = m, .exposure = @exp2(input.baseline), .output = rows };
-    job.run(allocator) catch return 3;
+    finish(rgba, profile, m, input.baseline) catch return 3;
     return 0;
 }
 

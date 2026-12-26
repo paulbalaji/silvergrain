@@ -313,7 +313,7 @@ pub const Render = struct {
         return r6Drop(low, @max(codes[0], codes[1], codes[2]), @max(alt[0], alt[1], alt[2]));
     }
 
-    fn linearPixel(self: *const Render, i: usize) !RGB {
+    pub fn linearPixel(self: *const Render, i: usize) !RGB {
         var src = headroom.unpack(self.camera[i]);
         if (self.canon_bias > 0) src = canon_shadow.adjust(src, self.transform.neutral, self.canon_bias);
         var linear = switch (self.sensor) {
@@ -847,6 +847,8 @@ pub export fn sg_a7iv_sdr_noise(bytes: [*]const u8, len: usize, dcp: [*]const u8
     return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, false, .colour, null, 0, false, perturbed, false);
 }
 
+pub const sony_baseline = 0.35;
+
 fn sonyExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
     // On the α7 IV, advancing the shoulder with exposure clipped more
     // whites on every aligned frame. Keep its calibration at base gain.
@@ -933,6 +935,16 @@ test "Sony +1 EV doubles scene gain and preserves the base shoulder" {
     try std.testing.expectEqual(original, patch);
 }
 
+pub fn finishSonyMono(rgba: [][4]u16, width: usize, lossless: bool, plus: bool) c_int {
+    const allocator = std.heap.page_allocator;
+    if (lossless) {
+        mono_projection.finish(allocator, rgba, width, .a7iv) catch return 7;
+    } else {
+        @import("mono_texture.zig").finish(allocator, rgba, width, if (plus) .a7iv_plus else .a7iv) catch return 7;
+    }
+    return 0;
+}
+
 fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mode: @import("arw2_render.zig").Mode, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool, perturbed: bool, replay_source: bool) c_int {
     const sony = @import("sony_frame.zig");
     if (w != sony.width or h != sony.height) return 2;
@@ -951,7 +963,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     // Both measured ARW layouts use +0.35 EV. The converted DNG's
     // camera calibration varies between bodies. Infer the illuminant
     // directly from this original's neutral and the supplied DCP.
-    const ev = 0.35 + p.exposure_offset;
+    const ev = sony_baseline + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const allocator = std.heap.page_allocator;
     const shading = if (rows) |samples| blk: {
@@ -995,12 +1007,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     });
     allocator.free(camera);
     if (status != 0) return status;
-    if (native_mono) {
-        switch (input.layout) {
-            .lossless => mono_projection.finish(allocator, rgba[0 .. w * h], w, .a7iv) catch return 7,
-            .compressed => @import("mono_texture.zig").finish(allocator, rgba[0 .. w * h], w, if (perturbed) .a7iv_plus else .a7iv) catch return 7,
-        }
-    }
+    if (native_mono) return finishSonyMono(rgba[0 .. w * h], w, input.layout == .lossless, perturbed);
     if (mode == .colour) @import("sony_color_detail.zig").finish(allocator, rgba[0 .. w * h], w) catch return 7;
     if (retained) |raw| {
         // cameraFrame compacts the rows before interpolation. The green
@@ -1255,7 +1262,9 @@ test "HE star controlled Color shadows taper with a black floor and retain endpo
     try std.testing.expectEqual(grey, frame[2]);
 }
 
-fn zrLosslessDirections(iso: u16, has_look: bool) bayer.DirectionMode {
+pub const zr_baseline = 0.25;
+
+pub fn zrLosslessDirections(iso: u16, has_look: bool) bayer.DirectionMode {
     return if (iso == 100 and has_look) .shared else .local;
 }
 
@@ -1266,17 +1275,27 @@ test "ZR lossless shares green directions only for ISO 100 with a Look" {
         try std.testing.expectEqual(.local, zrLosslessDirections(iso, true));
 }
 
+pub fn zrLookMode(iso: u16, plus: bool) @import("dcp_map.zig").LookMode {
+    if (iso != 100) return .standard;
+    return if (plus) .zr_plus_one else .zr;
+}
+
+pub fn finishZrMono(rgba: [][4]u16, width: usize, iso: u16) c_int {
+    if (iso == 100)
+        @import("mono_texture.zig").finish(std.heap.page_allocator, rgba, width, .zr) catch return 7;
+    return 0;
+}
+
 fn finishZr(source: ZrSource, calibration_iso: u16, dcp: []const u8, rgba: [][4]u16, source_look: ?enhanced.Look, mono: bool, imported: bool, perturbed: bool) c_int {
     var look = source_look;
     if (look) |*l| {
-        if (!mono and !imported and calibration_iso == 100)
-            l.mode = if (perturbed) .zr_plus_one else .zr;
+        if (!mono and !imported) l.mode = zrLookMode(calibration_iso, perturbed);
     }
     const p = profiles.parse(dcp) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
     // The six matched lossless conversions have identity calibration
     // and +0.25 EV baseline exposure. Use the original NEF white balance.
-    const ev = 0.25 + p.exposure_offset;
+    const ev = zr_baseline + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const neutral = switch (source) {
         .lossless => |input| input.neutral,
@@ -1308,9 +1327,7 @@ fn finishZr(source: ZrSource, calibration_iso: u16, dcp: []const u8, rgba: [][4]
     });
     allocator.free(camera);
     if (status != 0 or !mono) return status;
-    if (calibration_iso == 100)
-        @import("mono_texture.zig").finish(allocator, rgba, w, .zr) catch return 7;
-    return 0;
+    return finishZrMono(rgba, w, calibration_iso);
 }
 
 test "ZR HE star requires the entire sensor, exact crop, known mode and complete Look" {
@@ -1587,7 +1604,7 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     const status = runProfile(.{
         .response = &response,
         .hue_projection = mono and !replay_source,
-        .sensor = .{ .iphone = if (!mono and !mono_neutral) profile.Phone.init(transform, @exp2(ev), transform.look, look, &storage) else null },
+        .sensor = .{ .iphone = if (!mono and !mono_neutral) profile.Phone.init(transform.neutral, @exp2(ev), transform.look, look, &storage) else null },
         .look = look,
         .treatment = if (mono) .monochrome else .prophoto,
         .camera = frame,
@@ -1968,13 +1985,42 @@ fn sampleFloor(pixels: []const Camera, width: usize, white: RGB, samples: []f64,
         const first = (y0 + 17 * y) * width + x0;
         for (0..cols) |x| {
             const rgb = pixels[first + 17 * x];
-            samples[y * cols + x] = @min(
-                @as(f64, @floatFromInt(rgb[0])) / white[0],
-                @as(f64, @floatFromInt(rgb[1])) / white[1],
-                @as(f64, @floatFromInt(rgb[2])) / white[2],
-            );
+            samples[y * cols + x] = minimumChannel(rgb, white);
         }
     }
+    return floorPercentiles(samples, noise);
+}
+
+fn minimumChannel(rgb: Camera, white: RGB) f64 {
+    return @min(
+        @as(f64, @floatFromInt(rgb[0])) / white[0],
+        @as(f64, @floatFromInt(rgb[1])) / white[1],
+        @as(f64, @floatFromInt(rgb[2])) / white[2],
+    );
+}
+
+// Linear DNGs need the external DCP to resolve white. Keep only the
+// original black sampling sites so reduced frames can resolve it too.
+pub fn blackSites(allocator: std.mem.Allocator, pixels: []const Camera, width: usize) ![]Camera {
+    const cols = 1 + (width - 9) / 17;
+    const rows = 1 + (pixels.len / width - 9) / 17;
+    const sites = try allocator.alloc(Camera, cols * rows);
+    for (0..rows) |y| {
+        for (0..cols) |x| sites[y * cols + x] = pixels[(8 + 17 * y) * width + 8 + 17 * x];
+    }
+    return sites;
+}
+
+pub fn siteBlack(allocator: std.mem.Allocator, sites: []const Camera, neutral: RGB) !f64 {
+    var white = try matrix.cameraWhite(neutral);
+    for (&white) |*v| v.* *= 65535;
+    const samples = try allocator.alloc(f64, sites.len);
+    defer allocator.free(samples);
+    for (sites, samples) |rgb, *v| v.* = minimumChannel(rgb, white);
+    return floorPercentiles(samples, false);
+}
+
+fn floorPercentiles(samples: []f64, noise: bool) f64 {
     std.mem.sortUnstable(f64, samples, {}, std.sort.asc(f64));
     if (noise) {
         const median = percentile(samples, 0.005);

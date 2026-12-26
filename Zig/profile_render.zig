@@ -125,8 +125,7 @@ pub const Phone = struct {
     shadow: ?dcp.Table,
     step: f64,
 
-    pub fn init(transform: probe.Transform, ramp: f64, camera: ?dcp.Table, look: ?enhanced.Look, storage: *maps.PhoneLook) Phone {
-        const white = transform.neutral;
+    pub fn init(white: RGB, ramp: f64, camera: ?dcp.Table, look: ?enhanced.Look, storage: *maps.PhoneLook) Phone {
         const gain = ramp / @min(white[0], white[1], white[2]);
         const shadow = if (camera) |a| blk: {
             const l = look orelse break :blk a;
@@ -451,7 +450,7 @@ export fn sg_profile_render(
     // extra stop to the scene and black point but leave its lookup unchanged.
     const patch_ramp = if (canon_plus_one) ramp * 0.5 else ramp;
     var phone_storage: maps.PhoneLook = undefined;
-    const phone = if (is_phone) Phone.init(transform, ramp, profile.look, look, &phone_storage) else null;
+    const phone = if (is_phone) Phone.init(transform.neutral, ramp, profile.look, look, &phone_storage) else null;
     const patch = if (preserve and mode != .fixed and !is_phone) headroom.PatchShoulder.init(transform.neutral, patch_ramp) catch return 8 else null;
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)

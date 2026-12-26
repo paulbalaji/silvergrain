@@ -29,7 +29,11 @@ const Preview = struct {
             point.camera[0] = .{ knot(index % side), knot(index / side % side), knot(index / (side * side)) };
             const rgb: Camera = if (point.gr3_hue) |projection|
                 @splat(try point.gr3HueCode(0, projection))
-            else if (point.treatment == .monochrome)
+            else if (point.hue_projection) blk: {
+                const mono = @import("mono_projection.zig");
+                const pair = mono.pack(point.look.?, point.response, try point.linearPixel(0));
+                break :blk @splat(mono.uniform(pair, if (point.sensor == .iphone) .iphone else .a7iv));
+            } else if (point.treatment == .monochrome)
                 @splat(point.monoCode(try point.develop(0)))
             else
                 @import("import_scene.zig").proPhotoCodes(try point.develop(0));
