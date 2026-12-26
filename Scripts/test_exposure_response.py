@@ -603,8 +603,25 @@ class ExposureResponseTests(unittest.TestCase):
             for mono in (False, True):
                 with self.subTest(stage=stage, mono=mono), self.assertRaisesRegex(ValueError, stage):
                     self.measure(mono)
+                folder = "mono" if mono else "look"
+                with self.assertRaisesRegex(exposure_response.Unmatched, stage):
+                    exposure_response.replay_controls(self.zero[0] / folder / "Frame001.tif",
+                                                      root / folder / "Frame002.tif")
             for name in stages:
                 self.write(root / name / "Frame002.tif", exact)
+
+    def test_replay_controls_follow_the_same_source_across_frame_numbers(self):
+        low = self.zero[0] / "look" / "Frame001.tif"
+        high = self.plus[0] / "look" / "Frame002.tif"
+        exposure_response.replay_controls(low, high)
+        originals = {p: p.read_text() for p in self.plus[0].glob("*.tsv")}
+        for old, new in (("5500", "5800"), ("\t10\t", "\t12\t"), ("16.1\t0\t", "16.1\t1\t")):
+            for path, text in originals.items():
+                path.write_text("".join(line.replace(old, new) if line.startswith(("Frame002.", "16.1\t"))
+                                        else line for line in text.splitlines(keepends=True)))
+            reference_run.validate(self.plus[0], look_plus_one=True)
+            with self.subTest(setting=old), self.assertRaises(exposure_response.Unmatched):
+                exposure_response.replay_controls(low, high)
 
     def test_cross_batch_settings_must_match_even_when_each_run_is_valid(self):
         root = self.plus[0]

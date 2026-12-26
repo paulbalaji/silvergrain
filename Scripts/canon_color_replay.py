@@ -10,9 +10,10 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import canon_color_probe, prophoto, q3_replay as detail, reference_capture, reference_run, reference_score
+    from . import canon_color_probe, exposure_response, prophoto, q3_replay as detail, reference_capture, reference_run, reference_score
 else:
     import canon_color_probe
+    import exposure_response
     import prophoto
     import q3_replay as detail
     import reference_capture
@@ -221,6 +222,7 @@ def train(weights, dcp, color, renderer, examples, *, refine=False, midtones=Fal
                 raise ValueError("Expected one Lightroom build and process version")
             version = release
             pairs.append(pair)
+        exposure_response.replay_controls(pairs[0][0], pairs[1][0])
         if not reference_run.brightened(*(prophoto.read_tiff(p[0], mmap=True) for p in pairs)):
             raise ValueError("Expected a brighter Adobe Color +1 EV render")
         packed, iso = _read(raw)

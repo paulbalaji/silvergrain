@@ -220,11 +220,13 @@ class SonyReplayCommands(unittest.TestCase):
         groups = [mx.array([[2], [3]]), mx.array([[0], [1]])]
         with patch.object(sr, "_crop"), patch.object(sr.reference_run, "digest"), \
                 patch.object(sr, "_target", side_effect=refs), patch.object(sr.prophoto, "read_tiff"), \
+                patch.object(sr.exposure_response, "replay_controls") as controls, \
                 patch.object(sr.reference_run, "brightened", return_value=True), \
                 patch.object(sr, "_render", side_effect=render), \
                 patch.object(sr, "_samples", side_effect=groups) as samples, \
                 patch.object(sr, "_fit") as fit, patch.object(sr, "_save"):
             sr.train(*self.args, self.root, self.root, self.renderer)
+        controls.assert_called_once_with(self.root / "zero.tif", self.root / "plus.tif")
         self.assertEqual([c.args[2:] for c in samples.call_args_list],
                          [(refs[1][0], True), (refs[0][0], False)])
         np.testing.assert_array_equal(np.asarray(fit.call_args.args[1]), [[2], [3], [0], [1]])
@@ -278,6 +280,7 @@ class SonyReplayCommands(unittest.TestCase):
         for images in ((dim, dim), (bright, dim)):
             with patch.object(sr, "_target", return_value=pair), patch.object(sr, "_crop"), \
                     patch.object(sr.reference_run, "digest"), patch.object(sr, "_render") as render, \
+                    patch.object(sr.exposure_response, "replay_controls"), \
                     patch.object(sr.prophoto, "read_tiff", side_effect=images):
                 with self.assertRaisesRegex(ValueError, "brighter"):
                     sr.train(*self.args, self.root, self.root, self.renderer)

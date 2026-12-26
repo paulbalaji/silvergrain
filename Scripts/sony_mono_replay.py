@@ -15,10 +15,11 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import profile_render, prophoto, reference_run, reference_score
+    from . import exposure_response, profile_render, prophoto, reference_run, reference_score
     from .q3_replay import _blur, _fit, _pack, _save, _unpack
 else:
     import profile_render
+    import exposure_response
     import prophoto
     import reference_run
     import reference_score
@@ -150,6 +151,7 @@ def _training_samples(raw, dcp, mono, zero, plus, renderer):
     high, second = _target(plus, checksum, look, True)
     if first != second:
         raise ValueError("Lightroom build or process changed between exposures")
+    exposure_response.replay_controls(low[0], high[0])
     if not reference_run.brightened(prophoto.read_tiff(low[0], mmap=True),
                                      prophoto.read_tiff(high[0], mmap=True)):
         raise ValueError("Expected a brighter +1 EV Monochrome target")

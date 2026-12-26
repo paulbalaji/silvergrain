@@ -5204,12 +5204,19 @@ Each example needs a CR2 and two complete Lightroom capture directories.
 The script checks the original digest, Adobe Standard profile name, exposure,
 readback, repeats and a common Lightroom release, build and process version.
 Older 0 EV captures identify Color by name.
-The +1 EV capture must include its digest. Verify repeatability across
-export orders separately before choosing examples.
+The +1 EV capture must include its digest. Training also checks the
+Lightroom revision and numeric white balance across batches. Both batches
+must have identical neutral pixels at 0 EV and identical perturbed pixels
+at +1 EV. Verify repeatability across export orders separately.
 
-For the measured run, repeat the example argument in the order dkamera 06,
-Photography Blog 28, 97 and 96. The last three are Dual Pixel primary
-images. To replay from a CR2, use the saved weights and local profiles.
+The historical run used dkamera 06, then Photography Blog 28, 97 and 96.
+The last three are Dual Pixel primary images. The archived 28 pair fails
+the cross-batch check despite matching white balance and exact repeats
+within each capture. Its neutral exports differed at 7,372,806 pixels
+and its perturbed exports at 5,391,742. Use a fresh matching pair for
+28 before retraining.
+
+To replay from a CR2, use the saved weights and local profiles.
 Append `--perturbed` to the raw command for +1 EV.
 
 ```sh
@@ -8293,8 +8300,11 @@ Use the [Q3 calibration environment](#calibrate-an-offline-q3-import-replay)
 on Apple Silicon with Zig 0.17.1 and the RenderPairs build above. Supply
 the Sony ILCE-7M4 Adobe Standard DCP, Adobe Color XMP and complete 0 and
 +1 EV Lightroom capture directories with readbacks and repeat exports of
-the same original. Frame numbers can differ. Keep the files local and
-choose new destinations for the weights and both ProPhoto RGB16 TIFFs.
+the same original. Frame numbers can differ. The Lightroom revision,
+numeric white balance and both neutral exposure controls must match
+[across captures](#calibrate-an-offline-5d-mark-iv-adobe-color-replay).
+Keep the files local and choose new destinations for the weights and both
+ProPhoto RGB16 TIFFs.
 
 ```sh
 renderer=.build/release/RenderPairs
@@ -8450,8 +8460,11 @@ on Apple Silicon with Zig 0.17.1. Build RenderPairs using the native command
 above. Supply the Sony ILCE-7M4 Adobe Standard DCP, Adobe Monochrome XMP
 and two complete Lightroom capture directories, one per exposure. Each
 must include the same original, the matching Look, readbacks and repeat
-exports. Frame numbers can differ. Keep all inputs, weights and outputs
-local. Choose new paths for the weights and both ProPhoto RGB16 TIFFs.
+exports. Frame numbers can differ. The Lightroom revision, numeric white
+balance and both neutral exposure controls must match
+[across captures](#calibrate-an-offline-5d-mark-iv-adobe-color-replay).
+Keep all inputs, weights and outputs local. Choose new paths for the
+weights and both ProPhoto RGB16 TIFFs.
 
 ```sh
 renderer=.build/release/RenderPairs

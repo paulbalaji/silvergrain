@@ -139,11 +139,13 @@ class SonyColorReplayTests(unittest.TestCase):
         bright = dim * 2
         with patch.object(replay.reference_run, "digest", return_value="source"), \
                 patch.object(replay.reference_capture, "adobe_look", return_value=("look", None)) as check, \
+                patch.object(replay.exposure_response, "replay_controls") as controls, \
                 patch.object(replay.reference_run, "validate") as validate, \
                 patch.object(replay.prophoto, "read_tiff") as read:
             validate.side_effect = [(low, "build"), (high, "build")] * 3
             read.side_effect = [dim, bright, dim, dim]
             pairs = replay._targets(None, "color.xmp", zero, plus)
+            controls.assert_called_once_with(zero / "look/Frame006.tif", plus / "look/Frame007.tif")
             check.assert_called_once_with("color.xmp", mono=False)
             expected = [call(zero, look_plus_one=False), call(plus, look_plus_one=True)]
             self.assertEqual(validate.call_args_list, expected)

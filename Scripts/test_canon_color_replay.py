@@ -231,6 +231,25 @@ class CanonColorReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one matching CR2"):
             replay._target(capture, folder, "unrelated", "color")
 
+    def test_mismatched_controls_stop_training_before_raw_decode(self):
+        frame = dict(file="Frame002.CR2", sha256="raw", profile="Adobe Standard")
+        low = dict(lightroom="16.1", process="15.4", look_pair="Adobe Color", frames=[frame])
+        high = dict(low, color="look", frames=[dict(frame, file="Frame007.CR2")])
+        zero, plus = Path("zero"), Path("plus")
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(replay.reference_capture, "adobe_look", return_value=("look", None)), \
+                patch.object(replay.reference_run, "digest", return_value="raw"), \
+                patch.object(replay.reference_run, "validate", side_effect=[(low, "build"), (high, "build")]), \
+                patch.object(replay.exposure_response, "replay_controls",
+                             side_effect=replay.exposure_response.Unmatched("drift")) as controls, \
+                patch.object(replay, "_read") as decode:
+            weights = Path(folder) / "local.safetensors"
+            with self.assertRaises(replay.exposure_response.Unmatched):
+                replay.train(weights, None, None, None, [(Path("source.CR2"), zero, plus)])
+            controls.assert_called_once_with(zero / "look/Frame002.tif", plus / "look/Frame007.tif")
+            decode.assert_not_called()
+            self.assertFalse(weights.exists())
+
     def test_rejects_portrait_or_unmeasured_iso(self):
         for orientation, iso in ((8, 6400), (1, 2500), (1, 12800)):
             meta = SimpleNamespace(orientation=orientation, iso=iso)

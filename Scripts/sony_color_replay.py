@@ -13,11 +13,12 @@ import numpy as np
 
 if __package__:
     from . import canon_color_replay as color_fit, q3_replay as detail, sony_mono_replay as sony
-    from . import prophoto, reference_capture, reference_run, reference_score
+    from . import exposure_response, prophoto, reference_capture, reference_run, reference_score
 else:
     import canon_color_replay as color_fit
     import q3_replay as detail
     import sony_mono_replay as sony
+    import exposure_response
     import prophoto
     import reference_capture
     import reference_run
@@ -81,6 +82,7 @@ def _targets(raw, color, zero, plus):
         versions.add(version)
     if len(versions) != 1:
         raise ValueError("Lightroom build or process changed between exposures")
+    exposure_response.replay_controls(pairs[0][0], pairs[1][0])
     if not reference_run.brightened(*(prophoto.read_tiff(p[0], mmap=True) for p in pairs)):
         raise ValueError("Expected a brighter Adobe Color +1 EV render")
     return pairs

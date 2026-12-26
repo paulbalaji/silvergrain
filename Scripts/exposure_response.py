@@ -33,6 +33,16 @@ class Target(NamedTuple):
         return self.identity[0]
 
 
+def _readback(root):
+    # As Shot can still resolve to different settings between captures.
+    with (root / "readback.tsv").open(newline="") as stream:
+        _, revision, _ = next(stream).strip().split("\t")
+        rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+        balances = {Path(r["file"]).stem: (r["Temperature"], r["Tint"])
+                    for r in rows if r["stage"] == "neutral"}
+    return revision, balances
+
+
 def targets(root, *, plus, monochrome):
     """Validate a capture once, retaining the original frame order."""
     manifest, build = reference_run.validate(root, look_plus_one=plus)
@@ -40,18 +50,13 @@ def targets(root, *, plus, monochrome):
     if key not in manifest:
         raise ValueError(f"Expected an explicit {key} profile in both captures")
 
-    # As Shot can still resolve to different settings between captures.
-    with (root / "readback.tsv").open(newline="") as stream:
-        _, revision, _ = next(stream).strip().split("\t")
-        rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
-        neutrals = {r["file"]: r for r in rows if r["stage"] == "neutral"}
+    revision, balances = _readback(root)
     result = []
     for frame in manifest["frames"]:
-        neutral = neutrals[frame["file"]]
         settings = dict(lightroom=manifest["lightroom"], revision=revision, build=build,
                         process=manifest["process"], profile=frame["profile"])
         path = root / stage / Path(frame["file"]).with_suffix(".tif")
-        identity = frame["sha256"], manifest[key], neutral["Temperature"], neutral["Tint"]
+        identity = frame["sha256"], manifest[key], *balances[path.stem]
         result.append(Target(path, settings, identity))
     return result
 
@@ -217,21 +222,36 @@ def _pair(files):
     return tuple(prophoto.read_tiff(path, mmap=True) for path in files)
 
 
+def _anchors(low, high):
+    # Within-batch repeats can agree while Lightroom resolves the same RAW
+    # differently between batches. Compare each neutral at its own exposure.
+    controls = []
+    for index, stage in enumerate(("neutral", "perturbed")):
+        anchors = _pair(path.parent.parent / stage / path.name for path in (low, high))
+        if not reference_score.identical(*anchors):
+            raise Unmatched(f"Lightroom {stage} pixels changed between captures")
+        controls.append(anchors[index])
+    return controls
+
+
+def replay_controls(low, high):
+    """Check two validated Look paths before pooling them for training."""
+    def settings(path):
+        revision, balances = _readback(path.parent.parent)
+        return revision, balances[path.stem]
+
+    if settings(low) != settings(high):
+        raise Unmatched("Lightroom revision or white balance changed between captures")
+    _anchors(low, high)
+
+
 def references(low, high, primary, *, effects):
     if low.settings != high.settings:
         raise Unmatched("Lightroom build, process or camera profile changed")
     if low.identity != high.identity:
         raise Unmatched("Expected the same RAW, Look profile and white balance")
 
-    # Within-batch repeats can agree while Lightroom resolves the same RAW
-    # differently between batches. Compare each neutral at its own exposure.
-    controls = []
-    for index, stage in enumerate(("neutral", "perturbed")):
-        anchors = _pair(t.path.parent.parent / stage / t.path.name for t in (low, high))
-        if not reference_score.identical(*anchors):
-            raise Unmatched(f"Lightroom {stage} pixels changed between captures")
-        controls.append(anchors[index])
-
+    controls = _anchors(low.path, high.path)
     reference = _pair((low.path, high.path))
     _align(primary, "reference", *reference)
     if not reference_run.brightened(*reference):
