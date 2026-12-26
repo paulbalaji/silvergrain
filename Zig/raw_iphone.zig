@@ -77,13 +77,6 @@ pub const Calibration = struct {
         const capture = try wb.iphoneNeutral(p, self.model, self.first, self.second, self.analog);
         return [1]f64{capture[0]} ++ try @import("dcp_matrix.zig").cameraWhite(capture[1..4].*);
     }
-
-    pub fn cameraWhite(self: Calibration, p: @import("dcp.zig").Profile, k: f64, tint: f64) ![3]f64 {
-        if (p.illuminant1 != 17 or p.illuminant2 != 21 or p.matrix2 == null) return error.UnsupportedProfile;
-        var white = try wb.custom(p, k, tint);
-        for (&white, self.analog) |*v, gain| v.* *= gain;
-        return @import("dcp_matrix.zig").cameraWhite(white);
-    }
 };
 
 const Preview = struct {
