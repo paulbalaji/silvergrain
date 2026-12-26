@@ -1,4 +1,5 @@
 import CoreImage
+import CryptoKit
 import GrainZig
 import ImageIO
 import Metal
@@ -36,8 +37,8 @@ package struct ExportOptions: Sendable {
 }
 
 extension Photo {
-    static func proxyRevision(_ camera: String, _ url: URL, size: CGSize, lens: Bool) -> String? {
-        let format = url.pathExtension.lowercased()
+    fileprivate func proxyRevision(lens: Bool) -> String? {
+        let format = url.pathExtension.lowercased(), size = CGSize(width: width, height: height)
         if lens && camera == "NIKON ZR" && format == "nef" { return "zr-2" }
         if camera == "LEICA Q3" && format == "dng" {
             if lens { return "optics" }
@@ -50,9 +51,7 @@ extension Photo {
         return nil
     }
 
-    fileprivate func proxyRevision(lens: Bool) -> String? {
-        Self.proxyRevision(camera, url, size: CGSize(width: width, height: height), lens: lens)
-    }
+    fileprivate func neutralPicture(lens: Bool) -> String { proxyRevision(lens: lens) ?? (lens ? "1" : "0") }
 
     // Import writes a lens-on proxy even for RAW decoders without a
     // lens switch. Never substitute it for required or unknown optics.
@@ -83,9 +82,23 @@ extension Photo {
     }
 }
 
+extension Edits {
+    // The saved neutral picture already has the lens correction.
+    fileprivate var isNeutral: Bool {
+        var neutral = Edits()
+        neutral.lens = lens
+        return self == neutral
+    }
+}
+
 package actor Imaging {
     let context: CIContext
     let previews: URL
+    // Tests stand in for a macOS update here.
+    private nonisolated let rawDecoder: String
+    // The external profile a photo is drawn with. Version 1 has none. Views ask
+    // while they draw, so read the files beforehand.
+    private nonisolated let profile: @Sendable (Photo) -> ProfileIdentity?
 
     struct RawDetail: Equatable {
         let disableSharpening: Bool
@@ -102,7 +115,8 @@ package actor Imaging {
     // The actor owns one RAW decoder. Changing exposure must never bake
     // the new value into the shared, exposure-neutral JPEG on disk.
     private struct RawPreview {
-        let digest: String
+        // Without the lens or edits, which this filter can change.
+        let source: PreviewKey
         let stamp: FileStamp
         let url: URL
         let filter: CIRAWFilter
@@ -114,10 +128,11 @@ package actor Imaging {
     private let embeddedWarp = EmbeddedWarp()
     private var activeRAW: RawPreview?
     private var activePreview: (file: URL, frame: CGImage)?
+    private var listing: [String: [String]]?
     // Share finished pixels across SwiftUI views, including when zoom or a
     // workspace switch recreates the view. Never hold the lock during rendering.
     private struct Frame: Sendable {
-        let digest: String
+        let source: PreviewKey
         let edits: Edits
         let image: CGImage
     }
@@ -125,8 +140,11 @@ package actor Imaging {
     static let raw = ["dng", "cr3", "cr2", "nef", "arw", "raf", "orf", "rw2"]
     static let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    package init(previews: URL) {
+    package init(previews: URL, rawDecoder: String = PreviewKey.macOSBuild,
+                 profile: @escaping @Sendable (Photo) -> ProfileIdentity? = { _ in nil }) {
         self.previews = previews
+        self.rawDecoder = rawDecoder
+        self.profile = profile
         if let device = MTLCreateSystemDefaultDevice() {
             context = CIContext(mtlDevice: device, options: [.cacheIntermediates: false])
         } else {
@@ -134,9 +152,45 @@ package actor Imaging {
         }
     }
 
-    func cache(_ digest: String, lens: Bool, revision: String? = nil) -> URL {
-        let key = revision ?? (lens ? "1" : "0")
-        return previews.appending(path: "\(digest)-\(key).jpg")
+    private nonisolated func key(_ photo: Photo, _ picture: String) -> PreviewKey {
+        PreviewKey(digest: photo.digest, version: photo.renderingVersion, decoder: photo.isRaw ? rawDecoder : "image",
+                   profile: profile(photo), picture: picture)
+    }
+
+    // The picture every preview starts from: this photo's version without edits.
+    nonisolated func neutralKey(_ photo: Photo, lens: Bool) -> PreviewKey { key(photo, photo.neutralPicture(lens: lens)) }
+
+    func file(_ key: PreviewKey) -> URL? { key.file.map { previews.appending(path: $0) } }
+
+    private func finishedKey(_ photo: Photo) throws -> PreviewKey {
+        key(photo, try PreviewKey.picture(photo.edits))
+    }
+
+    private static func read(_ url: URL, edge: Int) -> CGImage? {
+        CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { thumbnail($0, edge: edge) }
+    }
+
+    // Only for finding older pictures. This build never writes any, so listing a
+    // large folder once is enough. A file deleted since then only fails to open.
+    private func savedFiles(_ digest: String) -> [String] {
+        if listing == nil {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: previews.path)) ?? []
+            listing = Dictionary(grouping: names) { String($0.prefix { $0 != "-" }) }
+        }
+        return listing?[digest] ?? []
+    }
+
+    // The closest saved picture when the right one is missing. The newest
+    // version comes first, then the latest file.
+    private func older(_ key: PreviewKey, edge: Int) -> CGImage? {
+        let found = savedFiles(key.digest).compactMap { name -> (version: Int, date: Date, url: URL)? in
+            guard let version = key.version(ofOlder: name) else { return nil }
+            let url = previews.appending(path: name)
+            let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            return (version, date ?? .distantPast, url)
+        }
+        return found.sorted { ($0.version, $0.date) > ($1.version, $1.date) }.lazy
+            .compactMap { Self.read($0.url, edge: edge) }.first
     }
 
     static func thumbnail(_ source: CGImageSource, edge: Int) -> CGImage? {
@@ -192,7 +246,8 @@ package actor Imaging {
 
     private func rawPreview(_ photo: Photo, edits: Edits, detail: RawDetail) throws -> (frame: CIImage, nativeEdge: Double)? {
         guard let stamp = try? FileStamp(photo.url), !stamp.placeholder else { return nil }
-        if activeRAW?.digest != photo.digest || activeRAW?.stamp != stamp || activeRAW?.url != photo.url ||
+        let identity = key(photo, "raw")
+        if activeRAW?.source != identity || activeRAW?.stamp != stamp || activeRAW?.url != photo.url ||
             activeRAW?.detail != detail {
             activeRAW = nil
             // A mounted volume can still be unreadable. A verified digest
@@ -205,7 +260,7 @@ package actor Imaging {
                 throw Failure("Original changed since import. Preview skipped.")
             }
             guard let filter = CIRAWFilter(imageURL: photo.url) else { return nil }
-            activeRAW = RawPreview(digest: photo.digest, stamp: stamp, url: photo.url,
+            activeRAW = RawPreview(source: identity, stamp: stamp, url: photo.url,
                                    filter: filter, detail: detail, base: filter.exposure)
         }
         guard let raw = activeRAW else { return nil }
@@ -372,19 +427,48 @@ package actor Imaging {
 
     package nonisolated func cachedPreview(_ photo: Photo, edge: Int, original: Bool = false) -> CGImage? {
         let edits = original ? Edits() : photo.edits
+        let source = neutralKey(photo, lens: edits.lens)
         return frames.withLock { cache in
-            cache[edge]?.last { $0.digest == photo.digest && $0.edits == edits }?.image
+            cache[edge]?.last { $0.source == source && $0.edits == edits }?.image
         }
     }
 
+    // Out of date when the original can't be read and the saved picture may not match it.
+    package typealias Preview = (image: CGImage, outdated: Bool)
+
     package func preview(_ photo: Photo, edge: Int, original: Bool = false, geometryOnly: Bool = false) throws -> CGImage {
+        try load(photo, edge: edge, original: original, geometryOnly: geometryOnly).image
+    }
+
+    // Saves the finished picture. Run this on every edited photo before Apple RAW
+    // is removed: nothing else can show those edits while the original is offline.
+    package func keepPreview(_ photo: Photo) throws {
+        let preview = try load(photo, edge: 2048)
+        // Only frames drawn from the original, or its exact JPEG, reach the display
+        // cache. An offline RAW edit is an approximation.
+        guard cachedPreview(photo, edge: 2048) != nil else { throw Failure("Reconnect the original of \(photo.name) first.") }
+        guard let file = try file(finishedKey(photo)) else { return }
+        try jpeg(preview.image, quality: 0.94).write(to: file, options: .atomic)
+    }
+
+    // The saved picture with these exact edits. Only for an original that can't be read.
+    private func finishedPreview(_ photo: Photo, edits: Edits, edge: Int) throws -> Preview? {
+        guard edits != Edits() else { return nil }
+        let key = try finishedKey(photo)
+        if let file = file(key), let image = Self.read(file, edge: edge) { return (image, false) }
+        return older(key, edge: edge).map { ($0, true) }
+    }
+
+    package func load(_ photo: Photo, edge: Int, original: Bool = false, geometryOnly: Bool = false) throws -> Preview {
         try Task.checkCancellation()
         // Reserve space for the filmstrip and two recent Navigator and Develop
         // frames each. Metering and arbitrary sizes never enter the display cache.
         let display = !geometryOnly && (edge == 640 || edge == 512 || edge == 2048)
-        if display, let image = cachedPreview(photo, edge: edge, original: original) { return image }
+        if display, let image = cachedPreview(photo, edge: edge, original: original) { return (image, false) }
         // Keep the returned image and active frame, release temporary filter graphs per edit.
-        var cacheable = display
+        let source = neutralKey(photo, lens: original || photo.edits.lens)
+        var cacheable = display && source.file != nil
+        var outdated = false
         let image = try autoreleasepool {
             // Filmstrip and grid keep using small cached proxies. Develop,
             // Navigator and the histogram share the original's RAW settings.
@@ -399,85 +483,119 @@ package actor Imaging {
                     return try render(source.frame, edits: remaining, edge: edge, geometryOnly: geometryOnly,
                                       nativeEdge: source.nativeEdge)
                 }
-                // A disconnected source can still use a neutral proxy. Retry
+                // A disconnected source can still use saved previews. Retry
                 // the original on the next request after reconnection.
                 cacheable = false
+                if !geometryOnly, !edits.isNeutral {
+                    if let saved = try finishedPreview(photo, edits: edits, edge: edge) {
+                        outdated = saved.outdated
+                        return saved.image
+                    }
+                    // Edits on a saved JPEG only approximate edits on the RAW.
+                    outdated = true
+                }
             }
-            return try makePreview(photo, edits: edits, edge: edge, geometryOnly: geometryOnly, cacheable: &cacheable)
+            return try makePreview(photo, edits: edits, edge: edge, geometryOnly: geometryOnly,
+                                   cacheable: &cacheable, outdated: &outdated)
         }
         try Task.checkCancellation()
         if cacheable {
-            let frame = Frame(digest: photo.digest, edits: original ? Edits() : photo.edits, image: image)
+            let edits = original ? Edits() : photo.edits
+            let frame = Frame(source: source, edits: edits, image: image)
             frames.withLock { cache in
                 let limit = edge == 640 ? 24 : 2
                 if cache[edge]?.count == limit { cache[edge]?.removeFirst() }
                 cache[edge, default: []].append(frame)
             }
         }
-        return image
+        return (image, outdated)
+    }
+
+    // Pictures that can stand in for each other offline, best first. The import
+    // picture is just as good for a RAW decoder without a lens switch.
+    private func neutralPictures(_ photo: Photo, lens: Bool) -> (all: [String], equivalent: String?) {
+        let exact = photo.neutralPicture(lens: lens)
+        var all = [exact]
+        if exact == "zr-2" { all.append("optics") }
+        all.append(lens ? "1" : "0")
+        guard photo.canBorrowImportProxy(lens: lens) else { return (all, nil) }
+        let imported = photo.neutralPicture(lens: true)
+        return (all + [imported, "1"], imported)
+    }
+
+    private func offlineProxy(_ photo: Photo, lens: Bool, edge: Int) -> Preview? {
+        let pictures = neutralPictures(photo, lens: lens)
+        for picture in pictures.all {
+            let key = key(photo, picture)
+            if picture == pictures.equivalent, let file = file(key), let proxy = Self.read(file, edge: edge) { return (proxy, false) }
+            if let proxy = older(key, edge: edge) { return (proxy, true) }
+        }
+        return nil
+    }
+
+    private func makeProxy(_ photo: Photo, lens: Bool, edge: Int, stamp: FileStamp) throws -> CGImage {
+        // A reinserted card can reuse the path. Never cache its frame under another original's digest.
+        guard try Self.digest(photo.url) == photo.digest else {
+            throw Failure("Original changed since import. Preview skipped.")
+        }
+        let decoded = try decode(photo.url, edge: 2048, lens: lens)
+        try Task.checkCancellation()
+        let frame = try render(decoded, edits: Edits(), edge: 2048)
+        try Task.checkCancellation()
+        // Apply edits to the same thumbnail on the first request and after a cache hit.
+        guard let data = try? jpeg(frame, quality: 0.94),
+              let proxy = CGImageSourceCreateWithData(data as CFData, nil),
+              let thumbnail = Self.thumbnail(proxy, edge: edge) else { return frame }
+        let key = neutralKey(photo, lens: lens)
+        // The file can be swapped after it was hashed.
+        guard try FileStamp(photo.url) == stamp else { throw Failure("Original changed since import. Preview skipped.") }
+        guard let file = file(key), (try? data.write(to: file, options: .atomic)) != nil else { return thumbnail }
+        // Delete the same picture from other macOS builds. Otherwise each update
+        // would leave another full set.
+        for name in savedFiles(key.digest) where name != key.file && key.replaces(name) {
+            try? FileManager.default.removeItem(at: previews.appending(path: name))
+        }
+        return thumbnail
     }
 
     private func makePreview(_ photo: Photo, edits: Edits, edge: Int, geometryOnly: Bool,
-                             cacheable: inout Bool) throws -> CGImage {
+                             cacheable: inout Bool, outdated: inout Bool) throws -> CGImage {
         // Crop and add grain before reducing the proxy to the grid or filmstrip size.
         let needsDetail = edits.framing != nil || edits.crop.ratio != nil || (edits.finishing?.grain ?? 0) > 0
         let proxyEdge = needsDetail ? 2048 : edge
         let nativeEdge = Double(max(photo.width, photo.height))
-        let revision = photo.proxyRevision(lens: edits.lens)
-        let file = cache(photo.digest, lens: edits.lens, revision: revision)
-        let source: CIImage
+        let neutral = neutralKey(photo, lens: edits.lens), file = file(neutral)
+        let source: CGImage
         // Keep one decoded Develop frame for slider changes. Grid thumbnails never evict it.
         if proxyEdge == 2048, let activePreview, activePreview.file == file {
-            source = CIImage(cgImage: activePreview.frame)
-        } else if let existing = CGImageSourceCreateWithURL(file as CFURL, nil),
-           let frame = Self.thumbnail(existing, edge: proxyEdge) {
+            source = activePreview.frame
+        } else if let file, let frame = Self.read(file, edge: proxyEdge) {
             if edge == 2048 { activePreview = (file, frame) }
-            source = CIImage(cgImage: frame)
+            source = frame
+        } else if let stamp = try? FileStamp(photo.url), !stamp.placeholder {
+            do { source = try makeProxy(photo, lens: edits.lens, edge: proxyEdge, stamp: stamp) }
+            catch {
+                // The original changed, is unreadable or macOS no longer supports it.
+                // Its older picture is still this photograph, unlike a stand-in.
+                guard !(error is CancellationError), !Task.isCancelled,
+                      let proxy = older(neutral, edge: proxyEdge) else { throw error }
+                (source, outdated, cacheable) = (proxy, true, false)
+            }
         } else {
             // A corrupt proxy is a cache miss too. Only use older or equivalent
             // proxies while disconnected, and never keep them after reconnect.
-            guard let stamp = try? FileStamp(photo.url), !stamp.placeholder else {
-                var previous: [URL] = []
-                if revision == "zr-2" {
-                    previous.append(cache(photo.digest, lens: true, revision: "optics"))
-                }
-                if revision != nil { previous.append(cache(photo.digest, lens: edits.lens)) }
-                if photo.canBorrowImportProxy(lens: edits.lens) {
-                    if let key = photo.proxyRevision(lens: true) {
-                        previous.append(cache(photo.digest, lens: true, revision: key))
-                    }
-                    previous.append(cache(photo.digest, lens: true))
-                }
-                for url in previous {
-                    if let old = CGImageSourceCreateWithURL(url as CFURL, nil),
-                       let proxy = Self.thumbnail(old, edge: proxyEdge) {
-                        cacheable = false
-                        return try render(CIImage(cgImage: proxy), edits: edits, edge: edge,
-                                          geometryOnly: geometryOnly, nativeEdge: nativeEdge)
-                    }
-                }
+            if !geometryOnly, let saved = try finishedPreview(photo, edits: edits, edge: edge) {
+                (outdated, cacheable) = (saved.outdated, false)
+                return saved.image
+            }
+            guard let proxy = offlineProxy(photo, lens: edits.lens, edge: proxyEdge) else {
                 throw Failure("Original and preview are unavailable.")
             }
-            // A reinserted card can reuse the path. Never cache its frame under another original's digest.
-            guard try Self.digest(photo.url) == photo.digest else {
-                throw Failure("Original changed since import. Preview skipped.")
-            }
-            let decoded = try decode(photo.url, edge: 2048, lens: edits.lens)
-            try Task.checkCancellation()
-            let frame = try render(decoded, edits: Edits(), edge: 2048)
-            try Task.checkCancellation()
-            // Apply edits to the same thumbnail on the first request and after a cache hit.
-            if let data = try? jpeg(frame, quality: 0.94),
-               let proxy = CGImageSourceCreateWithData(data as CFData, nil),
-               let thumbnail = Self.thumbnail(proxy, edge: proxyEdge) {
-                try? data.write(to: file, options: .atomic)
-                source = CIImage(cgImage: thumbnail)
-            } else {
-                source = CIImage(cgImage: frame)
-            }
+            (source, cacheable) = (proxy.image, false)
+            outdated = outdated || proxy.outdated
         }
         try Task.checkCancellation()
-        return try render(source, edits: edits, edge: edge, geometryOnly: geometryOnly, nativeEdge: nativeEdge)
+        return try render(CIImage(cgImage: source), edits: edits, edge: edge, geometryOnly: geometryOnly, nativeEdge: nativeEdge)
     }
 
     private func exportFrame(_ photo: Photo, edge: Int, format: CIFormat,

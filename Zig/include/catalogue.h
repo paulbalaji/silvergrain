@@ -20,7 +20,8 @@ typedef struct sg_catalogue_rows sg_catalogue_rows;
 // Always sets *out. On failure *out is either NULL (out of memory) or a handle
 // good only for sg_catalogue_error and sg_catalogue_close; the caller must
 // close it. create = false never creates a file and requires a writable project.
-int32_t sg_catalogue_open(const char *path, bool project, bool create,
+// Fails without writing if any photo has a rendering version above newest.
+int32_t sg_catalogue_open(const char *path, bool project, bool create, int64_t newest,
                           sg_catalogue **out);
 // Rolls back any active write and releases the connection. NULL is allowed.
 void sg_catalogue_close(sg_catalogue *catalogue);

@@ -90,6 +90,7 @@ import UniformTypeIdentifiers
         try layoutChecks()
         try await shortcutChecks()
         try await previewIdentityChecks(root: root)
+        try await renderingChecks(root: root)
         try await comparisonTIFFChecks(photo, engine: engine, root: root)
         try await proRAWChecks(photo, engine: engine, root: root)
         try await profileTIFFChecks(photo, engine: engine, root: root)

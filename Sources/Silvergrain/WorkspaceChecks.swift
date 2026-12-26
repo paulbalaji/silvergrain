@@ -700,7 +700,11 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
           library.issue(for: copy) == .offline, library.issue(for: duplicate) == nil, !undo.canUndo else {
         throw Failure("Unavailable filter lost family identity")
     }
+    let before = [copy, other].map(library.revision)
     library.showOriginalIssues([missing: .offline])
+    guard library.revision(for: copy) == before[0], library.revision(for: other) != before[1] else {
+        throw Failure("Only a returning original should redraw its previews")
+    }
     library.scope = .album("Set")
     library.select(copy, modifiers: .command)
     undo.groupsByEvent = false
