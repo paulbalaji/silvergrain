@@ -9,8 +9,9 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import contrast_scale, mono_surround, profile_patches as patches, warp_controls
+    from . import contrast_boundary, contrast_scale, mono_surround, profile_patches as patches, warp_controls
 else:
+    import contrast_boundary
     import contrast_scale
     import mono_surround
     import profile_patches as patches
@@ -120,6 +121,48 @@ class PatchTests(unittest.TestCase):
                     grid = samples.copy()
                     self.assertEqual(len(np.unique(grid[:, 0, :, 1])), 196)
                 np.testing.assert_array_equal(samples, grid)
+
+    def test_contrast_boundary_keeps_ruler_and_moves_stripe(self):
+        root = self.root / "boundary"
+        contrast_boundary.generate(root, self.source)
+        # Crop width, gap from the right edge, stripe width and height.
+        expected = {
+            "edge": [(2052, 0, 0, 0), (2064, 0, 16, 128), (2052, 0, 4, 32),
+                     (2052, 0, 4, 128), (2056, 4, 4, 128), (2056, 0, 4, 128)],
+            "half": [(2054, 0, 6, 128), (2058, 0, 10, 128), (2060, 8, 4, 128),
+                     (2060, 0, 4, 128), (2062, 10, 4, 128), (2062, 0, 4, 128)],
+            "border": [(2058, 2, 2, 128), (2058, 0, 2, 128), (2060, 2, 2, 128),
+                       (2060, 0, 2, 128), (2058, 4, 2, 128), (2058, 6, 2, 128)],
+            "tree": [(4118, 6, 4, 128), (4118, 2, 4, 128), (4122, 8, 2, 128),
+                     (4122, 0, 2, 128), (4124, 2, 2, 128), (4124, 0, 2, 128)],
+        }
+        self.assertEqual({p.name for p in root.iterdir()}, set(expected))
+        scale = contrast_scale.chart(2048, 1024, 24, 1)
+        grid = scale[68:964, 132:1924].reshape(14, 64, 14, 128)[:, 32:34, :, 64:66]
+        self.assertEqual(len(np.unique(grid[:, 0, :, 1])), 196)
+        for batch, arms in expected.items():
+            files = sorted((root / batch).iterdir())
+            self.assertEqual([p.name for p in files], [f"Frame{i:03d}.dng" for i in range(1, 7)])
+            for path, (w, gap, width, height) in zip(files, arms):
+                self.assertEqual(patches.camera_tags(path), patches.camera_tags(self.source))
+                with tifffile.TiffFile(path) as dng:
+                    page = dng.pages[0]
+                    self.assertNotIn(50735, page.tags)
+                    self.assertEqual(page.shape, (1032, w+16))
+                    self.assertEqual(page.tags.valueof(50719), (4, 4))
+                    self.assertEqual(page.tags.valueof(50720), (w, 1024))
+                    raw = page.asarray()
+                crop = raw[4:1028, 4:4+w]
+                right = w - gap
+                stripe = crop[448:448+height, right-width:right]
+                dark = np.tile([[527, 544], [544, 531]], (height//2, width//2))
+                np.testing.assert_array_equal(stripe, dark)
+                self.assertEqual(np.count_nonzero(raw < 700), width * height)
+
+                copies = 2 if batch == "tree" else 1
+                ruler = crop[64:960, 128:128+copies*1792].reshape(14, 64, 14*copies, 128)
+                centers = ruler[:, 32:34, :, 64:66]
+                np.testing.assert_array_equal(centers, np.tile(grid, (1, 1, copies, 1)))
 
     def test_camera_tags_and_synthetic_rggb(self):
         original = self.source.read_bytes()

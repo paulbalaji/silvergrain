@@ -547,6 +547,64 @@ Both estimates substituted the highest white-balanced channel mean
 when the green mean reached sensor white. On four additional R6 files
 the error fell from 0.0312 to 0.0185 EV.
 
+#### Which columns count at the right edge?
+
+Use a new directory and the same Q3 calibration source, catalogue, export
+settings and three repeat pairs per file as in the size test above.
+
+```sh
+.build/metrics-env/bin/python Scripts/contrast_boundary.py "$q3" .build/contrast-boundary
+```
+
+Run the six-file batches `edge`, `half`, `border` and `tree` separately.
+Call frames 001 through 006 A through F. Measure the Monochrome Contrast
+pivot q on the same 196 centres in every file, including the wider charts.
+In zero-based crop coordinates use x = 192 + 128i and y = 96 + 64j for
+i and j from 0 through 13. In Classic 16.1 build 202612111216, process 15.4,
+all 72 repeat pairs matched and all 432 registration tiles aligned.
+
+The first three batches vary a narrow dark stripe in the final columns
+after a fixed 2048-pixel ruler. With 16-pixel blocks the last six columns
+had little effect, but eight counted. Neither reflecting the entire edge
+nor rounding to eight pixels and extending the last column explained
+both stripe placements in `border`. Moving two dark columns outwards
+raised q by 0.36409 EV with ten columns left (B minus A), but only
+0.00340 EV with twelve left (D minus C).
+
+One rule fit all 24 differences in those batches within 0.009 EV.
+At each halving step j, round the original width divided by 2^j to the
+nearest integer, rounding ties up. Average adjacent pairs. Drop the last
+input column or duplicate it if needed to reach that output width.
+
+For the forecasts we subtracted black (512), applied As Shot gains and
+used directional green interpolation, averaging tied directions. We
+interpolated red and blue as differences from green, then floored each
+channel at zero. Project these camera channels with weights
+(0.19285729, 0.65454230, 0.15260137) to get signal S. Apply the pairing
+rule in both dimensions to √(S + c), where c = 0.004 × 15871. Square each
+block mean and subtract c. Use the negative log₂ of this result for e
+in the percentile formula above. Use 16 × 16 blocks for the first three
+batches and 32 × 32 for the last.
+
+We then tested the rule at 32 pixels on `tree`, with the ruler repeated
+across a 4096-pixel base. For 26 remaining columns this rule uses the
+first 24 and counts the last eight of those twice. Moving the stripe from
+columns 16 and 17 to 24 and 25 should raise q. Reflecting the remainder
+to 32 columns predicts a fall.
+
+| Tree difference | Remaining columns | Predicted Δq (EV) | Classic Δq (EV) |
+| --- | ---: | ---: | ---: |
+| B minus A | 22 | +0.37248 | +0.36580 |
+| D minus C | 26 | +0.19158 | +0.18867 |
+| F minus E | 28 | 0.00000 | +0.00167 |
+
+Of nine boundary rules only this one passed the 0.025 EV limit on all
+ten preselected differences (BA, CA, DA, DC, EA, FA, FE, EC, FD, ED,
+first letter minus second). The largest miss was 0.00668 EV.
+These charts constrain effective sample weights at one edge. Other
+algorithms can give the same weights. They do not establish parity on
+photographs, where lens geometry and highlight recovery also affect q.
+
 #### Moving a dark strip through the crop
 
 The green average misses two effects on a synthetic GR III mosaic. Position within an eight-pixel period matters on both axes. The two green positions in an RGGB cell also give different results.
