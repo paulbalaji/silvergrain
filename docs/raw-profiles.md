@@ -6159,10 +6159,10 @@ estimated temperatures were 5,333 K, 5,161 K and 5,335 K in camera
 order. The renderer uses each file’s baseline exposure, automatic black
 estimate and fitted SDR response. The [current highlight comparison](#compare-iphone-highlight-compression-at-both-exposures)
 covers Adobe Standard and Adobe Color at 0 and +1 EV. The earlier
-0 EV comparison below used a fixed shoulder above one quarter of the
-linear range, blended halfway toward a gain-dependent curve where
-that curve was darker.
-Monochrome keeps the fixed shoulder, as does the separate neutral
+0 EV comparison below used a fixed shoulder with a knee at 0.5.
+Where the gain-dependent curve with a knee at 0.25 was darker,
+the renderer blended halfway toward it. Monochrome keeps the fixed
+shoulder, as does the separate neutral
 input to the [paired Monochrome replay](reference-rendering.md#check-the-native-iphone-monochrome-baseline).
 
 Each row covers 48,771,072 pixels. All 81 required and 693 additional
@@ -6536,6 +6536,19 @@ exposures. Black and white mismatch counts stayed unchanged.
 | Adobe Standard | 0.458215 | 0.314083 | 1,470 | 0 |
 | Adobe Color | 0.485977 | 0.348122 | 676 | 56 |
 
+Results by lens at `d89f2bc` show the largest improvement on Main.
+The app exports Adobe Color at 0 EV. The Adobe Standard results
+and the +1 EV Adobe Color values are offline comparisons.
+
+| Rear camera | Profile | Mean ΔE00 at 0 EV | Mean ΔE00 at +1 EV |
+| --- | --- | ---: | ---: |
+| Main | Adobe Standard | 0.274906 | 0.259027 |
+| Main | Adobe Color | 0.300255 | 0.277505 |
+| Ultra wide | Adobe Standard | 0.482765 | 0.250839 |
+| Ultra wide | Adobe Color | 0.520544 | 0.289326 |
+| Telephoto | Adobe Standard | 0.328070 | 0.288895 |
+| Telephoto | Adobe Color | 0.378550 | 0.322551 |
+
 All 56 remaining Color errors at ΔE00 ≥3 are on Telephoto at +1 EV.
 Across 585,168,192 adjacent pairs per profile, reversed linear Y
 edges fell from 459 to 114 in Color. In Standard, reversals rose
@@ -6546,7 +6559,9 @@ Use [the one-stop response check](../Scripts/exposure_response.py)
 with `--gradients` to compare the change from 0 to +1 EV. Across
 292,584,096 adjacent pairs per profile, errors of at least 1 L* in
 the spatial gradient of that change fell from 634,885 to 108 for
-Adobe Color and from 515,271 to 85 for Adobe Standard.
+Adobe Color and from 515,271 to 85 for Adobe Standard. Of the 108
+Color errors, 96 persisted and 12 were new. Of the 85 Standard
+errors, 82 persisted and 3 were new.
 
 These are development frames from one shoot. Other scenes, untouched
 imports and desktop Develop edits require separate checks.
