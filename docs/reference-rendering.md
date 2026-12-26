@@ -906,7 +906,18 @@ the two profiles at 0 EV and again at +1 EV, with a separate neutral
 sequence for each. Wait for both `ev0/complete` and `ev1/complete`.
 Validate `$pair/ev0` normally and `$pair/ev1` with `--look-plus-one`.
 Use these directories as the two captures below. Score import repeats
-separately. This mode excludes lens sweeps and Clarity isolation.
+separately. Add `--isolate-clarity` to capture Monochrome with Develop
+Clarity at −8 twice at each exposure (`off` and `off_repeat`). Paired
+runs exclude lens sweeps and the 0 EV-only hue chart.
+
+On Photography Blog R6 Mark III sample 32 in Classic 16.1 build
+202612111216, process 15.4, all eight controlled repeat pairs matched.
+Both untouched import repeats differed, at 136 and 152 pixels respectively.
+Exclude them from the import comparison. At each pixel, subtract the
+0 EV L\* from the +1 EV L\* separately for normal and cancelled
+Monochrome. The two changes differed by 0.245311 L\* RMS across
+32,294,400 pixels. Only one pixel differed by at least 3 L\*.
+This measures the effect of cancelling Clarity on this frame.
 
 Separate normal and `--look-plus-one` captures also work. Both
 must record the selected XMP digest. For Adobe Color, supply `--color`

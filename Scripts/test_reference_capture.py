@@ -244,12 +244,36 @@ class ReferenceCaptureTests(unittest.TestCase):
         options = self.paired_options()
         root = self.root.parent / "pair"
         for override in (dict(reuse_catalogue=None), dict(color=None), dict(monochrome=None),
-                         dict(look_pair="Other"), dict(isolate_clarity=True), dict(look_plus_one=True),
+                         dict(look_pair="Other"), dict(look_plus_one=True),
                          dict(lens_sweep=True), dict(reverse_lens_sweep=True)):
             with self.subTest(override=override):
                 with self.assertRaises(ValueError):
                     prepare(root, self.frames, "16.1", "15.4", paired_look=True, **(options | override))
                 self.assertFalse(root.exists())
+
+    def test_paired_look_isolates_clarity_at_both_exposures(self):
+        options = self.paired_options()
+        root = self.root.parent / "pair"
+        prepare(root, self.frames, "16.1", "15.4", paired_look=True, isolate_clarity=True, **options)
+        script = (root / "SilvergrainReference.lua").read_text()
+        self.assertIn("local isolateClarity = true", script)
+        for index in (0, 1):
+            arm = root / f"ev{index}"
+            expected = prepare(root.parent / f"single{index}", self.frames, "16.1", "15.4",
+                               look_plus_one=bool(index), isolate_clarity=True, **options)
+            self.assertEqual(json.loads((arm / "manifest.json").read_text()), expected)
+            for stage in ("off", "off_repeat"):
+                self.assertEqual(list((arm / stage).iterdir()), [])
+
+    def test_paired_look_rejects_zero_ev_only_hue_chart(self):
+        options = self.paired_options()
+        root = self.root.parent / "pair"
+        response = look_replay.mono_response
+        self.source.write_bytes(response.chart())
+        with self.assertRaisesRegex(ValueError, "Adobe Standard"):
+            prepare(root, [(self.source, response.PROFILE)], "16.1", "15.4",
+                    paired_look=True, isolate_clarity=True, **options)
+        self.assertFalse(root.exists())
 
     def test_paired_look_uses_one_catalogue_and_two_independent_runs(self):
         options = self.paired_options()

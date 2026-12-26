@@ -108,8 +108,8 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     if paired_look:
         if reuse_catalogue is None or color is None or monochrome is None or look_pair != "Adobe Color":
             raise ValueError("--paired-look requires --reuse-catalogue, --look-pair 'Adobe Color', --color and --monochrome")
-        if look_plus_one or isolate_clarity or lens_sweep or reverse_lens_sweep:
-            raise ValueError("--paired-look excludes --look-plus-one, Clarity isolation and lens sweeps")
+        if look_plus_one or lens_sweep or reverse_lens_sweep:
+            raise ValueError("--paired-look excludes --look-plus-one and lens sweeps")
     if isolate_clarity and monochrome is None:
         raise ValueError("--isolate-clarity requires --monochrome")
     if look_plus_one and (color is None or monochrome is None):
@@ -137,7 +137,7 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     color_look = mono_look = "nil"
     if color is not None or monochrome is not None:
         if look_pair != "Adobe Color" or not valid_bases(
-                [p for _, _, p in sources], isolate_clarity and not look_plus_one, lambda: digest(sources[0][0])):
+                [p for _, _, p in sources], isolate_clarity and not (look_plus_one or paired_look), lambda: digest(sources[0][0])):
             raise ValueError("Local profiles require an Adobe Color pair with an Adobe Standard base or hue chart")
     if color is not None:
         color_sha, color_look = adobe_look(color, mono=False)
