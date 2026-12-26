@@ -204,6 +204,26 @@ fn isotherm(kelvin: f64) !Isotherm {
     return error.InvalidTemperature;
 }
 
+fn signedTint(kelvin: f64, xyz: Vector) !f64 {
+    const line = try isotherm(kelvin);
+    const denominator = xyz[0] + 15 * xyz[1] + 3 * xyz[2];
+    const du = 4 * xyz[0] / denominator - line.u;
+    const dv = 6 * xyz[1] / denominator - line.v;
+    return -3000 * (du * line.du + dv * line.dv);
+}
+
+pub fn asShot(p: dcp.Profile, neutral: Vector) ![2]f64 {
+    const kelvin = try infer(p, neutral);
+    const target = try calibrationAt(p, kelvin);
+    return .{ kelvin, try signedTint(kelvin, try solveLinear(target, neutral)) };
+}
+
+fn calibrationAt(p: dcp.Profile, kelvin: f64) !Matrix {
+    const first = try calibration(p.matrix1);
+    const second = if (p.matrix2) |m| try calibration(m) else first;
+    return interpolate(first, second, try weight(p, kelvin));
+}
+
 fn whiteXYZ(kelvin: f64, tint: f64) !Vector {
     const snapped = try isotherm(kelvin);
     const u = snapped.u - tint / 3000 * snapped.du;
@@ -217,9 +237,7 @@ fn whiteXYZ(kelvin: f64, tint: f64) !Vector {
 /// and reciprocal-temperature weights used to interpret AsShotNeutral.
 pub fn custom(p: dcp.Profile, kelvin: f64, tint: f64) !Vector {
     if (!(kelvin >= 2000 and kelvin <= 50000 and @abs(tint) <= 150)) return error.InvalidTemperature;
-    const first = try calibration(p.matrix1);
-    const second = if (p.matrix2) |m| try calibration(m) else first;
-    const target = interpolate(first, second, try weight(p, kelvin));
+    const target = try calibrationAt(p, kelvin);
     return matrix.cameraWhite(multiply(target, try whiteXYZ(kelvin, tint)));
 }
 
@@ -262,11 +280,7 @@ fn iphoneWhite(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog
     const snapped_kelvin = 50 * @round(kelvin / 50);
     if (rounded and 1e6 / snapped_kelvin <= lines[lines.len - 1][0]) {
         // Measure signed tint in CIE 1960 uv at the unrounded temperature.
-        const line = try isotherm(kelvin);
-        const denominator = xyz[0] + 15 * xyz[1] + 3 * xyz[2];
-        const du = 4 * xyz[0] / denominator - line.u;
-        const dv = 6 * xyz[1] / denominator - line.v;
-        const tint = @round(-3000 * (du * line.du + dv * line.dv));
+        const tint = @round(try signedTint(kelvin, xyz));
 
         // Rebuild XYZ at the rounded settings and update the DCP weight too.
         kelvin = snapped_kelvin;

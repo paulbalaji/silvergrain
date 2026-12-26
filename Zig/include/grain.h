@@ -49,15 +49,15 @@ int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
 bool sg_q3_profile_supported(const uint8_t *bytes, size_t len);
 bool sg_q3_profile_v2(const uint8_t *dcp, size_t len);
 
-// A prepared Q3 or GR III owns the linear camera RGB16 and scene black
-// estimates. Above ISO 800 the Q3 retains a copy of the compressed input
-// to decode Standard on demand. Input bytes are borrowed only for the call.
+// A prepared Q3 or GR III owns one linear RGB16 plane, its black estimate
+// and, when another interpolation is needed, a copy of the compressed RAW.
+// The caller may release the input bytes when preparation returns.
 // On success (0) the caller owns *out. Release each handle once, after
 // outstanding reads finish. On failure *out is unchanged.
 typedef struct sg_raw_frame sg_raw_frame;
 int32_t sg_raw_prepare(const uint8_t *bytes, size_t len, sg_raw_frame **out,
                        size_t *width, size_t *height);
-// Area-average both axes to smaller dimensions, e.g. 2048 x 1366.
+// Area-average to smaller dimensions. Round the short edge to the nearest pixel.
 // The reduced frame can outlive the source. Use a distinct output slot.
 int32_t sg_raw_reduce(const sg_raw_frame *source, size_t width, size_t height,
                       sg_raw_frame **out);
@@ -71,7 +71,14 @@ typedef struct {
     double temperature;
     double tint;
     bool monochrome;
+    bool custom_white;
 } sg_raw_settings;
+
+// Initialise the sliders from the capture and profile at 0 EV. Set
+// custom_white when either slider moves, preserving the other value.
+// With custom_white false both slider values are ignored.
+int32_t sg_raw_as_shot(const sg_raw_frame *frame, const uint8_t *profile,
+                       size_t profile_len, sg_raw_settings *out);
 
 // Supply Adobe Standard (v2 for Q3), decoded Adobe Color or Adobe Monochrome
 // table and native Float32 curve pairs. Lengths are bytes. For no Look,
