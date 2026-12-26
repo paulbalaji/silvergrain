@@ -229,7 +229,7 @@ pub fn parse(bytes: []const u8) !Input {
     return .{ .root = root, .raw = raw, .payload = payload, .layout = layout, .neutral = try asShot(raw), .iso = tiff.importIso(root) catch return error.InvalidIso };
 }
 
-fn fixture() [416]u8 {
+pub fn fixture() [416]u8 {
     var data: [416]u8 = @splat(0);
     @memcpy(data[0..8], "II*\x00\x08\x00\x00\x00");
     data[8] = 6;

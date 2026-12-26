@@ -81,7 +81,7 @@ fn put(bytes: []u8, offset: usize, value: u32) void {
     std.mem.writeInt(u32, bytes[offset..][0..4], value, .little);
 }
 
-fn fixture(bytes: []u8) void {
+pub fn fixture(bytes: []u8) void {
     @memset(bytes, 0);
     put(bytes, 4, 1);
     put(bytes, 8, hues);
