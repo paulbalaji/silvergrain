@@ -1069,6 +1069,14 @@ class ProfileRenderTests(unittest.TestCase):
             test = self.root / "order.npy"
             render(self.root, self.profile, test, **args)
             self.assertAlmostEqual(float(np.load(test)[0, 1].max()), .25, places=5)
+            # Invert the fitted neutral ramp before the value-changing table.
+            fitted = self.root / "fitted.tif"
+            direct = self.root / "direct.tif"
+            replayed = self.root / "replayed.tif"
+            render(self.root, self.profile, fitted, fitted_tone=True, **dark)
+            render(self.root, self.profile, direct, fitted_tone=True, enhanced_profile=path, **dark)
+            look_replay.replay(fitted, replayed, profile_render._look(path)[1], profile_render.fitted_response())
+            np.testing.assert_allclose(prophoto.read_tiff(replayed), prophoto.read_tiff(direct), atol=2)
             for flag in ("SupportsNormalDynamicRange", "SupportsColor", "SupportsSceneReferred"):
                 path.write_text(xml.replace("crs:HasSettings", f'crs:{flag}="False" crs:HasSettings'))
                 with self.assertRaisesRegex(ValueError, "colour Look"):

@@ -246,6 +246,15 @@ def _check_canon_iso100(meta):
         raise ValueError("Expected the upright ISO 100 5D Mark IV directional probe")
 
 
+def fitted_response():
+    samples = np.empty(4097, dtype=np.float64)
+    fit = _library("profile_render.zig").sg_fitted_response
+    fit.argtypes = [np.ctypeslib.ndpointer(np.float64, shape=(4097,), flags="C_CONTIGUOUS,WRITEABLE")]
+    fit.restype = None
+    fit(samples)
+    return samples
+
+
 def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, reference_dng=None,
            measured_tone=None, linear_gain=False, smooth_chroma=False, camera_warp=False, prophoto_reference=None,
            enhanced_profile=None, preserve_highlights=False, patch_shoulder=False,
@@ -401,11 +410,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         if stage not in ("tone", "colour-tone"):
             raise ValueError("A tone response requires the tone stage or colour-tone")
         if fitted_tone:
-            samples = np.empty(4097, dtype=np.float64)
-            fit = _library("profile_render.zig").sg_fitted_response
-            fit.argtypes = [np.ctypeslib.ndpointer(np.float64, shape=(4097,), flags="C_CONTIGUOUS,WRITEABLE")]
-            fit.restype = None
-            fit(samples)
+            samples = fitted_response()
         else:
             if __package__:
                 from .baseline_metrics import measured_response

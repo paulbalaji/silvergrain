@@ -473,10 +473,12 @@ class ReferenceCaptureTests(unittest.TestCase):
              patch.object(mono_detail, "render") as detail, \
              patch.object(look_replay.reference_score, "score", return_value=dict(eligible=True, passed=True)) as score, \
              redirect_stdout(output):
-            status = look_replay.main([str(self.root), str(mono), str(self.root),
-                                       "--monochrome", "--hue-chart", str(chart), "--hue-detail"])
+            status = look_replay.main([str(self.root), str(mono), "--monochrome", str(self.root),
+                                       "--hue-chart", str(chart), "--hue-detail"])
         self.assertEqual(status, 0)
         report = json.loads(output.getvalue())
+        self.assertEqual(report["tone_response"], "measured")
+        tone.assert_called_once_with(self.root, expected=("16.1", "15.4", "123"))
         self.assertEqual(report["projection"], "measured hue with replay detail")
         self.assertEqual(report["baseline"], "linear Y after tone")
         self.assertEqual(report["target"], "mono")
@@ -495,6 +497,35 @@ class ReferenceCaptureTests(unittest.TestCase):
         detail.assert_called_once_with(hue.args[1], after.args[0], replay=True, linear=before.args[0])
         for call in (before, after):
             self.assertEqual(call.args[1:], (self.root / "mono/Frame001.tif", self.root / "mono_repeat/Frame001.tif"))
+
+    def test_replay_requires_one_tone_response(self):
+        for extra in ([], ["chart", "--fitted-tone"]):
+            with patch.object(look_replay, "run") as run, redirect_stderr(io.StringIO()), \
+                 self.assertRaises(SystemExit) as error:
+                look_replay.main(["capture", "look.xmp", *extra])
+            self.assertEqual(error.exception.code, 2)
+            run.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "one tone response"):
+                look_replay.run(self.root, self.source, self.root if extra else None, fitted_tone=bool(extra))
+
+    def test_replay_fitted_tone(self):
+        color = self.root.parent / "color.xmp"
+        color.write_text(COLOR)
+        self.mono_capture("Adobe Standard", color=color)
+        mono = self.root.parent / "fixture.xmp"
+        for path, options in ((color, []), (mono, ["--monochrome"])):
+            output = io.StringIO()
+            with patch.object(look_replay.profile_render, "fitted_response") as fit, \
+                 patch.object(look_replay.baseline_metrics, "measured_response") as measured, \
+                 patch.object(look_replay, "replay") as replay, \
+                 patch.object(look_replay.reference_score, "score", return_value=dict(eligible=True, passed=True)), \
+                 redirect_stdout(output):
+                status = look_replay.main([str(self.root), str(path), "--fitted-tone", *options])
+            self.assertEqual(status, 0)
+            self.assertEqual(json.loads(output.getvalue())["tone_response"], "fitted")
+            fit.assert_called_once_with()
+            measured.assert_not_called()
+            self.assertIs(replay.call_args.args[3], fit.return_value)
 
     def test_replay_clarity_targets(self):
         self.check_replay_targets(plus=False)

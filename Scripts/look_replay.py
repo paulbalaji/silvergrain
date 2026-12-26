@@ -43,7 +43,7 @@ def replay(neutral, candidate, args, samples, *, monochrome=False, weights=None)
         for top in range(0, len(src), 128):
             rgb = np.ascontiguousarray(prophoto._linear(src[top:top+128]))
             if args is not None and kernel(*args, response, rgb, rgb.size // 3, projection):
-                raise ValueError("Invalid Look or measured response")
+                raise ValueError("Invalid Look or tone response")
             if monochrome and projection is None:
                 # Project after the table and both tone curves, before RGB16 quantisation.
                 gray = prophoto.encode(np.einsum("...c,c->...", rgb, prophoto._XYZ[1]))
@@ -96,8 +96,10 @@ def _check_neutral_inputs(root, manifest, paths, baselines=None):
                 raise ValueError("Expected neutral input separate from other stages and frames")
 
 
-def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, gradients=False,
+def run(root, profile, measured_tone=None, *, fitted_tone=False, monochrome=False, neutral_inputs=None, gradients=False,
         without_clarity=False, look_plus_one=False, hue_chart=None, hue_detail=False, mono_baselines=None):
+    if fitted_tone == (measured_tone is not None):
+        raise ValueError("Choose exactly one tone response")
     manifest, build = reference_run.validate(root, look_plus_one=look_plus_one)
     if mono_baselines is not None and (not hue_detail or neutral_inputs is None):
         raise ValueError("--mono-baseline requires --hue-detail and supplied neutrals")
@@ -125,7 +127,8 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, 
     weights = None
     if hue_chart is not None:
         weights = mono_response.measure(hue_chart, expected, look["sha256"], args, profile_render._kernel()[2])
-    samples = baseline_metrics.measured_response(measured_tone, expected=expected)
+    samples = (profile_render.fitted_response() if fitted_tone else
+               baseline_metrics.measured_response(measured_tone, expected=expected))
     rows = []
     for index, frame in enumerate(manifest["frames"]):
         base = look["camera_profile"]
@@ -152,7 +155,8 @@ def run(root, profile, measured_tone, *, monochrome=False, neutral_inputs=None, 
                              after=reference_score.score(out, target, repeat, gradients=gradients)))
     source = "Lightroom neutral" if neutral_inputs is None else "supplied neutral"
     report = dict(source=source, lightroom=manifest["lightroom"], process=manifest["process"],
-                  build=build, look=look["name"], local_sha256=look["sha256"], frames=rows)
+                  build=build, tone_response="fitted" if fitted_tone else "measured",
+                  look=look["name"], local_sha256=look["sha256"], frames=rows)
     if monochrome:
         report["omitted_adjustments"] = look["adjustments"]
     if hue_detail:
@@ -169,7 +173,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("profile", type=Path)
-    parser.add_argument("measured_tone", type=Path)
+    parser.add_argument("measured_tone", type=Path, nargs="?", help="Paired baseline chart TIFF directory")
+    parser.add_argument("--fitted-tone", action="store_true", help="Use the built-in synthetic neutral ramp fit")
     parser.add_argument("--monochrome", action="store_true",
                         help="Replay Monochrome without Clarity. Uses linear Y unless --hue-chart is set")
     parser.add_argument("--without-clarity", action="store_true",
@@ -186,8 +191,11 @@ def main(argv=None):
                         help="Report luminance and colour edge errors before and after replay")
     parser.add_argument("--neutral", dest="neutral_inputs", type=Path, action="append",
                         help="Use a supplied neutral RGB16 TIFF per frame in capture order")
+    args = parser.parse_intermixed_args(argv)
+    if args.fitted_tone == (args.measured_tone is not None):
+        parser.error("Choose exactly one tone response, measured_tone or --fitted-tone")
     try:
-        report = run(**vars(parser.parse_args(argv)))
+        report = run(**vars(args))
     except (OSError, subprocess.CalledProcessError):
         parser.error("Cannot read the capture, profile or inputs, or run the replay kernel")
     except (KeyError, TypeError, ValueError):

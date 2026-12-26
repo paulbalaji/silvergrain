@@ -779,6 +779,20 @@ py=.build/metrics-env/bin/python
 
 **Look alone.** By default the capture keeps the named Look already on import and zeroes the listed [neutral controls](reference-rendering.md#capture-two-baselines). It then clears the Look for the neutral export. Verify the local file separately. Lightroom readback matches by display name and the report records the local XMP digest. The same build and process must supply the calibration. The replay starts with Lightroom neutral pixels, approximately inverts the measured default response, applies the HSV table, restores that response and evaluates the XMP spline on the RGB extremes using the sRGB transfer function. Primaries remain ProPhoto. Clipping cannot be inverted. This is a tested hypothesis about the difference between two exports.
 
+To isolate the Look with the fitted SDR response used by RenderPairs,
+replace the ramp directory with `--fitted-tone`. This skips the calibration
+capture. Keep the same neutral and Look exports for both replays.
+
+```sh
+"$py" Scripts/look_replay.py .build/paired "$look" --fitted-tone
+```
+
+Repeat with `--neutral` and one Silvergrain neutral TIFF per frame, in capture
+order. A smaller error with the Lightroom neutral points to differences
+before the Look or in spatial processing. The replay cannot separate those
+causes. Use `--look-plus-one` only with a matching +1 EV Look capture.
+Neither replay measures untouched import or Develop.
+
 When the import uses Apple ProRaw, add `--color "$look"` to the capture
 command to apply the local Adobe Color profile to the controlled pair.
 The [iPhone comparison](reference-rendering.md#compare-iphone-18-pro-linear-dngs)
