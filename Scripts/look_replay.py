@@ -185,7 +185,7 @@ def main(argv=None):
     parser.add_argument("--look-plus-one", action="store_true",
                         help="Replay a +1 EV pair using the +1 EV neutral")
     parser.add_argument("--hue-chart", type=Path,
-                        help="Project to gray before tone using a separate linear hue chart capture")
+                        help="Project to grey before tone using a separate linear hue chart capture")
     parser.add_argument("--hue-detail", action="store_true",
                         help="Compare hue and local detail against the Monochrome baseline")
     parser.add_argument("--mono-baseline", dest="mono_baselines", type=Path, action="append",

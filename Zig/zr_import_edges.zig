@@ -57,7 +57,7 @@ fn trend(rows: [3][]const Block, x: usize) Pair {
     const residual = @max(0, dd * k - power(d));
     const cov = mul(lc, k) - mul(c, light);
     const lost_cov = mul(ld, k) - mul(d, light);
-    // Predict only the part associated with lightness. The regularizer
+    // Predict only the part associated with lightness. The regulariser
     // prevents a flat patch from amplifying a small lightness difference.
     const slope = (@as(f64, mid.light) - light) / (variance + 4);
     const detail = mul(cov, slope);

@@ -44,7 +44,7 @@ pub fn rawIfd(data: []const u8) !Ifd {
         if (try long(preview, 254) != 1) return error.UnsupportedDng;
     }
     // Only the measured tiled layout. Exclude strips, reordered rows,
-    // linearization, masked areas and earlier opcode lists.
+    // linearisation, masked areas and earlier opcode lists.
     for (raw.rows) |*row| switch (dng.short(row, .little)) {
         254, 256...259, 262, 277, 284, 322...325, 33421, 33422 => {},
         50710, 50711, 50713, 50714, 50717...50720, 50733, 50738, 50780, 50829, 51022, 51041 => {},

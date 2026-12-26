@@ -42,7 +42,7 @@ extension Checks {
         mixed.colour?.mixer["Red", default: .init()].luminance = -60
         let hsl = try pixels(mixed, on: engine)
         mixed.basic = mono.basic
-        try expect(try pixels(mixed, on: engine) == up, "Color Mixer is dormant in Monochrome")
+        try expect(try pixels(mixed, on: engine) == up, "Colour Mixer is dormant in Monochrome")
         mixed.basic = nil
         mixed.apply(Edits(), groups: [.grayMixer])
         try expect(try pixels(mixed, on: engine) == hsl && hsl != colour, "colour restores independent HSL edits")

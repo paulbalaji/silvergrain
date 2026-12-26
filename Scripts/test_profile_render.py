@@ -970,7 +970,7 @@ class ProfileRenderTests(unittest.TestCase):
                            + [(50936, "s", 0, "Adobe Standard", False)])
 
         # A colour twin with the same table and point curve reveals the
-        # three linear channels immediately before grayscale conversion.
+        # three linear channels immediately before greyscale conversion.
         colour = self.root / "colour.xmp"
         colour.write_text(xmp.read_text().replace("Adobe Monochrome", "Fixture")
                           .replace('Grayscale="True"', 'Grayscale="False"').replace('crs:Clarity2012="+8"', ''))

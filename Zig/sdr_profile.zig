@@ -979,7 +979,7 @@ fn sonyContrast(gray: u16) u16 {
     return quantize(65535 * (z + 0.08 * z * (1 - z) * (2 * z - 1)));
 }
 
-test "Sony noise contrast preserves endpoints, symmetry and gray order" {
+test "Sony noise contrast preserves endpoints, symmetry and grey order" {
     try std.testing.expectEqual(0, sonyContrast(0));
     try std.testing.expectEqual(1, sonyContrast(1));
     try std.testing.expectEqual(15892, sonyContrast(16384));

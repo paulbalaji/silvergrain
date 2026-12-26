@@ -184,9 +184,9 @@ extension Checks {
         raw = offline
         noColorNoise.apply(to: &raw)
         let colorOnly = raw.edits
-        try expect(colorOnly.modifiedGroups == [.colorNoise], "zero color noise is independent of sharpening")
+        try expect(colorOnly.modifiedGroups == [.colorNoise], "zero colour noise is independent of sharpening")
         jpegFrame.edits = colorOnly
-        try expect(jpegFrame.edits == Edits(), "RAW color noise choice stays off JPEG copies")
+        try expect(jpegFrame.edits == Edits(), "RAW colour noise choice stays off JPEG copies")
         zero.apply(to: &raw)
         let both = raw.edits
         try expect(both.modifiedGroups == [.sharpening, .colorNoise] &&
@@ -199,16 +199,16 @@ extension Checks {
         try expect(oldDetail == disabled.finishing, "older zero chroma amounts keep decoder defaults")
         copied = disabled
         copied.apply(colorOnly, groups: [.colorNoise])
-        try expect(copied == both, "copy color noise preserves explicit sharpening")
+        try expect(copied == both, "copy colour noise preserves explicit sharpening")
         copied.apply(Edits(), groups: [.colorNoise])
-        try expect(copied == disabled, "reset only color noise")
+        try expect(copied == disabled, "reset only colour noise")
         try read(#"c:ColorNoiseReduction="25""#).apply(to: &raw)
         try expect(raw.edits.finishing?.chroma == 25, "positive XMP chroma restores manual reduction")
         copied = raw.edits
         copied.sync(from: disabled, to: both)
         try expect(copied == both, "auto sync replaces sibling chroma on explicit zero")
         copied.sync(from: both, to: disabled)
-        try expect(copied == disabled, "auto sync restores decoder color noise alone")
+        try expect(copied == disabled, "auto sync restores decoder colour noise alone")
         raw.edits = both
         raw.edits.finishing?.chroma = 0
         try expect(raw.edits == disabled, "manual chroma reset preserves RAW sharpening")
@@ -242,7 +242,7 @@ extension Checks {
         try expect(copied == both, "auto sync restores only decoder luminance noise")
         raw.edits = allDetail
         raw.edits.finishing?.luminance = 0
-        try expect(raw.edits == both, "manual luminance reset keeps sharpening and color noise overrides")
+        try expect(raw.edits == both, "manual luminance reset keeps sharpening and colour noise overrides")
         for prior in [true, false] {
             offline.edits.lens = prior
             off.apply(to: &offline)
@@ -424,13 +424,13 @@ extension Checks {
             try expect(grade.supported.count == 5 && split.supported.count == 5 &&
                        preset.supported == grade.supported && preset.unsupported == split.supported &&
                        target.edits == graded.edits && output == reference && output != baseline,
-                       "valid Color Grading overrides conflicting Split Toning in either order")
+                       "valid Colour Grading overrides conflicting Split Toning in either order")
         }
         let invalidGrade = try read(#"c:SplitToningBalance="10" c:ColorGradeBalance="110""#)
         let equal = try read(#"c:SplitToningBalance="10" c:ColorGradeBalance="10""#)
         try expect(invalidGrade.supported == ["SplitToningBalance"] && invalidGrade.unsupported == ["ColorGradeBalance"] &&
                    equal.supported.count == 2 && equal.unsupported.isEmpty,
-                   "invalid or matching Color Grading leaves valid legacy controls intact")
+                   "invalid or matching Colour Grading leaves valid legacy controls intact")
         let colour = try read(#"c:ConvertToGrayscale="False""#, parameters)
         var bands = Edits()
         try read(#"c:GrayMixerRed="60" c:GrayMixerOrange="-50" c:LuminanceAdjustmentRed="5""#).apply(to: &bands)

@@ -121,7 +121,7 @@ pub fn finish(allocator: std.mem.Allocator, pixels: [][4]u16, width: usize, orie
         const gray = try allocator.alloc(u16, pixels.len);
         defer allocator.free(gray);
         try pyramid(allocator, pixels, width, gray);
-        // Rotate the filtered gray plane clockwise back to RGGB coordinates.
+        // Rotate the filtered grey plane clockwise back to RGGB coordinates.
         for (0..h + 8) |j| {
             const y = reflect(j, h);
             for (0..w + 8) |k| {
@@ -160,7 +160,7 @@ test "Canon monochrome phase distinguishes horizontal neighbours on the two gree
     try std.testing.expectEqual(19979, phase(&grid, 9, 40, 1, 1, false));
 }
 
-test "Canon monochrome keeps flat gray, endpoints and alpha in either orientation" {
+test "Canon monochrome keeps flat grey, endpoints and alpha in either orientation" {
     const flat = [4]u16{ 23000, 23000, 23000, 65535 };
     var pixels: [33 * 32][4]u16 = @splat(flat);
     var plain: [pixels.len]u16 = @splat(23000);
@@ -201,7 +201,7 @@ test "Canon high ISO +1 EV limits phase changes across large steps on both axes"
     }
 }
 
-test "Canon high ISO +1 EV lifts midtones without clipping or reversing gray codes" {
+test "Canon high ISO +1 EV lifts midtones without clipping or reversing grey codes" {
     var previous: u16 = 0;
     for (0..65536) |i| {
         const code: u16 = @intCast(i);

@@ -63,7 +63,7 @@ def control_stage(key):
     if key == "LensProfileEnable":
         return "decode"
     # Keep the explicit treatment with Look. It takes precedence over a
-    # nested monochrome hint, independently of later grayscale mixer edits.
+    # nested monochrome hint, independently of later greyscale mixer edits.
     if key in ("CameraProfile", "CameraProfileDigest", "ProfileName", "Look", "ConvertToGrayscale"):
         return "profile"
     if key in ("WhiteBalance", "Tint", "Temperature", "IncrementalTemperature", "IncrementalTint"):

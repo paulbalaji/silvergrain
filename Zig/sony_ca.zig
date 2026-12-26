@@ -41,7 +41,7 @@ fn brighten(dst: *Pixel, illumination: f64) bool {
 }
 
 // Canon XMP stores relative illumination against radius, not radius squared.
-// The caller normalizes the knot radii to the same units as the distortion.
+// The caller normalises the knot radii to the same units as the distortion.
 const Point = [2]f64;
 
 fn piecewise(points: []const Point, r: f64) f64 {
@@ -128,7 +128,7 @@ pub export fn sg_lens_profile(
 
 /// Input includes all active margins. Output covers rows of the default crop.
 /// With only lateral CA, green stays bit-exact. The optional 0x7037
-/// correction uses the same radii, with a 14-bit scale normalized to
+/// correction uses the same radii, with a 14-bit scale normalised to
 /// the outer knot. Only inward, monotone correction has been tested.
 export fn sg_sony_ca(
     camera: [*]const Pixel,

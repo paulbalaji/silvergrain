@@ -207,7 +207,7 @@ class ExposureResponseTests(unittest.TestCase):
             return rgb
 
         # The new Look matches both exports. The native neutral drifts
-        # toward green, reversing part of the isolated profile response.
+        # towards green, reversing part of the isolated profile response.
         zero = self.base + 1800
         zero[..., 1] -= 1200
         neutral = self.neutrals(zero, green(self.bright + 100, 1200))

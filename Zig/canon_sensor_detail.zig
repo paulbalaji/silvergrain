@@ -145,7 +145,7 @@ pub fn group(i: usize, stride: usize, data: []const u16, comptime row: usize, co
     return (a + symmetric(data, i, x * stride, y)) / 2;
 }
 
-// Estimate local chromaticity without demosaicing. Normalize the two
+// Estimate local chromaticity without demosaicing. Normalise the two
 // parities independently on each axis of a sigma 1.5 Gaussian.
 const gaussian = blk: {
     var a: [5]f64 = undefined;

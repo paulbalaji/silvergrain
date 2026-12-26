@@ -1,4 +1,4 @@
-"""Study the missing +8 local contrast on grayscale ProPhoto RGB16 controls."""
+"""Study the missing +8 local contrast on greyscale ProPhoto RGB16 controls."""
 import argparse
 import ctypes as ct
 from pathlib import Path
@@ -159,13 +159,13 @@ def render(source, output, *, replay=False, canon_orientation=None, linear=None,
     icc = prophoto.reference_icc(source, rgb.shape)
     height, width = rgb.shape[:2]
     if min(height, width) < 32 or not np.array_equal(rgb[..., :2], rgb[..., 1:]):
-        raise ValueError("Expected a grayscale RGB16 frame at least 32 pixels on each side")
+        raise ValueError("Expected a greyscale RGB16 frame at least 32 pixels on each side")
     if linear is not None:
         if not replay:
             raise ValueError("A linear Y baseline requires replay detail")
         linear = prophoto.read_tiff(linear, mmap=True)
         if linear.shape != rgb.shape or not np.array_equal(linear[..., :2], linear[..., 1:]):
-            raise ValueError("Expected a matching grayscale baseline")
+            raise ValueError("Expected a matching greyscale baseline")
     if five_d_neutrals is not None:
         if not five_d or len(five_d_neutrals) != 2:
             raise ValueError("Expected a 5D replay with native and corrected neutrals")

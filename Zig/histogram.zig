@@ -25,7 +25,7 @@ pub export fn sg_histogram(rgba: ?[*]const u8, byte_count: usize, bins: ?[*]u32,
 
 // Exposure and contrast can map adjacent preview codes several bins apart.
 // Smooth the display with a nine-tap binomial kernel (sigma sqrt(2)), never
-// mixing in the black or white clipping counts. Renormalize both edges.
+// mixing in the black or white clipping counts. Renormalise both edges.
 fn smooth(channel: []const u32, index: usize) f32 {
     const weights = [_]u64{ 1, 8, 28, 56, 70, 56, 28, 8, 1 };
     const radius = weights.len / 2;
@@ -135,7 +135,7 @@ test "display fills gaps in a clipped ramp without changing raw counts" {
     try std.testing.expectEqualSlices(f32, plot[1..255], unclipped[1..255]);
 }
 
-test "display uses one square-root scale, preserves solid colours and renormalizes at edges" {
+test "display uses one square-root scale, preserves solid colours and renormalises at edges" {
     var bins: [count]u32 = @splat(0);
     @memset(bins[1..255], 400);
     @memset(bins[257..511], 100);

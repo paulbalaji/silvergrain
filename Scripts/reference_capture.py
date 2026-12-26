@@ -231,9 +231,9 @@ if __name__ == "__main__":
     parser.add_argument("--monochrome", type=Path, metavar="XMP",
                         help="Add a controlled Adobe Monochrome pair using a local profile with --look-pair 'Adobe Color'")
     parser.add_argument("--isolate-color-noise", action="store_true",
-                        help="Repeat Adobe Color with color noise reduction 25 and sharpening 0")
+                        help="Repeat Adobe Color with colour noise reduction 25 and sharpening 0")
     parser.add_argument("--detail-grid", action="store_true",
-                        help="With --color, repeat Adobe Color at sharpening 0 and 40 with color noise reduction 0 and 25")
+                        help="With --color, repeat Adobe Color at sharpening 0 and 40 with colour noise reduction 0 and 25")
     parser.add_argument("--isolate-clarity", action="store_true",
                         help="Also export Monochrome twice with Develop Clarity -8 to cancel the profile's +8")
     sweep = parser.add_mutually_exclusive_group()

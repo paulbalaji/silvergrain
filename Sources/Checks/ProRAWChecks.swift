@@ -40,7 +40,7 @@ extension Checks {
         try expect(fake.profileCamera == .iphone, "iPhone profile export recognises a 48 MP DNG record")
         do {
             try await engine.exportProfileTIFF(fake, profile: .color, resources: root, to: output)
-            throw Failure("Accepted mislabeled iPhone DNG")
+            throw Failure("Accepted mislabelled iPhone DNG")
         } catch {
             let message = error.localizedDescription
             try expect(message.contains("iPhone 18 Pro") && message.contains("DNG"),

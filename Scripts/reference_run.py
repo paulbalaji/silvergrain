@@ -73,10 +73,10 @@ def validate(root, *, look_plus_one=False):
         raise ValueError("Invalid Adobe Color detail grid")
     detail = {}
     if noise:
-        detail["colour"] = ("Color noise", "0", "25")
+        detail["colour"] = ("Colour noise", "0", "25")
     if grid:
         detail["sharp"] = ("Sharpness", "40", "0")
-        detail["both"] = ("Sharpness and Color noise", "40", "25")
+        detail["both"] = ("Sharpness and colour noise", "40", "25")
     isolate = manifest.get("isolate_clarity", False)
     if type(isolate) is not bool or (isolate and not mono):
         raise ValueError("Invalid Monochrome Clarity control")
@@ -211,7 +211,7 @@ def validate(root, *, look_plus_one=False):
             if off.shape != gray.shape or not identical(off, images["off_repeat"]):
                 raise ValueError("Clarity control geometry or repeat pixels differ")
             if not identical(off[..., :2], off[..., 1:]) or identical(off, gray):
-                raise ValueError("Expected a distinct grayscale Clarity control")
+                raise ValueError("Expected a distinct greyscale Clarity control")
         if plus.shape != base.shape:
             raise ValueError("Exposure control geometry changed")
         if not brightened(base, plus):

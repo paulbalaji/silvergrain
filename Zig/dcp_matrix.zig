@@ -88,7 +88,7 @@ test "inverse temperature interpolation clamps and respects illuminant order" {
     try std.testing.expectError(error.InvalidTemperature, weight(3000, 6000, std.math.nan(f64)));
 }
 
-// Synthetic camera using the SDK’s D50-normalized ProPhoto primaries.
+// Synthetic camera using the SDK’s D50-normalised ProPhoto primaries.
 const fixture = [9]f64{
     0.7977791548308091, 0.13521341573664958, 0.03130310586210897,
     0.288,              0.7119,              0.0001,
@@ -99,7 +99,7 @@ fn expectRgb(expected: [3]f64, actual: [3]f64) !void {
     for (expected, actual) |a, b| try std.testing.expectApproxEqAbs(a, b, 1e-12);
 }
 
-test "constant profile maps normalized neutral to white and preserves signed linear RGB" {
+test "constant profile maps normalised neutral to white and preserves signed linear RGB" {
     const neutral = [3]f64{ 0.5, 1, 0.25 };
     try expectRgb(.{ 1, 1, 1 }, try convert(fixture, fixture, 0.75, neutral, neutral));
     try expectRgb(.{ -0.5, 0.25, 2 }, try convert(fixture, fixture, 0.25, .{ 2, 4, 1 }, .{ -0.25, 0.25, 0.5 }));
@@ -129,7 +129,7 @@ test "reject invalid weights, matrices, neutrals and samples" {
 test "asymmetric dual ForwardMatrix matches an independent PCS solve" {
     // DNG SDK de700ad4, dng_color_spec.cpp:324, :564 and :594.
     // NumPy solve(ProPhotoToPCS, interpolatedForward @ balancedCamera).
-    // Both forward matrices are already normalized to PCS white.
+    // Both forward matrices are already normalised to PCS white.
     const first = [9]f64{
         0.6830427708042771,    0.2410739191073919,  0.04017898651789865,
         0.13,                  0.93,                -0.06,
@@ -143,7 +143,7 @@ test "asymmetric dual ForwardMatrix matches an independent PCS solve" {
     const share = try weight(2856, 6504, 4700);
     const expected = [3]f64{ 0.7555638637012801, 0.19254727490806786, 0.3956562883673551 };
     try expectRgb(expected, try convert(first, second, share, .{ 0.55, 1, 0.34 }, .{ 0.4125, 0.25, 0.1275 }));
-    // Extreme WB still uses at most 1000x gain after normalizing the peak.
+    // Extreme WB still uses at most 1000x gain after normalising the peak.
     const neutral = [3]f64{ 0.0002, 2, 1 };
     try expectRgb(.{ 0.001, 1, 0.5 }, try cameraWhite(neutral));
     try expectRgb(expected, try convert(first, second, share, neutral, .{ 0.00075, 0.25, 0.1875 }));

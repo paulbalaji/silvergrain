@@ -290,7 +290,7 @@ class ReferenceCaptureTests(unittest.TestCase):
             fields = [row.split("\t") for row in original.splitlines()]
             fields[2][fields[0].index(key)] = bad
             path.write_text("".join("\t".join(row) + "\n" for row in fields))
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Color noise controls"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "[Cc]olour noise controls"):
                 validate(self.root, look_plus_one=True)
 
     def test_color_noise_requires_independent_exact_repeat(self):
@@ -322,7 +322,7 @@ class ReferenceCaptureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "repeat pixels"):
             validate(self.root)
         self.write("off", 30000)
-        with self.assertRaisesRegex(ValueError, "distinct grayscale"):
+        with self.assertRaisesRegex(ValueError, "distinct greyscale"):
             validate(self.root)
 
     def test_clarity_cancellation_at_plus_one_preserves_other_controls(self):

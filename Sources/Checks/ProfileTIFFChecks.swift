@@ -56,7 +56,7 @@ extension Checks {
         try expect(nikon.profileCamera == .zr && nikon.exportProfiles == withDetail, "ZR menu recognises an ISO 100 NEF")
         do {
             try await engine.exportProfileTIFF(nikon, profile: .color, resources: root, to: output)
-            throw Failure("Accepted mislabeled NEF")
+            throw Failure("Accepted mislabelled NEF")
         } catch {
             try expect(error.localizedDescription.contains("lossless Nikon ZR NEF"), "ZR checks verified camera bytes before profiles")
         }
@@ -74,7 +74,7 @@ extension Checks {
         try expect(leica.profileCamera == .q3 && leica.exportProfiles == withDetail, "Leica Q3 menu recognises an ISO 100 DNG")
         do {
             try await engine.exportProfileTIFF(leica, profile: .color, resources: root, to: output)
-            throw Failure("Accepted mislabeled DNG")
+            throw Failure("Accepted mislabelled DNG")
         } catch {
             try expect(error.localizedDescription.contains("Leica Q3 DNG"), "Q3 checks verified camera bytes before profiles")
         }
@@ -93,7 +93,7 @@ extension Checks {
         for profile in canon.exportProfiles {
             do {
                 try await engine.exportProfileTIFF(canon, profile: profile, resources: root, to: output)
-                throw Failure("Accepted mislabeled CR2")
+                throw Failure("Accepted mislabelled CR2")
             } catch {
                 try expect(error.localizedDescription.contains("5D Mark IV CR2"),
                            "5D Mark IV checks verified camera bytes before reading \(profile.lookName)")
@@ -126,7 +126,7 @@ extension Checks {
         }
         do {
             try await engine.exportProfileTIFF(sony, profile: .color, resources: root, to: output)
-            throw Failure("Accepted a mislabeled Sony original")
+            throw Failure("Accepted a mislabelled Sony original")
         } catch {
             try expect(error.localizedDescription.contains("ARW"), "Sony checks verified camera bytes before profiles")
         }
@@ -144,7 +144,7 @@ extension Checks {
         try expect(r6.profileCamera == .r6 && r6.exportProfiles == controlled, "R6 Mark III menu recognises an ISO 100 DNG")
         do {
             try await engine.exportProfileTIFF(r6, profile: .color, resources: root, to: output)
-            throw Failure("Accepted mislabeled DNG")
+            throw Failure("Accepted mislabelled DNG")
         } catch {
             try expect(error.localizedDescription.contains("R6 Mark III CR3 or converted DNG"), "R6 checks verified DNG bytes before profiles")
         }

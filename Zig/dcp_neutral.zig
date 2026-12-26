@@ -79,7 +79,7 @@ fn correlated(xy: XY) !f64 {
     return error.InvalidTemperature;
 }
 
-// Match the DNG SDK's ColorMatrix normalization before interpolating.
+// Match the DNG SDK's ColorMatrix normalisation before interpolating.
 // Scaling each calibration separately can change the interpolated white.
 fn normalized(input: Matrix) !Matrix {
     var peak: f64 = 0;
@@ -109,7 +109,7 @@ pub fn solveLinear(m: Matrix, rhs: Vector) !Vector {
     return .{ determinant(rhs, y, z) / det, determinant(x, rhs, z) / det, determinant(x, y, rhs) / det };
 }
 
-// Solve ColorMatrix * XYZ = camera neutral, then normalize XYZ to xy.
+// Solve ColorMatrix * XYZ = camera neutral, then normalise XYZ to xy.
 fn solve(m: Matrix, neutral: Vector) !XY {
     const xyz = try solveLinear(m, neutral);
     for (xyz) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
@@ -157,7 +157,7 @@ fn multiply(m: Matrix, v: Vector) Vector {
 fn calibration(input: ?Matrix) !Matrix {
     const original = input orelse return error.InvalidMatrix;
     const m = try normalized(original);
-    // Quantizing a singular matrix can make the rounded result invertible.
+    // Quantising a singular matrix can make the rounded result invertible.
     for ([_]Matrix{ original, m }) |coefficients| {
         const det = determinant(coefficients[0..3].*, coefficients[3..6].*, coefficients[6..9].*);
         if (!std.math.isFinite(det) or @abs(det) < 1e-12) return error.InvalidMatrix;
@@ -567,6 +567,6 @@ test "inverse ColorMatrix rejects invalid endpoints and camera white" {
     }
 }
 
-test "iPhone rejects singular calibration before normalization rounds the rows" {
+test "iPhone rejects singular calibration before normalisation rounds the rows" {
     try std.testing.expectError(error.InvalidMatrix, calibration(.{ 1, 0, 0, 0, 1, 0.2, 0.5, 0.5, 0.1 }));
 }
