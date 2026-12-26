@@ -1058,7 +1058,7 @@ test "Sony rejects mismatched dimensions, treatments and malformed originals bef
 const zr = @import("zr_correct.zig");
 const nef = @import("zr_frame.zig");
 
-pub fn controlledExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
+fn controlledExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
     const exposure: f64 = if (perturbed) 1 else 0;
     const ramp = @exp2(ev + exposure);
     // Preserve the full exposure. Only the shoulder lookup stops at the
@@ -1733,8 +1733,8 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
         .gr3_import_profile = imported and patch != null and !replay_only,
         .gr3_mono_pass = mono_pass,
         .gr3_hue = if (look != null) gr3_mono.projection(mono_iso, input.black, input.white, perturbed) else null,
-        .gr3_whites = if (mono_iso == 200 and !perturbed and look != null and ramp > 1 and input.black == 64 and input.white == 16312)
-            gr3Shoulder(transform.neutral, ramp, .prophoto, 0, false) catch return 4
+        .gr3_whites = if (!perturbed and look != null)
+            gr3Whites(mono_iso, input.black, input.white, transform.neutral, ramp) catch return 4
         else
             null,
         .look = look,
@@ -1751,6 +1751,11 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
     if (result != 0) return result;
     if (input.orientation == 6) std.mem.reverse([4]u16, rgba[0 .. w * h]);
     return 0;
+}
+
+pub fn gr3Whites(iso: u16, black: u16, white: u16, neutral: RGB, ramp: f64) !?headroom.PatchShoulder {
+    if (iso != 200 or ramp <= 1 or black != 64 or white != 16312) return null;
+    return gr3Shoulder(neutral, ramp, .prophoto, 0, false);
 }
 
 pub fn finishGr3Mono(rgba: [][4]u16, w: usize, mono_iso: u16, perturbed: bool) c_int {

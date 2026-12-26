@@ -238,7 +238,32 @@ fn whiteXYZ(kelvin: f64, tint: f64) !Vector {
 pub fn custom(p: dcp.Profile, kelvin: f64, tint: f64) !Vector {
     if (!(kelvin >= 2000 and kelvin <= 50000 and @abs(tint) <= 150)) return error.InvalidTemperature;
     const target = try calibrationAt(p, kelvin);
-    return matrix.cameraWhite(multiply(target, try whiteXYZ(kelvin, tint)));
+    const white = try sliderWhite(target, kelvin, tint, false);
+    return matrix.cameraWhite(white);
+}
+
+// Multiply XYZ by v so every component, including each camera and
+// Bradford response, is affine in tint. Intersect the positive intervals
+// on this isotherm before converting to a normalised camera white.
+fn sliderWhite(target: Matrix, kelvin: f64, tint: f64, comptime adapt: bool) !Vector {
+    const line = try isotherm(kelvin);
+    const origin = Vector{ 1.5 * line.u, line.v, 2 - 0.5 * line.u - 5 * line.v };
+    const slope = Vector{ -1.5 * line.du / 3000, -line.dv / 3000, (0.5 * line.du + 5 * line.dv) / 3000 };
+    const camera = multiply(target, origin);
+    const delta = multiply(target, slope);
+    const values = origin ++ camera ++ (if (adapt) multiply(bradford_matrix, origin) else [0]f64{});
+    const slopes = slope ++ delta ++ (if (adapt) multiply(bradford_matrix, slope) else [0]f64{});
+    var low: f64 = -150;
+    var high: f64 = 150;
+    for (values, slopes) |v, d| {
+        // Stay just inside the open interval despite round-off.
+        const floor = 1e-10;
+        if (d > 0) low = @max(low, (floor - v) / d);
+        if (d < 0) high = @min(high, (floor - v) / d);
+        if (d == 0 and v <= 0) return error.InvalidNeutral;
+    }
+    if (low > high) return error.InvalidNeutral;
+    return multiply(target, try whiteXYZ(kelvin, std.math.clamp(tint, low, high)));
 }
 
 test "custom RAW white round trips dual illuminants and signed tint" {
@@ -361,6 +386,21 @@ pub fn cameraToProPhoto(p: dcp.Profile, neutral: Vector) !Matrix {
     const white = try matrix.cameraWhite(neutral);
     const kelvin = try dualTemperature(p, white, first, second);
     const m = interpolate(first, second, try weight(p, kelvin));
+    return adaptWhite(m, white);
+}
+
+// Use the requested temperature directly. Re-inferring it from a bounded
+// camera white can move the illuminant or leave the Robertson table.
+pub fn customToProPhoto(p: dcp.Profile, kelvin: f64, tint: f64) !Matrix {
+    if (!(kelvin >= 2000 and kelvin <= 50000 and @abs(tint) <= 150)) return error.InvalidTemperature;
+    const m = try calibrationAt(p, kelvin);
+    var white = try sliderWhite(m, kelvin, tint, true);
+    const peak = @max(white[0], white[1], white[2]);
+    for (&white) |*v| v.* /= peak;
+    return adaptWhite(m, white);
+}
+
+fn adaptWhite(m: Matrix, white: Vector) !Matrix {
     const xyz = try solveLinear(m, white);
     for (xyz) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
     const source = multiply(bradford_matrix, xyz);

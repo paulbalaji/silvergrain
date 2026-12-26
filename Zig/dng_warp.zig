@@ -513,7 +513,7 @@ pub fn zrPair(data: []u8, offset: usize, num: i32, den: u32) void {
     put(data, offset + 4, den, .little);
 }
 
-test "ZR geometry requires upright lossless capture and bounded per-channel map" {
+pub fn zrFixture() [248 + 976]u8 {
     var data: [248 + 976]u8 = @splat(0);
     @memcpy(data[0..4], "II*\x00");
     put(&data, 4, 8, .little);
@@ -563,6 +563,12 @@ test "ZR geometry requires upright lossless capture and bounded per-channel map"
     for ([_]i32{ -1, 6, -12, 0, 0 }, 0..) |n, i| zrPair(info, 100 + 8 * i, n, 64);
     zrPair(info, 144, -1, 32);
     for ([_]i32{ 1, 2, 0, 3, 4, 5, 0, 6 }, 0..) |n, i| zrPair(info, 184 + 8 * i + (i / 4) * 4, n, 65536);
+    return data;
+}
+
+test "ZR geometry requires upright lossless capture and bounded per-channel map" {
+    var data = zrFixture();
+    const info = data[258..];
     var result: [17]f64 = undefined;
     try std.testing.expect(sg_zr_rectilinear(&data, data.len, &result));
     try std.testing.expectEqual([2]f64{ 6048, 4032 }, result[0..2].*);

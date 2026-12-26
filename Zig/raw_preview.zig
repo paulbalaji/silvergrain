@@ -16,16 +16,30 @@ pub fn knot(i: usize) u16 {
     return @intCast(i + (65535 - steps) * i * i * i / (steps * steps * steps));
 }
 
+// Borrow one cube per reduced frame. The unused alpha word identifies
+// this render, so only the first use and counter wrap need a clear.
+pub const Cube = struct {
+    busy: bool,
+    generation: u16,
+    words: [side * side * side]u64,
+
+    pub fn create() !*Cube {
+        const cube = try allocator.create(Cube);
+        cube.busy = false;
+        cube.generation = 0;
+        return cube;
+    }
+};
+
 const Preview = struct {
     job: *const sdr.Render,
-    cube: []u64,
+    cube: *Cube,
 
     fn vertex(self: *const Preview, point: *const sdr.Render, index: usize) !Vec {
-        // Workers may compute the same vertex. Publish the entire opaque
-        // pixel in one word, reserving zero for an unevaluated vertex.
-        const slot = &self.cube[index];
+        // Workers may compute the same vertex. Publish RGB and generation together.
+        const slot = &self.cube.words[index];
         var word = @atomicLoad(u64, slot, .monotonic);
-        if (word == 0) {
+        if (@as(Pixel, @bitCast(word))[3] != self.cube.generation) {
             point.camera[0] = .{ knot(index % side), knot(index / side % side), knot(index / (side * side)) };
             const rgb: Camera = if (point.gr3_hue) |projection|
                 @splat(try point.gr3HueCode(0, projection))
@@ -37,7 +51,7 @@ const Preview = struct {
                 @splat(point.monoCode(try point.develop(0)))
             else
                 @import("import_scene.zig").proPhotoCodes(try point.develop(0));
-            word = @bitCast(Pixel{ rgb[0], rgb[1], rgb[2], 65535 });
+            word = @bitCast(Pixel{ rgb[0], rgb[1], rgb[2], self.cube.generation });
             @atomicStore(u64, slot, word, .monotonic);
         }
         return @floatFromInt(@as(@Vector(4, u16), @bitCast(word)));
@@ -69,7 +83,9 @@ const Preview = struct {
             previous = step.t;
         }
         value += try self.vertex(point, index) * @as(Vec, @splat(previous));
-        return @as(@Vector(4, u16), @intFromFloat(@round(value)));
+        var result: Pixel = @as(@Vector(4, u16), @intFromFloat(@round(value)));
+        result[3] = 65535;
+        return result;
     }
 
     fn run(self: *const Preview, index: usize, ok: *bool) void {
@@ -101,10 +117,16 @@ const axis = blk: {
     break :blk entries;
 };
 
-pub fn render(job: *const sdr.Render) !void {
-    const cube = try allocator.alloc(u64, side * side * side);
-    defer allocator.free(cube);
-    @memset(cube, 0);
+pub fn render(job: *const sdr.Render, cache: ?*Cube) !void {
+    // Concurrent readers never wait on or invalidate another render.
+    const borrowed = cache != null and @cmpxchgStrong(bool, &cache.?.busy, false, true, .acquire, .monotonic) == null;
+    const cube = if (borrowed) cache.? else try Cube.create();
+    defer if (borrowed) @atomicStore(bool, &cube.busy, false, .release) else allocator.destroy(cube);
+    cube.generation +%= 1;
+    if (cube.generation <= 1) {
+        @memset(&cube.words, 0);
+        cube.generation = 1;
+    }
     const preview = Preview{ .job = job, .cube = cube };
     try sdr.parallel(&preview, Preview.run);
 }
