@@ -18,12 +18,12 @@ Photos from Glacier National Park, National Park Service. [Credits](docs/screens
 ## Before you rely on it
 
 - **Colour in Develop does not match Lightroom.** Develop and standard JPEG export use Apple’s RAW decoder. Adobe Color is not available in Develop.
-- **Two exports get close to Lightroom.** [Match Lightroom](#match-lightroom-in-jpegs) makes JPEGs from photos with no edits beyond crop and rotation. [Export Unedited TIFF](#export-an-unedited-tiff) ignores all edits. Both need Lightroom Classic installed and accept only the files listed below.
+- **Two exports get close to Lightroom.** [Match Lightroom](#match-lightroom-in-jpegs) makes JPEGs from photos with no edits beyond crop and quarter turns. [Export Unedited TIFF](#export-an-unedited-tiff) ignores all edits. Both need Lightroom Classic installed and accept only the files listed below.
 - **Presets are approximate.** Develop has no masks, healing or Adobe profiles.
 
 ## Required RAW cameras
 
-Support focuses on these seven cameras. Other files that macOS can decode may open, but we do not test or tune for other models. RAW decoding also depends on your macOS version.
+Support focuses on these seven cameras. Other files macOS can decode may open, but we do not test or tune for them. RAW decoding also depends on your macOS version.
 
 On macOS 27.3, at least one original from each camera exported a full-size JPEG. Two kinds of file did not open: Nikon ZR High Efficiency★ and Canon 5D Mark IV multiple exposures. Plain High Efficiency from the ZR is untested.
 
@@ -34,42 +34,42 @@ Match Lightroom and Export Unedited TIFF accept these files:
 | Leica Q3 | 100 to 500 | Full-size 60 MP DNG. Not the Q3 43 | Landscape, or portrait rotated 90° anticlockwise (EXIF orientation 8) |
 | Canon EOS R6 Mark III | 100 | Full-size RAW CR3, or a lossless DNG made from it in Lightroom Classic. No C-RAW | Landscape |
 | Canon EOS 5D Mark IV | 100 | Full-size CR2, including Dual Pixel. No mRAW, sRAW or multiple exposures | Landscape |
-| Nikon ZR | 100 | Lossless NEF. No High Efficiency | Landscape |
+| Nikon ZR | 100 | Lossless 14-bit NEF with Nikon’s lens data. No High Efficiency | Landscape |
 | Sony α7 IV | 100 | Full-size lossless ARW | Landscape |
 | Sony α7 IV | 250 | Full-size compressed ARW | Landscape |
 | Ricoh GR III | Any, tested at 100 to 500 | Original DNG. Not the GR IIIx | Landscape or portrait |
-| iPhone 18 Pro | Any | 48 MP ProRAW DNG from any rear camera | Portrait |
+| iPhone 18 Pro | Any | 48 MP ProRAW DNG from any rear camera | Upright portrait only (EXIF orientation 6) |
 
 Two cameras also depend on the lens:
 
 - **R6 Mark III**: RF20mm F1.4 L VCM, RF45mm F1.2 STM or RF50mm F1.4 L VCM only.
-- **α7 IV**: The file must contain the camera’s chromatic aberration data. Sharpening, noise reduction and lens corrections need the FE 24-105mm F4 G OSS at ISO 100 or the FE 50mm F2.5 G at ISO 250.
+- **α7 IV**: The file must contain the camera’s chromatic aberration data. Sharpening, noise reduction and lens corrections need the FE 24-105mm F4 G OSS at ISO 100 or the FE 50mm F2.5 G at ISO 250, plus distortion data in the file and that lens’s profile in Lightroom Classic.
 
 These limits reflect what we have measured. See the [results by camera](docs/reference-rendering.md#results-by-camera).
 
 ## Match Lightroom in JPEGs
 
-Turn on **Match Lightroom** under **File Settings** in **Export** to render a supported RAW the way Lightroom Classic opens it before any edits. It uses Adobe Color for most cameras and the profile inside the file for iPhone ProRAW. The result is close to Lightroom, not identical.
+Turn on **Match Lightroom** under **File Settings** in **Export** to render a supported RAW the way Lightroom Classic opens it before any edits. It uses Adobe Color for most cameras and the embedded profile for iPhone ProRAW. The result is close, not identical.
 
 - It is off by default. Silvergrain remembers your choice when you export.
 - Lightroom Classic must be installed. Silvergrain reads its profiles and includes none of its own.
-- **Develop does not preview it.** These JPEGs will look different from what you see there.
-- Crop, straightening, rotation, long edge and file size limits still apply. Any other active edit sends the photo to the standard export.
+- **Develop does not preview it.** These JPEGs will look different.
+- Crops, quarter turns, crop angles imported from Lightroom, long edge and file size limits still apply. Any other active edit, including **Transform → Rotate**, sends the photo to the standard export.
 - Unsupported files, RAWs over 256 MiB and RAW and JPEG pairs developed from the JPEG also use the standard export. The status bar counts these as not matched.
-- If a supported photo fails, for example because a profile is missing or the RAW is damaged, that photo is reported and the rest of the batch continues. If the photo itself is intact, turn the option off to export it.
+- If a supported photo fails, for example because a profile is missing, it is reported and the rest of the batch continues. Turn the option off to export it if the RAW is intact.
 
 **Enable Profile Corrections** under Lens Corrections in Develop also matters:
 
 | Camera | Corrections on | Corrections off |
 |---|---|---|
 | Leica Q3, Nikon ZR | Matched | Standard export |
-| R6 Mark III, CR3 | Matched | Matched without lens corrections, sharpening or noise reduction |
-| R6 Mark III, converted DNG | Standard export | Matched without lens corrections, sharpening or noise reduction |
+| R6 Mark III, CR3 | Matched | Matched with colour fringing correction only |
+| R6 Mark III, converted DNG | Standard export | Matched with colour fringing correction only |
 | α7 IV, the two lenses above | Matched | Standard export |
-| α7 IV, other lenses | Standard export | Matched without distortion or shading correction, sharpening or noise reduction |
+| α7 IV, other lenses | Standard export | Matched with colour fringing correction only |
 | 5D Mark IV, GR III, iPhone 18 Pro | Matched | No switch for these files |
 
-A GR III file with no recorded ISO is matched without sharpening or noise reduction.
+“Colour fringing correction only” means no distortion or shading correction, sharpening or noise reduction. A GR III file with no recorded ISO also has no sharpening or noise reduction.
 
 ## Export an unedited TIFF
 
@@ -106,13 +106,13 @@ Run `Scripts/install.sh` to install or update the copy in `/Applications`. There
 
 F shows the photo full view, Tab hides the side panels and F5 to F8 toggle each panel. Right-click the photo in Loupe or Develop to change the **Background Colour**. See the [full shortcut list](docs/lightroom-coverage.md#mac-shortcuts).
 
-Crops use fixed shapes such as 3:2, 4:5, 16:9 and square. Press X while cropping to swap orientation. You cannot resize a crop freely yet, and the crop tool has no straighten control. **Transform → Rotate** can level a photo. Imported crops and angles are kept.
+Crops use fixed shapes such as 3:2, 4:5, 16:9 and square. Press X while cropping to swap orientation and **Return** to apply. Changing photo or tool first discards the crop. You cannot resize a crop freely yet, and the crop tool has no straighten control. **Transform → Rotate** can level a photo. Imported crops and angles are kept.
 
 If two cameras disagree on the time, right-click selected photos and choose **Adjust capture time…**. The originals’ EXIF does not change.
 
 ### Share Develop settings
 
-Copy with ⇧⌘C, paste with ⇧⌘V or sync the selection with ⇧⌘S. You choose which settings to include and can save that list as a subset. Lens corrections, Transform, crop and rotation start unchecked. **Auto Sync** applies each change to every selected photo. **Match Total Exposures** (⌥⇧⌘M) evens out a sequence using shutter speed, aperture and ISO. It skips photos with missing data or a change over 5 stops, and cannot account for changing light. One Undo restores the whole batch.
+Copy with ⇧⌘C, paste with ⇧⌘V or sync the selection with ⇧⌘S. You choose which settings to include and can save that list as a subset. Lens corrections, Transform, crop and rotation start unchecked. **Auto Sync** applies each change to every selected photo. **Match Total Exposures** (⌥⇧⌘M) evens out a sequence using shutter speed, aperture and ISO. It skips photos with missing data or whose Exposure would pass ±5, and cannot account for changing light. One Undo restores the whole batch.
 
 ### Name, size and post-process exports
 
@@ -122,13 +122,13 @@ Copy with ⇧⌘C, paste with ⇧⌘V or sync the selection with ⇧⌘S. You ch
 - Set a size limit in KB. Silvergrain lowers quality to as little as 10% to fit. If that is not enough, the photo fails and its dimensions stay the same.
 - JPEGs are sRGB and leave out the camera’s EXIF and your Develop settings. RAWs are exact copies, including any location or edits already inside them.
 - For a selected RAW and JPEG pair, Silvergrain develops the JPEG unless only the RAW has edits.
-- With JPEGmini Pro installed, you can open finished JPEGs there. **Check its save settings first**, because it may replace your exports.
+- With JPEGmini Pro installed, you can open finished JPEGs there. Silvergrain remembers this choice and cannot confirm the compression. **Check JPEGmini’s save settings first**, because it may replace your exports.
 
 ## Projects and backups
 
-Work in the default catalogue or make a separate `.silvergrain` project with ⌘N. Edits save as you work, only in the catalogue. Silvergrain never writes sidecars or changes your originals.
+Work in the default catalogue or make a separate `.silvergrain` project with ⌘N. Edits save as you work, only in the catalogue. If something else changes an open project, saving stops until you reopen it. Silvergrain never writes sidecars or changes your originals.
 
-**File → Back Up Catalogue…** saves edits, ratings and collections, **not your photographs**. **File → Restore Catalogue…** opens a backup as a new project. Opening the backup with ⌘O edits the backup itself. Close a project before moving its file. Backups and **Export Catalogue Metadata** files contain private paths and can include camera serial numbers, so keep them private. The metadata file cannot be restored.
+**File → Back Up Catalogue…** saves edits, ratings and collections, **not your photographs**. **File → Restore Catalogue…** opens a backup as a new project. Opening the backup with ⌘O edits the backup itself. Close a project before moving its file. **Export Catalogue Metadata** writes every photo’s details, even those hidden by filters, and cannot be restored. Keep both files private. They contain file paths and can include camera serial numbers.
 
 ### Track a shoot folder
 
@@ -140,22 +140,28 @@ You can browse offline photos from saved previews, but exporting needs the origi
 
 ## Bring presets and catalogues from Lightroom
 
-Silvergrain finds your installed Lightroom presets. Use + under **Presets** to add others. It supports XMP files and older `.lrtemplate` files, and lists settings it cannot apply before you use them. Masks, Adobe profiles and automatic B&W mixes are not supported. [How settings are mapped](docs/lightroom-coverage.md#preset-mapping).
+Silvergrain finds your installed Lightroom presets, both XMP and older `.lrtemplate` files. Use + under **Presets** to add others. It lists settings it cannot apply before you use them. Masks, Adobe profiles and automatic B&W mixes are not supported. [How settings are mapped](docs/lightroom-coverage.md#preset-mapping).
 
 ### Try a Classic catalogue locally
 
 An experimental command-line tool copies collections, ratings, flags, virtual copies and supported edits into a new project. Smart collections, masks, profiles and edit history do not transfer. Back up first, close Lightroom Classic and use an originals folder where every filename is unique.
 
 ```sh
-python3 Scripts/mirror.py Shoot.lrcat RAW Projects/Shoot.silvergrain --inspect
-python3 Scripts/mirror.py Shoot.lrcat RAW Projects/Shoot.silvergrain
+catalogue=~/Pictures/Lightroom/Shoot.lrcat
+originals=~/Pictures/Shoot
+project=~/Documents/Silvergrain/Shoot.silvergrain
+python3 Scripts/mirror.py "$catalogue" "$originals" "$project" --inspect
+python3 Scripts/mirror.py "$catalogue" "$originals" "$project"
 ```
 
-The first command only inspects the catalogue. After the second, read `Shoot.report.json` for anything that failed or was skipped. Keep the project and report private. [What transfers](docs/lightroom-coverage.md#catalogue-import).
+Use your own three paths. Keep the project outside the originals and the catalogue’s folder. `--inspect` only checks for matches. After importing, read `Shoot.report.json` beside the project for failures and skipped settings. Keep both private. [What transfers](docs/lightroom-coverage.md#catalogue-import).
 
 ## Not done yet
 
-- Adobe Color in Develop, and Lightroom matching for photos with other edits.
+**Planned:** [one Zig renderer](https://github.com/paulbalaji/silvergrain/issues/74) for Develop, previews and export, with our own colour and no need for Adobe software or Apple’s RAW decoder. Match Lightroom is temporary and will go when this lands.
+
+Also open:
+
 - Wider ISO, compression and lens coverage on the seven cameras.
 - [Masks](https://github.com/paulbalaji/silvergrain/issues/52), [healing](https://github.com/paulbalaji/silvergrain/issues/22), and [free crop and a straighten tool](https://github.com/paulbalaji/silvergrain/issues/51).
 - [Compare and Survey](https://github.com/paulbalaji/silvergrain/issues/46), [colour labels](https://github.com/paulbalaji/silvergrain/issues/47) and [saved edit history](https://github.com/paulbalaji/silvergrain/issues/50).
