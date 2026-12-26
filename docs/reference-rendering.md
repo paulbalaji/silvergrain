@@ -1065,6 +1065,47 @@ For a saved full-size candidate from another renderer, check one pair independen
   "$lab/neutral/Frame001.tif" "$lab/repeat/Frame001.tif"
 ```
 
+### Score what the app exports
+
+`Scripts/app_score.py` gives one fixed score for the app itself. It reads
+a private manifest, renders each original through the app and compares
+the result with its Lightroom pair. Use a TSV with this header, or a JSON
+list with the same keys. Keep the manifest outside the repository.
+
+| Column | Value |
+| --- | --- |
+| original | RAW file. Paths can be relative to the manifest. |
+| reference, repeat | Lightroom TIFF and its second export |
+| treatment | `import`, `neutral`, `color` or `mono`. These match the capture folders `imported`, `neutral`, `look` and `mono`. |
+| camera | A model name from [camera_check.py](../Scripts/camera_check.py), such as `LEICA Q3` |
+
+```sh
+.build/metrics-env/bin/python Scripts/app_score.py "$lab/scores.tsv"
+.build/metrics-env/bin/python Scripts/app_score.py "$lab/scores.tsv" --path matched
+```
+
+The default `--path apple` is what Develop and normal JPEG export use today.
+That path has no Adobe Color, so `color` scores the neutral edit. `mono`
+uses the app's own Monochrome. `--path matched` uses the profile TIFF export
+from the File menu. It never falls back to Apple RAW. Originals it cannot
+render are excluded, and so are neutral rows.
+
+The report groups frames by camera and treatment. Each group's mean and p95
+average the per-frame values. Exclusions are counted with a reason and never
+count as passes. Frames appear by manifest row, starting at 1, with no file
+names or paths. Exit codes match the scorer below.
+
+Each original must be a RAW file whose own metadata names the listed camera.
+A damaged file or a renderer crash excludes that row and scoring continues.
+Renderer messages are hidden because they can contain paths. If every row
+reports a renderer failure, run `Scripts/camera_check.py` on a public file
+to see the build output.
+
+On 26 December 2026 the [six public frames](#test-both-sdr-looks-from-app-neutral)
+still passed 0/11 import and neutral comparisons at `61e2bdb`. All 11 scores
+matched the values recorded in that section. The R6 Mark III import was
+excluded again because its two Lightroom exports differ.
+
 ### Eligibility and targets
 
 Use one uncompressed upright RGB16 ProPhoto TIFF per render with its original dimensions, embedded matrix profile and single gamma 461/256. Opaque alpha is allowed. Reject the ISO ROMM toe variant, embedded Camera Raw settings and any resizing, output sharpening or watermark. Capture settings enforce export options. File checks alone cannot prove whether a render was sharpened. The comparison renderer uses the reference ICC for the final conversion without an 8-bit or encoded sRGB intermediate.
