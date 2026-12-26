@@ -11,6 +11,7 @@ enum NativeExport {
         case q3Import = "--q3-import"
         case q3ImportDetail = "--q3-import-detail"
         case q3ImportPair = "--q3-import-pair"
+        case q3ResponsePair = "--q3-response-pair"
         case iphoneSDR = "--iphone-sdr"
         case iphoneImport = "--iphone-import"
         case gr3SDR = "--gr3-sdr"
@@ -37,8 +38,9 @@ enum NativeExport {
         var isA7IVImport: Bool { self == .a7ivImport || self == .a7ivImportNoise }
         var signedSony: Bool { self == .a7ivSDRNoise || self == .a7ivMonoNoise || self == .a7ivImportNoise }
         var isA7IV: Bool { self == .a7ivSDR || self == .a7ivImport || signedSony }
+        var isQ3Pair: Bool { self == .q3ImportPair || self == .q3ResponsePair }
         var isImport: Bool {
-            self == .iphoneImport || self == .q3Import || self == .q3ImportDetail || self == .q3ImportPair ||
+            self == .iphoneImport || self == .q3Import || self == .q3ImportDetail || isQ3Pair ||
                 isGR3Import || self == .eos5d4Import || isA7IVImport || self == .zrImport
         }
         var camera: String {
@@ -58,6 +60,7 @@ enum NativeExport {
 
     static func run(_ arguments: [String], mode: Mode) async throws {
         let pair = mode == .q3ImportPair
+        let response = mode == .q3ResponsePair
         let withDetail = pair && arguments.last == "--with-detail"
         let sdr = mode != .q3Profile
         let embedded = mode == .iphoneImport
@@ -66,7 +69,11 @@ enum NativeExport {
         let replaySource = inputs.last == "--replay-source"
         let arguments = inputs.dropLast(replaySource ? 1 : 0)
         let monoNeutral = (mode == .iphoneSDR || mode == .q3SDR) && arguments.last == "--mono-neutral"
-        if mode == .r6Lens {
+        if response {
+            guard !replaySource, arguments.count == 4, !arguments.contains(where: { $0.hasPrefix("--") }) else {
+                throw Failure("Expected \(mode.rawValue) ORIGINAL.dng PROFILE.dcp NEW_FOLDER COLOR.xmp")
+            }
+        } else if mode == .r6Lens {
             guard !replaySource, !perturbed, (3...4).contains(arguments.count),
                   !arguments.contains(where: { $0.hasPrefix("--") }),
                   URL(fileURLWithPath: arguments[0]).pathExtension.lowercased() == "cr3" else {
@@ -130,7 +137,7 @@ enum NativeExport {
             throw Failure("Expected --q3-profile ORIGINAL.dng PROFILE.dcp NEW.tif|NEW.jpg")
         }
         let output = URL(fileURLWithPath: arguments[embedded ? 1 : 2])
-        let destination = pair ? output.appending(path: "native.tif") : output
+        let destination = mode.isQ3Pair ? output.appending(path: response ? "import.tif" : "native.tif") : output
         let jpeg: Bool
         switch destination.pathExtension.lowercased() {
         case "tiff", "tif": jpeg = false
@@ -166,11 +173,11 @@ enum NativeExport {
         }
         let lens = mode.isA7IVImport ? try Imaging.readCameraFile(URL(fileURLWithPath: arguments[4]), limit: 1 << 20) : nil
         let profile = embedded ? nil : arguments[1]
-        let (image, unfiltered, detail) = try render(
+        let (image, companion, detail) = try render(
             original: arguments[0], profile: profile, mode: mode, look: look,
             lens: lens, perturbed: perturbed, monoNeutral: monoNeutral,
             replaySource: replaySource, withDetail: withDetail)
-        if pair {
+        if mode.isQ3Pair {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
         }
         let engine = Imaging(previews: destination.deletingLastPathComponent())
@@ -178,8 +185,8 @@ enum NativeExport {
             try await engine.writeRenderedJPEG(image, to: destination, options: ExportOptions())
         } else {
             try await engine.writeRenderedTIFF(image, to: destination)
-            if let unfiltered {
-                try await engine.writeRenderedTIFF(unfiltered, to: output.appending(path: "plain.tif"))
+            if let companion {
+                try await engine.writeRenderedTIFF(companion, to: output.appending(path: response ? "color.tif" : "plain.tif"))
             }
             if let detail {
                 try await engine.writeRenderedTIFF(detail, to: output.appending(path: "detail.tif"))
@@ -195,6 +202,7 @@ enum NativeExport {
         case .eos5d4SDR where replaySource, .a7ivSDR where replaySource: "directional replay source"
         case .eos5d4SDR, .eos5d4Import: "directional (adaptive on qualifying upright ISO 100 scenes)"
         case .q3Import: "relative (import detail with Adobe Standard v2 at ISO 100–500)"
+        case .q3ResponsePair: "relative"
         case .q3ImportPair: withDetail ? "relative replay pair + import detail" : "relative replay pair"
         case .zrSDR, .zrImport: "directional + relative"
         case .a7ivSDRNoise, .a7ivMonoNoise, .a7ivImportNoise: "signed reconstruction"
@@ -209,7 +217,9 @@ enum NativeExport {
         default: "fitted SDR · ProPhoto RGB · " + (look?.name ?? (monoNeutral ? "Monochrome neutral" : "neutral"))
         }
         let note: String
-        if mode.isImport {
+        if response {
+            note = " · color.tif controlled Adobe Color · import.tif untouched import"
+        } else if mode.isImport {
             note = " · untouched import"
         } else if look?.monochrome != true {
             note = ""
@@ -265,7 +275,7 @@ enum NativeExport {
                 (width, height) = try Imaging.q3Dimensions(source, count: bytes.count)
             }
             var pixels = Data(count: width * height * 8)
-            var plain = Data(count: mode == .q3ImportPair ? pixels.count : 0)
+            var companion = Data(count: mode.isQ3Pair ? pixels.count : 0)
             var detail = Data(count: withDetail ? pixels.count : 0)
             try Task.checkCancellation()
             let status = pixels.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) -> Int32 in
@@ -283,11 +293,15 @@ enum NativeExport {
                                 return sg_q3_import_detail(source, bytes.count, profile, input.count, rgba, width, height,
                                                            table.baseAddress, table.count, points, curve.count)
                             }
-                            if mode == .q3ImportPair {
-                                return plain.withUnsafeMutableBytes { buffer in
-                                    detail.withUnsafeMutableBytes { extra in
-                                        sg_q3_import_pair(source, bytes.count, profile, input.count, rgba,
-                                                          buffer.bindMemory(to: UInt16.self).baseAddress,
+                            if mode.isQ3Pair {
+                                return companion.withUnsafeMutableBytes { buffer in
+                                    let second = buffer.bindMemory(to: UInt16.self).baseAddress
+                                    if mode == .q3ResponsePair {
+                                        return sg_q3_color_import(source, bytes.count, profile, input.count, rgba, second,
+                                                                  width, height, table.baseAddress, table.count, points, curve.count)
+                                    }
+                                    return detail.withUnsafeMutableBytes { extra in
+                                        sg_q3_import_pair(source, bytes.count, profile, input.count, rgba, second,
                                                           withDetail ? extra.bindMemory(to: UInt16.self).baseAddress : nil,
                                                           width, height, table.baseAddress, table.count, points, curve.count)
                                     }
@@ -310,6 +324,9 @@ enum NativeExport {
                 if status == 9 && mode == .q3ImportDetail {
                     throw Failure("Q3 import detail requires ISO 100 to 500 or 3200 to 12500.")
                 }
+                if status == 9 && mode == .q3ResponsePair {
+                    throw Failure("Q3 response pair requires ISO 100–500.")
+                }
                 if status == 9 && mode == .q3ImportPair {
                     throw Failure("Q3 import pair requires ISO 100–500.")
                 }
@@ -318,6 +335,9 @@ enum NativeExport {
                 }
                 if status == 9 { throw Failure("\(mode.camera) import requires a valid EXIF ISO.") }
                 if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
+                if status == 4 && mode == .q3ResponsePair {
+                    throw Failure("Unsupported or mismatched Q3 profile. The response pair requires Adobe Standard v2.")
+                }
                 if status == 4 { throw Failure("Unsupported or mismatched \(mode.camera) camera profile.") }
                 if status == 1 && mode.isA7IV { throw Failure("Expected a supported upright full-size α7 IV ARW.") }
                 throw Failure("Unsupported \(mode.camera) input or rendering failure (\(status)).")
@@ -325,7 +345,7 @@ enum NativeExport {
             func wrap(_ pixels: Data) throws -> CGImage {
                 try Imaging.wrapCameraRGB16(pixels, width: width, height: height, proPhoto: sdr)
             }
-            return try (wrap(pixels), plain.isEmpty ? nil : wrap(plain), withDetail ? wrap(detail) : nil)
+            return try (wrap(pixels), companion.isEmpty ? nil : wrap(companion), withDetail ? wrap(detail) : nil)
         }
     }
 }

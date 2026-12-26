@@ -168,6 +168,28 @@ class SDRTests(unittest.TestCase):
         self.assertIn(b"already exists", self.reject(raw, dcp, raw, look))
         self.assertEqual(raw.read_bytes(), b"invalid")
 
+    def test_q3_response_pair_requires_color_and_a_new_folder(self):
+        self.command[-1] = "--q3-response-pair"
+        raw, dcp, folder, look = (self.root / n for n in ("bad.dng", "bad.dcp", "response", "look.xmp"))
+        raw.write_bytes(b"invalid")
+        dcp.write_bytes(b"invalid")
+        args = [raw, dcp, folder]
+        usage = b"--q3-response-pair ORIGINAL.dng PROFILE.dcp NEW_FOLDER COLOR.xmp"
+        self.assertIn(usage, self.reject(*args))
+        for flag in ("--with-detail", "--perturbed", "--replay-source", "--mono-neutral"):
+            self.assertIn(usage, self.reject(*args, flag))
+            self.assertIn(usage, self.reject(*args, look, flag))
+        look.write_text(MONO)
+        self.assertIn(b"requires Adobe Color", self.reject(*args, look))
+        look.write_text(COLOR)
+        self.assertIn(b"Expected a supported full-size Q3 DNG", self.reject(*args, look))
+        alias = self.root / "alias"
+        alias.symlink_to(folder, target_is_directory=True)
+        self.assertIn(b"already exists", self.reject(raw, dcp, alias, look))
+        folder.mkdir()
+        self.assertIn(b"already exists", self.reject(*args, look))
+        self.assertEqual(list(folder.iterdir()), [])
+
     def q3_import(self, raw, mode, *options):
         folder = "with-detail" if options else "pair"
         output = self.root / (folder if mode == "--q3-import-pair" else mode + ".tif")
@@ -194,12 +216,33 @@ class SDRTests(unittest.TestCase):
                                   prophoto.read_tiff(extra / "plain.tif", mmap=True)))
         self.assertTrue(identical(image, prophoto.read_tiff(extra / "detail.tif", mmap=True)))
 
+    @unittest.skipUnless(all(os.getenv(key) for key in ("Q3_LOW_ISO_DNG", "Q3_V2_DCP", "Q3_COLOR_XMP")),
+                         "requires a Q3 at ISO 100 to 500 and Adobe Standard v2 with Adobe Color")
+    def test_q3_response_pair_matches_both_standalone_renders(self):
+        raw = os.environ["Q3_LOW_ISO_DNG"]
+        folder = self.root / "response"
+        color = self.root / "controlled.tif"
+        for mode, output in (("--q3-response-pair", folder), ("--q3-sdr", color)):
+            result = subprocess.run(
+                [self.command[0], mode, raw, os.environ["Q3_V2_DCP"], output, os.environ["Q3_COLOR_XMP"]],
+                check=True, capture_output=True, timeout=300)
+            if mode == "--q3-response-pair":
+                self.assertIn(b"color.tif controlled Adobe Color", result.stdout)
+                self.assertIn(b"import.tif untouched import", result.stdout)
+        self.assertEqual(set(folder.iterdir()), {folder / "color.tif", folder / "import.tif"})
+        self.assertTrue(identical(prophoto.read_tiff(folder / "color.tif", mmap=True),
+                                  prophoto.read_tiff(color, mmap=True)))
+        self.assertTrue(identical(prophoto.read_tiff(folder / "import.tif", mmap=True),
+                                  self.q3_import(raw, "--q3-import")))
+
     @unittest.skipUnless(all(os.getenv(key) for key in ("Q3_HIGH_ISO_DNG", "Q3_V2_DCP", "Q3_COLOR_XMP")),
                          "requires a Q3 at ISO 3200 to 12500 and Adobe Standard v2 with Adobe Color")
     def test_q3_high_iso_import_detail_stays_opt_in(self):
         raw = os.environ["Q3_HIGH_ISO_DNG"]
         self.command[-1] = "--q3-import-pair"
         self.assertIn(b"ISO 100", self.reject(raw, os.environ["Q3_V2_DCP"], self.root / "pair", os.environ["Q3_COLOR_XMP"]))
+        self.command[-1] = "--q3-response-pair"
+        self.assertIn(b"ISO 100", self.reject(raw, os.environ["Q3_V2_DCP"], self.root / "response", os.environ["Q3_COLOR_XMP"]))
         self.check_detail(self.q3_import(raw, "--q3-import"), self.q3_import(raw, "--q3-import-detail"))
 
     def test_gr3_import_requires_color_and_a_new_tiff(self):

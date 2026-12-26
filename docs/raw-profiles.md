@@ -10460,13 +10460,30 @@ this test. A new shoot is needed to check transfer.
 
 [This diagnostic](../Scripts/q3_response.py) measures how much of the
 remaining error can be predicted from two current Silvergrain renders.
-It fits in memory and prints one JSON record per evaluation. No output
-TIFF or fitted weights are saved. The app stays unchanged.
+The Python script fits in memory and prints one JSON record per
+evaluation. It saves neither fitted weights nor a corrected TIFF.
+The app stays unchanged.
 
-Use public 60 MP Leica Q3 DNGs at ISO 100 to 500. For each exposure
-put four upright ProPhoto RGB16 TIFFs in its own folder under
-`.build/q3`. Supply the local Adobe Standard v2 DCP and Adobe Color
-Look to both Silvergrain commands. Use As Shot white balance and 0 EV.
+Use public 60 MP Leica Q3 DNGs at ISO 100 to 500, the local Adobe
+Standard v2 DCP and the Adobe Color Look. Use As Shot white balance
+and 0 EV. RenderPairs can produce both Silvergrain inputs from one
+decode. Set `raw`, `dcp` and `color_xmp` to the local files. Choose a
+new folder for each exposure.
+
+```sh
+mkdir -p .build/q3
+dir=.build/q3/D
+Scripts/zig.sh render -- --q3-response-pair "$raw" "$dcp" "$dir" "$color_xmp"
+```
+
+This writes `color.tif` and `import.tif`. The controlled output applies
+colour detail to the unsharpened Look. The import follows the normal
+noise reduction and sharpening path. The older `--q3-import-pair`
+command exports different intermediate images for replay.
+
+Add the two independent Lightroom exports to the same folder. All
+four files must be upright ProPhoto RGB16 TIFFs. The table gives
+the separate commands for checking the two Silvergrain outputs.
 
 | File | Producer |
 | --- | --- |

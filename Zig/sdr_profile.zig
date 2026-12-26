@@ -259,6 +259,7 @@ pub const Render = struct {
 
     plain: ?[][4]u16 = null,
     q3_detail_output: ?[][4]u16 = null,
+    q3_controlled: ?[][4]u16 = null,
     q3_detail_pass: bool = false,
     q3_weights: ?RGB = null,
     texture: ?import_texture.Mode = null,
@@ -393,6 +394,16 @@ pub const Render = struct {
         if (status != 0) return error.InvalidSample;
     }
 
+    // Preserve the original RGB16 triplet if any adjusted code clips.
+    fn colorDetail(self: *const Render, input: []const RGB, output: []RGB, top: usize, mode: detail.Mode, dst_pixels: [][4]u16) !void {
+        if (detail.render(input, output, self.width, top, mode) != 0) return error.ColorDetail;
+        for (dst_pixels, output) |*dst, rgb| {
+            const code = Camera{ proPhoto(rgb[0]), proPhoto(rgb[1]), proPhoto(rgb[2]) };
+            if (@reduce(.Min, @as(@Vector(3, u16), code)) != 0 and @reduce(.Max, @as(@Vector(3, u16), code)) != 65535)
+                dst.* = .{ code[0], code[1], code[2], 65535 };
+        }
+    }
+
     fn importStrip(self: *const Render, allocator: std.mem.Allocator, begin: usize, finish: usize) !void {
         const w = self.width;
         // Two response rows, one blur row and three for the wider colour comparison.
@@ -442,6 +453,18 @@ pub const Render = struct {
                 .pixels = out,
                 .guide = if (self.q3_weights) |weights| .{ .weights = weights, .replay = replay, .transfer = transfer.? } else null,
             } else null);
+        if (self.q3_controlled) |controlled| {
+            // The plain Look already includes the one-row Color halo.
+            const origin = begin -| w;
+            const ref = detail_plain.?[origin - start .. @min(end, finish + w) - start];
+            const work = try allocator.alloc(RGB, ref.len + (finish - begin));
+            defer allocator.free(work);
+            const input = work[0..ref.len];
+            for (input, ref) |*pixel, code| pixel.* = decodePixel(table, code[0..3].*);
+            const dst = controlled[begin..finish];
+            @memcpy(dst, ref[begin - origin .. finish - origin]);
+            try self.colorDetail(input, work[ref.len..], (begin - origin) / w, .standard, dst);
+        }
         const light = try allocator.alloc(f64, rgb.len);
         defer allocator.free(light);
         const output = try allocator.alloc(Camera, end - start);
@@ -601,12 +624,7 @@ pub const Render = struct {
                     }
                 else
                     .standard;
-                if (detail.render(input, output, self.width, (start - first) / self.width, mode) != 0) return;
-                for (self.rgba[start..end], output) |*dst, rgb| {
-                    const code = Camera{ proPhoto(rgb[0]), proPhoto(rgb[1]), proPhoto(rgb[2]) };
-                    if (@reduce(.Min, @as(@Vector(3, u16), code)) != 0 and @reduce(.Max, @as(@Vector(3, u16), code)) != 65535)
-                        dst.* = .{ code[0], code[1], code[2], 65535 };
-                }
+                self.colorDetail(input, output, (start - first) / self.width, mode, self.rgba[start..end]) catch return;
             } else {
                 for (self.rgba[start..end], start..) |*out, i| {
                     if (self.r6_hue_weight != 0) {
@@ -740,6 +758,13 @@ pub export fn sg_q3_import_pair(bytes: [*]const u8, len: usize, dcp: [*]const u8
     const look = (readLook(table, table_len, points, points_len, false) catch return 8) orelse return 8;
     defer look.deinit();
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .{ .pair = .{ .plain = plain, .detail = detail_output } }, w, h, .imported, look, false);
+}
+
+// Disjoint RGBA16 outputs for untouched import and controlled Adobe Color.
+pub export fn sg_q3_color_import(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, controlled: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
+    const look = (readLook(table, table_len, points, points_len, false) catch return 8) orelse return 8;
+    defer look.deinit();
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .{ .controlled = controlled }, w, h, .imported, look, false);
 }
 
 pub export fn sg_q3_import_detail(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
@@ -1726,7 +1751,7 @@ test "Q3 Monochrome sensor response fades in and leaves white fixed" {
     try std.testing.expectEqual(1, monoLuminance(1, 1));
 }
 
-const Q3Output = union(enum) { standard, mono_replay, pair: struct { plain: [*][4]u16, detail: ?[*][4]u16 }, detail };
+const Q3Output = union(enum) { standard, mono_replay, pair: struct { plain: [*][4]u16, detail: ?[*][4]u16 }, detail, controlled: [*][4]u16 };
 
 fn q3Noise(treatment: Treatment, has_look: bool, iso: u16, v2: bool) bayer.Q3Noise {
     // Share the green estimate between Standard and Color before applying
@@ -1766,13 +1791,13 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     const iso = if (treatment == .imported) dng.q3ImportIso(data) catch return 9 else 0;
     const low_iso = iso >= 100 and iso <= 500;
     const detail_output = if (output == .pair) output.pair.detail else null;
-    if (output == .pair and !low_iso) return 9;
+    if ((output == .pair or output == .controlled) and !low_iso) return 9;
     if (output == .detail and !low_iso and !q3_noise.supported(iso)) return 9;
     // The fitted SDR response requires default black treatment, no
     // profile tone curve and a non-negative exposure offset for the early shoulder.
     const p = profiles.parse(dcp) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
-    if (detail_output != null and !q3ProfileV2(p)) return 4;
+    if ((detail_output != null or output == .controlled) and !q3ProfileV2(p)) return 4;
     if (p.curve != null or p.disable_black or !(p.exposure_offset >= 0 and p.exposure_offset <= 32)) return 4;
     const transform = Transform.init(p, "LEICA Q3", 0, calibration.neutral) catch return 4;
     const ramp, const patch = controlledExposure(transform.neutral, p.exposure_offset, perturbed) catch return 4;
@@ -1791,7 +1816,8 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
         .q3_weights = if (guided) q3_detail.sensorWeights(transform.forward, transform.neutral) catch null else null,
         .plain = if (output == .pair) output.pair.plain[0 .. w * h] else null,
         .q3_detail_output = if (detail_output) |dst| dst[0 .. w * h] else null,
-        .q3_detail_pass = detail_output != null or output == .detail or (output == .standard and low_iso and q3ProfileV2(p)),
+        .q3_controlled = if (output == .controlled) output.controlled[0 .. w * h] else null,
+        .q3_detail_pass = output == .controlled or detail_output != null or output == .detail or (output == .standard and low_iso and q3ProfileV2(p)),
         .mono_noise = bayer.isoStrength(noise.iso),
         .camera_chroma = bayer.isoStrength(iso),
         .import_iso = iso,
@@ -2211,6 +2237,32 @@ test "imports at both sharpening radii match one continuous pass across every wo
     try combined.render();
     try std.testing.expectEqualSlices([4]u16, &plain, &combined_plain);
     try std.testing.expectEqualSlices([4]u16, &expected, &combined_detail);
+    // Preserve the source triplet when the Color pass returns an endpoint.
+    {
+        const src: [width]RGB = @splat(.{ 0, 0.5, 1 });
+        var out: [width]RGB = undefined;
+        var dst: [width][4]u16 = @splat(.{ 0, 42000, 65535, 65535 });
+        const before = dst;
+        try job.colorDetail(&src, &out, 0, .standard, &dst);
+        try std.testing.expectEqualSlices([4]u16, &before, &dst);
+    }
+    // Compare the two-output path with independent renders at every seam.
+    var color = job;
+    color.treatment = .prophoto;
+    color.q3_detail_pass = false;
+    color.q3_weights = null;
+    color.import_iso = 0;
+    color.rgba = &actual;
+    try color.render();
+    var fused = job;
+    @memset(&combined_detail, @splat(0));
+    @memset(&combined_plain, @splat(0));
+    fused.rgba = &combined_detail;
+    fused.q3_controlled = &combined_plain;
+    try fused.render();
+    try std.testing.expectEqualSlices([4]u16, &expected, &combined_detail);
+    try std.testing.expectEqualSlices([4]u16, &actual, &combined_plain);
+    try std.testing.expect(!std.mem.eql([4]u16, &actual, &plain));
     job.q3_weights = null;
     job.q3_detail_pass = false;
     try job.importStrip(alloc, 0, count);
