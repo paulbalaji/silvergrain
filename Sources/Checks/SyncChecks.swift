@@ -88,6 +88,12 @@ extension Checks {
             target = source
             target.apply(Edits(), groups: groups)
             try expect(target == fixture(all.subtracting(groups)), "reset only checked groups \(groups)")
+            target.sync(from: Edits(), to: fixture(groups))
+            // An imported frame has its own centre, so sync does not move the centre of a preset crop.
+            if groups.contains(.crop) { target.centerX = source.centerX; target.centerY = source.centerY }
+            try expect(target == source, "auto sync leaves every other setting alone \(groups)")
+            target.sync(from: fixture(groups), to: Edits())
+            try expect(target == fixture(all.subtracting(groups)), "auto sync resets only what changed \(groups)")
         }
 
         var explicit = Edits()

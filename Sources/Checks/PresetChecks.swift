@@ -192,6 +192,12 @@ extension Checks {
             reset.apply(Edits(), groups: [group])
             try expect(manual == reset && reset.modifiedGroups == Set(details.map(\.1)).subtracting([group]),
                        "resetting \(key) keeps the other two RAW choices")
+            var only = Edits(), synced = reset
+            only.apply(everyDetail.edits, groups: [group])
+            synced.sync(from: Edits(), to: only)
+            try expect(synced == everyDetail.edits, "auto sync of zero \(key) keeps the other two RAW choices")
+            synced.sync(from: only, to: Edits())
+            try expect(synced == reset, "auto sync clearing zero \(key) keeps the other two RAW choices")
         }
         for prior in [true, false] {
             offline.edits.lens = prior
