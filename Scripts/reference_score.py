@@ -182,12 +182,12 @@ def _display_gradients(candidate, reference):
                                (np.s_[:down], np.s_[d:d+down])):
                 bad = np.max(np.abs(residual[end] - residual[start]), axis=2) >= 8
                 row["pairs"] += bad.size
-                row["ge8"] += np.count_nonzero(bad)
+                row["ge8"] += int(np.count_nonzero(bad))
                 for bound, channels in ((0, row["zero"]), (255, row["max"])):
                     for c, counts_at_bound in enumerate(channels):
                         mask = (target[start][..., c] == bound) | (target[end][..., c] == bound)
-                        counts_at_bound["pairs"] += np.count_nonzero(mask)
-                        counts_at_bound["ge8"] += np.count_nonzero(mask & bad)
+                        counts_at_bound["pairs"] += int(np.count_nonzero(mask))
+                        counts_at_bound["ge8"] += int(np.count_nonzero(mask & bad))
     return report
 
 
