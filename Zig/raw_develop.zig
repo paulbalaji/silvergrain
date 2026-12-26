@@ -611,7 +611,7 @@ test "RAW dense exposure and white sweeps preserve lightness and neutral ramps a
     const points = std.mem.asBytes(&[_]f32{ 0, 0, 0.5, 0.625, 1, 1 });
     const identity = [9]f64{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
     const sites: [16]Camera = @splat(@splat(0));
-    const embedded = try @import("iphone_profile.zig").testProfile();
+    const embedded = try @import("iphone_profile.zig").testProfile(false);
     defer embedded.deinit(std.testing.allocator);
     const phone: Model = .{ .iphone = .{
         .model = wb.iphone_models[0],
@@ -773,7 +773,7 @@ test "RAW GR III white has no jump across the 1.5 shoulder threshold" {
 
 test "RAW ProRAW reduces sensor light before the embedded curve and owns its calibration" {
     var camera = [_]Camera{ @splat(0), @splat(65535), @splat(0), @splat(65535) };
-    const embedded = try @import("iphone_profile.zig").testProfile();
+    const embedded = try @import("iphone_profile.zig").testProfile(true);
     defer embedded.deinit(std.testing.allocator);
     var sites = [_]Camera{ @splat(123), @splat(456) };
     const identity = [9]f64{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
@@ -798,8 +798,11 @@ test "RAW ProRAW reduces sensor light before the embedded curve and owns its cal
     var native: [4]Pixel = undefined;
     try std.testing.expectEqual(0, sg_raw_look(&full, null, 0, &native, 2, 2, 32, 16, null, 0, null, 0, &.{ .exposure_ev = -5 }));
     const scene = @import("import_scene.zig");
-    try std.testing.expectEqual(scene.proPhoto((1.0 / 16.0 - 0.005) / 0.995), native[1][0]);
+    try std.testing.expectEqual(scene.proPhoto(embedded.curve.eval((1.0 / 16.0 - 0.005) / 0.995)), native[1][0]);
     try std.testing.expectEqual(0, native[0][0]);
+    camera[1] = .{ 65535, 32768, 4096 };
+    try std.testing.expectEqual(0, sg_raw_look(&full, null, 0, &native, 2, 2, 32, 16, null, 0, null, 0, &.{ .exposure_ev = -5 }));
+    try std.testing.expect(native[1][0] < 20000 and native[1][0] > native[1][1]);
     @memset(@constCast(embedded.grid), 0);
     @memset(&camera, @splat(0));
     @memset(&sites, @splat(0));
@@ -812,7 +815,7 @@ test "RAW ProRAW reduces sensor light before the embedded curve and owns its cal
         try std.testing.expectEqual(0, sg_raw_look(f, null, 0, &out, 1, 1, 8, 8, null, 0, null, 0, &.{ .exposure_ev = ev }));
         try std.testing.expect(out[0][0] > last and out[0][3] == 65535);
         last = out[0][0];
-        if (ev == -5) try std.testing.expectEqual(scene.proPhoto((32768.0 / 65535.0 / 16.0 - 0.005) / 0.995), last);
+        if (ev == -5) try std.testing.expectEqual(scene.proPhoto(embedded.curve.eval((32768.0 / 65535.0 / 16.0 - 0.005) / 0.995)), last);
     }
     var shot: Settings = undefined;
     try std.testing.expectEqual(0, sg_raw_as_shot(f, null, 0, &shot));
@@ -915,7 +918,7 @@ test "RAW slider edges render at both sizes and keep a warm ProRAW capture indep
     const u = 0.3368;
     const v = 0.3605;
     const sites: [16]Camera = @splat(@splat(0));
-    const embedded = try @import("iphone_profile.zig").testProfile();
+    const embedded = try @import("iphone_profile.zig").testProfile(false);
     defer embedded.deinit(std.testing.allocator);
     const phone: Model = .{ .iphone = .{
         .model = wb.iphone_models[0],

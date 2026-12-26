@@ -152,7 +152,7 @@ pub fn linearDng() ![]u8 {
     errdefer std.testing.allocator.free(data);
     data[0..3548].* = @import("iphone_dng.zig").fixture(@import("dcp_neutral.zig").iphone_models[0]);
     // Identical identity matrices and an As Shot white near 1670 K.
-    for (0..18) |i| data[515 + i * 8] = @intFromBool(i % 9 % 4 == 0);
+    for (0..18) |i| std.mem.writeInt(u32, data[512 + i * 8 ..][0..4], @intFromBool(i % 9 % 4 == 0), .big);
     for ([_]u32{ 3605, 5052, 1, 1, 3605, 291 }, 0..) |n, i|
         std.mem.writeInt(u32, data[656 + i * 4 ..][0..4], n, .big);
     for (0..48) |i| {

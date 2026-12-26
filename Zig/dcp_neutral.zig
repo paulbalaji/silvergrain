@@ -236,16 +236,14 @@ fn whiteXYZ(kelvin: f64, tint: f64) !Vector {
 /// Project a user-selected illuminant through the same ColorMatrix pair
 /// and reciprocal-temperature weights used to interpret AsShotNeutral.
 pub fn custom(p: dcp.Profile, kelvin: f64, tint: f64) !Vector {
-    if (!(kelvin >= 2000 and kelvin <= 50000 and @abs(tint) <= 150)) return error.InvalidTemperature;
-    const target = try calibrationAt(p, kelvin);
-    const white = try sliderWhite(target, kelvin, tint, false);
-    return matrix.cameraWhite(white);
+    return matrix.cameraWhite(try sliderWhite(try calibrationAt(p, kelvin), kelvin, tint, false));
 }
 
 // Multiply XYZ by v so every component, including each camera and
 // Bradford response, is affine in tint. Intersect the positive intervals
 // on this isotherm before converting to a normalised camera white.
 fn sliderWhite(target: Matrix, kelvin: f64, tint: f64, comptime adapt: bool) !Vector {
+    if (!(kelvin >= 2000 and kelvin <= 50000 and @abs(tint) <= 150)) return error.InvalidTemperature;
     const line = try isotherm(kelvin);
     const origin = Vector{ 1.5 * line.u, line.v, 2 - 0.5 * line.u - 5 * line.v };
     const slope = Vector{ -1.5 * line.du / 3000, -line.dv / 3000, (0.5 * line.du + 5 * line.dv) / 3000 };
@@ -274,6 +272,12 @@ test "custom RAW white round trips dual illuminants and signed tint" {
         const magenta = try custom(dual_fixture, k, 20);
         try std.testing.expect(green[0] / green[1] > magenta[0] / magenta[1]);
     }
+    // At 2000 K this profile runs out of blue before XYZ runs out of Z.
+    // The projected white must reach the same boundary from either side.
+    const limit = try custom(dual_fixture, 2000, 40);
+    try std.testing.expectEqual(limit, try custom(dual_fixture, 2000, 150));
+    try std.testing.expectEqual(0.001, limit[2]);
+    try std.testing.expect((try custom(dual_fixture, 2000, 0))[2] > limit[2]);
     try std.testing.expectError(error.InvalidTemperature, custom(dual_fixture, 5000, std.math.nan(f64)));
     try std.testing.expectError(error.InvalidTemperature, custom(dual_fixture, 1900, 0));
 }
@@ -392,7 +396,6 @@ pub fn cameraToProPhoto(p: dcp.Profile, neutral: Vector) !Matrix {
 // Use the requested temperature directly. Re-inferring it from a bounded
 // camera white can move the illuminant or leave the Robertson table.
 pub fn customToProPhoto(p: dcp.Profile, kelvin: f64, tint: f64) !Matrix {
-    if (!(kelvin >= 2000 and kelvin <= 50000 and @abs(tint) <= 150)) return error.InvalidTemperature;
     const m = try calibrationAt(p, kelvin);
     var white = try sliderWhite(m, kelvin, tint, true);
     const peak = @max(white[0], white[1], white[2]);
@@ -408,7 +411,7 @@ fn adaptWhite(m: Matrix, white: Vector) !Matrix {
     for (source) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
 
     // Adapt inverse ColorMatrix to D50 in Bradford cone space. Scaling each
-    // column by camera white cancels the white division in matrix.convert.
+    // column by camera white cancels the white division in applyForward.
     var forward: Matrix = undefined;
     for (0..3) |col| {
         var camera = Vector{ 0, 0, 0 };
@@ -422,7 +425,7 @@ fn adaptWhite(m: Matrix, white: Vector) !Matrix {
     for (0..3) |col| {
         var unit = Vector{ 0, 0, 0 };
         unit[col] = 1;
-        const rgb = try matrix.convert(forward, forward, 1, white, unit);
+        const rgb = try matrix.applyForward(forward, white, unit);
         for (rgb, 0..) |v, row| result[3 * row + col] = v;
     }
     return result;

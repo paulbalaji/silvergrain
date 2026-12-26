@@ -168,12 +168,17 @@ fn readFixture(data: []const u8) !Profile {
     return Profile.fromTags(std.testing.allocator, root, raw, 1);
 }
 
-pub fn testProfile() !Profile {
+pub fn testProfile(comptime quadratic: bool) !Profile {
     const data = try fixture();
     defer std.testing.allocator.free(data);
-    const result = try readFixture(data);
-    @memset(@constCast(result.grid), 1);
-    return result;
+    if (quadratic) {
+        for (0..points) |i| {
+            const x = @as(f32, @floatFromInt(i)) / (points - 1);
+            putFloat(data[tone_offset + 8 * i + 4 ..], x * x);
+        }
+    }
+    for (0..samples) |i| putFloat(data[map_offset + 64 + 4 * i ..], 1);
+    return readFixture(data);
 }
 
 test "Apple profile rotates the grid, interpolates all axes and preserves unbounded RGB" {
