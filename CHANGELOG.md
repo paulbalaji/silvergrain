@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The pointer shows what a drag will do on sliders, curves, colour wheels and the crop frame.
+
 ## [0.1.0] - 2026-12-26
 
 First release, for Apple Silicon Macs with macOS 14 or later.
