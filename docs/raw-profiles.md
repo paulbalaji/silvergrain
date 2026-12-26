@@ -2806,6 +2806,83 @@ Across the four Q3 imports, mean ΔE00 fell from 1.414 to 1.324. R6 Mark III B w
 
 **Tradeoffs.** Black endpoint disagreements increased by 79 of 417,096,192 neutral pixels, 172 of 305,863,680 Adobe Color pixels and 124 of 352,507,392 import pixels. White disagreements fell by 15, stayed unchanged and rose by two respectively. The four [clipping and surround charts](#check-green-recovery-and-dark-surrounds) retained identical patch scores. A quarter AAHD improved the Q3 but raised Sony neutral mean ΔE00 from 1.298 to 1.344. AAHD alone raised Q3 B from 1.545 to 2.059 and R6 Mark III B from 0.979 to 1.557. These frames informed the blend. Keep the experiment offline and check new shoots before changing any default.
 
+### Measure green response on Q3 stripe charts
+
+In Lightroom Classic 16.1 (build 202612111216, process 15.4), red or blue
+stripes produced a green response even with every green sample held
+constant. Compare a synthetic RGGB DNG with the same scene encoded as
+LinearRaw. Use Q3 calibration, no lens opcodes, As Shot 5450/+14, Adobe
+Standard v2 and a separate explicit Adobe Color export at 0 EV. Zero sharpening
+and noise reduction. Repeat each 16-bit ProPhoto RGB export at native
+resolution. Keep untouched import and Adobe Monochrome separate.
+
+Use a 2048² crop at (8, 8) in a 2064² image. Set the outer 16 pixels on
+each edge to black (512), with white at 16383. Divide the crop into 128²
+tiles. Start at 512 plus 3072 times the as-shot neutral
+(1024/2241, 1, 1024/1711). Add a cosine in red alone, blue alone or all
+three channels. Multiply its amplitude (64 or 192) by the same neutral.
+Round base and modulation separately. Use four phases spaced π/4 apart
+starting at zero. Sample this RGB array at the RGGB sites for the mosaic.
+
+Estimate the local mapping from white-balanced camera RGB to linear
+ProPhoto RGB with six uniform tiles per amplitude, varying each channel
+up and down around the base. Average four repeats of this central
+difference matrix before inverting it for each export and amplitude.
+Fit cosine, sine and a constant jointly over all four phases in the
+centre 72² of each tile (5184 samples per site). Use the cosine term at
+red sites for red stripes and blue sites for blue stripes. Divide
+by the input amplitude. This measures an effective response through the
+whole pipeline. It cannot identify Lightroom's interpolation code.
+
+Vary the signal along x, then along x+y, with periods of 4, 6, 8 and 12
+pixels along x. At amplitude 64 and period 6 the red-only pattern gave
+the following gains. The Silvergrain column uses the ISO 100 Q3 Bayer
+stage at `9c57e00` before downstream processing. The charts have no ISO tag.
+
+| Stripe coordinate | Silvergrain mosaic | Lightroom Standard mosaic | Lightroom Color mosaic | Lightroom Color LinearRaw |
+| --- | ---: | ---: | ---: | ---: |
+| x | 0.1595 | 0.3486 | 0.3489 | −0.0002 |
+| x+y | 0.3197 | 0.3486 | 0.3489 | −0.0002 |
+
+To distinguish a horizontal preference from following the stronger
+variation, hold out a second chart. Use cosines with (x, y) frequencies
+of (0,4), (0,2), (4,2), (2,4), (4,−2), (−2,4), (3,2) and (2,3) cycles
+per 24 pixels. Both charts gave pixel-identical repeats on all four
+files for each controlled profile.
+
+Predict green as the mean of adjacent greens along one axis plus
+`(2C − C₋₂ − C₊₂) / 8`, where C is the measured red or blue in
+white-balanced units and the neighbours lie two pixels away on that
+axis. This predicts a gain of 0.375 for a pure red wave at (4,2) and
+0.125 at (2,4) before input rounding if the axis is x. The stronger
+axis predicts 0.375 for both. Here are the mean absolute gain errors
+over 32 groups per row (eight frequencies, two amplitudes and two
+sites), using the known rounded chart samples.
+
+| Profile | Modulation | Silvergrain | Horizontal | Stronger variation | Weaker variation |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Standard | Red or blue alone | 0.10714 | 0.00984 | 0.14323 | 0.08299 |
+| Color | Red or blue alone | 0.10673 | 0.00943 | 0.14366 | 0.08174 |
+| Standard | Neutral | 0.03577 | 0.03937 | 0.06737 | 0.02166 |
+| Color | Neutral | 0.03238 | 0.03971 | 0.06303 | 0.02490 |
+
+The horizontal prediction works best when green is constant. Neutral
+stripes favour the axis with less variation. This diagnostic uses the
+known stripe directions. It leaves open how to select an axis from
+noisy sensor samples.
+
+On a public Q3 ISO 100 photograph (As Shot 6250/+15), we tried choosing
+the axis with the smaller sum of the absolute difference between the
+greens and the absolute second difference of C. Pick x on ties or if
+all four greens match. Replacing the relative green estimate with this
+rule raised mean ΔE00 against controlled Adobe Color from 0.66982 to
+0.96600 at reset and from 0.69164 to 1.02002 at +1 EV. Compare each renderer’s signed
+change in a and b from its own reset. The number of pixels where those
+vectors differed by at least 3 in Euclidean distance rose from 84,484
+to 326,996 out of 60,318,720.
+This changes both the direction choice and the green estimate. Reject
+the combination.
+
 ### Weight the missing green samples separately
 
 Run `--dht-aahd-green` instead of `--dht-aahd` in the preceding test. Keep the same camera levels, geometry, profiles, exposure and detail settings. This changes AAHD’s share of missing green to 3/8 while leaving red and blue at 1/8. The probe records `aahdWeightsRGB` as [0.125, 0.375, 0.125]. Both methods check the measured channel at each site. The comparison below excludes the separate lens shading change.
