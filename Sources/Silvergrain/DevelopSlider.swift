@@ -108,13 +108,13 @@ struct DevelopSlider: View {
                 // Long names use the panel margin, so the rail keeps its length and the text its size.
                 ViewThatFits(in: .horizontal) {
                     Text(title)
-                    Text(title).tracking(-0.4)
+                    Text(title).tracking(-0.5)
                 }
                 .fontWeight(active ? .medium : .regular)
                 .foregroundStyle(active ? Color.white : Color(white: 0.8))
                 .lineLimit(1)
-                .frame(width: row.label_width + 6, height: row.label_height, alignment: .trailing).contentShape(Rectangle())
-                .padding(.leading, -6)
+                .frame(width: row.label_width + 8, height: row.label_height, alignment: .trailing).contentShape(Rectangle())
+                .padding(.leading, -8)
                 .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { gesture in
                     focused = true
                     switch gesture {

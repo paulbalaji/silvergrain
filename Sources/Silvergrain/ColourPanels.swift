@@ -57,7 +57,7 @@ struct MixerPanel: View {
                         Spacer(minLength: 0)
                     }
                     Button(name) { tab = name }
-                        .foregroundStyle(tab == name ? Color.white : Color(white: 0.75))
+                        .foregroundStyle(tab == name ? Color.white : Color(white: 0.78))
                 }
             }.lineLimit(1).buttonStyle(.plain).frame(height: 27)
             PanelRule()
