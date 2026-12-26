@@ -1,7 +1,9 @@
 """Generate synthetic GR III mosaics for controlled SDR black strip tests.
 
-Each batch varies one 8 x 48 strip in the margin. In the default crop the
-unshifted strip starts at row 32, column 960. All coordinates are zero-based.
+Default batches vary one 8 x 48 strip in the margin. In the default crop the
+unshifted strip starts at row 32, column 960. With --surround, vary an 8 x 8
+box at row 24, column 768 against flat and stepped margins instead.
+All coordinates are zero-based.
 """
 import argparse
 from pathlib import Path
@@ -38,7 +40,43 @@ def chart():
     return raw
 
 
-def generate(directory):
+def blacken(strip, mask):
+    for i in range(4):
+        if mask & (1 << i):
+            strip[i//2::2, i%2::2] = BLACK
+
+
+def strips():
+    base = chart()
+    for batch, cases in BATCHES.items():
+        for name, (dy, dx, mask) in zip("abcdefgh", cases):
+            raw = base.copy()
+            blacken(raw[34+dy:42+dy, 962+dx:1010+dx], mask)
+            yield batch, name, raw
+
+
+def surrounds():
+    base = chart()
+    # Five fixed black boxes in the margin, in raw (x, y) coordinates.
+    for x, y in ((1578, 1658), (1954, 562), (18, 506), (906, 1610), (1954, 122)):
+        base[y:y+8, x:x+8] = BLACK
+
+    # Copy a constant neutral patch in whole CFA pairs above or below the box.
+    rows = {"flat": None}
+    for gap in (0, 2, 4, 8):
+        rows[f"below{gap}"] = 34 + gap
+        rows[f"above{gap}"] = 10 - gap
+    for batch, row in rows.items():
+        # No black sites, all sites, upper green, lower green.
+        for name, mask in zip("abcd", (0, 15, 2, 4)):
+            raw = base.copy()
+            if row is not None:
+                raw[row:row+16, 754:794] = base[66:82, 754:794]
+            blacken(raw[26:34, 770:778], mask)
+            yield batch, name, raw
+
+
+def generate(directory, *, surround=False):
     directory.mkdir()
     tags = [
         (271, "s", 0, "RICOH IMAGING COMPANY, LTD.", False),
@@ -58,26 +96,20 @@ def generate(directory):
     ]:
         tags.append((tag, "2i", 9, tuple(n for v in matrix for n in (v, 65536)), False))
 
-    base = chart()
-    for batch, cases in BATCHES.items():
+    for batch, name, raw in (surrounds() if surround else strips()):
         folder = directory / batch
-        folder.mkdir()
-        for name, (dy, dx, mask) in zip("abcdefgh", cases):
-            raw = base.copy()
-            strip = raw[34+dy:42+dy, 962+dx:1010+dx]
-            for i in range(4):
-                if mask & (1 << i):
-                    strip[i//2::2, i%2::2] = BLACK
-            with (folder / f"{name}.dng").open("xb") as out:
-                tifffile.imwrite(out, raw, photometric="CFA", subfiletype=0, byteorder="<",
-                                 metadata=None, software=False, extratags=tags)
+        folder.mkdir(exist_ok=True)
+        with (folder / f"{name}.dng").open("xb") as out:
+            tifffile.imwrite(out, raw, photometric="CFA", subfiletype=0, byteorder="<",
+                             metadata=None, software=False, extratags=tags)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="new output directory")
+    parser.add_argument("--surround", action="store_true", help="generate box and surround cases")
     args = parser.parse_args()
     try:
-        generate(args.directory)
+        generate(args.directory, surround=args.surround)
     except FileExistsError as error:
         parser.error(str(error))

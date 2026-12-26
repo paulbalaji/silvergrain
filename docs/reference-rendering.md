@@ -502,6 +502,55 @@ The first five files move the 8 × 48 black strip in a gray margin without chang
 
 In the channel group, files a through h set all sites, none, both greens, red and blue, red, blue, upper green and lower green respectively to black inside the unshifted strip. Changing only blue from the unmodified margin moved q from 2.7342 to 2.6809 EV while leaving all central Color pixels unchanged. The upper and lower greens gave 2.6318 and 2.5764 EV. An equal-weight average of the two greens would give equal values in both comparisons. These are controlled Develop measurements on synthetic inputs. Keep natural photos as an independent check.
 
+#### Does the area outside the dark box matter?
+
+Keep the test box fixed and move a brighter strip past its top or bottom edge.
+This separates the effect of nearby pixels from the position of the box in the crop.
+
+Use new directories for the charts and the [capture](#reuse-the-silvergrain-catalogue).
+In Bash, set `lab` to the original reference run and prepare the 36 files in this order.
+
+```bash
+py=.build/metrics-env/bin/python
+charts=.build/black-surround
+next="$HOME/Pictures/SilvergrainTests/black-surround"
+"$py" Scripts/black_strips.py --surround "$charts"
+frames=()
+for group in flat below0 above0 below2 above2 below4 above4 below8 above8; do
+  for file in "$charts/$group"/{a,b,c,d}.dng; do
+    frames+=(--frame "$file" 'Adobe Standard')
+  done
+done
+"$py" Scripts/reference_capture.py "$next" --reuse-catalogue "$lab" \
+  --lightroom 16.1 --process 15.4 "${frames[@]}"
+```
+
+The 36 mosaics share a neutral ramp and five black 8 × 8 boxes in the margin.
+The test box begins at crop column 768, row 24. In each folder, `a` leaves it
+unchanged, `b` sets it to black, and `c` and `d` set only the upper and lower
+green sites respectively to black. The `flat` folder has no bright strip.
+Compare `above0` with `below0`, then repeat for gaps of 2, 4 and 8 raw pixels.
+Each pair moves the same 40 × 16 strip without changing any colour plane’s
+histogram. At a gap of 8 the upper strip touches the crop boundary.
+
+Run the generated script in SilvergrainReference. Compare the registered
+Adobe Standard `neutral` exports at zero EV after checking that the `repeat`
+exports match exactly. Keep the untouched imports separate.
+Sample the 252 patch centres at crop coordinates (520 + 48i, 568 + 48j)
+for i = 0…20 and j = 0…11. Count a centre once if any RGB16 channel differs
+between matching files above and below. Check the two controls `a` and `b`
+before interpreting a difference between the green sites. A mismatch in
+either control can indicate a change in the global tone response.
+
+In Classic 16.1 build 202612111216, process 15.4, the two-pixel gap
+changed 219 of 252 centres for the lower green sites, by at most 23 RGB16
+codes. Both controls and the upper green sites matched at all 252 centres.
+All four pairs matched at both four and eight pixels. With no gap the unchanged
+box control differed at 117 centres, so that comparison cannot isolate the
+effect of the strip. A statistic confined to the test box cannot explain
+the two-pixel result. The processing stage and the extent of the effect
+on photographs remain open questions.
+
 #### Testing the starting brightness on the R6
 
 A separate experiment reduced both reset and Contrast errors on the

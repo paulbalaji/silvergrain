@@ -57,12 +57,49 @@ class BlackStripTests(unittest.TestCase):
                         strip[np.tile(np.isin(sites, list(channels)), (4, 24))] = 64
                         np.testing.assert_array_equal(actual, expected)
 
+    def test_surround(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root) / "charts"
+            black_strips.generate(directory, surround=True)
+            self.assertEqual(len(list(directory.rglob("*.dng"))), 36)
+            base = black_strips.chart()
+            # Raw coordinates, including the two pixels outside the crop.
+            for y, x in [(1658, 1578), (562, 1954), (506, 18), (1610, 906), (122, 1954)]:
+                base[y:y+8, x:x+8] = 64
+            rows = {"flat": None, "below0": 34, "above0": 10, "below2": 36, "above2": 8,
+                    "below4": 38, "above4": 6, "below8": 42, "above8": 2}
+            with tifffile.TiffFile(directory / "flat/a.dng") as control:
+                tags = {t.code: t.value for t in control.pages[0].tags}
+            histograms = {}
+            for batch, row in rows.items():
+                for name in "abcd":
+                    path = directory / batch / f"{name}.dng"
+                    with self.subTest(batch=batch, name=name), tifffile.TiffFile(path) as image:
+                        page = image.pages[0]
+                        self.assertEqual({t.code: t.value for t in page.tags}, tags)
+                        actual = page.asarray()
+                        expected = base.copy()
+                        if row is not None:
+                            expected[row:row+16, 754:794] = np.tile([[124, 226], [226, 156]], (8, 20))
+                            # Only the top margin varies across non-flat surrounds.
+                            counts = np.bincount(actual[2:66].ravel())
+                            np.testing.assert_array_equal(counts, histograms.setdefault(name, counts))
+                        tile = expected[26:34, 770:778]
+                        if name == "b":
+                            tile[:] = 64
+                        elif name == "c":
+                            tile[::2, 1::2] = 64
+                        elif name == "d":
+                            tile[1::2, ::2] = 64
+                        np.testing.assert_array_equal(actual, expected)
+
     def test_existing_directory(self):
         with TemporaryDirectory() as root:
             directory = Path(root)
-            with self.assertRaises(FileExistsError):
-                black_strips.generate(directory)
-            self.assertEqual(list(directory.iterdir()), [])
+            for surround in (False, True):
+                with self.assertRaises(FileExistsError):
+                    black_strips.generate(directory, surround=surround)
+                self.assertEqual(list(directory.iterdir()), [])
 
 
 if __name__ == "__main__":
