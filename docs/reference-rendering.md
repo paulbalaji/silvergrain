@@ -478,6 +478,58 @@ This predicts q of 1.71986 and 1.58886 EV against 1.72237 and 1.54955 EV from Co
 
 The estimate has limits. On the original seven photos, using each camera’s own crop and black level, the largest pivot error was 0.334 EV on the α7 IV. On the two additional R6s, we simulated the power curve on archived app resets. We applied it to Standard in linear sRGB and added the resulting luminance change to the Monochrome reset. This beat holding zero on signed response RMS for all 12 registered edits. The +75 edits still failed the old build’s registration check. Across 2,296,224 sites, pooled RMS fell from 4.146 to 2.859 L\*, but mean output ΔE00 rose from 11.009 to 11.288. The app reset was already 13.7 L\* too bright. Check absolute output alongside the signed change.
 
+#### Measuring the iPhone Contrast pivot without edited exports
+
+For each [48 MP rear camera control](#compare-iphone-18-pro-linear-dngs),
+set `raw` to the DNG and `dcp` to its matching installed Adobe Standard
+profile. This offline probe prints one estimate of q in EV for both Looks.
+
+```sh
+.build/toolchain/bin/python-zig run Zig/iphone_contrast_probe.zig -Osafe -- "$raw" "$dcp"
+```
+
+Use the [as-shot camera transform](raw-profiles.md#render-an-iphone-18-pro-sdr-comparison)
+before clipping, exposure compensation, profile tables and tone curves.
+Normalize each linear ProPhoto component to its value at camera white,
+keeping green in 16-bit camera units. Form a brightness estimate B with
+weights 0.299, 0.587 and 0.114. In each of 47,628 disjoint 32 × 32 tiles,
+average √(B + 0.004 × 65535), square the mean and subtract the same
+offset. Floor at one code before taking the negative base-two logarithm.
+Use the EV percentiles and mean above. The probe rejects saturated green
+and coincident percentile endpoints.
+
+| Rear camera | 8 × 8 green q (EV) | Probe q (EV) | Color crossing (EV) | Monochrome crossing (EV) |
+| --- | ---: | ---: | ---: | ---: |
+| Main | 2.938943 | 2.948512 | 2.962701 | 2.962558 |
+| Ultra wide | 2.659655 | 2.693823 | 2.702755 | 2.702654 |
+| Telephoto | 2.588736 | 2.511373 | 2.497209 | 2.497100 |
+
+For the crossings, use the controlled settings and sample grid in
+[Contrast in Develop](#contrast-in-develop). At 0 EV export both Looks at
+Contrast 0, −100 and +100. Apply the Color crossing calculation to each
+Look separately. For the grayscale TIFFs use one channel and the inverse
+Monochrome point curve. Report −log₂(p). For ultra wide and telephoto,
+we exported the untouched import twice before applying settings. Both
+edits repeated exactly and the 0 EV resets matched previous independent
+exports. The main camera used an earlier sweep with repeated resets.
+
+All three originals came from one shoot and had been studied before.
+Across six crossings the mean absolute error fell from 0.0528 to
+0.0124 EV. The largest remaining error was 0.0143 EV. Linear
+interpolation between adjacent EV ranks is an approximation. Using
+the fifth tile from each end instead lowered the mean error to 0.0089 EV
+but raised the worst error to 0.0173 EV on the ultra wide.
+
+Check the edited image separately. Use the Monochrome equation above
+on each full-size reset at Contrast −100 and +100. Encode to ProPhoto
+RGB16 and compare each change in L* from its own reset with Lightroom’s
+change. Across 292,626,432 pixel edits, switching from green to the probe
+lowered motion RMS from 0.3814 to 0.0805 L* with Lightroom resets and
+from 0.4918 to 0.2926 L* with native resets. With the native main camera
+reset alone, motion RMS rose from 0.3324 to 0.3584 L*. At +100, main
+camera pixels with ΔE00 ≥ 3 rose from 2,089 to 4,294 and ultra wide
+from 1,954 to 2,655. The app’s Contrast control is unchanged.
+
 #### Does image size change the Contrast pivot?
 
 We saw a change between 2016 and 2048 pixels per side on synthetic
