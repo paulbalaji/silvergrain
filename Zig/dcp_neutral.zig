@@ -231,11 +231,26 @@ fn whiteXYZ(kelvin: f64, tint: f64) !Vector {
     return .{ 1.5 * u / v, 1, 2 / v - 0.5 * u / v - 5 };
 }
 
+pub fn sliderPosition(k: f64, tint: f64) [2]f64 {
+    return .{ std.math.clamp(k, 2000, 50000), std.math.clamp(tint, -150, 150) };
+}
+
+// Blend gains from the exact capture to the bounded white eight slider
+// steps away in the selected direction. Using one endpoint along each
+// ray keeps the first moves linear even for a nearly zero cone response.
+pub fn slider(shot: [2]f64, selected: [2]f64) struct { [2]f64, f64 } {
+    const k, const t = sliderPosition(shot[0], shot[1]);
+    const dk = selected[0] - k;
+    const dt = selected[1] - t;
+    const mix = @min(1, @sqrt(dk * dk / (25 * 25) + dt * dt) / 8);
+    const target = if (mix == 0 or mix == 1) selected else sliderPosition(k + dk / mix, t + dt / mix);
+    return .{ target, mix };
+}
+
 // A warm isotherm can cross Z = 0. Keep moving along the edge at the
 // requested X/Y instead of freezing every channel at the crossing.
 fn sliderXYZ(kelvin: f64, tint: f64) !Vector {
-    // The left slider endpoint may represent a warmer As Shot white.
-    if (!(kelvin >= 1e6 / lines[lines.len - 1][0] and kelvin <= 50000 and @abs(tint) <= 150)) return error.InvalidTemperature;
+    if (!(kelvin >= 2000 and kelvin <= 50000 and @abs(tint) <= 150)) return error.InvalidTemperature;
     var xyz = try whiteXYZ(kelvin, tint);
     xyz[2] = @max(0, xyz[2]);
     return xyz;
@@ -405,11 +420,11 @@ pub fn customToProPhoto(p: dcp.Profile, kelvin: f64, tint: f64) !Matrix {
     const camera = try boundedResponse(multiply(m, xyz));
     const peak = @max(camera[0], camera[1], camera[2]);
     for (&xyz) |*v| v.* /= peak;
-    return adaptWhite(m, try matrix.cameraWhite(camera), multiply(bradford_matrix, xyz));
+    const source = try boundedResponse(multiply(bradford_matrix, xyz));
+    return adaptWhite(m, try matrix.cameraWhite(camera), source);
 }
 
-fn adaptWhite(m: Matrix, white: Vector, cones: Vector) !Matrix {
-    const source = try boundedResponse(cones);
+fn adaptWhite(m: Matrix, white: Vector, source: Vector) !Matrix {
     const target = multiply(bradford_matrix, pcs_white);
 
     // Adapt inverse ColorMatrix to D50 in Bradford cone space. Scaling each
