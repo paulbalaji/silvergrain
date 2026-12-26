@@ -66,12 +66,12 @@ struct DetailPanel: View {
                 }.adjustmentGroup("Luminance Noise Reduction")
                 PanelRule(soft: true).padding(.vertical, 4)
                 VStack(spacing: 0) {
-                    amount("Color", \.chroma)
+                    amount("Colour", \.chroma)
                     DevelopSlider("Detail", value: $value.chromaDetail, range: 0...100, neutral: 50)
                         .available(when: value.chroma > 0)
                     DevelopSlider("Smoothness", value: $value.smoothness, range: 0...100, neutral: 50)
                         .available(when: value.chroma > 0)
-                }.adjustmentGroup("Color Noise Reduction")
+                }.adjustmentGroup("Colour Noise Reduction")
             }
         }
     }
@@ -108,7 +108,7 @@ struct LensPanel: View {
                     Text(lensName).lineLimit(2).truncationMode(.middle).help(lensName)
                         .padding(.leading, 67).padding(.bottom, 7)
                 } else {
-                    Label("No adjustable camera profile", systemImage: "info.circle").padding(.vertical, 9)
+                    Label("No lens profile to adjust", systemImage: "info.circle").padding(.vertical, 9)
                 }
             }
         }

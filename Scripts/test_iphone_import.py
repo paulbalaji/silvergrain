@@ -40,7 +40,7 @@ class IPhoneImportTests(unittest.TestCase):
                      ("--perturbed", self.output), (raw, self.output, "--perturbed")):
             with self.subTest(args=args):
                 self.assertIn(b"--iphone-import", self.reject(*args))
-        self.assertIn(b"Expected a supported linear iPhone 18 Pro DNG", self.reject(raw, self.output))
+        self.assertIn(b"Expected a supported 48 MP ProRAW DNG from an iPhone 18 Pro", self.reject(raw, self.output))
         self.assertIn(b"TIFF", self.reject(raw, self.output.with_suffix(".jpg")))
         self.output.write_bytes(b"keep")
         self.assertIn(b"already exists", self.reject(raw, self.output))
@@ -58,7 +58,7 @@ class IPhoneImportTests(unittest.TestCase):
             self.assertEqual(stream.read(2), b"\xff\xd9")
             stream.seek(end - 1)
             stream.write(b"\0")
-        self.assertIn(b"Could not render", self.reject(raw, self.output))
+        self.assertIn(b"The file may be damaged", self.reject(raw, self.output))
 
     @unittest.skipUnless(os.getenv("IPHONE_DNG"), "requires a rear iPhone 18 Pro linear DNG")
     def test_embedded_profile_errors_never_fall_back(self):
@@ -106,7 +106,7 @@ class IPhoneImportTests(unittest.TestCase):
                 stream.write(change)
                 stream.flush()
                 try:
-                    message = (b"Expected a supported linear iPhone 18 Pro DNG" if label == "profile name"
+                    message = (b"Expected a supported 48 MP ProRAW DNG from an iPhone 18 Pro" if label == "profile name"
                                else b"Invalid embedded profile")
                     self.assertIn(message, self.reject(raw, self.output))
                 finally:

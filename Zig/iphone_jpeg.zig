@@ -1,5 +1,5 @@
 // iPhone 18 Pro linear DNG tiles. Keep the three 10-bit codes in sensor
-// order for the DNG linearization table, before orientation or colour work.
+// order for the DNG linearisation table, before orientation or colour work.
 const std = @import("std");
 
 pub fn decode(bytes: []const u8, output: [][3]u16) !void {

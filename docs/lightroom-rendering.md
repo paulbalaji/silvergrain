@@ -66,7 +66,7 @@ python=.build/metrics-env/bin/python
 "$python" Scripts/synthetic_dng.py .build/tone/Right.dng --surround right-dark
 ```
 
-Use a disposable Lightroom catalogue with automatic XMP writing off. Set process version 15.4, Embedded profile, no creative look and As Shot WB. Reset the six tone controls to zero. Turn off sharpening, noise reduction, automatic chromatic aberration and lens correction. Keep the original framing and all other adjustments fixed. Record the settings read back from Lightroom separately. The comparison cannot verify slider positions from stripped TIFFs.
+Use a disposable Lightroom catalogue with automatic XMP writing off. Set process version 15.4, Embedded profile, no creative profile and As Shot WB. Reset the six tone controls to zero. Turn off sharpening, noise reduction, automatic chromatic aberration and lens correction. Keep the original framing and all other adjustments fixed. Record the settings read back from Lightroom separately. The comparison cannot verify slider positions from stripped TIFFs.
 
 For each row, start from that reset and export all three images to the named folder under `refs`. Use the original stems, for example `refs/start/Chart.tif`. Export uncompressed, full-size 16-bit sRGB TIFFs with the ICC profile, copyright only, no Develop XMP, output sharpening, watermark or post-processing.
 
@@ -105,7 +105,7 @@ Left and Right have identical RAW histograms. At the 5% patch, both Lightroom re
 
 ## Real-camera exposure
 
-For each uniquely named RAW, export Lightroom references to `start`, `plus`, `minus`, `plus2`, `minus2` and `end` beneath a reference directory. Use the original stem with a lowercase `.tif`. The two resets bracket +1, −1, +2 and −2 EV. Use the lossless settings above except for Adobe Standard with Adobe Color, As Shot and lens profile correction enabled. Verify settings independently. The comparison lists unsupported fields, including profile and creative look. Keep separate camera or profile groups for incompatible controls.
+For each uniquely named RAW, export Lightroom references to `start`, `plus`, `minus`, `plus2`, `minus2` and `end` beneath a reference directory. Use the original stem with a lowercase `.tif`. The two resets bracket +1, −1, +2 and −2 EV. Use the lossless settings above except for Adobe Standard with Adobe Color, As Shot and lens profile correction enabled. Verify settings independently. The comparison lists unsupported fields, including camera and creative profiles. Keep separate camera or profile groups for incompatible controls.
 
 ```sh
 .build/metrics-env/bin/python Scripts/exposure_sweep.py RAW Refs > .build/exposure.json

@@ -117,7 +117,7 @@ local function capture(photo, name, stage, settings, lensBase)
         assert(actual.Vibrance == nil and actual.Saturation == nil and not actual.AutoGrayscaleMix,
                'Unexpected colour controls in ' .. stage)
         for _, hue in ipairs({'Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple', 'Magenta'}) do
-            assert(actual['GrayMixer' .. hue] == 0, 'Unexpected gray mix in ' .. stage)
+            assert(actual['GrayMixer' .. hue] == 0, 'Unexpected grey mix in ' .. stage)
         end
     elseif isLook and colorLook then
         checkLook(actual, {Look = colorLook, ConvertToGrayscale = false})
@@ -242,7 +242,7 @@ local function run()
                 if isolateColorNoise then
                     settings.ColorNoiseReduction = 25
                     local colour = capture(photo, name, 'colour', settings)
-                    assert(capture(photo, name, 'colour_repeat') == colour, 'Color noise readback changed')
+                    assert(capture(photo, name, 'colour_repeat') == colour, 'Colour noise readback changed')
                     settings.ColorNoiseReduction = 0
                 end
                 if detailGrid then

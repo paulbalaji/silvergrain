@@ -23,7 +23,7 @@ _LINEAR = (np.arange(65536) / 65535) ** (_GAMMA / 256)
 
 
 def srgb8(rgb):
-    """Simulate clipped sRGB8 from ProPhoto RGB16 using D50 ICC colorants."""
+    """Simulate clipped sRGB8 from ProPhoto RGB16 using D50 ICC colourants."""
     profile = ImageCms.createProfile("sRGB")
     columns = (profile.red_colorant, profile.green_colorant, profile.blue_colorant)
     matrix = np.linalg.solve(np.array([c[0] for c in columns]).T, _XYZ)
@@ -110,7 +110,7 @@ def _linear(rgb):
 
 
 def y(rgb):
-    """Linear relative luminance, normalized to 1 at white."""
+    """Linear relative luminance, normalised to 1 at white."""
     return np.einsum("...c,c->...", _linear(rgb), _XYZ[1])
 
 

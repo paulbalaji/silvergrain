@@ -151,7 +151,7 @@ test "ZR controls require matched levels, gains and active even-power shading" {
     try std.testing.expectEqual([5]f64{ 1.0 / 16.0, 2.0 / 16.0, -3.0 / 16.0, 4.0 / 16.0, 3.0 / 8.0 }, input.vignette);
     try std.testing.expectError(error.InvalidDimensions, corrected(std.testing.allocator, &.{}, input.lens, input.vignette, .lossless));
 
-    // Disabled shading, unsupported order, odd powers, normalization and
+    // Disabled shading, unsupported order, odd powers, normalisation and
     // mismatched green or black levels must all reject the capture.
     for ([_]usize{ 54, 66, 78, 94, 110, 126, 134, 190, 212 }) |offset| {
         info[offset] ^= 1;

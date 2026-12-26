@@ -459,7 +459,7 @@ pub fn finishProjection(pixels: [][4]u16, width: usize, plus: bool) void {
             if (plus and d > 512) p[2] = @intCast(core.count);
         }
     }
-    // Red stays immutable while green receives the final gray.
+    // Red stays immutable while green receives the final grey.
     if (plus) {
         for (pixels, 0..) |*p, i| {
             if (p[2] != 0) p[1] = exposedGray(pixels, width, i);
@@ -474,7 +474,7 @@ fn linearGray(code: u16) f64 {
 
 // At +1 EV, add light in linear Y so the lift itself preserves contrast.
 // Halve the extra light in dense cores already lifted by both windows.
-// Pull isolated extrema toward the four neighbours, giving the inner
+// Pull isolated extrema towards the four neighbours, giving the inner
 // pair a quarter of the weight to soften single-site outliers.
 fn exposedGray(pixels: []const [4]u16, width: usize, i: usize) u16 {
     const px = pixels[i];
@@ -542,7 +542,7 @@ test "5D IV projection counts only in-frame sites as the window moves" {
     for (pixels) |px| try std.testing.expectEqual([4]u16{ 2040, 2040, 2040, 65535 }, px);
 }
 
-test "5D IV exposed gray halves the lift in dense patches and protects white" {
+test "5D IV exposed grey halves the lift in dense patches and protects white" {
     var pixels: [4][4]u16 = @splat(.{ 32768, 0, 4, 2048 });
     const y = linearGray(32768);
     try std.testing.expectEqual(scene.proPhoto(y + 1.0 / 128.0), exposedGray(&pixels, 2, 0));

@@ -131,7 +131,7 @@ fn finishRows(pixels: []Pixel, width: usize, table: []const f64, buffers: []box.
     }
 }
 
-test "phone monochrome keeps flat midtones and eases bright grays" {
+test "phone monochrome keeps flat midtones and eases bright greys" {
     const width = 65;
     for ([_]u16{ 0, 1, 20000, 35000, 60000, 65534, 65535 }) |code| {
         var frame: [width * 67]Pixel = @splat(.{ code, code, 0, 513 });
@@ -173,7 +173,7 @@ test "lossless Sony separates broad tone, fine hue and local contrast" {
     try std.testing.expectEqual(33, sonyLight(30, 38, 38, 0));
 }
 
-test "phone monochrome does not reverse a one-code gray step" {
+test "phone monochrome does not reverse a one-code grey step" {
     const width = 65;
     var frame: [width * 65]Pixel = undefined;
     for (&frame, 0..) |*p, i| {

@@ -335,7 +335,7 @@ pub fn q3Calibration(data: []const u8) !Q3Calibration {
         !try raw.matches(50714, &.{ 512, 512, 512, 512 }) or
         word(try raw.read(50717, 4, 1), order) != 16383 or
         (raw.find(50733) != null and word(try raw.read(50733, 4, 1), order) != 0)) return error.UnsupportedDng;
-    // No linearization table or horizontal/vertical black deltas.
+    // No linearisation table or horizontal/vertical black deltas.
     for ([_]u16{ 50712, 50715, 50716 }) |tag| if (raw.find(tag) != null) return error.UnsupportedDng;
     const op = try raw.read(51008, 7, 28);
     if (word(op[20..], .big) != 0 or word(op[24..], .big) != 0) return error.UnsupportedDng;

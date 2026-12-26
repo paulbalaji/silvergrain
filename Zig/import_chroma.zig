@@ -74,7 +74,7 @@ fn chroma(sample: Pixel, lightness: f64) Pair {
     return .{ sample[1] * scale, sample[2] * scale };
 }
 
-// Local linear chroma regression, regularised toward chromaticity
+// Local linear chroma regression, regularised towards chromaticity
 // preservation across lightness changes. Moments use L + 16.
 fn guide(mean: Pixel, second: Pixel, l: f64, prior: Pair, penalty: f64) Pair {
     const variance = @max(0, second[0] - mean[0] * mean[0]);

@@ -358,7 +358,7 @@ class MonoDetailTests(unittest.TestCase):
             mono_detail.render(self.source, self.output, linear=path)
         for invalid in (rgb[:-1], rgb + np.array([0, 1, 0], dtype=np.uint16)):
             tifffile.imwrite(path, invalid, photometric="rgb", iccprofile=self.icc, metadata=None)
-            with self.assertRaisesRegex(ValueError, "matching grayscale"):
+            with self.assertRaisesRegex(ValueError, "matching greyscale"):
                 mono_detail.render(self.source, self.output, replay=True, linear=path)
         self.assertFalse(self.output.exists())
 

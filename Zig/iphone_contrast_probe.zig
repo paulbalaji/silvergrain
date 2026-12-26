@@ -12,7 +12,7 @@ const side = 32;
 const shift = 0.004 * 65535;
 
 fn projection(forward: [9]f64, neutral: RGB) !RGB {
-    // Transform the basis without clipping, normalize each ProPhoto row by
+    // Transform the basis without clipping, normalise each ProPhoto row by
     // its white and restore green-relative camera units after cameraWhite.
     const white = try matrix.applyForward(forward, neutral, neutral);
     for (white) |v| if (v <= 0) return error.InvalidMatrix;

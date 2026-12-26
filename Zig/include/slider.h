@@ -69,7 +69,7 @@ int32_t sg_slider_layout(sg_slider_scale scale, double value, double width, sg_s
 int32_t sg_slider_tick(double width, uint32_t index, sg_slider_mark *out);
 
 // Borrow the immutable shader. The caller owns uniform_size bytes of output.
-// Stops are RGBA floats, count in colours. Zero selects the grayscale rail.
+// Stops are RGBA floats, count in colours. Zero selects the greyscale rail.
 const uint8_t *sg_slider_shader(size_t *length);
 size_t sg_slider_uniform_size(void);
 int32_t sg_slider_uniforms(sg_slider_scale scale, double value, double width, double height,

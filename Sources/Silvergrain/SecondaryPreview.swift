@@ -14,7 +14,7 @@ final class SecondaryPreview: NSObject, NSWindowDelegate {
                              styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
                              backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "Silvergrain · Secondary Preview"
+        window.title = "Silvergrain · Secondary Display"
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = .black
         window.minSize = NSSize(width: 240, height: 160)

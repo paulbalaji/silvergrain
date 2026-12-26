@@ -25,7 +25,7 @@ typedef struct {
 } sg_edit_groups;
 sg_edit_groups sg_standard_edit_groups(void);
 bool sg_sync_selection(sg_workspace workspace, bool active_selected);
-// White through black (0...5). Invalid preferences use medium gray (2).
+// White through black (0...5). Invalid preferences use medium grey (2).
 int32_t sg_canvas_shade(int32_t preference);
 double sg_canvas_white(sg_workspace state, int32_t preference);
 int32_t sg_next_rating(int32_t rating, int32_t step);

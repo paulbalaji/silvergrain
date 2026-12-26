@@ -18,7 +18,7 @@ struct SettingsPicker: View {
                         .frame(width: 72, height: 48).background(Color.stage).border(.black)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(syncing ? "Synchronize Settings" : "Copy Settings")
+                        Text(syncing ? "Synchronise Settings" : "Copy Settings")
                             .font(.system(size: 16, weight: .medium))
                         Text(source.name).truncationMode(.middle).foregroundStyle(.secondary)
                     }
@@ -81,7 +81,7 @@ struct SettingsPicker: View {
                         .help("Exclude lens corrections, transform, crop and rotation")
                     Spacer(minLength: 8)
                     Button("Cancel") { lib.cancelPresentation() }.keyboardShortcut(.cancelAction)
-                    Button(syncing ? "Synchronize" : "Copy") { lib.confirmSettings(groups) }
+                    Button(syncing ? "Synchronise" : "Copy") { lib.confirmSettings(groups) }
                         .buttonStyle(StudioButtonStyle(primary: true)).keyboardShortcut(.defaultAction)
                         .disabled(groups.isEmpty)
                 }

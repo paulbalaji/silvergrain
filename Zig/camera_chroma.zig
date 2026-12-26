@@ -229,7 +229,7 @@ pub fn smooth(input: []const Pixel, output: []Pixel, width: usize, top: usize, n
 const testing = std.testing;
 const unity: [3]f64 = @splat(1);
 
-test "partial windows and near-black regularization" {
+test "partial windows and near-black regularisation" {
     const input = [_]Pixel{ .{ 0, 0, 0 }, .{ 64, 64, 64 } };
     var out: [2]Pixel = undefined;
     try smooth(&input, &out, 2, 0, unity);

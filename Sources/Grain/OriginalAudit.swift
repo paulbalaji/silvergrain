@@ -6,7 +6,7 @@ package enum OriginalIssue: Sendable, Equatable {
     case offline, changed, unreadable
 }
 
-// This disposable index never authorizes a relink or export. Those operations
+// This disposable index never authorises a relink or export. Those operations
 // still verify the chosen bytes independently of the displayed status.
 package actor OriginalAudit {
     // A different volume can inherit the old device number after a remount.

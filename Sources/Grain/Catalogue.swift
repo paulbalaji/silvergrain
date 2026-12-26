@@ -38,7 +38,7 @@ package enum Crop: String, CaseIterable, Codable, Sendable {
     }
 }
 
-// Top-left normalized rectangle in the orientation shown by ImageIO, after
+// Top-left normalised rectangle in the orientation shown by ImageIO, after
 // straightening about its centre. Keep the framing independent of preview size.
 package struct CropFraming: Codable, Hashable, Sendable {
     package let rect: [Double]

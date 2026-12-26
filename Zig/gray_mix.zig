@@ -20,7 +20,7 @@ fn amount(values: [8]f64, angle: f64) f64 {
 fn shift(values: [8]f64, r: f64, g: f64, b: f64) f64 {
     const hi = @max(r, g, b);
     const chroma = hi - @min(r, g, b);
-    // Keep the whole interpolation cell along the gray diagonal unchanged.
+    // Keep the whole interpolation cell along the grey diagonal unchanged.
     if (chroma <= 1.0 / @as(f64, last)) return 0;
     const hue = if (hi == r)
         (g - b) * 60 / chroma + @as(f64, if (g < b) 360 else 0)
@@ -58,7 +58,7 @@ pub export fn sg_gray_mix_cube(
                 const rgb = @Vector(3, f64){
                     @floatFromInt(red), @floatFromInt(green), @floatFromInt(blue),
                 } / @as(@Vector(3, f64), @splat(last));
-                // Keep unity exact even when Core Image quantizes the cube.
+                // Keep unity exact even when Core Image quantises the cube.
                 // Red and green encode increases and decreases separately.
                 const gain = @max(0, @min(2, 1 + shift(values, rgb[0], rgb[1], rgb[2])));
                 const delta = gain * gain - 1;
@@ -73,7 +73,7 @@ pub export fn sg_gray_mix_cube(
     return 0;
 }
 
-test "gray mix is signed, cyclic and leaves neutrals and other hues intact" {
+test "grey mix is signed, cyclic and leaves neutrals and other hues intact" {
     const red = [8]f64{ 50, 0, 0, 0, 0, 0, 0, 0 };
     try std.testing.expect(shift(red, 0.7, 0.2, 0.2) > 0);
     try std.testing.expectEqual(0, shift(red, 0.2, 0.2, 0.7));
@@ -86,7 +86,7 @@ test "gray mix is signed, cyclic and leaves neutrals and other hues intact" {
     }
 }
 
-test "gray mix rejects malformed controls before writing the cube" {
+test "grey mix rejects malformed controls before writing the cube" {
     var values: [8]f64 = @splat(0);
     var output: [count]f32 = undefined;
     output[0] = -1;

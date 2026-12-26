@@ -56,7 +56,7 @@ fn optics(mm: u16, lens: []align(1) const u16) !Geometry {
 
     // Fit radial *displacement* in both channels with the same four
     // odd powers of radius. The table scale, one-sided limit and radius
-    // normalization are empirical, independent of focus and aperture.
+    // normalisation are empirical, independent of focus and aperture.
     var rows: [4][6]f64 = @splat(@splat(0));
     for (0..n) |i| {
         const radius = lens[522 + i];

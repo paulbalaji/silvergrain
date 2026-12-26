@@ -130,7 +130,7 @@ test "R6 relative preserves measured codes with the Canon level span and truncat
 fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, settings: Settings) !void {
     if (width < 2 or height < 2 or raw.len != output.len or
         raw.len % width != 0 or raw.len / width != height) return error.InvalidDimensions;
-    // All supported layouts normalize camera neutral to green.
+    // All supported layouts normalise camera neutral to green.
     if (neutral[1] != 1) return error.InvalidNeutral;
     for (neutral) |v| if (!(v >= 0.001 and v <= 1)) return error.InvalidNeutral;
     const src = @intFromPtr(raw.ptr);
@@ -581,7 +581,7 @@ inline fn excessEnergy(comptime levels: Levels, a: u16, b: u16) i64 {
 }
 
 // The usual colour-difference estimate fixes the colour versus green slope
-// at the camera neutral. On a resolved edge, blend toward the observed
+// at the camera neutral. On a resolved edge, blend towards the observed
 // slope only when the channels move together and green is bracketed.
 // The target lies between the two measured colours.
 inline fn slopeCorrection(comptime levels: Levels, a: [3]u16, b: [3]u16, green: i32, c: usize, n: f64) f64 {

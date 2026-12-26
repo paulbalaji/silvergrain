@@ -67,7 +67,7 @@ class Midtones(nn.Module):
 
 
 def _fit_midtones(base, samples):
-    # Optimizer steps replace arrays, so keep a separate parameter tree.
+    # Optimiser steps replace arrays, so keep a separate parameter tree.
     fine = Detail()
     fine.update(base.parameters())
     detail._fit(fine, samples, _paired, 47, 12, .00012, .000025, reflect=True)

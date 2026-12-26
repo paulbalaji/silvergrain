@@ -11,7 +11,7 @@ fn reconstruct(active: []u16, width: usize, height: usize, out: []Camera, neutra
         if (code.* > 16383) return error.InvalidSample;
         code.* = @min(code.*, white);
     }
-    // Specialize the Bayer kernel for the same pairs accepted by the parser.
+    // Specialise the Bayer kernel for the same pairs accepted by the parser.
     demosaic: {
         inline for (dng.levels) |pair| {
             if (black == pair[0] and white == pair[1]) {
@@ -109,7 +109,7 @@ test "GR III measured sites use the declared levels and truncate after scaling" 
     try std.testing.expectError(error.UnsupportedDng, reconstruct(&raw, 2, 2, &rgb, neutral, 64, 15355, .directional));
 }
 
-test "GR III crops in active coordinates before turning orientation 8 counterclockwise" {
+test "GR III crops in active coordinates before turning orientation 8 anticlockwise" {
     var active: [16 * 14]Camera = undefined;
     for (&active, 0..) |*pixel, i| pixel.* = .{ @intCast(i), 1, 2 };
     var upright: [6]Camera = undefined;

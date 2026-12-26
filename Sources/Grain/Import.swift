@@ -99,7 +99,7 @@ extension Imaging {
         guard renamex_np(temporary.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
             let code = errno
             if code == ENOTSUP {
-                throw Failure("This volume cannot publish files without replacing existing ones. Choose another destination.")
+                throw Failure("This drive cannot protect existing files from being replaced. Choose another destination.")
             }
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
@@ -228,7 +228,7 @@ extension Imaging {
         try pixels.withUnsafeMutableBytes { bytes in
             guard let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
                                     bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else {
-                throw Failure("Cannot allocate a focus preview.")
+                throw Failure("Could not measure sharpness.")
             }
             context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         }

@@ -119,7 +119,7 @@ pub fn parse(data: []const u8) !Input {
     const raw = try Ifd.init(data, .little, dng.word(children, .little));
     const preview = try Ifd.init(data, .little, dng.word(children[4..], .little));
     if (try long(preview, 254) != 1 or try long(raw, 254) != 0) return error.UnsupportedDng;
-    // Reject tiles, reordering, linearization, black deltas and opcodes.
+    // Reject tiles, reordering, linearisation, black deltas and opcodes.
     for (raw.rows) |*row| switch (dng.short(row, .little)) {
         254, 256...259, 262, 273, 277...279, 282...284, 296, 33421, 33422 => {},
         50711, 50713, 50714, 50717...50720, 50733, 50738, 50829 => {},

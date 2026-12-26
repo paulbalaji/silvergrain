@@ -198,7 +198,7 @@ int32_t sg_a7iv_sdr_noise(const uint8_t *bytes, size_t len, const uint8_t *profi
                           const uint8_t *table, size_t table_len, const uint8_t *points,
                           size_t points_len, bool perturbed);
 
-// True only for a recognized Nikon ZR NEF declaring required distortion correction.
+// True only for a recognised Nikon ZR NEF declaring required distortion correction.
 bool sg_nef_requires_warp(const uint8_t *bytes, size_t len);
 
 // Synchronous calls, no allocation and no retained pointers. Caller owns

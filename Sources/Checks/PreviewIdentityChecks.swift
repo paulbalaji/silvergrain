@@ -389,7 +389,7 @@ extension Checks {
         try expect(try matches(actual, expected), "RAW exposure keeps explicit zero sharpening")
         let colorXML = xml.replacingOccurrences(of: "Sharpness", with: "ColorNoiseReduction")
         try Data(colorXML.utf8).write(to: xmp)
-        guard let color = Preset.discover(in: [xmp]).presets.first else { throw Failure("Missing color noise preset.") }
+        guard let color = Preset.discover(in: [xmp]).presets.first else { throw Failure("Missing colour noise preset.") }
         var noColorNoise = neutral
         color.apply(to: &noColorNoise)
         var both = noColorNoise
@@ -399,7 +399,7 @@ extension Checks {
                 let fresh = try await rawReference(engine: engine, photo: frame, edge: edge,
                                                    disableSharpening: sharp, disableColorNoiseReduction: true)
                 let preview = try await engine.preview(frame, edge: edge)
-                try expect(try matches(preview, fresh), "zero RAW color noise at edge \(edge), zero sharpening \(sharp)")
+                try expect(try matches(preview, fresh), "zero RAW colour noise at edge \(edge), zero sharpening \(sharp)")
             }
         }
         let lumaXML = xml.replacingOccurrences(of: "Sharpness", with: "LuminanceSmoothing")
@@ -490,7 +490,7 @@ extension Checks {
         _ = try await cold.preview(unsharpened, edge: 2048)
         try expect(cold.cachedPreview(unsharpened, edge: 2048) == nil, "offline sharpening fallback stays uncached")
         _ = try await cold.preview(noColorNoise, edge: 512)
-        try expect(cold.cachedPreview(noColorNoise, edge: 512) == nil, "offline color noise fallback stays uncached")
+        try expect(cold.cachedPreview(noColorNoise, edge: 512) == nil, "offline colour noise fallback stays uncached")
         for edge in [2048, 512] {
             let fallback = try await cold.preview(edited, edge: edge)
             let before = try await cold.preview(edited, edge: edge, original: true)

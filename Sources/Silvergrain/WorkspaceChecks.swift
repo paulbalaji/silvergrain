@@ -38,7 +38,7 @@ import SwiftUI
         try checkDetailReset(root)
         print("PASS explicit RAW detail resets, Auto Sync, Undo and Redo")
         try checkMixers(root)
-        print("PASS Color Mixer and B&W Mix targets, profile changes and resets")
+        print("PASS Colour Mixer and B&W Mix targets, profile changes and resets")
         try checkSettings(root)
         print("PASS named subsets, selective Copy, Paste, Sync and Previous across cameras, Undo and Redo")
         try checkCrop(root)
@@ -306,33 +306,31 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     for photo in [cr3, r6] {
         lib.select(photo)
         guard lib.profileSelection?.id == photo.id, lib.profileSelection?.profileCamera == .r6,
-              lib.profileExportTitle == "Export R6 Mark III TIFF",
               lib.proRAWSelection == nil else { throw Failure("R6 Mark III \(photo.format) selection") }
     }
     lib.select(sony)
     guard lib.profileSelection?.id == sony.id, lib.profileSelection?.profileCamera == .a7iv,
-          lib.profileExportTitle == "Export Sony α7 IV TIFF",
           lib.proRAWSelection == nil else { throw Failure("Sony α7 IV selection at ISO 250") }
     lib.select(canon)
-    guard lib.profileSelection?.id == canon.id, lib.profileExportTitle == "Export 5D Mark IV TIFF",
+    guard lib.profileSelection?.id == canon.id, lib.profileSelection?.profileCamera == .canon5d4,
           lib.proRAWSelection == nil else { throw Failure("5D Mark IV selection") }
     lib.select(leica)
-    guard lib.profileSelection?.id == leica.id, lib.profileExportTitle == "Export Leica Q3 TIFF",
+    guard lib.profileSelection?.id == leica.id, lib.profileSelection?.profileCamera == .q3,
           lib.proRAWSelection == nil else { throw Failure("Leica Q3 selection") }
     lib.select(nikon)
-    guard lib.profileSelection?.id == nikon.id, lib.profileExportTitle == "Export Nikon ZR TIFF",
+    guard lib.profileSelection?.id == nikon.id, lib.profileSelection?.profileCamera == .zr,
           lib.proRAWSelection == nil else { throw Failure("Nikon ZR selection") }
     lib.selected.insert(ricoh.id)
     guard lib.profileSelection == nil else { throw Failure("Mixed camera selection") }
     lib.select(ricoh)
-    guard lib.profileExportTitle == "Export GR III TIFF" else { throw Failure("Ricoh export command") }
+    guard lib.profileSelection?.profileCamera == .gr3 else { throw Failure("Ricoh export command") }
     guard lib.profileSelection?.id == ricoh.id, lib.proRAWSelection == nil else { throw Failure("GR III selection") }
     lib.selected.insert(other.id)
     guard lib.profileSelection == nil else { throw Failure("Multiple GR III selection") }
     lib.select(other)
     guard lib.profileSelection == nil else { throw Failure("GR IIIx selected for GR III export") }
     lib.select(first)
-    guard lib.profileSelection?.id == first.id, lib.profileExportTitle == "Export iPhone TIFF",
+    guard lib.profileSelection?.id == first.id, lib.profileSelection?.profileCamera == .iphone,
           lib.proRAWSelection?.id == first.id else { throw Failure("iPhone TIFF selection") }
     lib.selected.insert(jpeg.id)
     guard lib.profileSelection == nil, lib.proRAWSelection == nil else { throw Failure("Multiple iPhone selection") }
@@ -476,7 +474,7 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     lib.send(.develop)
     let colour = Inspector(lib: lib, photo: first).colourEdits
     let scale = SliderScale(-100...100, digits: 0)
-    let hsl = AdjustmentTarget(name: "Color Mixer/Color Mixer Luminance/Blue",
+    let hsl = AdjustmentTarget(name: "Colour Mixer/Colour Mixer Luminance/Blue",
                                value: colour.mixer.channel("Blue").luminance, scale: scale)
     let gray = AdjustmentTarget(name: "B&W Mix/Blue", value: colour.grayBand("Blue"), scale: scale)
     func step(_ target: AdjustmentTarget, _ direction: Int) {

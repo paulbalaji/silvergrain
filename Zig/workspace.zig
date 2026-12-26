@@ -232,7 +232,7 @@ test "panel visibility and photo navigation remain bounded" {
     try std.testing.expect(!sg_sync_selection(state, false) and sg_sync_selection(state, true));
 }
 
-test "canvas shades apply to Develop and Loupe and invalid preferences use medium gray" {
+test "canvas shades apply to Develop and Loupe and invalid preferences use medium grey" {
     for ([_]f64{ 1.0, 0.75, 0.54, 0.35, 0.18, 0.0 }, 0..) |white, index| {
         const preference: i32 = @intCast(index);
         try std.testing.expectEqual(preference, sg_canvas_shade(preference));
