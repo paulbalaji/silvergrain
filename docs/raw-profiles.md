@@ -2609,6 +2609,26 @@ the denominators. Colour `mae` averages the length of the difference
 between the two vectors over the band's `pairs`. These distances use
 Lab units. The ΔE00 pass criteria are unchanged.
 
+### Check display gradients near clipping
+
+The `--gradients` report also includes `srgb8_gradients`. It simulates
+an SDR display by converting linear ProPhoto RGB to linear sRGB with
+D50 ICC colourants, clipping to the unit cube and applying the sRGB
+transfer curve. Round once to 8 bits. These values describe the
+simulation only. They do not measure an actual monitor.
+
+For each `spacing` of 1 or 4 pixels, compare signed code changes from
+each pixel to the pixel that far right or down. Use the original grid
+at both spacings. Count each pair once. Divide `ge8` by `pairs` to get
+the fraction where the signed change differs from Lightroom by at
+least eight codes in any channel.
+
+The `zero` and `max` lists repeat both counts for red, green and blue
+in that order. A pair belongs to a subset if either reference pixel
+has code 0 or 255 respectively in that channel. The error may be in
+another channel. Subsets overlap. Use each subset's own denominator
+and skip empty subsets.
+
 ### Check coherent colour edges
 
 Use this diagnostic alongside `--gradients` when denoising changes
@@ -10636,10 +10656,12 @@ Keep this correction experimental. It needs two renders and a
 per-pixel model. On the second Q4 reference, 72,800,459 adjacent
 pairs with brighter reference endpoint Y at least 0.125 had 5,459
 additional missed luminance edges and 1,751 more spurious colour edges.
-On Q5 we separately checked signed display gradients. Across
-120,621,584 pairs, those with maximum channel error of at least
-eight sRGB8 levels fell from 72,239 to 69,753. Among pairs touching
-a reference red value of zero, the count rose by 496.
+The [display gradient report](#check-display-gradients-near-clipping)
+shows where the Q5 correction regressed. Across 120,621,584 adjacent
+pairs, `ge8` fell from 72,239 to 69,753. Among the 325,198 pairs
+touching a reference red code of zero, it rose from 727 to 1,223.
+At four pixels the red-zero count rose from 3,193 to 4,152 errors
+across 341,530 pairs.
 
 ### Replay Q3 detail residuals
 

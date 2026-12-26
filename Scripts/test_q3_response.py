@@ -69,6 +69,15 @@ class ResponseTests(unittest.TestCase):
         self.assertGreater(np.ptp(expected), 0)
         np.testing.assert_allclose(actual, expected, atol=1e-4, rtol=1e-5)
 
+    def test_exact_replay_score_includes_display_pairs(self):
+        rows = response._score(self.f, self.f)["srgb8_gradients"]
+        h, w = self.f.shape[:2]
+        self.assertEqual([row["spacing"] for row in rows], [1, 4])
+        for row in rows:
+            d = row["spacing"]
+            self.assertEqual(row["pairs"], h * (w - d) + (h - d) * w)
+            self.assertEqual(row["ge8"], 0)
+
     def test_import_id_ignores_alpha_and_hashes_last_partial_chunk(self):
         rgba = np.arange(129 * 4, dtype=np.uint16).reshape(129, 1, 4)
         rgb = rgba[..., :3]

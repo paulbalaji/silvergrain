@@ -163,6 +163,34 @@ def _gradients(candidate, reference, block=1):
     return result
 
 
+def _display_gradients(candidate, reference):
+    """Count large errors in signed sRGB8 differences on right/down pairs."""
+    def counts():
+        return dict(pairs=0, ge8=0)
+
+    report = [dict(spacing=d, **counts(), zero=[counts() for _ in range(3)],
+                   max=[counts() for _ in range(3)]) for d in (1, 4)]
+    for top in range(0, len(reference), 128):
+        strip = slice(top, top + 128 + 4)
+        target = prophoto.srgb8(reference[strip])
+        residual = prophoto.srgb8(candidate[strip]).astype(np.int16) - target
+        for row in report:
+            d = row["spacing"]
+            # Own a pair by its first pixel. Only down pairs need the halo.
+            down = min(128, max(0, len(target) - d))
+            for start, end in ((np.s_[:128, :-d], np.s_[:128, d:]),
+                               (np.s_[:down], np.s_[d:d+down])):
+                bad = np.max(np.abs(residual[end] - residual[start]), axis=2) >= 8
+                row["pairs"] += bad.size
+                row["ge8"] += np.count_nonzero(bad)
+                for bound, channels in ((0, row["zero"]), (255, row["max"])):
+                    for c, counts_at_bound in enumerate(channels):
+                        mask = (target[start][..., c] == bound) | (target[end][..., c] == bound)
+                        counts_at_bound["pairs"] += np.count_nonzero(mask)
+                        counts_at_bound["ge8"] += np.count_nonzero(mask & bad)
+    return report
+
+
 def aligned(tiles):
     return len(tiles) == 9 and all(
         t["status"] == "ok" and t["dx"] == t["dy"] == 0 for t in tiles)
@@ -193,6 +221,7 @@ def score(candidate, reference, repeat, *, gradients=False):
     row, endpoints = _measure(a, b)
     report.update(metrics=row, passed=_passes(row), endpoint_channels=endpoints)
     if gradients:
+        report["srgb8_gradients"] = _display_gradients(a, b)
         report["gradients"] = _gradients(a, b)
         report["gradients_4x4"] = _gradients(a, b, block=4)
     return report
@@ -203,7 +232,7 @@ def main(argv=None):
     for name in ("candidate", "reference", "repeat"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--gradients", action="store_true",
-                        help="Report luminance and colour edge errors at pixel and 4x4 scales")
+                        help="Report pixel and 4x4 edge errors and signed sRGB8 errors at 1 and 4 pixels")
     args = parser.parse_args(argv)
     try:
         report = score(args.candidate, args.reference, args.repeat, gradients=args.gradients)

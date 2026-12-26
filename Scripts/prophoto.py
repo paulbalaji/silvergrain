@@ -22,6 +22,16 @@ _GAMMA = 461
 _LINEAR = (np.arange(65536) / 65535) ** (_GAMMA / 256)
 
 
+def srgb8(rgb):
+    """Simulate clipped sRGB8 from ProPhoto RGB16 using D50 ICC colorants."""
+    profile = ImageCms.createProfile("sRGB")
+    columns = (profile.red_colorant, profile.green_colorant, profile.blue_colorant)
+    matrix = np.linalg.solve(np.array([c[0] for c in columns]).T, _XYZ)
+    linear = np.clip(np.einsum("...c,dc->...d", _linear(rgb), matrix), 0, 1)
+    encoded = np.where(linear <= .0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - .055)
+    return np.rint(encoded * 255).astype(np.uint8)
+
+
 def _validate(icc):
     if not icc or len(icc) < 132 or int.from_bytes(icc[:4], "big") != len(icc):
         raise ValueError("Missing or invalid ICC profile")

@@ -216,7 +216,8 @@ def _inputs(paths):
 def _score(image, target):
     row, ends = reference_score._measure(image, target)
     return dict(metrics=row, passed=reference_score._passes(row), endpoint_channels=ends,
-                gradients=reference_score._gradients(image, target))
+                gradients=reference_score._gradients(image, target),
+                srgb8_gradients=reference_score._display_gradients(image, target))
 
 
 def _import_id(image):

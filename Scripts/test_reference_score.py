@@ -58,6 +58,11 @@ class ReferenceScoreTests(unittest.TestCase):
         report = self.run_cli(0, "--gradients")
         bands = report.pop("gradients")
         pooled = report.pop("gradients_4x4")
+        display = report.pop("srgb8_gradients")
+        self.assertEqual([(r["spacing"], r["pairs"], r["ge8"]) for r in display], [
+            (1, 218 * 235 + 219 * 234, 0),
+            (4, 215 * 235 + 219 * 231, 0),
+        ])
         self.assertEqual(sum(b["pairs"] for b in pooled), 53 * 58 + 54 * 57)
         self.assertTrue(all(b["mae"] == b["colour"]["mae"] == 0 for b in pooled if b["pairs"]))
         self.assertEqual(plain, report)
@@ -68,6 +73,60 @@ class ReferenceScoreTests(unittest.TestCase):
         failed = self.run_cli(2, "--gradients")
         self.assertNotIn("gradients", failed)
         self.assertNotIn("gradients_4x4", failed)
+        self.assertNotIn("srgb8_gradients", failed)
+
+    def test_display_gradients_signed_threshold_and_empty_spacing(self):
+        # Neutral codes 104, 100, 103 against 100, 104, 100 give errors 8 and 7.
+        src = np.repeat(np.array([[21857, 20875, 21610]], np.uint16)[..., None], 3, axis=2)
+        ref = src[:, [1, 0, 1]]
+        near, far = scorer._display_gradients(src, ref)
+        self.assertEqual((near["pairs"], near["ge8"]), (2, 1))
+        empty = [{"pairs": 0, "ge8": 0}] * 3
+        self.assertEqual(far, dict(spacing=4, pairs=0, ge8=0, zero=empty, max=empty))
+
+    def test_srgb8_mixed_colours(self):
+        # D50 ROMM to D50-adapted sRGB, then encode once at eight bits.
+        rgb = np.array([[[23000, 30000, 36000], [47000, 33000, 25000]]], dtype=">u2")
+        actual = scorer.prophoto.srgb8(rgb)
+        self.assertEqual(actual.dtype, np.uint8)
+        np.testing.assert_array_equal(actual, [[[45, 141, 161], [238, 132, 110]]])
+
+    def test_display_gradients_count_clipped_reference_primaries_once_per_pair(self):
+        # Red, red, green clips to sRGB primaries. Only the second pair differs.
+        ref = np.array([[[65535, 0, 0], [65535, 0, 0], [0, 65535, 0]]], np.uint16)
+        near, _ = scorer._display_gradients(ref[:, [0, 0, 0]], ref)
+        both = dict(pairs=2, ge8=1)
+        second = dict(pairs=1, ge8=1)
+        self.assertEqual(near["zero"], [second, both, both])
+        self.assertEqual(near["max"], [both, second, dict(pairs=0, ge8=0)])
+
+    def test_display_gradients_match_individual_pairs_across_strips(self):
+        ref = np.random.default_rng(81).integers(0, 65536, (133, 7, 3), dtype=np.uint16)
+        src = ref.copy()
+        src[::3] = ref[::3, ::-1]
+        ref[127:129, 0] = (0, 65535, 0), (65535, 0, 65535)
+        src[127:129, 0] = ref[127:129, 0][::-1]
+        a, b = (scorer.prophoto.srgb8(x).astype(int) for x in (src, ref))
+        expected = []
+        for d in (1, 4):
+            row = dict(spacing=d, pairs=0, ge8=0)
+            for key in ("zero", "max"):
+                row[key] = [dict(pairs=0, ge8=0) for _ in range(3)]
+            for i, j in np.ndindex(ref.shape[:2]):
+                for y, x in ((i + d, j), (i, j + d)):
+                    if y >= ref.shape[0] or x >= ref.shape[1]:
+                        continue
+                    error = (a[y, x] - a[i, j]) - (b[y, x] - b[i, j])
+                    hit = int(max(abs(error)) >= 8)
+                    row["pairs"] += 1
+                    row["ge8"] += hit
+                    for key, value in (("zero", 0), ("max", 255)):
+                        for channel, counts in enumerate(row[key]):
+                            if value in (b[i, j, channel], b[y, x, channel]):
+                                counts["pairs"] += 1
+                                counts["ge8"] += hit
+            expected.append(row)
+        self.assertEqual(scorer._display_gradients(src, ref), expected)
 
     def test_block_edges_cross_strips_and_ignore_partial_blocks(self):
         rng = np.random.default_rng(53)
