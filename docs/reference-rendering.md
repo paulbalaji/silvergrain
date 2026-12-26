@@ -508,9 +508,9 @@ in the upper margin. Coordinates start at zero in the default crop.
 | 2048 × 2048, two rows | 1.08973 | 2.08636 | 2.54418 |
 
 Both sizes devote 1/256 of the crop to black squares. Moving the
-first square eight sites on both axes changed q by less than 0.00002 EV
-on the smaller chart and by 1.45445 EV on the larger one. A fixed
-eight-pixel grid cannot explain both.
+whole lattice eight sites on both axes changed q by less than 0.00002 EV
+on the smaller chart and by 1.45445 EV on the larger one. The response
+therefore depends on more than position within an eight-site period.
 
 The other three batches use a single row starting at (24, 24).
 In the steps batch q stayed between 1.054 and 1.065 EV at 1280, 1536,
@@ -521,13 +521,16 @@ including both orientations of 2048 × 1024 and 2304 × 1920, plus
 3072 × 1280. This supports a change with the longer edge. The 2048 × 1024 pair
 has fewer pixels than the 2016 × 2016 square and the same short
 edge as the 1024 × 1024 square. Exclude 4096 × 1024 because seven of
-its 18 registration tiles failed. The default grid passed all 378 tiles
-on the other 17 files in these three batches.
+its 18 registration tiles failed. On the other 17 files in phase,
+steps and rectangles, all 306 within-file tiles passed. The phase
+batch also passed all 72 cross-file tiles at matching dimensions.
 
 The longside batch repeated the test on either side of two boundaries.
 All 108 registration tiles passed. The change also appears in portrait
 orientation. The last pair changes height by 64 sites, the others
-change width by 32.
+change width by 32. The fraction of black sites also varies. The
+first two pairs go from 31 to 32 squares and from 63 to 64 squares.
+The portrait pair keeps all 26 squares in place.
 
 | Default crop | q (EV) | Larger crop | q (EV) | Change (EV) |
 | --- | ---: | --- | ---: | ---: |
@@ -536,8 +539,10 @@ change width by 32.
 | 1664 × 4064 | 2.51863 | 1664 × 4128 | 2.81662 | +0.29800 |
 
 This result does not establish a sampling rule for photographs.
-On seven public files, switching the green average from 8 × 8 to
-16 × 16 increased mean absolute q error from 0.0499 to 0.0539 EV.
+On seven public files we compared RAW estimates against q from Adobe
+Color. We used complete boxes starting at the default crop origin.
+Switching the green average from 8 × 8 to 16 × 16 increased mean
+absolute q error from 0.0499 to 0.0539 EV.
 Both estimates substituted the highest white-balanced channel mean
 when the green mean reached sensor white. On four additional R6 files
 the error fell from 0.0312 to 0.0185 EV.
