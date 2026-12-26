@@ -7232,9 +7232,10 @@ native Monochrome command does not apply this trial.
 
 Full-size GR III neutral, Adobe Color and Adobe Monochrome profile
 renders now estimate missing green at red sites using the As Shot
-red neutral. The camera's measured samples stay fixed. Import Detail
-and the offline import and Monochrome replays keep their previous
-interpolation. Their later corrections were calibrated on that green plane.
+red neutral. The camera's measured samples stay fixed. The ISO 500
+detail option and the offline import and Monochrome replays keep
+their previous interpolation. For ordinary imports see the
+[sharpening comparison](#rebalance-gr-iii-sharpening-after-interpolation).
 
 The green neighbours sit one pixel away. Red samples along the same
 axes are two pixels away. For a smooth quadratic signal, the second
@@ -7341,6 +7342,44 @@ their Lightroom repeats within the batch. Seven passed. All 72
 required tiles aligned, as did 614 of 616 additional tiles. Sample
 17 missed at mean ΔE00 1.11910 and p95 3.38184. The two original ISO
 500 misses remained.
+
+#### Rebalance GR III sharpening after interpolation
+
+For ordinary Adobe Color imports at ISO 100 to 400 with the 0 EV
+highlight curve, the renderer now uses the same red-site green
+estimate as the controlled profile. It also halves the contribution
+of the red-green colour difference (Δa*) to the final lightness
+correction at each Bayer phase. On Photography Blog sample 24, changing
+interpolation alone added 35,023 reversed luminance gradients.
+Halving the Δa* contribution as well removed 70,057 relative to the
+previous renderer. Samples 24 and 34 informed the choice.
+
+We used 32 public 24 MP originals at ISO 100 to 400. We compared
+both renders of each photo to the same repeated untouched import
+in Lightroom Classic 16.1, process 15.4, with sharpening 40 and
+colour noise reduction 25. The Lightroom output for seven of the
+32 differed from earlier batches. Both columns below use the
+matched reference for each comparison.
+
+| GR III import, 768 million pixels | Before | After |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.663934 | 0.658717 |
+| Mean frame p95 ΔE00 | 1.722749 | 1.710825 |
+| Pixels with ΔE00 ≥ 3 | 7,008,075 | 6,880,113 |
+| Pixels with ΔE00 ≥ 10 | 66,776 | 66,335 |
+| Linear Y SSIM | 0.997349 | 0.997461 |
+| Reversed luminance gradients | 19,778,391 | 18,275,494 |
+| Missed chroma gradients | 1,711,086 | 1,691,046 |
+
+Mean ΔE00, p95 and Y SSIM improved on all 32 photos. Samples 28,
+37 and 42 gained 211, 190 and 22 pixels at ΔE00 ≥ 3. Samples 12,
+28, 37 and 42 each gained one or two at ΔE00 ≥ 10. Across the set,
+channel disagreements at zero increased by 593 and those at 65,535
+fell by 92. On sample 17, 619 of the 672 pixels with a new
+black-channel disagreement stayed identical in an 8-bit sRGB
+simulation. The rest moved by one code. Both ISO 500 controls retained their previous RGB16
+values in ordinary, detail and replay modes. All 34 ordinary
+imports passed the frame checks before and after this change.
 
 #### Compare GR III imports at ISO 100 to 400
 
@@ -10079,12 +10118,93 @@ where Lightroom linear Y was at least 0.9375 rose from 9,272 to
 9,512. All 153 standard registration tiles aligned. A denser check
 found three unreliable tiles and no shifts.
 
+#### Check red-site green interpolation on the Q3
+
+At ISO 100 to 500 with Adobe Standard v2, the Q3 renderer estimates
+missing green at red sites with a minimum relative exponent of ¼.
+This applies to controlled Adobe Color and Adobe Monochrome, ordinary
+Adobe Color import, the detail export and both import pair modes.
+The neutral render without a Look, calibrated Monochrome replay
+and higher sensitivities keep the earlier reconstruction.
+
+The green neighbours are one pixel from the centre. The red neighbours
+are two pixels away. For a smooth quadratic signal, the curvature
+contribution at half the distance is one quarter as large. On
+low-contrast axes the renderer applies that relationship to the
+ratio of the central red sample to its neighbours. It keeps the
+previous exponent when half the red neutral already exceeds ¼.
+The estimate at blue sites and all measured samples stay unchanged.
+
+We initially tried ¼ in both directions. Only Q5 had a red neutral
+above 0.5. Decreasing the exponent there raised the count of pixels
+at ΔE00 ≥ 3 by 614 in controlled Color and 166 in ordinary import.
+Monochrome mean error rose too. That result motivated the lower
+bound. Q5 keeps its original pixels and supplies no independent
+evidence for warmer lighting.
+
+We compared 17 public 60 MP photos from two shoots, ISO 100 to 500,
+against repeated Lightroom Classic 16.1 exports at 0 EV with process
+15.4. These photos informed development. Each table covers 1,025,418,240
+pixels. The controlled exports had sharpening and colour noise reduction
+set to zero. Untouched imports used 40 and 25. Three controlled
+Color manifests recorded the Look file hash. The older fourteen
+identified Adobe Color by name. Each photo contributes equally to
+the mean and the average frame p95.
+
+We rendered all 17 photos with the old exponent and with a fixed
+quarter. The after column uses the old output for Q5 and a quarter
+for the other 16, as selected by the new lower bound. We checked
+the final renderer against those outputs at full resolution on
+C, D and Q5 for both controlled Looks and C, X2 and Q5 for import.
+The RGB16 pixels matched exactly.
+
+| Controlled Adobe Color | Before | After |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.630382 | 0.623501 |
+| Mean frame p95 ΔE00 | 1.862829 | 1.842683 |
+| Pixels with ΔE00 ≥ 3 | 15,637,869 | 15,094,307 |
+| Pixels with ΔE00 ≥ 10 | 180,155 | 171,387 |
+| Linear Y SSIM | 0.999474 | 0.999489 |
+
+| Controlled Adobe Monochrome | Before | After |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.448519 | 0.447961 |
+| Mean frame p95 ΔE00 | 1.457618 | 1.456074 |
+| Pixels with ΔE00 ≥ 3 | 5,981,044 | 5,963,753 |
+| Pixels with ΔE00 ≥ 10 | 1,864 | 1,850 |
+| Linear Y SSIM | 0.997339 | 0.997353 |
+
+| Untouched Adobe Color import | Before | After |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.712297 | 0.709192 |
+| Mean frame p95 ΔE00 | 1.984044 | 1.973797 |
+| Pixels with ΔE00 ≥ 3 | 18,504,651 | 18,147,806 |
+| Pixels with ΔE00 ≥ 10 | 132,254 | 127,406 |
+| Linear Y SSIM | 0.998066 | 0.998106 |
+
+All 17 controlled renders in each Look passed the frame checks
+before and after the change. Mean and p95 improved on all 16
+changed Color frames. The count at ΔE00 ≥ 3 fell by 543,562.
+There were more such errors in the highlights of B, F and Q8.
+Monochrome mean and p95 improved on
+15 photos and rose slightly on Q7. Q7 and Q8 gained 102 and 32
+pixels at ΔE00 ≥ 3. Three other photos gained one pixel each at
+ΔE00 ≥ 10. Luminance gradient RMS error fell on all 16 changed
+Monochrome renders.
+
+The same 15 untouched imports passed both times. D still exceeded
+both the mean and p95 limits at 1.00727 and 3.23775. Q4 still
+exceeded the mean limit at 1.12674. Reversed luminance gradients
+fell by 358,790. Missed chroma gradients rose from 3,611,857 to
+3,618,568, with increases on twelve photos. The two additional
+reference batches for Q2 and Q4 are excluded from these totals.
+
 ### Replay Q3 detail residuals
 
 This offline experiment keeps the normal low-ISO correction as a starting
 point. For a full-size Leica Q3 DNG at ISO 100 to 500, add `--with-detail`
 to the pair command. A single decode produces three ProPhoto RGB16 TIFFs.
-The usual `native.tif` and `plain.tif` are unchanged. The additional
+Adding this option leaves `native.tif` and `plain.tif` unchanged. The additional
 `detail.tif` matches `--q3-import` with Adobe Standard v2 and Adobe Color.
 Use a new folder for each exposure. Regenerate all three files together
 when the import renderer changes. Models trained on earlier detail files
@@ -10218,8 +10338,11 @@ Scripts/zig.sh render -- --q3-import-pair "$raw" "$dcp" "$dir" "$color_xmp"
 The two full-size ProPhoto RGB16 TIFFs share sensor reconstruction,
 lens correction, black estimation and the fitted tone response.
 `native.tif` is the sharpened import before the final detail pass.
-Use this file to reproduce the earlier native comparisons and as the
-first replay input. `plain.tif` applies the Look before
+Use this file as the first replay input. The red-site green change
+affects both inputs. Regenerate pairs together and recheck previously
+fitted weights before using them with the new reconstruction.
+Use revision `a1ab61a` to reproduce the preceding low-ISO pair.
+`plain.tif` applies the Look before
 colour noise reduction and skips sharpening. The controlled SDR command
 has a separate colour detail pass and cannot replace the plain input.
 The command expects a new directory. If writing fails, discard any
