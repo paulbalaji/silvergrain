@@ -599,6 +599,49 @@ Both estimates substituted the highest white-balanced channel mean
 when the green mean reached sensor white. On four additional R6 files
 the error fell from 0.0312 to 0.0185 EV.
 
+#### Does moving the same highlights change Contrast?
+
+Yes. On a synthetic Q3 mosaic, splitting a bright stripe into isolated
+cells lowered the estimated Monochrome pivot by 0.565 EV. The arrays
+have identical histograms in each of the four Bayer planes. Mirroring a
+diagonal pair also changed the pivot, even inside the same 2 × 2 cells.
+
+Use a Q3 DNG for camera identity and calibration only. From the repository
+root, generate the three batches in a new directory.
+
+```sh
+.build/metrics-env/bin/python Scripts/contrast_neighbors.py "$raw" neighbors
+```
+
+Import each of `shapes`, `adjacent` and `shifted` in a–f order using
+the [scale chart settings](#does-image-size-change-the-contrast-pivot).
+Use a separate catalogue photo for each arm. Fit q from the 196 patch
+centres at x and y = 96 + 64i, i = 0 through 13, using Monochrome
+Contrast −100 and the matching reset. Each chart has 30 bright 8 × 8
+cells in the upper margin of the 1024 × 1024 default crop. Coordinates
+below count cells from the top left of the crop, starting at zero.
+
+| Arm | Shapes | q (EV) | Adjacent | q (EV) | Shift from adjacent | q (EV) |
+| --- | --- | ---: | --- | ---: | --- | ---: |
+| a | 1 × 30 | 3.37566 | Horizontal | 3.37554 | a left one | 3.37554 |
+| b | 2 × 15 | 3.37716 | Vertical | 3.37553 | b down one | 3.37553 |
+| c | 5 × 6 | 3.37608 | Down right | 3.37390 | c left one | 3.37390 |
+| d | 30 singles | 2.81074 | Down left | 2.81075 | d left one | 2.81073 |
+| e | 3 × 10 | 3.37724 | Horizontal, one-cell gap | 2.81072 | c left one and down one | 3.37391 |
+| f | 15 horizontal pairs | 3.37551 | Vertical, one-cell gap | 2.81074 | d left one and down one | 2.81076 |
+
+All 54 repeat pairs matched pixel for pixel. The 540 registration tiles
+passed. The three comparisons below rule out any fixed additive weighting
+of the bright cells followed by a monotone response in a common direction.
+
+Let R₂, R₃ and R₄ be the sums of the weights in rows 2, 3 and 4 at
+columns 6 + 8i for i = 0 through 14. Choose the sign so greater scores
+mean greater q. In `adjacent`, a above d requires R₂ > R₃ and b above f
+requires R₃ > R₄. In `shifted`, e above d requires R₄ > R₂. The other
+bright cells cancel in each comparison. These inequalities cannot all
+hold. A spatial operation before metering could explain the result.
+The experiment does not establish its form or spatial extent.
+
 #### Which columns count at the right edge?
 
 Use a new directory and the same Q3 calibration source, catalogue, export

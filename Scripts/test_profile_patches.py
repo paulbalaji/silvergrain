@@ -9,9 +9,11 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import contrast_boundary, contrast_scale, mono_surround, profile_patches as patches, warp_controls
+    from . import contrast_boundary, contrast_neighbors, contrast_scale, mono_surround
+    from . import profile_patches as patches, warp_controls
 else:
     import contrast_boundary
+    import contrast_neighbors
     import contrast_scale
     import mono_surround
     import profile_patches as patches
@@ -121,6 +123,51 @@ class PatchTests(unittest.TestCase):
                     grid = samples.copy()
                     self.assertEqual(len(np.unique(grid[:, 0, :, 1])), 196)
                 np.testing.assert_array_equal(samples, grid)
+
+    def test_contrast_neighbors_moves_only_thirty_bright_cells(self):
+        root = self.root / "neighbors"
+        contrast_neighbors.generate(root, self.source)
+        with self.assertRaises(FileExistsError):
+            contrast_neighbors.generate(root, self.source)
+
+        # Row, column in crop cells and a repeating pattern of bright cells.
+        shapes = [(3, 47, ["#" * 30]), (2, 55, ["#" * 15] * 2), (1, 59, ["######"] * 5),
+                  (3, 4, ["#..." * 30]), (2, 57, ["#" * 10] * 3), (3, 5, ["##......" * 15])]
+        pairs = [["##"], ["#", "#"], ["#.", ".#"], [".#", "#."], ["#.#"], ["#", ".", "#"]]
+        adjacent = [(2, 6, [row.ljust(8, ".") * 15 for row in pair]) for pair in pairs]
+        base = contrast_scale.chart(1024, 1024, 24, 0)
+        shifted = [(top, left, adjacent[index][2]) for top, left, index in
+                   [(2, 5, 0), (3, 6, 1), (2, 5, 2), (2, 5, 3), (3, 5, 2), (3, 5, 3)]]
+        masks = {}
+        for batch, layouts in (("shapes", shapes), ("adjacent", adjacent), ("shifted", shifted)):
+            files = sorted((root / batch).iterdir())
+            self.assertEqual([p.name for p in files], [f"{arm}.dng" for arm in "abcdef"])
+            for path, (top, left, pattern) in zip(files, layouts):
+                self.assertEqual(patches.camera_tags(path), patches.camera_tags(self.source))
+                with tifffile.TiffFile(path) as dng:
+                    page = dng.pages[0]
+                    self.assertNotIn(50735, page.tags)
+                    self.assertEqual(page.tags.valueof(50719), (4, 4))
+                    self.assertEqual(page.tags.valueof(50720), (1024, 1024))
+                    raw = page.asarray()
+                # Both green sites in every 8 x 8 cell have unity gain.
+                self.assertEqual(np.count_nonzero(raw == 12512), 30 * 32)
+                masks[batch, path.stem] = (raw[12:52:8, 21:980:8] == 12512).astype(np.int8)
+                expected = base.copy()
+                expected[12:52, 20:980] = np.tile([[1916, 3584], [3584, 2351]], (20, 480))
+                for row, line in enumerate(pattern, top):
+                    for col, cell in enumerate(line, left):
+                        if cell == "#":
+                            y, x = 4 + 8*row, 4 + 8*col
+                            expected[y:y+8, x:x+8] = np.tile([[5995, 12512], [12512, 7694]], (4, 4))
+                np.testing.assert_array_equal(raw, expected, err_msg=str(path))
+
+        # Every position occurs equally often across the two sides of
+        # the three comparisons, which rules out fixed spatial weights.
+        np.testing.assert_array_equal(
+            masks["adjacent", "a"] + masks["adjacent", "b"] + masks["shifted", "e"],
+            masks["adjacent", "d"] + masks["adjacent", "f"] + masks["shifted", "d"],
+        )
 
     def test_contrast_boundary_keeps_ruler_and_moves_stripe(self):
         root = self.root / "boundary"
