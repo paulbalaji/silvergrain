@@ -19,7 +19,12 @@ const Plane = struct {
 };
 
 const Prepared = struct {
-    model: union(enum) { q3, gr3, iphone: @import("raw_iphone.zig").Calibration },
+    model: union(enum) {
+        q3,
+        gr3,
+        iphone: @import("raw_iphone.zig").Calibration,
+        a7iv: enum { compressed, lossless },
+    },
     color: Plane = .{},
     mono: Plane = .{},
     standard: Plane = .{},
@@ -70,6 +75,18 @@ fn decode(data: []const u8, frame: *Prepared) c_int {
             .baseline = input.baseline,
             .color = .{ .storage = camera },
         };
+    } else |_| if (@import("arw2_input.zig").parse(data)) |input| {
+        if (!input.supportsProfile()) return 1;
+        const sony = @import("sony_frame.zig");
+        frame.* = .{
+            .model = .{ .a7iv = if (input.layout == .lossless) .lossless else .compressed },
+            .width = sony.width,
+            .height = sony.height,
+            .neutral = input.neutral,
+            .baseline = sdr.sony_baseline,
+        };
+        frame.color.storage = sony.corrected(allocator, &input, .directional, null, null) catch |err|
+            return if (err == error.OutOfMemory) 5 else 1;
     } else |_| {
         var geometry: [17]f64 = undefined;
         if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return 1;
@@ -241,6 +258,8 @@ fn render(frame: *const Prepared, settings: sdr.Render, plus: bool) c_int {
     }
     const status = sdr.finishProfile(job);
     if (!mono or status != 0) return status;
+    if (frame.model == .a7iv)
+        return sdr.finishSonyMono(job.rgba, job.width, frame.model.a7iv == .lossless, plus);
     if (frame.model == .iphone) {
         @import("mono_projection.zig").finish(allocator, job.rgba, job.width, .iphone) catch return 7;
         return 0;
@@ -262,14 +281,24 @@ pub export fn sg_raw_look(frame: *const Prepared, dcp: ?[*]const u8, dcp_len: us
     }
     const p = @import("dcp.zig").parse((dcp orelse return 4)[0..dcp_len]) catch return 4;
     const q3 = frame.model == .q3;
-    const name = if (q3) "Adobe Standard v2" else "Adobe Standard";
-    if (!std.mem.eql(u8, p.name, name) or p.curve != null or p.disable_black) return 4;
+    if (p.curve != null or p.disable_black) return 4;
+    switch (frame.model) {
+        .a7iv => if (table_len != 0 and !sdr.supportsLook(p.name)) return 8,
+        .q3 => if (!std.mem.eql(u8, p.name, "Adobe Standard v2")) return 4,
+        .gr3, .iphone => if (!std.mem.eql(u8, p.name, "Adobe Standard")) return 4,
+    }
     const baseline = if (phone and !edits.monochrome) @import("dcp_neutral.zig").iphoneBaseline(frame.baseline) else frame.baseline;
     const base = baseline + p.exposure_offset;
-    if (!std.math.isFinite(base) or @abs(base) > 32 or (q3 and base < 0)) return 4;
+    if (!std.math.isFinite(base) or @abs(base) > 32 or ((q3 or frame.model == .a7iv) and base < 0)) return 4;
     const transform = if (phone) frame.model.iphone.transform(p, edits) catch return 4 else blk: {
         const white = if (edits.temperature == 0) frame.neutral else @import("dcp_neutral.zig").custom(p, edits.temperature, edits.tint) catch return 8;
-        break :blk Transform.init(p, if (q3) "LEICA Q3" else "RICOH GR III", edits.temperature, white) catch return 4;
+        const model: []const u8 = switch (frame.model) {
+            .q3 => "LEICA Q3",
+            .gr3 => "RICOH GR III",
+            .a7iv => "Sony ILCE-7M4",
+            .iphone => unreachable,
+        };
+        break :blk Transform.init(p, model, edits.temperature, white) catch return 4;
     };
     const look = sdr.readLook(table, table_len, points, points_len, edits.monochrome) catch return 8;
     defer if (look) |l| l.deinit();
@@ -277,17 +306,25 @@ pub export fn sg_raw_look(frame: *const Prepared, dcp: ?[*]const u8, dcp_len: us
     const plane = if (requested.storage.len == 0) frame.color else requested;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    const ramp = if (phone) @exp2(baseline + edits.exposure_ev + p.exposure_offset) else @exp2(base + edits.exposure_ev);
+    const ramp = switch (frame.model) {
+        .iphone => @exp2(baseline + edits.exposure_ev + p.exposure_offset),
+        .a7iv => @exp2(base) * @exp2(edits.exposure_ev),
+        else => @exp2(base + edits.exposure_ev),
+    };
     var storage: @import("dcp_map.zig").PhoneLook = undefined;
     const floor = if (phone) sdr.siteBlack(allocator, frame.model.iphone.sites, transform.neutral) catch return 6 else plane.floor;
     const n = transform.neutral;
     const minimum = @min(n[0], n[1], n[2]);
     const patch = Shoulder.atPeak(ramp / minimum);
     const job = sdr.Render{
-        .hue_projection = phone and edits.monochrome,
-        .sensor = if (phone)
-            .{ .iphone = if (edits.monochrome) null else profile.Phone.init(transform, ramp, transform.look, look, &storage) }
-        else if (q3) .{ .q3 = patch } else .{ .gr3_shoulder = patch },
+        .hue_projection = edits.monochrome and (phone or (frame.model == .a7iv and frame.model.a7iv == .lossless)),
+        .sensor = switch (frame.model) {
+            .iphone => .{ .iphone = if (edits.monochrome) null else profile.Phone.init(transform, ramp, transform.look, look, &storage) },
+            .q3 => .{ .q3 = patch },
+            .gr3 => .{ .gr3_shoulder = patch },
+            // Match sonyExposure: the shoulder stays at base gain as the slider moves.
+            .a7iv => .{ .a7iv = Shoulder.atPeak(@exp2(base) / minimum) },
+        },
         .treatment = if (edits.monochrome) .monochrome else .prophoto,
         .mono_noise = if (q3) bayer.isoStrength(frame.iso) else 0,
         .camera = frame.pixels(plane),
@@ -301,12 +338,12 @@ pub export fn sg_raw_look(frame: *const Prepared, dcp: ?[*]const u8, dcp_len: us
     };
     // Preserve the reset projection below zero. Interpolate continuously
     // towards the +1 calibration only where the two paths differ.
-    const changes = if (phone)
-        look != null and !edits.monochrome
-    else if (q3)
-        edits.monochrome and !frame.reduced and frame.iso >= 100 and frame.iso <= 500
-    else
-        edits.monochrome or @exp2(base) / minimum < 1.5;
+    const changes = switch (frame.model) {
+        .iphone => look != null and !edits.monochrome,
+        .q3 => edits.monochrome and !frame.reduced and frame.iso >= 100 and frame.iso <= 500,
+        .gr3 => edits.monochrome or @exp2(base) / minimum < 1.5,
+        .a7iv => |layout| edits.monochrome and !frame.reduced and layout == .compressed,
+    };
     const t = if (changes) std.math.clamp(edits.exposure_ev, 0, 1) else 1;
     const status = render(frame, job, t == 1);
     if (status != 0) return status;
@@ -552,5 +589,41 @@ test "RAW sampled black matches the original two-dimensional grid for different 
     defer std.testing.allocator.free(sites);
     for ([_][3]f64{ .{ 1, 1, 1 }, .{ 1.1, 1, 0.84 } }) |white| {
         try std.testing.expectEqual(try sdr.estimateBlack(std.testing.allocator, &pixels, 93, white), try sdr.siteBlack(std.testing.allocator, sites, white));
+    }
+}
+
+test "RAW Sony uses the base shoulder at every EV for both layouts" {
+    var pixels: [4]Camera = @splat(.{ 22000, 29000, 18000 });
+    const p = testProfile("Sony ILCE-7M4", "Adobe Standard");
+    var frame = Prepared{
+        .model = .{ .a7iv = .lossless },
+        .width = 2,
+        .height = 2,
+        .neutral = .{ 0.75, 1, 0.9 },
+        .baseline = sdr.sony_baseline,
+        .color = .{ .storage = &pixels },
+    };
+    const transform = try Transform.init(try @import("dcp.zig").parse(&p), "Sony ILCE-7M4", 0, frame.neutral);
+    const base = @exp2(frame.baseline + 1);
+    const patch = try Shoulder.init(transform.neutral, base);
+    var response: profile.Response = undefined;
+    profile.sg_fitted_response(&response);
+    var out: [4]Pixel = undefined;
+    for ([_]f64{ -2, 0, 0.5, 1, 2 }) |ev| {
+        const job = sdr.Render{
+            .camera = &pixels,
+            .rgba = &out,
+            .width = 2,
+            .transform = transform,
+            .ramp = base * @exp2(ev),
+            .sensor = .{ .a7iv = patch },
+            .response = &response,
+        };
+        const expected = @import("import_scene.zig").proPhotoCodes(try job.develop(0));
+        inline for (.{ .compressed, .lossless }) |layout| {
+            frame.model = .{ .a7iv = layout };
+            try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, 2, 2, null, 0, null, 0, &.{ .exposure_ev = ev }));
+            try std.testing.expectEqual(expected, out[0][0..3].*);
+        }
     }
 }

@@ -49,7 +49,8 @@ int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
 bool sg_q3_profile_supported(const uint8_t *bytes, size_t len);
 bool sg_q3_profile_v2(const uint8_t *dcp, size_t len);
 
-// Prepare Q3, GR III or linear iPhone 18 Pro. The handle owns camera RGB16,
+// Prepare Q3, GR III, linear iPhone 18 Pro or a profile-supported Sony a7 IV.
+// Sony uses controlled lateral CA without Import Detail. The handle owns RGB16,
 // black calibration and any embedded Apple base. Input bytes are borrowed for
 // the call. On success (0) the caller owns *out. Release each handle once,
 // after outstanding reads finish. On failure *out is unchanged.

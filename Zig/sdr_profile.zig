@@ -822,6 +822,8 @@ pub export fn sg_a7iv_sdr_noise(bytes: [*]const u8, len: usize, dcp: [*]const u8
     return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, false, .colour, null, 0, false, perturbed, false);
 }
 
+pub const sony_baseline = 0.35;
+
 fn sonyExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
     // On the α7 IV, advancing the shoulder with exposure clipped more
     // whites on every aligned frame. Keep its calibration at base gain.
@@ -908,6 +910,16 @@ test "Sony +1 EV doubles scene gain and preserves the base shoulder" {
     try std.testing.expectEqual(original, patch);
 }
 
+pub fn finishSonyMono(rgba: [][4]u16, width: usize, lossless: bool, plus: bool) c_int {
+    const allocator = std.heap.page_allocator;
+    if (lossless) {
+        mono_projection.finish(allocator, rgba, width, .a7iv) catch return 7;
+    } else {
+        @import("mono_texture.zig").finish(allocator, rgba, width, if (plus) .a7iv_plus else .a7iv) catch return 7;
+    }
+    return 0;
+}
+
 fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mode: @import("arw2_render.zig").Mode, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool, perturbed: bool, replay_source: bool) c_int {
     const sony = @import("sony_frame.zig");
     if (w != sony.width or h != sony.height) return 2;
@@ -926,7 +938,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     // Both measured ARW layouts use +0.35 EV. The converted DNG's
     // camera calibration varies between bodies. Infer the illuminant
     // directly from this original's neutral and the supplied DCP.
-    const ev = 0.35 + p.exposure_offset;
+    const ev = sony_baseline + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const allocator = std.heap.page_allocator;
     const shading = if (rows) |samples| blk: {
@@ -970,12 +982,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     });
     allocator.free(camera);
     if (status != 0) return status;
-    if (native_mono) {
-        switch (input.layout) {
-            .lossless => mono_projection.finish(allocator, rgba[0 .. w * h], w, .a7iv) catch return 7,
-            .compressed => @import("mono_texture.zig").finish(allocator, rgba[0 .. w * h], w, if (perturbed) .a7iv_plus else .a7iv) catch return 7,
-        }
-    }
+    if (native_mono) return finishSonyMono(rgba[0 .. w * h], w, input.layout == .lossless, perturbed);
     if (mode == .colour) @import("sony_color_detail.zig").finish(allocator, rgba[0 .. w * h], w) catch return 7;
     if (retained) |raw| {
         // cameraFrame compacts the rows before interpolation. The green
