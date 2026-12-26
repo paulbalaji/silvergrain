@@ -254,12 +254,29 @@ class ReferenceScoreTests(unittest.TestCase):
             self.write(i, self.frame)
         report = self.run_cli(0)
         self.assertEqual(report["metrics"]["high"]["disagreement_pct"], 0)
+        self.assertEqual(report["metrics"]["high"]["reference_only_rgb"], [0, 1, 1])
+        self.assertEqual(report["metrics"]["low"]["candidate_only_rgb"], [1, 1, 0])
         counts = report["endpoint_channels"]
         self.assertEqual(counts["high"][1][3], 1)
         self.assertEqual(counts["low"][2][0], 1)
         for table in counts.values():
             self.assertEqual(table[0][0], report["pixels"] - 1)
             self.assertEqual(sum(map(sum, table)), report["pixels"])
+
+    def test_equal_clip_counts_can_hide_different_channels(self):
+        a = np.full((513, 514, 3), 12345, np.uint16)
+        b = a.copy()
+        for y, x in ((0, 0), (512, 513)):
+            a[y, x] = (65535, 0, 12345)
+            b[y, x] = (12345, 65535, 0)
+        row, counts = scorer._measure(a, b)
+        for name in ("low", "high"):
+            self.assertEqual(row[name]["disagreement_pct"], 0)
+            self.assertEqual(counts[name][1][1], 2)
+        self.assertEqual(row["high"]["candidate_only_rgb"], [2, 0, 0])
+        self.assertEqual(row["high"]["reference_only_rgb"], [0, 2, 0])
+        self.assertEqual(row["low"]["candidate_only_rgb"], [0, 2, 0])
+        self.assertEqual(row["low"]["reference_only_rgb"], [0, 0, 2])
 
     def test_all_clipped_channel_pairs_across_partial_blocks(self):
         a = np.full((513, 514, 3), 12345, np.uint16)

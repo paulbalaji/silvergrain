@@ -6,6 +6,7 @@ Endpoint rates count pixels with any channel at the given limit. Disagreement
 is the fraction at the limit in only one of the images, as a percentage.
 endpoint_channels counts pixels by number of channels at each limit,
 with candidate counts on rows and reference counts on columns (0 to 3).
+candidate_only_rgb and reference_only_rgb count unmatched channels in RGB order.
 """
 import argparse
 import json
@@ -37,6 +38,16 @@ def _tail_counts(de, dl, colour_squared):
     return np.bincount(2 * colour + lightness, minlength=4)
 
 
+def _clipped_channels(mask):
+    red, green, blue = np.moveaxis(mask, -1, 0)
+    return red.astype(np.uint8) + green + blue
+
+
+def _channel_counts(mask):
+    # Count each plane separately to avoid a reduction over both image axes.
+    return [np.count_nonzero(plane) for plane in np.moveaxis(mask, -1, 0)]
+
+
 def _measure(candidate, reference):
     """Score every pixel, including partial windows at the bottom and right."""
     height, width = candidate.shape[:2]
@@ -44,6 +55,8 @@ def _measure(candidate, reference):
     total = square = ssim = 0.0
     tail = np.zeros(4, dtype=np.int64)
     ends = {name: np.zeros((4, 4), dtype=np.int64) for name in ("low", "high")}
+    candidate_only = {name: np.zeros(3, dtype=np.int64) for name in ends}
+    reference_only = {name: np.zeros(3, dtype=np.int64) for name in ends}
     # Block boundaries coincide with SSIM windows. Use disk for the exact
     # percentile so intermediate colour arrays never span a large frame.
     with tempfile.TemporaryFile() as scratch:
@@ -61,7 +74,10 @@ def _measure(candidate, reference):
                 ssim += float(metrics._ssim_plane_sum(u, v, 1))
                 for name, code in (("low", 0), ("high", 65535)):
                     # Count one-channel clipping separately from full black or white.
-                    left, right = (np.count_nonzero(rgb == code, axis=-1) for rgb in (a, b))
+                    ca, ref = a == code, b == code
+                    candidate_only[name] += _channel_counts(ca & ~ref)
+                    reference_only[name] += _channel_counts(ref & ~ca)
+                    left, right = (_clipped_channels(mask) for mask in (ca, ref))
                     ends[name] += np.bincount((4 * left + right).ravel(), minlength=16).reshape(4, 4)
         scratch.flush()
         errors = np.memmap(scratch, mode="r+", shape=(n,), dtype=np.float64)
@@ -78,7 +94,9 @@ def _measure(candidate, reference):
         right = int(counts[:, 1:].sum())
         mismatch = int(counts[1:, 0].sum() + counts[0, 1:].sum())
         result[name] = dict(candidate_pct=100 * left / n, reference_pct=100 * right / n,
-                            disagreement_pct=100 * mismatch / n)
+                            disagreement_pct=100 * mismatch / n,
+                            candidate_only_rgb=candidate_only[name].tolist(),
+                            reference_only_rgb=reference_only[name].tolist())
     return result, {name: counts.tolist() for name, counts in ends.items()}
 
 
