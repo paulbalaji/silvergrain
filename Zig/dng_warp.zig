@@ -883,7 +883,7 @@ test "Q3 probe reads one bounded 14-bit strip without changing warp eligibility"
     try std.testing.expectError(error.InvalidDirectory, q3Strip(&b));
 }
 
-fn q3CalibrationFixture() [1092]u8 {
+pub fn q3CalibrationFixture() [1092]u8 {
     var b: [1092]u8 = @splat(0);
     b[0..520].* = q3Fixture();
     // Extend IFD0 and its first SubIFD after the existing fixture.

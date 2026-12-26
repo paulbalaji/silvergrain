@@ -50,9 +50,10 @@ bool sg_q3_profile_supported(const uint8_t *bytes, size_t len);
 bool sg_q3_profile_v2(const uint8_t *dcp, size_t len);
 
 // A prepared Q3 or GR III owns the linear camera RGB16 and scene black
-// estimates for each distinct interpolation. Input bytes are borrowed only for
-// the call. On success (0) the caller owns *out. Release each handle once,
-// after outstanding reads finish. On failure *out is unchanged.
+// estimates. Above ISO 800 the Q3 retains a copy of the compressed input
+// to decode Standard on demand. Input bytes are borrowed only for the call.
+// On success (0) the caller owns *out. Release each handle once, after
+// outstanding reads finish. On failure *out is unchanged.
 typedef struct sg_raw_frame sg_raw_frame;
 int32_t sg_raw_prepare(const uint8_t *bytes, size_t len, sg_raw_frame **out,
                        size_t *width, size_t *height);
@@ -75,11 +76,17 @@ typedef struct {
 // Supply Adobe Standard (v2 for Q3), decoded Adobe Color or Adobe Monochrome
 // table and native Float32 curve pairs. Lengths are bytes. For no Look,
 // pass NULL and zero for both blobs and leave monochrome false.
-// Supply disjoint width * height * 4 words matching the frame dimensions.
+// Supply disjoint output matching the frame dimensions. rgba_len and
+// row_bytes are bytes. Each row needs width * 8 bytes, with an even stride.
+// The last row needs no trailing padding. Padding is left untouched.
+// Full-size As Shot with the dual-map Adobe profiles preserves the original
+// 0 and +1 EV exports. Where a channel falls between those exports, it also
+// falls across the intervening stops. Other settings use monotone exposure.
 // Output is upright opaque ProPhoto RGBA16. Reduced frames share the Color
 // interpolation and omit native-scale detail. Discard output on failure.
 int32_t sg_raw_look(const sg_raw_frame *frame, const uint8_t *profile,
                     size_t profile_len, uint16_t *rgba, size_t width, size_t height,
+                    size_t rgba_len, size_t row_bytes,
                     const uint8_t *table, size_t table_len, const uint8_t *points,
                     size_t points_len, const sg_raw_settings *settings);
 

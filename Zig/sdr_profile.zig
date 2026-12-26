@@ -62,6 +62,30 @@ pub fn decodeTable(table: *[65536]f64) void {
     for (table, 0..) |*v, i| v.* = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 65535.0, 461.0 / 256.0);
 }
 
+const Tables = struct {
+    response: profile.Response,
+    decode: [65536]f64,
+};
+
+// Publish immutable tables once, including when concurrent previews start.
+pub fn tables() *const Tables {
+    const Cache = struct {
+        var data: Tables = undefined;
+        var ready = std.atomic.Value(bool).init(false);
+        var lock: std.atomic.Mutex = .unlocked;
+    };
+    if (!Cache.ready.load(.acquire)) {
+        while (!Cache.lock.tryLock()) std.atomic.spinLoopHint();
+        defer Cache.lock.unlock();
+        if (!Cache.ready.load(.monotonic)) {
+            profile.sg_fitted_response(&Cache.data.response);
+            decodeTable(&Cache.data.decode);
+            Cache.ready.store(true, .release);
+        }
+    }
+    return &Cache.data;
+}
+
 // Recover only near-white output that still has headroom in the sensor.
 // At the opposite extreme, a clipped triplet has no detail to recover.
 fn canonColorWeight(camera: Camera, plain: Camera) f64 {
@@ -276,6 +300,7 @@ pub const Render = struct {
     gr3_mono_pass: bool = false,
     gr3_hue: ?gr3_mono.Projection = null,
     gr3_whites: ?headroom.PatchShoulder = null,
+    recovery_neutral: ?RGB = null,
 
     // The R6 strip still holds the original filtered samples here.
     // Measure the change in peak code with the longer shoulder.
@@ -293,7 +318,7 @@ pub const Render = struct {
         if (self.canon_bias > 0) src = canon_shadow.adjust(src, self.transform.neutral, self.canon_bias);
         var linear = switch (self.sensor) {
             .gr3_shoulder, .r6, .q3, .a7iv, .zr => |patch| blk: {
-                const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
+                const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.recovery_neutral orelse self.transform.neutral);
                 break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
             },
             .iphone => try headroom.develop(self.transform, src, self.ramp, self.transform.look, null, false),
@@ -728,7 +753,7 @@ pub export fn sg_q3_profile(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .standard, w, h, .srgb, null, false);
 }
 
-fn q3ProfileV2(p: profiles.Profile) bool {
+pub fn q3ProfileV2(p: profiles.Profile) bool {
     return std.mem.eql(u8, p.model, "LEICA Q3") and std.mem.eql(u8, p.name, "Adobe Standard v2");
 }
 
@@ -1714,9 +1739,7 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
 pub fn finishGr3Mono(rgba: [][4]u16, w: usize, mono_iso: u16, perturbed: bool) c_int {
     const allocator = std.heap.page_allocator;
     if (mono_iso == 100) {
-        const table = allocator.create([65536]f64) catch return 7;
-        defer allocator.destroy(table);
-        decodeTable(table);
+        const table = &tables().decode;
         if (perturbed) gr3_mono.finish(true, rgba, w, table) else gr3_mono.finish(false, rgba, w, table);
     } else if (mono_iso >= 320 and mono_iso <= 500) {
         @import("mono_contrast.zig").finish(allocator, rgba, w, if (perturbed) .gr3_plus else .gr3) catch return 7;
@@ -1878,21 +1901,15 @@ fn runProfile(settings: Render) c_int {
 
 // The prepared Develop path has already measured black at sensor resolution.
 pub fn finishProfile(settings: Render) c_int {
-    const allocator = std.heap.page_allocator;
     var job = settings;
     if (job.treatment == .imported or ((job.sensor == .q3 or job.sensor == .zr or job.sensor == .gr3_shoulder) and job.treatment == .prophoto)) {
-        const table = allocator.create([65536]f64) catch return 7;
-        decodeTable(table);
-        job.decode = table;
+        job.decode = &tables().decode;
     }
-    defer if (job.decode) |table| allocator.destroy(table);
     job.render() catch return 7;
     if (job.gr3_whites) |curve| {
         const strength = gr3_mono.whiteStrength(job.rgba);
         if (strength == 0) return 0;
-        const table = allocator.create([65536]f64) catch return 7;
-        defer allocator.destroy(table);
-        decodeTable(table);
+        const table = &tables().decode;
         // Reuse the same camera samples, black estimate and Look. Keep
         // the original grey in alpha until the rolling pass has finished.
         job.sensor = .{ .gr3_shoulder = curve };
