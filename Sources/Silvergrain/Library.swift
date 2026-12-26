@@ -755,8 +755,8 @@ final class Library {
         let panel = NSSavePanel()
         panel.title = title
         let detail = switch (profile, photo.profileCamera) {
-        case (.importColor, .a7iv): "This applies lens corrections and approximates default sharpening and color noise reduction. "
-        case (.importColor, _): "This approximates Lightroom Classic’s default sharpening and color noise reduction. "
+        case (.importColor, .a7iv): "This applies lens corrections and approximates default sharpening and colour noise reduction. "
+        case (.importColor, _): "This approximates Lightroom Classic’s default sharpening and colour noise reduction. "
         case (.monochrome, .gr3): "Monochrome approximates +8 Clarity at ISO 320–500 and omits it otherwise. "
         case (.monochrome, _): "Monochrome approximates +8 Clarity. "
         case (.color, _): ""

@@ -38,7 +38,7 @@ import SwiftUI
         try checkDetailReset(root)
         print("PASS explicit RAW detail resets, Auto Sync, Undo and Redo")
         try checkMixers(root)
-        print("PASS Color Mixer and B&W Mix targets, profile changes and resets")
+        print("PASS Colour Mixer and B&W Mix targets, profile changes and resets")
         try checkSettings(root)
         print("PASS named subsets, selective Copy, Paste, Sync and Previous across cameras, Undo and Redo")
         try checkCrop(root)
@@ -476,7 +476,7 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     lib.send(.develop)
     let colour = Inspector(lib: lib, photo: first).colourEdits
     let scale = SliderScale(-100...100, digits: 0)
-    let hsl = AdjustmentTarget(name: "Color Mixer/Color Mixer Luminance/Blue",
+    let hsl = AdjustmentTarget(name: "Colour Mixer/Colour Mixer Luminance/Blue",
                                value: colour.mixer.channel("Blue").luminance, scale: scale)
     let gray = AdjustmentTarget(name: "B&W Mix/Blue", value: colour.grayBand("Blue"), scale: scale)
     func step(_ target: AdjustmentTarget, _ direction: Int) {

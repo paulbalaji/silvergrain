@@ -284,7 +284,7 @@ extension Imaging {
             case 4: throw Failure("Unsupported or mismatched \(camera.rawValue) camera profile.")
             case 8: throw Failure("Unsupported Look or mismatched base profile.")
             case 9 where camera == .canon5d4 && detail:
-                throw Failure("5D Mark IV color detail requires ISO 2500–8000 and high optical black levels.")
+                throw Failure("5D Mark IV colour detail requires ISO 2500–8000 and high optical black levels.")
             case 9 where detail: throw Failure("GR III detail requires a supported ISO 500 DNG.")
             case 9: throw Failure("\(camera.rawValue) import requires a valid EXIF ISO.")
             case 10 where camera == .a7iv: throw Failure("Invalid or mismatched Sony RAW lens profile.")

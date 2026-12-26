@@ -576,7 +576,7 @@ class SDRTests(unittest.TestCase):
                 output = self.root / f"{mode}-{len(lightness)}.tif"
                 run = subprocess.run([self.command[0], mode, raw, dcp, output, look, *suffix],
                                      check=True, capture_output=True, timeout=180)
-                self.assertEqual(b"high-ISO color detail" in run.stdout, mode == "--5d4-color-detail")
+                self.assertEqual(b"high-ISO colour detail" in run.stdout, mode == "--5d4-color-detail")
                 self.assertEqual(b"+1 EV" in run.stdout, bool(suffix))
                 images.append(prophoto.read_tiff(output, mmap=True))
             self.check_detail(*images)

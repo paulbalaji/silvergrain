@@ -196,7 +196,7 @@ enum NativeExport {
         case .iphoneSDR, .iphoneImport: replaySource ? "linear DNG replay source" : "linear DNG"
         case .q3ImportDetail: "relative + import detail"
         case .gr3ImportDetail: "directional + ISO 500 detail"
-        case .eos5d4ColorDetail: "directional + high-ISO color detail"
+        case .eos5d4ColorDetail: "directional + high-ISO colour detail"
         case .r6Lens: "relative + lens profile · automatic CA off"
         case .q3SDR, .r6SDR: replaySource ? "relative replay source" : "relative"
         case .eos5d4SDR where replaySource, .a7ivSDR where replaySource: "directional replay source"
