@@ -1217,6 +1217,32 @@ Without the black strips the neutral levels differed, invalidating that
 comparison. Check the cancelled pixels before attributing a difference
 to Clarity.
 
+#### Check the placement of a distant highlight
+
+In this synthetic test, an 8 × 8 highlight changed normal Adobe Monochrome more than 600 pixels
+away. Use the third chart above with both surrounds bright on the right.
+Replace the visible square starting at (1204, 204) with sensor codes
+(3268, 9813, 6496). Compare fresh copies with and without the highlight
+in both orders. In rows 832 to 1663, the untouched import, neutral, +1 EV
+neutral, Adobe Color and cancelled Monochrome matched exactly within the
+batch. Normal Monochrome changed at 1,504,244 of 1,664,000 pixels, with
+0.2723 L\* RMS difference. Each repeated copy within the batch agreed.
+Do not combine separate imports without checking the controls again.
+
+In another batch, move that square right by 0 to 16 pixels in steps
+of two or down by 4 and 8 pixels. All five controls still matched across
+the lower half. Horizontal shifts preserved every raw row histogram.
+The six horizontal pairs separated by 8 or 16 pixels had 0.000355 to
+0.001734 L\* RMS difference. All other 30 horizontal pairs had at least
+0.003945. From the starting position, shifts of four pixels right and
+down gave 0.1447 and 0.1448 respectively. No difference reached 1 L\*.
+
+Preserve the full frame and sampling origin when testing a spatial
+model. The horizontal response repeated approximately every eight pixels
+here. We captured the horizontal positions in increasing order. Repeat
+in a different order before inferring a sampling period. This test
+does not identify the kernel or establish behaviour at other sizes.
+
 ### Measure Monochrome by hue before tone
 
 The optional offline replay converts mapped RGB to gray before both tone

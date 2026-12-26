@@ -5213,8 +5213,12 @@ The historical run used dkamera 06, then Photography Blog 28, 97 and 96.
 The last three are Dual Pixel primary images. The archived 28 pair fails
 the cross-batch check despite matching white balance and exact repeats
 within each capture. Its neutral exports differed at 7,372,806 pixels
-and its perturbed exports at 5,391,742. Use a fresh matching pair for
-28 before retraining.
+and its perturbed exports at 5,391,742. Use fresh matching captures for
+28 before retraining. A new pair passed both checks and all nine
+registration tiles at each comparison. Its 0 EV Adobe Color export
+matched the archived one exactly. Its +1 EV Adobe Color export differed
+at 5,650,783 pixels. The measurements below still describe the original
+training run.
 
 To replay from a CR2, use the saved weights and local profiles.
 Append `--perturbed` to the raw command for +1 EV.
