@@ -1734,8 +1734,12 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     const ramp, const patch = controlledExposure(transform.neutral, p.exposure_offset, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
     const controlled_colour = treatment == .prophoto and look != null;
+    const sensor_iso = if (treatment == .monochrome or controlled_colour) dng.q3ImportIso(data) catch 0 else iso;
     const noise = bayer.Q3Noise{
-        .iso = if (treatment == .monochrome or controlled_colour) dng.q3ImportIso(data) catch 0 else iso,
+        .iso = sensor_iso,
+        // Preserve the calibrated Mono and plain import replay inputs.
+        .red_floor = sensor_iso >= 100 and sensor_iso <= 500 and q3ProfileV2(p) and
+            output != .mono_replay and (output != .pair or detail_output != null),
         .colour = treatment == .imported or controlled_colour,
     };
     const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb, noise) catch return 5;

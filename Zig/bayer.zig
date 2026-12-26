@@ -48,6 +48,7 @@ pub fn isoStrength(iso: u16) f64 {
 pub const Q3Noise = struct {
     iso: u16 = 0,
     colour: bool = false,
+    red_floor: bool = false,
 
     fn colourStrength(self: Q3Noise) f64 {
         return if (self.colour) isoStrength(self.iso) else 0;
@@ -207,7 +208,11 @@ fn greenRows(comptime levels: Levels, frame: *const Frame, begin: usize, end: us
                 const interior = x >= 2 and y >= 2 and x + 2 < width and y + 2 < height;
                 const n = if (y & 1 == 0) neutral[0] else neutral[2];
                 const green = if ((levels.relative or levels.edge_green) and interior and c != levels.white) green: {
-                    const code = relativeGreen(levels, c, n, noise, rows, x, left, right, left2, right2);
+                    // The colour samples span twice the green radius. On
+                    // low-ISO Q3 red sites keep at least a quarter of the
+                    // relative curvature, preserving stronger corrections.
+                    const ratio = if (noise.red_floor and y & 1 == 0) @max(n, 0.5) else n;
+                    const code = relativeGreen(levels, c, ratio, noise, rows, x, left, right, left2, right2);
                     // Both fades can apply on a saturated coloured edge.
                     const shadow = if (code < 1024) blend(greenEstimate(levels, c, n, h, v, true), code, code) else code;
                     const headroom = 65535 - measured;
@@ -864,4 +869,30 @@ test "Q3 shadow fallback stays continuous as the measured colour approaches whit
     raw[40] += 1;
     try q3(&raw, 9, 9, &rgb, test_neutral);
     try testing.expect(@abs(@as(i32, rgb[40][1]) - green) < 160);
+}
+
+test "Q3 red curvature floor preserves measured samples, blue sites and stronger corrections" {
+    const side = 11;
+    var raw: [side * side]u16 = @splat(3000);
+    const r = 4 * side + 4;
+    const b = 7 * side + 7;
+    raw[r] += 150;
+    raw[b] += 150;
+    var original: [raw.len][3]u16 = undefined;
+    var changed: [raw.len][3]u16 = undefined;
+    for ([_]f64{ 0.43, 0.50, 0.55 }) |red| {
+        const neutral = [3]f64{ red, 1, 0.43 };
+        try q3Relative(&raw, side, side, &original, neutral, .{ .iso = 200 });
+        try q3Relative(&raw, side, side, &changed, neutral, .{ .iso = 200, .red_floor = true });
+        if (red >= 0.5) {
+            try std.testing.expectEqual(original, changed);
+        } else {
+            try std.testing.expect(changed[r][1] > original[r][1]);
+            try std.testing.expectEqual(original[b][1], changed[b][1]);
+            for (0..raw.len) |i| {
+                const channel = (i % side & 1) + (i / side & 1);
+                try std.testing.expectEqual(original[i][channel], changed[i][channel]);
+            }
+        }
+    }
 }
