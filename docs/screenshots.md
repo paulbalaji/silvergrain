@@ -24,3 +24,7 @@ Run `Scripts/screenshots.sh` from the checkout on a Mac with the [build tools](.
 The [capture tool](../Sources/Screenshots/Screenshots.swift) imports the samples into a disposable project and renders the real workspace in a separate window. It skips preset discovery and card monitoring. The inspector uses a fictional folder and omits camera serials. No desktop screenshot is taken.
 
 Inspect both files under `website/screenshots/` before committing. Check for missing thumbnails, controls, histogram, rendering errors and unexpected metadata. Use a Retina display for the 2640 × 1660 captures. Keep the filenames stable so [the README](../README.md) and [the site](https://silvergrain.cc/) show the same views.
+
+## Preview and publish the website
+
+[Silvergrain.cc](https://silvergrain.cc/) serves only the static files in `website/`. Preview with `python3 -m http.server 8080 --directory website --bind 127.0.0.1`. The Cloudflare Worker configuration lives in `wrangler.jsonc`. Check the upload with `npx --yes wrangler@4.177.0 deploy --dry-run`. An authorised maintainer can publish the same directory by omitting `--dry-run`.

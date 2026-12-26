@@ -2,11 +2,39 @@
 
 Start with two separate questions. Do reset RAWs have the same colour and brightness? Given each engine’s own reset render, does one slider change the picture by the same amount? A difference in the camera profile can otherwise look like a failure in every preset.
 
-[The local comparison tool](../README.md#compare-with-lightroom-locally) measures decoded JPEGs and [lossless tone controls](#lossless-tone-controls). See [processing evidence](processing-evidence.md) for the papers, SDK code and independent experiments behind the tests. Keep all source files, external presets, photos, paths and measured camera parameters local.
+[The local comparison tool](#compare-with-lightroom-locally) measures decoded JPEGs and [lossless tone controls](#lossless-tone-controls). See [processing evidence](processing-evidence.md) for the papers, SDK code and independent experiments behind the tests. Keep all source files, external presets, photos, paths and measured camera parameters local.
 
 See the [camera profile probe, lens checks and synthetic RAW measurements](raw-profiles.md).
 
 Use the [baseline audit and capture protocol](reference-rendering.md) and [reference checklist](reference-rendering.md#references-for-every-rendering-loop) first. Keep ProPhoto D50 scores separate from the earlier sRGB diagnostics below.
+
+## Compare with Lightroom locally
+
+For a controlled run, use a single preset on reset RAWs and export uncropped full-size sRGB JPEGs with matching filename stems and an sRGB profile. Turn off output sharpening and watermarks. Keep the preset separate so JPEGs can omit Camera Raw metadata. Use unique stems across the RAW directory. The script cannot detect per-photo overrides in stripped JPEGs.
+
+```sh
+python3 -m venv .build/metrics-env
+.build/metrics-env/bin/python -m pip install 'numpy>=2,<3' 'Pillow>=11.1,<13' 'tifffile>=2024.1'
+.build/metrics-env/bin/python Scripts/compare.py RAW Lightroom --preset Preset.xmp
+.build/metrics-env/bin/python Scripts/compare.py RAW Lightroom --sidecars Settings
+.build/metrics-env/bin/python Scripts/compare.py RAW StagedJPEGs --sidecars StagedXMP --stages
+```
+
+For individual edits, mirror the JPEG folder tree in a separate XMP folder. Pair `Frame.jpg` with `Frame.xmp` and a unique RAW stem or an explicit `RawFileName`. For [six matched stages](#matched-stage-exports), supply both trees with `--stages`. The report distinguishes requested and applied profile fields from the built-in Silvergrain profile. Adobe camera and creative profiles remain unsupported.
+
+Omit both `--preset` and `--sidecars` for existing Lightroom JPEGs containing the original RAW filename and Develop XMP. The script applies mapped settings to each RAW through the app’s export path at JPEG quality 92. A temporary catalogue, extracted packets and renders are deleted on normal exit. Keep the report local. It includes camera models and unmapped field names.
+
+For the same embedded references, add `--neutral` to measure the default RAW rendering or `--project Projects/Shoot.silvergrain` to render saved edits directly. The project run uses the reference metadata for pairing. It checks the stored RAW digest at delivery, disambiguates colour and monochrome versions when possible, and skips ambiguous versions. One version per original enters the colour score. The report counts cropped dimensions separately, including one-pixel discrepancies. This tests output size only.
+
+Full-size RGB agreement and mean absolute error use decoded pixels. At a 512 px long edge the script also measures D65 CIEDE2000 and block luminance SSIM. Each frame has equal weight. Check exclusions and alignment before interpreting results. Matching dimensions alone cannot rule out different lens corrections, and JPEG encoding can affect every score.
+
+By default the last quarter of distinct uncropped sources per camera by capture time (path order for ties) is reported separately. To reserve an independent session and lighting condition, pass `--validation holdout.txt` with one unique RAW filename including extension per line. Keep this file private. When model metadata is absent, the report groups by RAW extension. No global colour correction is fitted or applied. Run synthetic checks with `.build/metrics-env/bin/python -m unittest discover -s Scripts`.
+
+The [camera renderers](raw-profiles.md), [reference capture](reference-rendering.md) and [app scoreboard](reference-rendering.md#score-what-the-app-exports) have their own commands.
+
+### Lens correction in the app
+
+When an imported preset disables lens correction, Silvergrain keeps correction on where supported for mandatory DNG warps and Nikon ZR NEFs that explicitly require distortion correction. You can still override this manually. The saved switch stays unchanged. On [tested 60 MP Leica Q3 DNG and lossless Nikon ZR NEF layouts](reference-rendering.md#embedded-lens-correction-in-the-app), the app now reads the file’s distortion and colour-channel corrections and applies them once to the uncorrected Apple decode. Other layouts keep the system correction. An older preview stays available offline and refreshes from the original on reconnection. Manual lens distortion and falloff use the original image centre before an imported crop.
 
 ## Matched stage exports
 
@@ -56,7 +84,7 @@ Measure decoded pixels at full resolution with a lossless path on each side. Sav
 
 ## Lossless tone controls
 
-Use the [comparison environment](../README.md#compare-with-lightroom-locally) and a new directory. Generate these files with the same Python environment you will use to compare them. The runner checks their bytes and renders freshly generated copies.
+Use the [comparison environment](#compare-with-lightroom-locally) and a new directory. Generate these files with the same Python environment you will use to compare them. The runner checks their bytes and renders freshly generated copies.
 
 ```sh
 mkdir -p .build/tone/refs
