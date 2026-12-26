@@ -74,6 +74,17 @@ fn repairDefects(allocator: std.mem.Allocator, raw: []u16, stride: usize) !void 
             sum += value;
             count += 1;
         }
+        // Dense zero strips in the Q3's last eight columns (outside the
+        // default crop) can leave no neighbours. Stay on this Bayer phase.
+        if (count == 0 and stride == width and x >= width - 8) {
+            for (1..5) |step| {
+                const value = raw[i - 2 * step];
+                if (value == 0) continue;
+                sum = value;
+                count = 1;
+                break;
+            }
+        }
         if (count == 0) return error.InvalidSample;
         try patches.append(allocator, .{ .index = i, .value = @intCast((sum + count / 2) / count) });
     }
@@ -203,4 +214,33 @@ test "Q3 zero markers use original same-colour sites before demosaic" {
 test "Q3 refuses a zero marker with no usable same-colour neighbour" {
     var raw = [_]u16{ 0, 1, 2, 3 };
     try std.testing.expectError(error.InvalidSample, repairDefects(std.testing.allocator, &raw, 2));
+}
+
+test "Q3 right strip prefers neighbours then original same-phase row samples" {
+    var raw: [2 * width]u16 = @splat(1);
+    raw[width - 10] = 100;
+    raw[width - 9] = 200;
+    raw[2 * width - 10] = 300;
+    raw[2 * width - 9] = 400;
+    @memset(raw[width - 8 .. width], 0);
+    @memset(raw[2 * width - 8 ..], 0);
+
+    try repairDefects(std.testing.allocator, &raw, width);
+    try std.testing.expectEqualSlices(u16, &.{ 100, 200, 100, 200, 100, 200, 100, 200 }, raw[width - 8 .. width]);
+    // The first green has a diagonal neighbour. Later greens must skip its patch.
+    try std.testing.expectEqualSlices(u16, &.{ 200, 400, 300, 400, 300, 400, 300, 400 }, raw[2 * width - 8 ..]);
+}
+
+test "Q3 rejects an unsupported site just outside the right strip" {
+    var raw: [width]u16 = @splat(1);
+    raw[width - 9] = 0;
+    try std.testing.expectError(error.InvalidSample, repairDefects(std.testing.allocator, &raw, width));
+}
+
+test "Q3 aborts all repairs when the original row source is ten columns away" {
+    var raw: [width]u16 = @splat(1);
+    for (1..6) |step| raw[width - 2 * step] = 0;
+    const original = raw;
+    try std.testing.expectError(error.InvalidSample, repairDefects(std.testing.allocator, &raw, width));
+    try std.testing.expectEqualSlices(u16, &original, &raw);
 }

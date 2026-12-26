@@ -37,7 +37,18 @@ subtraction and demosaicing, average the original unmarked samples of
 the same colour. For green use the four diagonals one pixel away. For
 red and blue use the four axial neighbours two pixels away. Ignore
 positions outside the mosaic. Round to the nearest integer, with ties
-up. Reject a site with no usable neighbours.
+up. If none are usable, reject the site unless it is in the final eight
+columns of the 9,536-column mosaic, outside the default crop. There,
+check the original row two, four, six and eight columns to the left,
+in that order. Copy the first unmarked sample. These offsets preserve
+the Bayer phase. Reject the site if all four are marked.
+
+Seven of nine ISO 100 originals from
+[Photolari’s Barcelona shoot](https://photolari.com/leica-q3-que-tiene-de-especial-esta-compacta-de-6000-euros/)
+previously failed at this step. The two observed patterns left 24,333
+and 5,738 sites without a usable neighbour. All were in zero-based
+columns 9,529 through 9,535. This check concerns the sensor margin.
+It does not establish a colour match inside the crop.
 
 A public ISO 8000 original previously failed to render. Of 60,496,384
 samples, 5,039 red or blue and 6,524 green sites were marked. All but
