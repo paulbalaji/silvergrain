@@ -116,7 +116,7 @@ pub fn applyLook(look: enhanced.Look, samples: *const Response, linear: RGB) RGB
     return look.finish(curves.applyTone(mapped, samples, lookup));
 }
 
-// The dark response is measured in pre-exposure, white-normalized
+// The dark response is measured in pre-exposure, white-normalised
 // linear codes. Use the camera table composed with the enhanced Look
 // for that response. Keep the two stages separate in the highlights.
 pub const Phone = struct {
@@ -150,7 +150,7 @@ pub const Phone = struct {
         const table = self.shadow orelse return null;
         const hi = @max(raw[0], raw[1], raw[2]);
         // Use the lowest channel's black subtraction fraction to fade
-        // saturated colors later than neutrals at the same peak.
+        // saturated colours later than neutrals at the same peak.
         const low = @min(raw[0], raw[1], raw[2]);
         const level = 0.75 * hi + 0.25 * low;
         if (low <= 0 or level >= self.shoulder.knee) return null;
@@ -175,7 +175,7 @@ pub const Phone = struct {
         const lo = @min(corrected[0], corrected[1], corrected[2]);
         if (lo <= 0) return null;
         // Near a channel floor, allow for the black estimate, the
-        // saturation of the color and the precision of the signal.
+        // saturation of the colour and the precision of the signal.
         const room = @max(black, hi / 8, self.step * 32);
         const weight = strength * fade(2 - 2 * level / self.shoulder.knee) * fade(lo / room);
         return .{ .weight = weight, .rgb = maps.apply(table, corrected) };
@@ -576,7 +576,7 @@ test "iPhone applies black before the response and the optional enhanced Look" {
     try std.testing.expectApproxEqAbs(lookup(&response, adjusted / 2), color[2], 1e-12);
 }
 
-test "iPhone rounds white-normalized codes before the shadow Look and preserves tied channels" {
+test "iPhone rounds white-normalised codes before the shadow Look and preserves tied channels" {
     const entries = [_]f32{ 0, 1, 1, 0, 1, 1 };
     const table = dcp.Table{
         .hues = 1,

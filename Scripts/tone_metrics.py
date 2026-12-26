@@ -40,7 +40,7 @@ def read_tiff(path, *, mmap=False):
         name = ImageCms.getProfileDescription(profile).strip().lower()
         if profile.profile.xcolor_space != "RGB " or not name.startswith("srgb"):
             raise ValueError("Expected an sRGB ICC profile")
-        # Catch mislabeled primaries or linear transfer curves without
+        # Catch mislabelled primaries or linear transfer curves without
         # transforming (or reducing the precision of) the measured pixels.
         ramp = np.arange(256, dtype=np.uint8)
         probe = np.column_stack((ramp, np.roll(ramp, 80), np.roll(ramp, 170)))[None]

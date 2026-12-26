@@ -1,5 +1,5 @@
 //! Lossless 14-bit CRX, one full sensor tile with four interleaved CFA planes.
-//! No wavelet levels, quantization, point transforms or C-RAW.
+//! No wavelet levels, quantisation, point transforms or C-RAW.
 const std = @import("std");
 
 const mosaic = @import("r6_mosaic.zig");

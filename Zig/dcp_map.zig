@@ -81,7 +81,7 @@ pub fn composePhoneLook(camera: dcp.Table, enhanced: dcp.Table, storage: *PhoneL
                 if (scale * ds > std.math.floatMax(f32)) return null;
                 row[s] = .{ @floatCast(shift + dh), @floatCast(scale * ds), @floatCast(dv) };
             }
-            // Extend the first chromatic knot to gray, except at black
+            // Extend the first chromatic knot to grey, except at black
             // where the enhanced Look supplies its own hue and saturation.
             if (v == 0) {
                 const dh, const ds, _ = enhanced.at(h, 0, 0);
@@ -123,7 +123,7 @@ pub fn chartGray(rgb: [3]f64) f64 {
     const g = (rgb[1] - low) / span;
     const b = (rgb[2] - low) / span;
 
-    // One normalized channel is zero and another is one. Only the
+    // One normalised channel is zero and another is one. Only the
     // middle channel has a nonzero curvature term. Each hue sector
     // is monotone and all six boundary values lie in (0,1).
     const base = 12 + 25 * r + 87 * g - b * (7 * r + 27 * g);
@@ -133,7 +133,7 @@ pub fn chartGray(rgb: [3]f64) f64 {
     return low + span * ((base + red + green + blue) / 128);
 }
 
-test "Monochrome chart projection preserves grays and hue sector boundaries" {
+test "Monochrome chart projection preserves greys and hue sector boundaries" {
     try std.testing.expectEqual(0.25, chartGray(@splat(0.25)));
     const colors = [_][3]f64{ .{ 1, 0, 0 }, .{ 1, 1, 0 }, .{ 0, 1, 0 }, .{ 0, 1, 1 }, .{ 0, 0, 1 }, .{ 1, 0, 1 } };
     for (colors, [_]f64{ 37, 124, 99, 72, 12, 30 }) |rgb, factor|
@@ -197,7 +197,7 @@ fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f6
     if (mode != .standard and value > 0.01 and value < 1.0 / 15.0 and sat < 2.0 / 15.0) {
         // Near black, the hue and saturation of the first node influence
         // a wider range than the linear grid predicts. Blend its weight
-        // toward the saturation measured in gamma 1.8 ProPhoto. Keep the
+        // towards the saturation measured in gamma 1.8 ProPhoto. Keep the
         // ordinary trilinear result outside the shadow intervals.
         const encoded_sat = 1 - std.math.pow(f64, 1 - sat, 1.0 / 1.8);
         const extra = @max(0, 1 - 15 * encoded_sat) - @max(0, 1 - 15 * sat);
@@ -210,7 +210,7 @@ fn applyMap(first: anytype, second: @TypeOf(first), weightFirst: f64, rgb: [3]f6
             // 190. Fade the extra rotation across that steep transition.
             var weight = (11.0 / 16.0) * fade((value - 0.01) / 0.015) * (1 - 15 * value) * extra;
             // The ZR controls lose weak colour edges close to black and
-            // gray. Ramp up over one saturation cell and half a value cell.
+            // grey. Ramp up over one saturation cell and half a value cell.
             const zr = mode == .zr or mode == .zr_plus_one;
             if (zr) weight *= @min(1, 15 * sat) * @min(1, 30 * value);
             // At +1 EV a given value comes from half the sensor signal.

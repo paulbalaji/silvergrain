@@ -13,10 +13,15 @@ extension Checks {
         let controlled: [ExportProfile] = [.color, .monochrome]
         let withDetail: [ExportProfile] = [.color, .importColor, .monochrome]
         try expect(jpeg.exportProfiles.isEmpty, "ordinary images have no profile menu")
+        try expect(withDetail.map(\.rawValue) == ["color", "import", "mono"], "script profile names stay stable")
+        try expect(withDetail.map(\.fileSuffix) == ["Adobe Color", "Adobe Color sharpened", "Adobe Monochrome"],
+                   "suggested TIFF names stay short")
         let input = root.appending(path: "ricoh.dng")
-        try FileManager.default.copyItem(at: jpeg.url, to: input)
+        let layout = try acceptedDNG
+        try layout.write(to: input)
         var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(jpeg)) as? [String: Any] ?? [:]
         record["url"] = input.absoluteString
+        record["digest"] = SHA256.hash(data: layout).map { String(format: "%02x", $0) }.joined()
         record["camera"] = "RICOH GR III       "
         record["exif"] = [String: Double]()
         let fake = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
@@ -50,13 +55,14 @@ extension Checks {
         let nef = root.appending(path: "nikon.nef")
         try FileManager.default.copyItem(at: jpeg.url, to: nef)
         record["url"] = nef.absoluteString
+        record["digest"] = jpeg.digest
         record["camera"] = "NIKON ZR"
         record["exif"] = ["iso": 100]
         let nikon = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
         try expect(nikon.profileCamera == .zr && nikon.exportProfiles == withDetail, "ZR menu recognises an ISO 100 NEF")
         do {
             try await engine.exportProfileTIFF(nikon, profile: .color, resources: root, to: output)
-            throw Failure("Accepted mislabeled NEF")
+            throw Failure("Accepted mislabelled NEF")
         } catch {
             try expect(error.localizedDescription.contains("lossless Nikon ZR NEF"), "ZR checks verified camera bytes before profiles")
         }
@@ -74,7 +80,7 @@ extension Checks {
         try expect(leica.profileCamera == .q3 && leica.exportProfiles == withDetail, "Leica Q3 menu recognises an ISO 100 DNG")
         do {
             try await engine.exportProfileTIFF(leica, profile: .color, resources: root, to: output)
-            throw Failure("Accepted mislabeled DNG")
+            throw Failure("Accepted mislabelled DNG")
         } catch {
             try expect(error.localizedDescription.contains("Leica Q3 DNG"), "Q3 checks verified camera bytes before profiles")
         }
@@ -93,7 +99,7 @@ extension Checks {
         for profile in canon.exportProfiles {
             do {
                 try await engine.exportProfileTIFF(canon, profile: profile, resources: root, to: output)
-                throw Failure("Accepted mislabeled CR2")
+                throw Failure("Accepted mislabelled CR2")
             } catch {
                 try expect(error.localizedDescription.contains("5D Mark IV CR2"),
                            "5D Mark IV checks verified camera bytes before reading \(profile.lookName)")
@@ -126,7 +132,7 @@ extension Checks {
         }
         do {
             try await engine.exportProfileTIFF(sony, profile: .color, resources: root, to: output)
-            throw Failure("Accepted a mislabeled Sony original")
+            throw Failure("Accepted a mislabelled Sony original")
         } catch {
             try expect(error.localizedDescription.contains("ARW"), "Sony checks verified camera bytes before profiles")
         }
@@ -144,7 +150,7 @@ extension Checks {
         try expect(r6.profileCamera == .r6 && r6.exportProfiles == controlled, "R6 Mark III menu recognises an ISO 100 DNG")
         do {
             try await engine.exportProfileTIFF(r6, profile: .color, resources: root, to: output)
-            throw Failure("Accepted mislabeled DNG")
+            throw Failure("Accepted mislabelled DNG")
         } catch {
             try expect(error.localizedDescription.contains("R6 Mark III CR3 or converted DNG"), "R6 checks verified DNG bytes before profiles")
         }
@@ -156,7 +162,7 @@ extension Checks {
                 try await engine.exportProfileTIFF(photo, profile: .importColor, resources: root, to: output)
                 throw Failure("Accepted unsupported import detail")
             } catch {
-                try expect(error.localizedDescription.contains("Import Detail is unavailable"),
+                try expect(error.localizedDescription.contains("Noise Reduction is unavailable"),
                            "unsupported detail requests fail before reading the original")
             }
         }
@@ -252,7 +258,7 @@ extension Checks {
                 try await engine.exportProfileTIFF(photo, profile: .importColor, resources: missing, to: output)
                 throw Failure("Accepted Sony import without shading")
             } catch {
-                try expect(error.localizedDescription.contains("RAW lens profile") && !files.fileExists(atPath: output.path),
+                try expect(error.localizedDescription.contains("lens profile") && !files.fileExists(atPath: output.path),
                            "Sony import detail requires a local lens profile and leaves no TIFF when missing")
             }
         }

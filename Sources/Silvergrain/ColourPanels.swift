@@ -76,7 +76,7 @@ struct MixerPanel: View {
                         default:
                             DevelopSlider(name, value: band.luminance, colors: luminanceColors(hue))
                         }
-                    }.adjustmentGroup("Color Mixer " + section)
+                    }.adjustmentGroup("Colour Mixer " + section)
                 }
             }
         }
@@ -137,7 +137,7 @@ struct GradingPanel: View {
                     DevelopSlider("Saturation", value: band.saturation, range: 0...100,
                                   colors: [.gray, swatch(band.wrappedValue.hue)])
                     DevelopSlider("Luminance", value: band.luminance)
-                }.adjustmentGroup("Color Grading " + selected)
+                }.adjustmentGroup("Colour Grading " + selected)
             }
             if selected != "Global" {
                 PanelRule()
@@ -214,7 +214,7 @@ private struct GradeWheel: View {
             .padding(.vertical, 8)
             if showRail {
                 DevelopRail("Luminance", value: $control.luminance, range: -100...100)
-                    .adjustmentGroup("Color Grading " + label)
+                    .adjustmentGroup("Colour Grading " + label)
                     .frame(width: size)
                     .accessibilityLabel("\(label) luminance")
                     .help("Luminance \(Int(control.luminance))")

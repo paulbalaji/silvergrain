@@ -106,7 +106,7 @@ struct ImportWorkspace: View {
         Button(title) { copy = enabled; message = nil }
             .buttonStyle(StudioButtonStyle(primary: copy == enabled))
             .accessibilityAddTraits(copy == enabled ? .isSelected : [])
-            .help(enabled ? "Copy selected photos into a folder" : "Reference originals in place")
+            .help(enabled ? "Copy selected photos into a folder" : "Add photos without moving them")
     }
 
     private func select(_ roots: [URL], review: Bool = false) {

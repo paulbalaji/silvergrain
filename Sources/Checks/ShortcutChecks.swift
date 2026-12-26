@@ -142,7 +142,7 @@ extension Checks {
         if shifted.characters(byApplyingModifiers: []) == "1" {
             let input = WorkspaceShortcut.input(shifted)
             try expect(input == "1" && input.flatMap { WorkspaceShortcut.resolve($0, modifiers: .shift) } == .rate(1, advance: true),
-                       "AppKit normalizes Shift+1 before rating and advancing")
+                       "AppKit normalises Shift+1 before rating and advancing")
         } else {
             print("SKIP synthetic Shift+1 · current layout has no 1 at key code 18")
         }

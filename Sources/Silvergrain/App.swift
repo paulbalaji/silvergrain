@@ -57,9 +57,9 @@ struct Silvergrain: App {
                     .disabled(library?.job != nil || library?.presenting == true || library?.current == nil)
                 Button("Export Unedited ProRAW TIFF…") { library?.exportUneditedProRAW() }
                     .disabled(projects.busy || library?.proRAWSelection == nil)
-                Menu(library?.profileExportTitle ?? "Export Profile TIFF") {
+                Menu("Export Unedited TIFF") {
                     ForEach(library?.profileSelection?.exportProfiles ?? [], id: \.self) { profile in
-                        Button("\(profile.rawValue)…") { library?.exportProfileTIFF(profile) }
+                        Button("\(profile.title)…") { library?.exportProfileTIFF(profile) }
                     }
                 }
                 .disabled(projects.busy || library?.profileSelection == nil)
@@ -119,13 +119,13 @@ struct Workspace: View {
     }
 
     private var single: Bool { lib.develop || lib.loupe }
-    private static let shades = ["White", "Light Gray", "Medium Gray", "Dark Gray", "Darker Gray", "Black"]
+    private static let shades = ["White", "Light Grey", "Medium Grey", "Dark Grey", "Darker Grey", "Black"]
     private var shade: Int32 { sg_canvas_shade(Int32(clamping: canvasShade)) }
     private var backdrop: Color { Color(white: sg_canvas_white(state, shade)) }
 
     @ViewBuilder private var backgroundMenu: some View {
         if !state.full && state.lights == 0 {
-            Text("Background Color")
+            Text("Background Colour")
             ForEach(Self.shades.indices, id: \.self) { index in
                 Toggle(Self.shades[index], isOn: Binding(
                     get: { Int(shade) == index },
@@ -318,7 +318,7 @@ struct Workspace: View {
         HStack(spacing: 6) {
             displayButton(1, active: true, title: "Full view in main window (F)") { lib.send(.full) }
                 .disabled(lib.current == nil)
-            displayButton(2, active: secondary.panel != nil, title: "Toggle secondary preview") { secondary.toggle(lib) }
+            displayButton(2, active: secondary.panel != nil, title: "Toggle secondary display") { secondary.toggle(lib) }
                 .disabled(lib.current == nil && secondary.panel == nil)
             Divider().frame(height: 16).padding(.horizontal, 3)
             HStack(spacing: 0) {
@@ -409,7 +409,7 @@ struct Workspace: View {
             VStack(spacing: 16) {
                 Image(systemName: "rectangle.stack").font(.system(size: 32, weight: .light)).foregroundStyle(.secondary)
                 Text("Empty catalogue").font(.system(size: 17, weight: .medium))
-                Text("Reference a folder or copy from a card.").foregroundStyle(.secondary)
+                Text("Add a folder or copy from a card.").foregroundStyle(.secondary)
                 Button("Import photos…") { lib.sheet = .ingest }.buttonStyle(StudioButtonStyle()).disabled(lib.job != nil)
             }
         } else if let photo = lib.active {

@@ -27,19 +27,19 @@ package struct SonyShading {
         switch id {
         case 1: lens = primeLens
         case 2: lens = zoomLens
-        default: throw Failure("Unsupported Sony α7 IV lens or capture settings for import detail.")
+        default: throw Failure("Sharpening and noise reduction are not available for this Sony α7 IV lens or capture setting.")
         }
         let profile = resources.appending(path: "LensProfiles/1.0/Sony/SONY (Sony \(lens)) - RAW.lcp")
         guard let data = try? Imaging.readCameraFile(profile, limit: 1 << 20),
               let shading = try? SonyShading(data), shading.zoom == (id == 2) else {
-            throw Failure("Cannot read the matching \(lens) RAW lens profile from Lightroom Classic.")
+            throw Failure("Cannot read the matching \(lens) lens profile from Lightroom Classic.")
         }
         return shading
     }
 
     private static let camera = "http://ns.adobe.com/photoshop/1.0/camera-profile"
     private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-    private static let invalid = Failure("Invalid or mismatched Sony RAW lens profile.")
+    private static let invalid = Failure("The Sony lens profile is invalid or does not match this photo.")
 
     package init(_ data: Data) throws {
         let camera = Self.camera, rdf = Self.rdf, invalid = Self.invalid

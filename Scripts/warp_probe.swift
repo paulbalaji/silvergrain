@@ -48,7 +48,7 @@ guard let tiff = CGImageSourceCreateWithURL(reference as CFURL, nil),
       let profile = frame.colorSpace, profile.model == .rgb,
       let linear = CGColorSpaceCreateExtendedLinearized(profile),
       CGColorSpaceUsesExtendedRange(linear), linear.supportsOutput else {
-    fail("Expected a matching upright RGB16 TIFF with a linearizable ICC profile.")
+    fail("Expected a matching upright RGB16 TIFF with a linearisable ICC profile.")
 }
 
 // Keep the decoder's default processing. Avoid an integer bitmap or an

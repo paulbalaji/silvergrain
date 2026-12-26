@@ -72,10 +72,10 @@ def _header(dng):
     table = raw.tags.get(50712)
     if (table is None or table.dtype != 3 or table.count != 1024
             or _numbers(raw, 50714) != (0, 0, 0) or _numbers(raw, 50717) != (65535,) * 3):
-        raise ValueError("Invalid iPhone DNG linearization or levels")
+        raise ValueError("Invalid iPhone DNG linearisation or levels")
     lut = np.asarray(table.value, dtype="<u2")
     if lut[0] != 0 or lut[-1] != 65535 or np.any(lut[1:] <= lut[:-1]):
-        raise ValueError("Invalid iPhone DNG linearization table")
+        raise ValueError("Invalid iPhone DNG linearisation table")
 
     first = _rationals(main, 50721, 10, 9)
     second = _rationals(main, 50722, 10, 9)
@@ -96,7 +96,7 @@ def read(path, folder):
     """Decode once in sensor order. The profile renderer applies orientation."""
     with tifffile.TiffFile(path) as dng:
         raw, lut, meta, first, second, analog, baseline = _header(dng)
-        # tifffile uses imagecodecs for lossless JPEG and returns unlinearized codes.
+        # tifffile uses imagecodecs for lossless JPEG and returns unlinearised codes.
         codes = raw.asarray(maxworkers=1)
     if codes.dtype != np.uint16 or codes.shape != _SHAPE or codes.max() >= len(lut):
         raise ValueError("Expected decoded 10-bit iPhone RGB codes")

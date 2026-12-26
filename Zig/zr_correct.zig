@@ -25,6 +25,7 @@ pub fn parse(data: []const u8) !Metadata {
 // Check the original, even if the catalogue still says ISO 100.
 pub export fn sg_zr_profile_supported(bytes: [*]const u8, len: usize) bool {
     const input = parse(bytes[0..len]) catch return false;
+    _ = losslessRecord(input) catch return false;
     return (dng.importIso(input.root) catch return false) == 100;
 }
 
@@ -79,16 +80,48 @@ fn scaleWhite(code: f64) u16 {
     return quantize(@min(65535, code * scale));
 }
 
+// High Efficiency NEFs share the strip and TIFF compression tag but have
+// no F0 record. Check the format without judging the compressed data.
+fn losslessRecord(input: Metadata) ![]const u8 {
+    if (dng.word(try input.raw.read(278, 4, 1), .little) != frame.height or
+        !try input.raw.matches(284, &.{1})) return error.UnsupportedNef;
+    const record = try input.records.read(14, 7, 52);
+    if (!std.mem.startsWith(u8, record, "0100") or !frame.supported(record[4..50])) return error.UnsupportedNef;
+    return record[4..50];
+}
+
+test "ZR preflight accepts only the lossless strip and compression record" {
+    const cases = [_]struct { rows: u32, planar: u32, tag: u16, record: []const u8, supported: bool }{
+        .{ .rows = 4040, .planar = 1, .tag = 14, .record = "0100F0", .supported = true },
+        .{ .rows = 4039, .planar = 1, .tag = 14, .record = "0100F0", .supported = false },
+        .{ .rows = 4040, .planar = 2, .tag = 14, .record = "0100F0", .supported = false },
+        .{ .rows = 4040, .planar = 1, .tag = 15, .record = "0100F0", .supported = false }, // High Efficiency
+        .{ .rows = 4040, .planar = 1, .tag = 14, .record = "0100D0", .supported = false },
+        .{ .rows = 4040, .planar = 1, .tag = 14, .record = "0200F0", .supported = false },
+    };
+    for (cases) |case| {
+        var data: [102]u8 = @splat(0);
+        data[8] = 2;
+        dng.field(&data, 10, .little, 278, 4, 1, case.rows);
+        dng.field(&data, 22, .little, 284, 3, 1, case.planar);
+        data[34] = 1;
+        dng.field(&data, 36, .little, case.tag, 7, 52, 50);
+        @memcpy(data[50..56], case.record);
+        @memcpy(data[56..66], "\x00\x08\x00\x08\x00\x08\x00\x08\x22\x00");
+        var input: Metadata = undefined;
+        input.raw = try dng.Ifd.init(&data, .little, 8);
+        input.records = try dng.Ifd.init(&data, .little, 34);
+        try std.testing.expectEqual(case.supported, if (losslessRecord(input)) |_| true else |_| false);
+    }
+}
+
 pub fn cameraFrame(allocator: std.mem.Allocator, input: Metadata, directions: frame.DirectionMode) ![]Camera {
     const raw = input.raw;
-    if (dng.word(try raw.read(278, 4, 1), .little) != frame.height or
-        !try raw.matches(284, &.{1})) return error.UnsupportedNef;
+    const compression = try losslessRecord(input);
     const offset = dng.word(try raw.read(273, 4, 1), .little);
     const size = dng.word(try raw.read(279, 4, 1), .little);
     const payload = try dng.region(raw.data, offset, size);
-    const compression = try input.records.read(14, 7, 52);
-    if (!std.mem.startsWith(u8, compression, "0100")) return error.UnsupportedNef;
-    const full = try frame.cameraFrame(allocator, payload, compression[4..50], input.neutral, directions);
+    const full = try frame.cameraFrame(allocator, payload, compression, input.neutral, directions);
     defer allocator.free(full);
     return corrected(allocator, full, input.lens, input.vignette, .lossless);
 }
@@ -151,7 +184,7 @@ test "ZR controls require matched levels, gains and active even-power shading" {
     try std.testing.expectEqual([5]f64{ 1.0 / 16.0, 2.0 / 16.0, -3.0 / 16.0, 4.0 / 16.0, 3.0 / 8.0 }, input.vignette);
     try std.testing.expectError(error.InvalidDimensions, corrected(std.testing.allocator, &.{}, input.lens, input.vignette, .lossless));
 
-    // Disabled shading, unsupported order, odd powers, normalization and
+    // Disabled shading, unsupported order, odd powers, normalisation and
     // mismatched green or black levels must all reject the capture.
     for ([_]usize{ 54, 66, 78, 94, 110, 126, 134, 190, 212 }) |offset| {
         info[offset] ^= 1;

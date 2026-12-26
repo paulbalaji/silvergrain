@@ -133,7 +133,7 @@ def main(argv=None):
     for name in ("neutral", "look"):
         parser.add_argument("--" + name, nargs=3, type=Path, required=True,
                             metavar=("CANDIDATE", "REFERENCE", "REPEAT"))
-    parser.add_argument("--monochrome", action="store_true", help="Compare only L* changes for grayscale outputs")
+    parser.add_argument("--monochrome", action="store_true", help="Compare only L* changes for greyscale outputs")
     parser.add_argument("--without-clarity", nargs=2, type=Path, default=(), metavar=("REFERENCE", "REPEAT"),
                         help="Compare with two matched Lightroom Monochrome exports with Clarity cancelled")
     args = parser.parse_args(argv)

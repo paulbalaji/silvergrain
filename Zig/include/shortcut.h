@@ -70,7 +70,7 @@ typedef struct {
     bool develop, single, cropping, typing;
 } sg_shortcut_input;
 
-// Key is a single layout-normalized Unicode scalar, including AppKit special keys.
+// Key is a single layout-normalised Unicode scalar, including AppKit special keys.
 sg_command sg_shortcut(uint32_t key, sg_shortcut_input input);
 bool sg_shortcut_repeats(sg_action action);
 

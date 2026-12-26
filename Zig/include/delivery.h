@@ -18,6 +18,10 @@ size_t sg_delivery_sequence(int64_t start, size_t index, bool padded,
 // Decimal kilobytes. Zero signals nonpositive input or overflow.
 int64_t sg_delivery_bytes(int64_t kilobytes);
 
+// Whether the Lightroom-matched renderer keeps every edit and agrees with
+// the lens switch, if this photo has one. Ignore crop and rotation in edited.
+bool sg_delivery_match(bool edited, bool adjustable, bool lens, bool corrects);
+
 typedef struct {
     uint8_t low, high, current;
 } sg_jpeg_search;

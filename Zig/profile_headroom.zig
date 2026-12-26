@@ -12,7 +12,7 @@ const RGB = probe.RGB;
 
 // Like LightCraft's profile tables (5b3b1fd, crates/raw/src/profile.rs),
 // allow over-range value and saturation to decrease but never amplify them.
-// Normalize just the lookup coordinates, keeping hue and the table's own
+// Normalise just the lookup coordinates, keeping hue and the table's own
 // encoding. Restoring the range after lookup also handles a negative minimum.
 fn mapped(a: dcp.Table, b: dcp.Table, share: f64, rgb: RGB) RGB {
     const high = @max(rgb[0], rgb[1], rgb[2]);
@@ -39,6 +39,10 @@ fn shoulder(knee: f64, x: f64) f64 {
 // A compact fit to synthetic neutral patches only, measured at zero baseline.
 // Vary the maximum channel gain via AsShotNeutral. A positive baseline changes
 // both the input level and the available headroom. See docs/raw-profiles.md.
+// Render status for a white balance outside the measured gains. It depends on
+// the DCP, so renderers check it before they decode.
+pub const unsupported_gain: c_int = 11;
+
 pub const PatchShoulder = struct {
     knee: f64,
     width: f64,
@@ -132,7 +136,7 @@ pub fn recoverAt(pixels: []const [3]u16, width: usize, i: usize, camera: RGB, ne
 
 /// A fully saturated camera patch can develop with a cast because green
 /// recovery and the profile treat its three channels differently. Project
-/// that cast onto the current pixel's colour direction, normalizing both
+/// that cast onto the current pixel's colour direction, normalising both
 /// by their peaks. Reduce only the aligned component, without changing
 /// channel order, hue or the peak passed to the tone curve.
 pub fn neutralizeWhite(sample: [3]u16, rgb: RGB, white: RGB) RGB {
@@ -512,7 +516,7 @@ test "iPhone moves the DCP LookTable after the shoulder across the last stop of 
     }
 }
 
-test "iPhone shoulder holds the toe and rolls equal channels toward white" {
+test "iPhone shoulder holds the toe and rolls equal channels towards white" {
     const curve = PhoneShoulder.init(.{ 0.75, 1, 0.875 }, 3);
     const shadow: RGB = .{ 0, 0.15, curve.knee };
     try std.testing.expectEqual(shadow, curve.apply(shadow));

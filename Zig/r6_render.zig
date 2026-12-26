@@ -35,6 +35,13 @@ export fn sg_r6_supported(bytes: [*]const u8, len: usize) bool {
     return true;
 }
 
+// The lens fit covers original CR3 files with three RF lenses.
+export fn sg_r6_lens_supported(bytes: [*]const u8, len: usize) bool {
+    const file = cr3.read(bytes[0..len]) catch return false;
+    _ = @import("r6_lens.zig").fit(file.lens) catch return false;
+    return true;
+}
+
 // Keep the extra four columns and two rows outside ActiveArea used in
 // the original CR3 interpolation. Both offsets preserve the RGGB phase.
 fn reconstruct(allocator: std.mem.Allocator, raw: []u16, neutral: RGB) ![]Pixel {
@@ -78,7 +85,7 @@ export fn sg_r6_lens(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: 
     const ev = cal.baseline + p.exposure_offset;
     if (!(ev >= 0 and ev <= 32)) return 4;
     const ramp = @exp2(ev);
-    const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return 4;
+    const patch = headroom.PatchShoulder.init(transform.neutral, ramp) catch return headroom.unsupported_gain;
     const look = sdr.readLook(table, table_len, points, points_len, false) catch return 8;
     defer if (look) |l| l.deinit();
 
@@ -89,8 +96,8 @@ export fn sg_r6_lens(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: 
         const pixels = allocator.alloc(Pixel, count) catch return 5;
         defer allocator.free(pixels);
         {
-            const raw = crx.decode(allocator, file.planes) catch return 1;
-            const rgb = reconstruct(allocator, raw, cal.neutral) catch return 1;
+            const raw = crx.decode(allocator, file.planes) catch return 5;
+            const rgb = reconstruct(allocator, raw, cal.neutral) catch return 5;
             defer allocator.free(rgb);
             camera.correct(allocator, rgb, pixels, file.geometry.planes, file.geometry.radius, lens) catch return 5;
         }
@@ -140,14 +147,21 @@ export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: u
     const file = inspect(data) catch return 1;
     const cal = file.cal;
     const g = file.geometry;
+    // Refuse an unmeasured white balance before the slow decode.
+    {
+        const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 4;
+        const transform = cameraTransform(p, cal.neutral, cal.diagonal, cal.signature) catch return 4;
+        const ramp = @exp2(cal.baseline + p.exposure_offset + @as(f64, if (perturbed) 1 else 0));
+        _ = shoulder(transform.neutral, ramp, perturbed, false) catch return headroom.unsupported_gain;
+    }
     const allocator = std.heap.page_allocator;
     const raw = if (file.planes) |planes|
-        crx.decode(allocator, planes) catch return 1
+        crx.decode(allocator, planes) catch return 5
     else
-        mosaic.decode(allocator, data) catch return 1;
+        mosaic.decode(allocator, data) catch return 5;
     const output: [*]Pixel = @ptrCast(rgba);
     const floor = blk: {
-        const rgb = reconstruct(allocator, raw, cal.neutral) catch return 1;
+        const rgb = reconstruct(allocator, raw, cal.neutral) catch return 5;
         defer allocator.free(rgb);
         break :blk camera.prepare(allocator, rgb, output[0..count], g.planes, g.radius, cal.neutral) catch return 5;
     };
@@ -493,4 +507,5 @@ test "R6 lens controls reject invalid dimensions and non-CR3 data before writing
         try std.testing.expectEqual(@as(c_int, 1), sg_r6_lens("II", 2, "", 0, @ptrCast(&pixel), w, camera.height, null, 0, null, 0));
     }
     try std.testing.expectEqual([4]u16{ 42, 42, 42, 42 }, pixel);
+    try std.testing.expect(!sg_r6_lens_supported("II", 2));
 }

@@ -60,7 +60,7 @@ pub fn warpRows(
     const status = warp.sg_warp_camera(camera, width, height, out, left, top + start, w, rows, map.cx, map.cy, map.radius, &map.planes, true, false);
     if (status != 0) return status;
 
-    // HE★ conversions normalize FixVignetteRadial and WarpRectilinear
+    // HE★ conversions normalise FixVignetteRadial and WarpRectilinear
     // at the same shifted full-sensor corner. Evaluate the gain at the
     // projected green source. Keep lossless on its native NEF coordinates.
     const v = vignette orelse return 0;

@@ -114,8 +114,7 @@ fn decode(data: []const u8, frame: *Prepared) c_int {
             .baseline = sdr.sony_baseline,
             .iso = input.iso,
         };
-        frame.colour.storage = sony.corrected(allocator, &input, .directional, null, null) catch |err|
-            return if (err == error.OutOfMemory) 5 else 1;
+        frame.colour.storage = sony.corrected(allocator, &input, .directional, null, null) catch return 5;
         return 0;
     } else |_| if (zr.parse(data)) |input| {
         if (!zr.sg_zr_profile_supported(data.ptr, data.len)) return 1;
@@ -130,7 +129,7 @@ fn decode(data: []const u8, frame: *Prepared) c_int {
             .iso = iso,
         };
         const directions = sdr.zrLosslessDirections(iso, true);
-        frame.colour.storage = zr.cameraFrame(allocator, input, directions) catch |err| return if (err == error.OutOfMemory) 5 else 1;
+        frame.colour.storage = zr.cameraFrame(allocator, input, directions) catch return 5;
         if (directions == sdr.zrLosslessDirections(iso, false)) return 0;
     } else |_| {
         var geometry: [17]f64 = undefined;

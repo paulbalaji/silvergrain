@@ -1,4 +1,4 @@
-"""Bound common gray-curve error and per-window linear luminance SSIM separately."""
+"""Bound common grey-curve error and per-window linear luminance SSIM separately."""
 import argparse
 import json
 from pathlib import Path
@@ -13,8 +13,8 @@ else:
 
 
 # Target and hypothetical output lightness are rounded to tenths of L*.
-# For equal-channel RGB, ΔE00 reduces to |L1 - L2| / S_L. Minimize the
-# numerator and maximize the denominator independently over both bins.
+# For equal-channel RGB, ΔE00 reduces to |L1 - L2| / S_L. Minimise the
+# numerator and maximise the denominator independently over both bins.
 # The tiny widening accounts for roundoff at their boundaries.
 def lower_cost():
     levels = np.arange(1001) / 10
@@ -26,7 +26,7 @@ def lower_cost():
 
 
 def histogram(app, target):
-    """Keep each input code distinct. Give non-gray app pixels zero error for free."""
+    """Keep each input code distinct. Give non-grey app pixels zero error for free."""
     codes = np.arange(65536, dtype=np.uint16)
     light = prophoto.lab(np.repeat(codes[:, None], 3, axis=1))[:, 0]
     bins = np.rint(10 * light).astype(np.int32)

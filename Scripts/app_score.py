@@ -49,7 +49,7 @@ except ImportError:
 
 FIELDS = ("original", "reference", "repeat", "treatment", "camera")
 # The app has no neutral profile export.
-MATCHED = {"import": "Adobe Color with Import Detail", "color": "Adobe Color", "mono": "Adobe Monochrome"}
+MATCHED = ("import", "color", "mono")
 TREATMENTS = ("import", "neutral", "color", "mono")
 PATHS = ("apple", "matched")
 # Fixed text only. Exceptions and renderer messages can contain private paths.
@@ -129,7 +129,7 @@ def render_pair(row, path, scratch):
     pair = dict(raw=str(row["original"]), settings=str(scratch / f"{row['treatment']}.xmp"),
                 neutral=row["treatment"] == "import", tiff=True, proPhotoReference=str(row["reference"]))
     if path == "matched":
-        pair.update(neutral=True, matched=MATCHED[row["treatment"]])
+        pair.update(neutral=True, matched=row["treatment"])
     return pair
 
 

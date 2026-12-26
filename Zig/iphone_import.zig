@@ -295,7 +295,11 @@ pub export fn sg_iphone_import(raw: [*]const u8, len: usize, rgba: [*][4]u16, w:
 fn render(bytes: []const u8, output: ?[*][4]u16) c_int {
     const allocator = std.heap.page_allocator;
     const input = phone.parse(bytes) catch return 1;
-    const profile = Profile.init(allocator, bytes, &input) catch return 3;
+    const profile = Profile.init(allocator, bytes, &input) catch |err| return switch (err) {
+        // Another gain map or profile layout, not a damaged file.
+        error.UnsupportedDng, error.MissingTag, error.InvalidDirectory => 1,
+        else => 3,
+    };
     defer profile.deinit(allocator);
     const m = transform(&input) catch return 3;
     const rgba = output orelse return 0;

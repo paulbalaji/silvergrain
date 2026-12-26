@@ -129,8 +129,7 @@ class AppScoreTests(unittest.TestCase):
         self.score(0)
         self.assertFalse(any("matched" in job for job in self.jobs))
         report = self.score(2, "--path", "matched")
-        self.assertEqual([job["matched"] for job in self.jobs],
-                         ["Adobe Color with Import Detail", "Adobe Color", "Adobe Monochrome"])
+        self.assertEqual([job["matched"] for job in self.jobs], ["import", "color", "mono"])
         self.assertEqual(report["excluded"], {"no matched export for this treatment": 1})
         self.candidates[self.jobs[0]["raw"]] = "refused"
         report = self.score(2, "--path", "matched")

@@ -10,6 +10,8 @@ package struct ExportOptions: Sendable {
     package var longEdge = 0
     package var quality = 0.92
     package var maxJPEGBytes: Int?
+    // Lightroom Classic's resources folder. Set only to match its default look.
+    package var lightroom: URL?
     package var prefix = ""
     package var startNumber = 1
     package var padSequence = true
@@ -222,7 +224,7 @@ package actor Imaging {
     }
 
     private static func planned(_ status: Int32) throws {
-        guard status == 0 else { throw Failure("Invalid render settings.") }
+        guard status == 0 else { throw Failure("Could not apply these settings.") }
     }
 
     private static func extent(_ image: CIImage) -> sg_render_rect {
@@ -332,7 +334,7 @@ package actor Imaging {
         // The comparison format measures RGB on an opaque canvas.
         if format == .RGBA16 { image = image.settingAlphaOne(in: rect) }
         guard let result = context.createCGImage(image, from: rect, format: format, colorSpace: outputSpace) else {
-            throw Failure("Could not render image.")
+            throw Failure("Could not create the image.")
         }
         return result
     }
@@ -340,11 +342,11 @@ package actor Imaging {
     func jpeg(_ image: CGImage, quality: Double) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw Failure("Cannot create image destination.")
+            throw Failure("Cannot write the image.")
         }
         // Encode rendered pixels only. Never pass through source EXIF or Develop XMP.
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw Failure("Cannot encode image.") }
+        guard CGImageDestinationFinalize(destination) else { throw Failure("Cannot save the image.") }
         return data as Data
     }
 
@@ -520,20 +522,24 @@ package actor Imaging {
         }
     }
 
-    func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws {
+    // Returns whether the JPEG matches Lightroom.
+    func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws -> Bool {
         try autoreleasepool {
-            let result = try exportFrame(photo, edge: options.longEdge, format: .RGBA8, decoderExposure: photo.isRaw)
+            let matched = try options.lightroom.flatMap { try matchedFrame(photo, edge: options.longEdge, resources: $0) }
+            let result = try matched ??
+                exportFrame(photo, edge: options.longEdge, format: .RGBA8, decoderExposure: photo.isRaw)
             try writeRenderedJPEG(result, to: destination, options: options)
+            return matched != nil
         }
     }
 
     package func writeRenderedTIFF(_ image: CGImage, to destination: URL) throws {
         try Self.publish(to: destination) { temporary in
             guard let writer = CGImageDestinationCreateWithURL(temporary as CFURL, UTType.tiff.identifier as CFString, 1, nil) else {
-                throw Failure("Cannot create image destination.")
+                throw Failure("Cannot write the image.")
             }
             CGImageDestinationAddImage(writer, image, nil)
-            guard CGImageDestinationFinalize(writer) else { throw Failure("Cannot encode image.") }
+            guard CGImageDestinationFinalize(writer) else { throw Failure("Cannot save the image.") }
         }
     }
 

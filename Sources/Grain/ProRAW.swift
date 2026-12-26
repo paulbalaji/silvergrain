@@ -27,14 +27,20 @@ extension Imaging {
             throw Failure("Choose a new file. The destination already exists.")
         }
         let image = try autoreleasepool {
-            let raw = try Self.readCameraFile(photo.url, limit: 256 << 20)
-            let digest = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
-            guard digest == photo.digest else { throw Failure("Original changed since import. Export skipped.") }
-            try Task.checkCancellation()
-            return try render(raw)
+            try render(Self.verifiedOriginal(photo))
         }
         try Task.checkCancellation()
         try writeRenderedTIFF(image, to: destination)
+    }
+
+    static let originalLimit = 256 << 20
+
+    static func verifiedOriginal(_ photo: Photo) throws -> Data {
+        let raw = try readCameraFile(photo.url, limit: originalLimit)
+        let digest = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+        guard digest == photo.digest else { throw Failure("Original changed since import. Export skipped.") }
+        try Task.checkCancellation()
+        return raw
     }
 
     package static func renderProRAW(_ raw: Data) throws -> CGImage {
@@ -44,7 +50,7 @@ extension Imaging {
             // Reject other DNG layouts before reserving the 48 MP output buffer.
             switch sg_iphone_import_check(source, bytes.count) {
             case 0: break
-            case 1: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
+            case 1: throw UnsupportedOriginal("Expected a supported 48 MP ProRAW DNG from an iPhone 18 Pro.")
             default: throw Failure("Invalid embedded profile in iPhone 18 Pro DNG.")
             }
             let width = 6048, height = 8064
@@ -52,7 +58,7 @@ extension Imaging {
             let status = pixels.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
                 sg_iphone_import(source, bytes.count, output.bindMemory(to: UInt16.self).baseAddress, width, height)
             }
-            guard status == 0 else { throw Failure("Could not render the embedded iPhone 18 Pro profile.") }
+            guard status == 0 else { throw Failure("Could not process this iPhone 18 Pro DNG. The file may be damaged.") }
             try Task.checkCancellation()
             return try wrapCameraRGB16(pixels, width: width, height: height, proPhoto: true)
         }
@@ -89,7 +95,7 @@ extension Imaging {
               let image = CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64,
                                   bytesPerRow: width * 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: layout),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-        else { throw Failure("Cannot wrap rendered RGB16 pixels.") }
+        else { throw Failure("Could not create the image.") }
         return image
     }
 }

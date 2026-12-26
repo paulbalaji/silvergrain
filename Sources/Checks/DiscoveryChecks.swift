@@ -82,7 +82,7 @@ extension Checks {
             throw Failure("Cancelled discovery published candidates")
         } catch is CancellationError {}
         let fresh = try await discovery.scan(roots: roots, photos: rows)
-        try expect(fresh.settling && !fresh.additions.contains(raw), "cancelled scans do not count toward file stability")
+        try expect(fresh.settling && !fresh.additions.contains(raw), "cancelled scans do not count towards file stability")
         let stable = try await discovery.scan(roots: roots, photos: rows)
         try expect(stable.additions.contains(raw), "new nested RAW is discovered without a decoder")
         try await discovery.validateAddition(raw)

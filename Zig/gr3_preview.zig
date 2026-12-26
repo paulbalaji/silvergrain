@@ -31,7 +31,7 @@ fn camera(allocator: std.mem.Allocator, input: dng.Input, frame: []Camera) !void
     }
 }
 
-// Estimate a* and b* from L* at two scales. Regularise the slope toward
+// Estimate a* and b* from L* at two scales. Regularise the slope towards
 // constant chromaticity (a*, b* proportional to L* + 16). A four L*
 // standard deviation gives the two neighbourhood sizes equal influence.
 const Pair = @Vector(2, f64);

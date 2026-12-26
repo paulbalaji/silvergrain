@@ -8,7 +8,7 @@ Measure the reset render and each control’s effect separately. These sources s
 
 [Sylvain Paris](https://people.csail.mit.edu/sparis/) credits [local Laplacian filters](https://people.csail.mit.edu/sparis/publi/2011/siggraph/Paris_11_Local_Laplacian_Filters_lowres.pdf) as inspiration for Lightroom 4’s Highlights, Shadows and Clarity. The paper offers an edge-aware model to test. Current slider coefficients remain unknown.
 
-[Camera Raw](https://helpx.adobe.com/camera-raw/desktop/using/make-color-tonal-adjustments-camera.html) uses a Kelvin scale for RAW white balance and approximates colour temperature on rendered TIFFs and JPEGs. [Adobe’s Creative profiles](https://blog.adobe.com/en/publish/2018/04/03/april-lightroom-adobe-camera-raw-releases-new-profiles) work on both input classes and can include a 3D LUT and an Amount control. Record the base DCP camera profile and the enhanced XMP look separately.
+[Camera Raw](https://helpx.adobe.com/camera-raw/desktop/using/make-color-tonal-adjustments-camera.html) uses a Kelvin scale for RAW white balance and approximates colour temperature on rendered TIFFs and JPEGs. [Adobe’s Creative profiles](https://blog.adobe.com/en/publish/2018/04/03/april-lightroom-adobe-camera-raw-releases-new-profiles) work on both input classes and can include a 3D LUT and an Amount control. Record the base DCP camera profile and the enhanced XMP profile separately.
 
 ## What the DNG SDK sample renderer does
 

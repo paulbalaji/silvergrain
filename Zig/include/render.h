@@ -10,7 +10,7 @@ extern "C" {
 
 // Pure render decisions. No allocation and no retained pointers.
 // 0 = success, 1 = invalid arguments, leaving the output untouched.
-// Flags are 0 or 1. Extents are standardized: non-negative width and height.
+// Flags are 0 or 1. Extents are standardised: non-negative width and height.
 
 typedef struct {
     double x;
@@ -71,7 +71,7 @@ typedef struct {
 
 int32_t sg_render_plan(const sg_render_settings *settings, sg_render_steps *result);
 
-// Normalized top-left sensor corners to straightened, display-oriented bounds.
+// Normalised top-left sensor corners to straightened, display-oriented bounds.
 // Width and height are sensor pixels. Supported EXIF orientations are 1, 3, 6 and 8.
 int32_t sg_render_framing(const sg_render_bounds *sensor, double degrees, int64_t width,
                           int64_t height, int64_t orientation, sg_render_bounds *result);
@@ -86,7 +86,7 @@ sg_render_rect sg_render_framed_size(double width, double height);
 int32_t sg_render_crop(const sg_render_rect *extent, double ratio, double center_x,
                        double center_y, sg_render_rect *result);
 
-// Normalized position from a drag translation in display points. Travel is
+// Normalised position from a drag translation in display points. Travel is
 // image length minus guide length on the same axis, positive right or down.
 double sg_crop_position(double start, double delta, double travel);
 

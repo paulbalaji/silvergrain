@@ -142,7 +142,7 @@ pub export fn sg_capture_suggest(input: ?[*]ClockPair, count: usize, result: ?*S
     }
     if (tied or best.len < 2) return false;
     const sum = best[(best.len - 1) / 2].seconds + best[best.len / 2].seconds;
-    const median = @divFloor(sum + 1, 2); // Half-seconds round toward the later time.
+    const median = @divFloor(sum + 1, 2); // Half-seconds round towards the later time.
     out.* = .{
         .seconds = median,
         .support = best.len,

@@ -86,7 +86,7 @@ package actor FolderDiscovery {
                 guard let values = try? entry.resourceValues(forKeys: keys) else { incomplete = true; continue }
                 if values.isSymbolicLink == true { continue }
                 // Directory enumeration can expand /var and /tmp through /private.
-                // Match the same standardized paths used by ordinary imports.
+                // Match the same standardised paths used by ordinary imports.
                 let file = entry.standardizedFileURL
                 if values.isDirectory == true {
                     if file.path.caseInsensitiveCompare(home) == .orderedSame || file.pathComponents == excluded ||

@@ -71,7 +71,7 @@ import Foundation
                 | kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemModified
                 | kFSEventStreamEventFlagItemChangeOwner | kFSEventStreamEventFlagItemInodeMetaMod
             guard flags & FSEventStreamEventFlags(writes) != 0 else { return false }
-            // FSEvents is recursive. Compare direct parents, standardizing the
+            // FSEvents is recursive. Compare direct parents, standardising the
             // directory rather than a possibly deleted file (/private/var vs /var).
             let parent = (String(cString: rawPath) as NSString).deletingLastPathComponent
             let directory = (parent as NSString).standardizingPath

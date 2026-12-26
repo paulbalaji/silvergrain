@@ -290,7 +290,12 @@ pub fn q3ImportIso(data: []const u8) !u16 {
 }
 
 pub export fn sg_q3_profile_supported(bytes: [*]const u8, len: usize) bool {
-    const iso = q3ImportIso(bytes[0..len]) catch return false;
+    const data = bytes[0..len];
+    const iso = q3ImportIso(data) catch return false;
+    _ = q3Geometry(data) catch return false;
+    _ = q3Calibration(data) catch return false;
+    // A strip outside the file is damage, not another layout.
+    _ = q3Strip(data) catch |err| if (err != error.InvalidOffset) return false;
     return iso >= 100 and iso <= 500;
 }
 
@@ -331,7 +336,7 @@ pub fn q3Calibration(data: []const u8) !Q3Calibration {
         !try raw.matches(50714, &.{ 512, 512, 512, 512 }) or
         word(try raw.read(50717, 4, 1), order) != 16383 or
         (raw.find(50733) != null and word(try raw.read(50733, 4, 1), order) != 0)) return error.UnsupportedDng;
-    // No linearization table or horizontal/vertical black deltas.
+    // No linearisation table or horizontal/vertical black deltas.
     for ([_]u16{ 50712, 50715, 50716 }) |tag| if (raw.find(tag) != null) return error.UnsupportedDng;
     const op = try raw.read(51008, 7, 28);
     if (word(op[20..], .big) != 0 or word(op[24..], .big) != 0) return error.UnsupportedDng;
@@ -945,21 +950,46 @@ test "Q3 desktop profiles require ISO 100 to 500 without restricting calibration
     @memmove(data[582..678], data[570..666]);
     field(&data, 570, .little, 34665, 4, 1, 1092);
     data[1092] = 1;
+    // Append the raw directory with its strip fields. Export needs all of them.
+    var file: [1376]u8 = @splat(0);
+    file[0..1110].* = data;
+    put(&file, 298, 1112, .little);
+    file[1112] = 21;
+    @memcpy(file[1114..1306], data[684..876]);
+    for ([_][3]u32{ .{ 258, 3, 14 }, .{ 259, 3, 7 }, .{ 273, 4, 1366 }, .{ 278, 4, 6344 }, .{ 279, 4, 8 } }, 0..) |tag, i|
+        field(&file, 1306 + 12 * i, .little, @intCast(tag[0]), @intCast(tag[1]), 1, tag[2]);
+    const rows: *[21][12]u8 = @ptrCast(file[1114..1366]);
+    std.mem.sort([12]u8, rows, {}, struct {
+        fn before(_: void, x: [12]u8, y: [12]u8) bool {
+            return short(&x, .little) < short(&y, .little);
+        }
+    }.before);
     for ([_]u16{ 99, 100, 250, 500, 501 }, [_]bool{ false, true, true, true, false }) |iso, supported| {
-        field(&data, 1094, .little, 34855, 3, 1, iso);
-        try std.testing.expectEqual(iso, try q3ImportIso(&data));
-        try std.testing.expectEqual(supported, sg_q3_profile_supported(&data, data.len));
+        field(&file, 1094, .little, 34855, 3, 1, iso);
+        try std.testing.expectEqual(iso, try q3ImportIso(&file));
+        try std.testing.expectEqual(supported, sg_q3_profile_supported(&file, file.len));
     }
     for ([_]u16{ 0, 65535 }) |bad| {
-        field(&data, 1094, .little, 34855, 3, 1, bad);
-        try std.testing.expectError(error.UnsupportedDng, q3ImportIso(&data));
-        _ = try q3Calibration(&data);
+        field(&file, 1094, .little, 34855, 3, 1, bad);
+        try std.testing.expectError(error.UnsupportedDng, q3ImportIso(&file));
+        _ = try q3Calibration(&file);
     }
-    field(&data, 1094, .little, 34855, 3, 2, 100);
-    try std.testing.expectError(error.InvalidDirectory, q3ImportIso(&data));
-    field(&data, 1094, .little, 34855, 3, 1, 100);
-    data[99] = '2'; // Wrong camera despite a supported ISO.
-    try std.testing.expect(!sg_q3_profile_supported(&data, data.len));
+    field(&file, 1094, .little, 34855, 3, 1, 100);
+    try std.testing.expect(sg_q3_profile_supported(&file, 1373)); // Truncated strip.
+    for (rows) |*row| switch (short(row, .little)) {
+        // Another bit depth, compression, strip layout or white level.
+        258, 259, 278, 50717 => {
+            row[8] ^= 1;
+            defer row[8] ^= 1;
+            try std.testing.expect(!sg_q3_profile_supported(&file, file.len));
+        },
+        else => {},
+    };
+    field(&file, 1094, .little, 34855, 3, 2, 100);
+    try std.testing.expectError(error.InvalidDirectory, q3ImportIso(&file));
+    field(&file, 1094, .little, 34855, 3, 1, 100);
+    file[99] = '2'; // Wrong camera despite a supported ISO.
+    try std.testing.expect(!sg_q3_profile_supported(&file, file.len));
 }
 
 test "Q3 calibration reads signed matrices and unsigned as-shot neutral" {

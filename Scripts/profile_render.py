@@ -117,7 +117,7 @@ def _frame(folder, meta, gain_map=None):
     return rgb, model.encode(), neutral
 
 
-# Both matrices use the same D50 PCS. Normalize the rounded DNG SDK rows
+# Both matrices use the same D50 PCS. Normalise the rounded DNG SDK rows
 # to the same white before changing primaries (dng_color_space.cpp).
 def _primaries(rows):
     a = np.array(rows)
@@ -385,7 +385,7 @@ def render(folder, profile, output, stage="tone", kelvin=0, baseline=0, referenc
         highlight_mode = (4 if early_shoulder else 2) + int(recover_green)
     if neutralize_white:
         if not (early_shoulder and recover_green):
-            raise ValueError("White neutralization requires early shoulder and green recovery")
+            raise ValueError("White neutralisation requires early shoulder and green recovery")
         highlight_mode = 6
     if _canon_plus_one:
         highlight_mode = 7
