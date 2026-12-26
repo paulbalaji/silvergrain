@@ -9740,6 +9740,58 @@ one Leica Q3 miss at 1.05021 mean and 3.42095 p95. The two unstable
 R6 Mark III repeats, Monochrome, app output and iPhone 18 Pro remain
 outside this total.
 
+### Share green interpolation directions on the Nikon ZR
+
+Sharing direction votes reduced colour and lightness errors on all six
+public lossless NEFs. These ISO 100 frames came from one shoot used in
+earlier tuning. We froze the Q3 weights (20/8/2/1), tested three frames
+first and reserved three more and +1 EV for this comparison. Independent
+shoots still need testing.
+
+Compared with `f5b04b9`, `4bdbdf7` shares votes in the relative green
+pass only for lossless ZR files at ISO 100 with a parsed Look. The red
+curvature floor applies only to the Q3. Other ISOs, neutral without a Look, HE★, previews
+and the profile probe retain local directions. All 42 RGB16 renders
+matched the expected pixels, including 12 unchanged neutral controls.
+
+Each row covers 146,313,216 pixels (six 6048 × 4032 frames) against
+repeated Lightroom Classic 16.1 exports, build 202612111216, process 15.4.
+The nine registration tiles per frame aligned at zero. The +1 EV test
+uses an offline exposure change. Colour scores average frame means and
+frame p95s of ΔE00. Counts sum pixels at or above each threshold.
+
+| Adobe Color | Mean before | Mean after | p95 before | p95 after | ≥3 before | ≥3 after | ≥10 before | ≥10 after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Controlled 0 EV | 0.844227 | 0.806908 | 2.414750 | 2.279251 | 3,462,391 | 2,760,394 | 38,420 | 28,026 |
+| Controlled offline +1 EV | 0.769614 | 0.733980 | 2.320223 | 2.200299 | 3,478,662 | 2,903,546 | 54,516 | 41,806 |
+| Untouched import | 0.771305 | 0.752694 | 2.312215 | 2.250851 | 3,394,987 | 3,082,817 | 21,852 | 17,747 |
+
+At each controlled exposure, 11 more channels missed black and one fewer
+hit false black out of 438,939,648 channels. At +1 EV, false whites rose
+by 16 (40 new, 24 fixed), all by one code. On one frame the L\* response
+error rose from 0.549409 to 0.549470 RMS and 0.417002 to 0.417168 MAE.
+
+On import, 37,232 of 12,505,170 pixels below 1% Classic linear Y reached
+ΔE00 ≥3, up from 37,224. False colour edges rose from 13,475 to 13,633
+across 23,443,422 adjacent pairs below that cutoff. One frame added 805
+false luminance edges despite 2,110 fewer across 292,565,952 pairs.
+Black channel mismatches appeared on 10 channels and cleared on 13.
+
+Adobe Monochrome uses pooled L\* RMS and absolute L\* errors. The change
+row compares each renderer’s signed increase from 0 to +1 EV.
+
+| Adobe Monochrome | RMS before | RMS after | ≥3 before | ≥3 after |
+|---|---:|---:|---:|---:|
+| Controlled 0 EV | 0.770881 | 0.762249 | 454,585 | 405,639 |
+| Controlled offline +1 EV | 0.739959 | 0.733383 | 579,958 | 540,577 |
+| Change | 0.467517 | 0.465593 | 38,019 | 36,445 |
+
+Each exposure missed four more black pixels. False whites rose by five
+at +1 EV. Mean L\* bias increased by 0.00182 at 0 EV and 0.00223 at +1 EV.
+Where Classic brightened, 22 pixels darkened, up from 20. Five new
+reversals appeared near white and three cleared. The largest new drop
+was 0.049 L\*.
+
 ### Sample every row and column alignment
 
 An even sampling stride can reverse the result of a colour detail test.
