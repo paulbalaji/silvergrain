@@ -79,7 +79,7 @@ fn scaleWhite(code: f64) u16 {
     return quantize(@min(65535, code * scale));
 }
 
-pub fn cameraFrame(allocator: std.mem.Allocator, input: Metadata) ![]Camera {
+pub fn cameraFrame(allocator: std.mem.Allocator, input: Metadata, directions: frame.DirectionMode) ![]Camera {
     const raw = input.raw;
     if (dng.word(try raw.read(278, 4, 1), .little) != frame.height or
         !try raw.matches(284, &.{1})) return error.UnsupportedNef;
@@ -88,13 +88,13 @@ pub fn cameraFrame(allocator: std.mem.Allocator, input: Metadata) ![]Camera {
     const payload = try dng.region(raw.data, offset, size);
     const compression = try input.records.read(14, 7, 52);
     if (!std.mem.startsWith(u8, compression, "0100")) return error.UnsupportedNef;
-    const full = try frame.cameraFrame(allocator, payload, compression[4..50], input.neutral);
+    const full = try frame.cameraFrame(allocator, payload, compression[4..50], input.neutral, directions);
     defer allocator.free(full);
     return corrected(allocator, full, input.lens, input.vignette, .lossless);
 }
 
 pub fn heCameraFrame(allocator: std.mem.Allocator, raw: []const u16, neutral: [3]f64, lens: Lens, vignette: [5]f64) ![]Camera {
-    const full = try frame.fromMosaic(allocator, raw, neutral);
+    const full = try frame.fromMosaic(allocator, raw, neutral, .local);
     defer allocator.free(full);
     return corrected(allocator, full, lens, vignette, .he_star);
 }

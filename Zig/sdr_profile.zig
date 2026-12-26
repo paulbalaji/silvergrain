@@ -1188,6 +1188,17 @@ test "HE star controlled Color shadows taper with a black floor and retain endpo
     try std.testing.expectEqual(grey, frame[2]);
 }
 
+fn zrLosslessDirections(iso: u16, has_look: bool) bayer.DirectionMode {
+    return if (iso == 100 and has_look) .shared else .local;
+}
+
+test "ZR lossless shares green directions only for ISO 100 with a Look" {
+    try std.testing.expectEqual(.shared, zrLosslessDirections(100, true));
+    try std.testing.expectEqual(.local, zrLosslessDirections(100, false));
+    for ([_]u16{ 0, 99, 101, 200 }) |iso|
+        try std.testing.expectEqual(.local, zrLosslessDirections(iso, true));
+}
+
 fn finishZr(source: ZrSource, calibration_iso: u16, dcp: []const u8, rgba: [][4]u16, source_look: ?enhanced.Look, mono: bool, imported: bool, perturbed: bool) c_int {
     var look = source_look;
     if (look) |*l| {
@@ -1208,7 +1219,7 @@ fn finishZr(source: ZrSource, calibration_iso: u16, dcp: []const u8, rgba: [][4]
     const ramp, const patch = controlledExposure(transform.neutral, ev, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
     const camera = (switch (source) {
-        .lossless => |input| zr.cameraFrame(allocator, input),
+        .lossless => |input| zr.cameraFrame(allocator, input, zrLosslessDirections(calibration_iso, look != null)),
         .he_star => |input| zr.heCameraFrame(allocator, input.raw, input.neutral, input.lens, input.vignette),
     }) catch |err| return if (err == error.OutOfMemory) 5 else 1;
     var response: profile.Response = undefined;

@@ -3,6 +3,7 @@ const std = @import("std");
 const bayer = @import("bayer.zig");
 const Camera = [3]u16;
 
+pub const DirectionMode = bayer.DirectionMode;
 pub const width = 6064;
 pub const height = 4040;
 pub const crop = [4]usize{ 8, 4, 6048, 4032 };
@@ -78,12 +79,12 @@ pub fn decode(payload: []const u8, compression: []const u8, raw: []u16) !void {
     try unpack(payload, compression, width, raw);
 }
 
-fn reconstruct(allocator: std.mem.Allocator, raw: []const u16, w: usize, pixels: []Camera, neutral: [3]f64) !void {
+fn reconstruct(allocator: std.mem.Allocator, raw: []const u16, w: usize, pixels: []Camera, neutral: [3]f64, directions: DirectionMode) !void {
     try bayer.zr(raw, w, raw.len / w, pixels, neutral);
     const relative = try allocator.alloc(Camera, raw.len);
     defer allocator.free(relative);
-    try bayer.zrRelative(raw, w, raw.len / w, relative, neutral);
-    // Match --zr-relative. Only missing channels use the two estimates.
+    try bayer.zrRelativeWithDirections(raw, w, raw.len / w, relative, neutral, directions);
+    // Only missing channels use the two estimates.
     // Preserve LibRaw's single-precision truncation at measured sites.
     const scale: f32 = 65535.0 / (16383.0 - 1008.0);
     for (raw, pixels, relative, 0..) |sample, *pixel, other, i| {
@@ -97,18 +98,18 @@ fn reconstruct(allocator: std.mem.Allocator, raw: []const u16, w: usize, pixels:
     }
 }
 
-pub fn cameraFrame(allocator: std.mem.Allocator, payload: []const u8, compression: []const u8, neutral: [3]f64) ![]Camera {
+pub fn cameraFrame(allocator: std.mem.Allocator, payload: []const u8, compression: []const u8, neutral: [3]f64, directions: DirectionMode) ![]Camera {
     const raw = try allocator.alloc(u16, width * height);
     defer allocator.free(raw);
     try decode(payload, compression, raw);
-    return fromMosaic(allocator, raw, neutral);
+    return fromMosaic(allocator, raw, neutral, directions);
 }
 
-pub fn fromMosaic(allocator: std.mem.Allocator, raw: []const u16, neutral: [3]f64) ![]Camera {
+pub fn fromMosaic(allocator: std.mem.Allocator, raw: []const u16, neutral: [3]f64, directions: DirectionMode) ![]Camera {
     if (raw.len != width * height) return error.InvalidDimensions;
     const pixels = try allocator.alloc(Camera, raw.len);
     errdefer allocator.free(pixels);
-    try reconstruct(allocator, raw, width, pixels, neutral);
+    try reconstruct(allocator, raw, width, pixels, neutral, directions);
     return pixels;
 }
 
@@ -159,7 +160,7 @@ test "ZR paired reconstruction truncates only measured sites and rounds missing 
     raw[0..4].* = .{ 1007, 1008, 1010, 3279 };
     raw[12..14].* = .{ 1012, 16383 };
     var pixels: [raw.len]Camera = undefined;
-    try reconstruct(std.testing.allocator, &raw, 12, &pixels, neutral);
+    try reconstruct(std.testing.allocator, &raw, 12, &pixels, neutral, .local);
     try std.testing.expectEqual(0, pixels[0][0]);
     try std.testing.expectEqual(0, pixels[1][1]);
     try std.testing.expectEqual(8, pixels[2][0]);
@@ -180,4 +181,30 @@ test "ZR paired reconstruction truncates only measured sites and rounds missing 
         }
     }
     try std.testing.expect(odd);
+}
+
+test "ZR shared directions preserve red curvature and measured sites" {
+    const w = 10;
+    const r = 4 * w + 4;
+    const neutral = [3]f64{ 0.40, 1, 0.72 };
+    var raw: [w * w]u16 = @splat(3000);
+    var local: [raw.len]Camera = undefined;
+    var shared: [raw.len]Camera = undefined;
+
+    // Identical horizontal and vertical proposals isolate the curvature
+    // term. Applying the Q3 red floor would change the shared result.
+    raw[r] += 300;
+    try reconstruct(std.testing.allocator, &raw, w, &local, neutral, .local);
+    try reconstruct(std.testing.allocator, &raw, w, &shared, neutral, .shared);
+    try std.testing.expectEqual(local[r][1], shared[r][1]);
+
+    // A green impulse on one axis separates the two proposals.
+    raw[r + 1] += 4000;
+    try reconstruct(std.testing.allocator, &raw, w, &local, neutral, .local);
+    try reconstruct(std.testing.allocator, &raw, w, &shared, neutral, .shared);
+    try std.testing.expect(shared[r][1] > local[r][1]);
+    for (local, shared, 0..) |a, b, i| {
+        const channel = (i & 1) + ((i / w) & 1);
+        try std.testing.expectEqual(a[channel], b[channel]);
+    }
 }

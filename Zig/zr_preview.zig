@@ -81,7 +81,7 @@ export fn sg_zr_preview(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     const camera = allocator.alloc(Camera, w * h) catch return 5;
     defer allocator.free(camera);
     {
-        const full = zr.cameraFrame(allocator, input) catch |err| return if (err == error.OutOfMemory) 5 else 1;
+        const full = zr.cameraFrame(allocator, input, .local) catch |err| return if (err == error.OutOfMemory) 5 else 1;
         defer allocator.free(full);
         reduce(full, camera);
     }

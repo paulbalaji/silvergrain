@@ -55,8 +55,18 @@ pub const Q3Noise = struct {
     }
 };
 
+pub const DirectionMode = enum { local, shared };
+
+const Settings = struct {
+    noise: Q3Noise = .{},
+    directions: DirectionMode = .local,
+};
+
 pub fn q3Relative(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, noise: Q3Noise) !void {
-    return interpolate(.{ .black = q3_levels.black, .relative = true }, raw, width, height, output, neutral, noise);
+    return interpolate(.{ .black = q3_levels.black, .relative = true }, raw, width, height, output, neutral, .{
+        .noise = noise,
+        .directions = if (noise.low_iso_colour) .shared else .local,
+    });
 }
 
 /// Lossless Sony retains the full 14-bit range, including clipped
@@ -71,7 +81,11 @@ pub fn zr(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutr
 }
 
 pub fn zrRelative(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
-    return interpolate(.{ .black = zr_levels.black, .relative = true }, raw, width, height, output, neutral, .{});
+    return zrRelativeWithDirections(raw, width, height, output, neutral, .local);
+}
+
+pub fn zrRelativeWithDirections(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, directions: DirectionMode) !void {
+    return interpolate(.{ .black = zr_levels.black, .relative = true }, raw, width, height, output, neutral, .{ .directions = directions });
 }
 
 pub fn gr3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, comptime black: u16, comptime white: u16) !void {
@@ -113,7 +127,7 @@ test "R6 relative preserves measured codes with the Canon level span and truncat
         try std.testing.expectEqual(value, pixel[c]);
 }
 
-fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, noise: Q3Noise) !void {
+fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, settings: Settings) !void {
     if (width < 2 or height < 2 or raw.len != output.len or
         raw.len % width != 0 or raw.len / width != height) return error.InvalidDimensions;
     // All supported layouts normalize camera neutral to green.
@@ -134,7 +148,8 @@ fn interpolate(comptime levels: Levels, raw: []const u16, width: usize, height: 
         .height = height,
         .output = output,
         .neutral = neutral,
-        .noise = noise,
+        .noise = settings.noise,
+        .directions = settings.directions,
     };
     const parallel = raw.len >= 256 * 1024 and height >= workers * 2;
     runPass(levels, .green, &frame, parallel);
@@ -148,6 +163,13 @@ const Frame = struct {
     output: [][3]u16,
     neutral: [3]f64,
     noise: Q3Noise,
+    directions: DirectionMode = .local,
+
+    fn directionRatio(self: *const Frame, y: usize) f64 {
+        if (y & 1 != 0) return self.neutral[2];
+        // Only low-ISO Q3 colour uses a quarter curvature floor on red.
+        return if (self.noise.low_iso_colour) @max(self.neutral[0], 0.5) else self.neutral[0];
+    }
 };
 
 const workers = 8;
@@ -188,7 +210,7 @@ fn runPass(comptime levels: Levels, comptime pass: Pass, frame: *const Frame, pa
 }
 
 fn greenRows(comptime levels: Levels, frame: *const Frame, begin: usize, end: usize) void {
-    if (levels.relative and frame.noise.low_iso_colour and frame.width >= 9 and frame.height >= 9) {
+    if (levels.relative and frame.directions == .shared and frame.width >= 9 and frame.height >= 9) {
         var start: usize = 0;
         while (start < frame.width) : (start += Directions.span)
             greenStrip(levels, frame, begin, end, start, @min(start + Directions.span, frame.width), true);
@@ -223,14 +245,10 @@ fn greenStrip(comptime levels: Levels, frame: *const Frame, begin: usize, end: u
                 const interior = x >= 2 and y >= 2 and x + 2 < width and y + 2 < height;
                 const n = if (y & 1 == 0) neutral[0] else neutral[2];
                 const green = if ((levels.relative or levels.edge_green) and interior and c != levels.white) green: {
-                    // The colour samples span twice the green radius. On
-                    // low-ISO Q3 red sites keep at least a quarter of the
-                    // relative curvature, preserving stronger corrections.
-                    const ratio = if (noise.low_iso_colour and y & 1 == 0) @max(n, 0.5) else n;
                     const code = if (pooled and x >= 4 and x + 4 < width)
                         cache.twice(levels, noise, x - start, y)
                     else
-                        direction(levels, c, ratio, noise, rows, x).direct(levels, noise);
+                        direction(levels, c, frame.directionRatio(y), noise, rows, x).direct(levels, noise);
                     // Both fades can apply on a saturated coloured edge.
                     const shadow = if (code < 1024) blend(greenEstimate(levels, c, n, h, v, true), code, code) else code;
                     const headroom = 65535 - measured;
@@ -379,7 +397,7 @@ const Directions = struct {
         const w = frame.width;
         var rows: [5][]const u16 = undefined;
         for (&rows, 0..) |*row, i| row.* = frame.raw[(y - 2 + i) * w ..][0..w];
-        const ratio = if (y & 1 == 0) @max(frame.neutral[0], 0.5) else frame.neutral[2];
+        const ratio = frame.directionRatio(y);
         // Clipped sites still vote, even though their own output uses the fallback.
         var x = @max(start -| 2, 2) + (y & 1);
         while (x < @min(stop + 2, w - 2)) : (x += 2) {
@@ -983,6 +1001,7 @@ test "Q3 direction diffusion agrees across strip and worker seams" {
         .output = &expected,
         .neutral = test_neutral,
         .noise = .{ .iso = 200, .low_iso_colour = true },
+        .directions = .shared,
     };
     const levels = Levels{ .black = 512, .relative = true };
     greenStrip(levels, &frame, 0, h, 0, 16, true);
