@@ -10456,6 +10456,55 @@ moves less than 0.25 counts as spurious. A change can count as both
 reversed and missed. Untouched import and Monochrome were outside
 this test. A new shoot is needed to check transfer.
 
+### Check the dark neutral corner before sharing a table with Monochrome
+
+Keep the separate Monochrome lookup. On the same dim Q3 pixels, combining
+the tables reduced Adobe Color `a*` error and made Monochrome lightness
+less accurate. Most of the difference came from the weight of the entries
+at zero saturation and zero value.
+
+We replayed two public Q3 frames (E and F) at 0 EV, Classic 16.1, process
+15.4, Adobe Standard v2, As Shot. Compare Adobe Color with the ordinary
+export. For Adobe Monochrome, cancel the profile’s +8 Clarity with −8.
+The sampled grays matched the export with profile Clarity removed,
+including repeats. Use the Q8 sampling and dim neutral selection above
+for both Looks. Invert the base tone curve on the measured Standard RGB,
+then solve for the input to the DCP table. All 80,793 samples reproduced
+Standard exactly at RGB16. Skip the separate black adjustment and detail
+pass. Apply each Look’s own table and curve. For Monochrome, project
+mapped RGB to gray before tone with [`chartGray`](../Zig/dcp_map.zig).
+
+| RMS error on 80,793 samples | Separate | Combined | Combined with narrower corner |
+| --- | ---: | ---: | ---: |
+| Adobe Color `a*` | 0.72136 | 0.07378 | 0.65073 |
+| Adobe Monochrome `L*` | 0.01043 | 0.14148 | 0.04351 |
+
+The first saturation interval ends at 1/7 on the combined grid and 1/15
+on the separate enhanced grid. Using linear ProPhoto RGB to calculate HSV
+saturation and value on [0, 1], the combined corner has weight `max(0, 1
+− 7S) × max(0, 1 − 15V)` before the DCP lookup. The separate Look uses
+`max(0, 1 − 15S) × max(0, 1 − 15V)` after that lookup. To isolate the
+corner, subtract the combined hue shift and saturation gain at value
+index 1 from those at index 0, both at saturation zero. Interpolate this
+difference at the pre-DCP hue, wrapping at 360°. Multiply it by the
+separate weight minus the combined weight, then add the result to the
+combined adjustments. Leave the value gain unchanged.
+
+Pooling all samples, this removed 91% of the increase in Monochrome mean
+squared error and lost 81% of the Color improvement by the same measure.
+Changing only the interval to 1/15 while keeping the pre-DCP coordinates
+also reduced Monochrome RMS error to 0.03925. Keeping 1/7 and changing
+only the coordinates increased the error to 0.15916.
+
+On four public EOS R6 Mark III files at 0 and +1 EV, using both changes
+removed 83% of the Monochrome increase in mean squared error. Across
+58,426 samples with pre-DCP `S < 1/7` and `V < 1/15` at any hue, `L*` RMS
+error was 0.00949 separate, 0.15500 combined and 0.06510 with the
+narrower corner. Sample every 17 pixels from zero-based column 4 and row
+2, excluding clipped channels and endpoints. Score each exposure
+independently. This isolates the profile response using reference inputs.
+It does not measure a native RAW render or untouched import.
+
 ### Measure the Q3 import response offline
 
 [This diagnostic](../Scripts/q3_response.py) measures how much of the
