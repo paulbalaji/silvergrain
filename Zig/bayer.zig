@@ -48,7 +48,7 @@ pub fn isoStrength(iso: u16) f64 {
 pub const Q3Noise = struct {
     iso: u16 = 0,
     colour: bool = false,
-    red_floor: bool = false,
+    low_iso_colour: bool = false,
 
     fn colourStrength(self: Q3Noise) f64 {
         return if (self.colour) isoStrength(self.iso) else 0;
@@ -188,6 +188,16 @@ fn runPass(comptime levels: Levels, comptime pass: Pass, frame: *const Frame, pa
 }
 
 fn greenRows(comptime levels: Levels, frame: *const Frame, begin: usize, end: usize) void {
+    if (levels.relative and frame.noise.low_iso_colour and frame.width >= 9 and frame.height >= 9) {
+        var start: usize = 0;
+        while (start < frame.width) : (start += Directions.span)
+            greenStrip(levels, frame, begin, end, start, @min(start + Directions.span, frame.width), true);
+    } else greenStrip(levels, frame, begin, end, 0, frame.width, false);
+}
+
+fn greenStrip(comptime levels: Levels, frame: *const Frame, begin: usize, end: usize, start: usize, stop: usize, comptime diffuse: bool) void {
+    var cache: Directions = undefined;
+    var next = @max(begin, 4) - 2;
     const raw = frame.raw;
     const width = frame.width;
     const height = frame.height;
@@ -197,7 +207,12 @@ fn greenRows(comptime levels: Levels, frame: *const Frame, begin: usize, end: us
     for (begin..end) |y| {
         var rows: [5][]const u16 = undefined;
         for (neighbors(y, height), &rows) |j, *row| row.* = raw[j * width ..][0..width];
-        for (0..width) |x| {
+        const pooled = diffuse and y >= 4 and y + 4 < height;
+        if (pooled) {
+            while (next <= y + 2) : (next += 1)
+                cache.fill(levels, frame, start, stop, next);
+        }
+        for (start..stop) |x| {
             const left2, const left, _, const right, const right2 = neighbors(x, width);
             const c: i32 = rows[2][x];
             const measured = scale(levels, 16 * c);
@@ -211,8 +226,11 @@ fn greenRows(comptime levels: Levels, frame: *const Frame, begin: usize, end: us
                     // The colour samples span twice the green radius. On
                     // low-ISO Q3 red sites keep at least a quarter of the
                     // relative curvature, preserving stronger corrections.
-                    const ratio = if (noise.red_floor and y & 1 == 0) @max(n, 0.5) else n;
-                    const code = relativeGreen(levels, c, ratio, noise, rows, x, left, right, left2, right2);
+                    const ratio = if (noise.low_iso_colour and y & 1 == 0) @max(n, 0.5) else n;
+                    const code = if (pooled and x >= 4 and x + 4 < width)
+                        cache.twice(levels, noise, x - start, y)
+                    else
+                        direction(levels, c, ratio, noise, rows, x).direct(levels, noise);
                     // Both fades can apply on a saturated coloured edge.
                     const shadow = if (code < 1024) blend(greenEstimate(levels, c, n, h, v, true), code, code) else code;
                     const headroom = 65535 - measured;
@@ -323,22 +341,75 @@ const Estimate = struct {
     }
 };
 
-fn relativeGreen(comptime levels: Levels, c: i32, n: f64, noise: Q3Noise, rows: [5][]const u16, x: usize, l: usize, r: usize, l2: usize, r2: usize) u16 {
+const Direction = struct {
+    h: f64,
+    v: f64,
+    wh: f64,
+    wv: f64,
+
+    fn direct(d: Direction, comptime levels: Levels, noise: Q3Noise) u16 {
+        return relativeGreen(levels, noise, d.h, d.v, (d.h * d.wh + d.v * d.wv) / (d.wh + d.wv));
+    }
+};
+
+fn direction(comptime levels: Levels, c: i32, n: f64, noise: Q3Noise, rows: [5][]const u16, x: usize) Direction {
     // In noisy Q3 frames, match the colour pedestal to the
     // as-shot neutral and move the curvature exponent towards 1/2.
     const strength = isoStrength(noise.iso);
     const offset = 192 * (n - 1) * strength;
     const centre = lifted(levels, c) + offset;
-    const h = Estimate.along(levels, centre, n, noise, offset, rows[2][l], rows[2][r], rows[2][l2], rows[2][r2]);
+    const h = Estimate.along(levels, centre, n, noise, offset, rows[2][x - 1], rows[2][x + 1], rows[2][x - 2], rows[2][x + 2]);
     const v = Estimate.along(levels, centre, n, noise, offset, rows[1][x], rows[3][x], rows[0][x], rows[4][x]);
     // Use a common floor when neither axis is resolved. On a sharp
     // stripe a flat axis should win without contamination from across it.
     const floor = @max(0, 0.375 - @max(h.cost, v.cost));
     const wh = @max(floor, v.cost) * @max(floor, v.cost);
     const wv = @max(floor, h.cost) * @max(floor, h.cost);
-    const directional = (h.value * wh + v.value * wv) / (wh + wv);
+    return .{ .h = h.value, .v = v.value, .wh = wh, .wv = wv };
+}
+
+// A worker owns five rows of red/blue sites, including a two-pixel
+// halo on each side. Keep both proposals so the centre is evaluated once.
+const Directions = struct {
+    const span = 512;
+    const Site = struct { h: f64, v: f64, share: f64 };
+    ring: [5][span / 2 + 2]Site,
+
+    fn fill(self: *Directions, comptime levels: Levels, frame: *const Frame, start: usize, stop: usize, y: usize) void {
+        const w = frame.width;
+        var rows: [5][]const u16 = undefined;
+        for (&rows, 0..) |*row, i| row.* = frame.raw[(y - 2 + i) * w ..][0..w];
+        const ratio = if (y & 1 == 0) @max(frame.neutral[0], 0.5) else frame.neutral[2];
+        // Clipped sites still vote, even though their own output uses the fallback.
+        var x = @max(start -| 2, 2) + (y & 1);
+        while (x < @min(stop + 2, w - 2)) : (x += 2) {
+            const d = direction(levels, rows[2][x], ratio, frame.noise, rows, x);
+            self.ring[y % 5][(x + 2 - start) / 2] = .{ .h = d.h, .v = d.v, .share = d.wh / (d.wh + d.wv) };
+        }
+    }
+
+    fn twice(self: *const Directions, comptime levels: Levels, noise: Q3Noise, x: usize, y: usize) u16 {
+        const a = &self.ring[(y - 2) % 5];
+        const b = &self.ring[(y - 1) % 5];
+        const m = &self.ring[y % 5];
+        const d = &self.ring[(y + 1) % 5];
+        const e = &self.ring[(y + 2) % 5];
+        const i = x / 2 + 1;
+        const j = (x + 1) / 2; // left diagonal in the opposite Bayer phase
+        // Average the centre with the four diagonal directions, twice.
+        // Only the horizontal weight travels between sites. Both green
+        // estimates still come from the centre's own axes.
+        const diagonal_votes = b[j].share + b[j + 1].share + d[j].share + d[j + 1].share;
+        const axial = a[i].share + e[i].share + m[i - 1].share + m[i + 1].share;
+        const corners = a[i - 1].share + a[i + 1].share + e[i - 1].share + e[i + 1].share;
+        const share = (20 * m[i].share + 8 * diagonal_votes + 2 * axial + corners) / 64;
+        return relativeGreen(levels, noise, m[i].h, m[i].v, m[i].h * share + m[i].v * (1 - share));
+    }
+};
+
+fn relativeGreen(comptime levels: Levels, noise: Q3Noise, h: f64, v: f64, directional: f64) u16 {
     // Noise can make one direction look much stronger by chance.
-    const value = directional + (0.875 * strength) * (0.5 * (h.value + v.value) - directional);
+    const value = directional + (0.875 * isoStrength(noise.iso)) * (0.5 * (h + v) - directional);
     return scale(levels, @intFromFloat(@round(std.math.clamp(16 * (value + levels.black - 192), 0, 16 * levels.white))));
 }
 
@@ -872,10 +943,11 @@ test "Q3 shadow fallback stays continuous as the measured colour approaches whit
 }
 
 test "Q3 red curvature floor preserves measured samples, blue sites and stronger corrections" {
-    const side = 11;
+    // Isolate the curvature floor on a tile without a diffusion interior.
+    const side = 8;
     var raw: [side * side]u16 = @splat(3000);
     const r = 4 * side + 4;
-    const b = 7 * side + 7;
+    const b = 5 * side + 5;
     raw[r] += 150;
     raw[b] += 150;
     var original: [raw.len][3]u16 = undefined;
@@ -883,7 +955,7 @@ test "Q3 red curvature floor preserves measured samples, blue sites and stronger
     for ([_]f64{ 0.43, 0.50, 0.55 }) |red| {
         const neutral = [3]f64{ red, 1, 0.43 };
         try q3Relative(&raw, side, side, &original, neutral, .{ .iso = 200 });
-        try q3Relative(&raw, side, side, &changed, neutral, .{ .iso = 200, .red_floor = true });
+        try q3Relative(&raw, side, side, &changed, neutral, .{ .iso = 200, .low_iso_colour = true });
         if (red >= 0.5) {
             try std.testing.expectEqual(original, changed);
         } else {
@@ -892,6 +964,60 @@ test "Q3 red curvature floor preserves measured samples, blue sites and stronger
             for (0..raw.len) |i| {
                 const channel = (i % side & 1) + (i / side & 1);
                 try std.testing.expectEqual(original[i][channel], changed[i][channel]);
+            }
+        }
+    }
+}
+
+test "Q3 direction diffusion agrees across strip and worker seams" {
+    const w = Directions.span + 11;
+    const h = 43;
+    var raw: [w * h]u16 = undefined;
+    for (&raw, 0..) |*code, i| code.* = if (i % 29 == 0) 16383 else @intCast(1 + (i * 3571) % 16383);
+    var expected: [raw.len][3]u16 = undefined;
+    var actual: [raw.len][3]u16 = undefined;
+    var frame = Frame{
+        .raw = &raw,
+        .width = w,
+        .height = h,
+        .output = &expected,
+        .neutral = test_neutral,
+        .noise = .{ .iso = 200, .low_iso_colour = true },
+    };
+    const levels = Levels{ .black = 512, .relative = true };
+    greenStrip(levels, &frame, 0, h, 0, 16, true);
+    greenStrip(levels, &frame, 0, h, 16, w, true);
+    frame.output = &actual;
+    runPass(levels, .green, &frame, true);
+    try testing.expectEqualSlices([3]u16, &expected, &actual);
+    greenStrip(levels, &frame, 0, h, 0, w, false);
+    var changed = false;
+    for (actual, expected, 0..) |base, pixel, i| {
+        const x = i % w;
+        const y = i / w;
+        if (x < 4 or x + 4 >= w or y < 4 or y + 4 >= h or raw[i] == 16383)
+            try testing.expectEqual(base, pixel);
+        changed = changed or base[1] != pixel[1];
+    }
+    try testing.expect(changed);
+}
+
+test "Q3 direction weights preserve the centre estimates on both Bayer phases" {
+    const levels = Levels{ .black = 512, .relative = true };
+    const settings = Q3Noise{ .iso = 200, .low_iso_colour = true };
+    var cache = std.mem.zeroes(Directions);
+    for (4..6) |c| {
+        // Separate the local estimates by 64 codes per unit of weight.
+        // A neighbouring impulse can move the blend but cannot replace them.
+        cache.ring[c % 5][c / 2 + 1] = .{ .h = 192 + 4096, .v = 192, .share = 0 };
+        for (c - 2..c + 3) |y| {
+            for (c - 2..c + 3) |x| {
+                if ((x ^ y) & 1 != 0) continue;
+                const weight: i32 = if (x == c and y == c) 20 else if ((x ^ c) & 1 == 1) 8 else if (x == c or y == c) 2 else 1;
+                const site = &cache.ring[y % 5][x / 2 + 1];
+                site.share = 1;
+                try std.testing.expectEqual(scale(levels, 16 * (levels.black + 64 * weight)), cache.twice(levels, settings, c, c));
+                site.share = 0;
             }
         }
     }

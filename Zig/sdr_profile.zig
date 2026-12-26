@@ -1741,7 +1741,7 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
         .iso = sensor_iso,
         // Apply the same interpolation to both import pair modes. Monochrome
         // retains the green plane used to calibrate its replay.
-        .red_floor = (controlled_colour or treatment == .imported) and sensor_iso >= 100 and sensor_iso <= 500 and q3ProfileV2(p),
+        .low_iso_colour = (controlled_colour or treatment == .imported) and sensor_iso >= 100 and sensor_iso <= 500 and q3ProfileV2(p),
         .colour = treatment == .imported or controlled_colour,
     };
     const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb, noise) catch return 5;
