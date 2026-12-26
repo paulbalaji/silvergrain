@@ -124,7 +124,7 @@ def _kernel():
         raise ValueError("Expected Zig 0.17.1")
     with tempfile.TemporaryDirectory() as tmp:
         lib = Path(tmp) / "warp.dylib"
-        subprocess.run([zig, "build-lib", ROOT / "Zig/warp_probe.zig", "-dynamic",
+        subprocess.run([zig, "build-lib", ROOT / "Zig/warp_probe.zig", "-dynamic", "-lc",
                         "-O", "ReleaseSafe", f"-femit-bin={lib}"], check=True)
         library = ct.CDLL(str(lib))
         warp = library.sg_warp_rectilinear

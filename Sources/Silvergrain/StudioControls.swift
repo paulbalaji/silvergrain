@@ -142,7 +142,7 @@ struct StudioPicker<T: Hashable>: View {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
             }
-            .font(.system(size: inline == nil ? 11 : 11.5))
+            .font(.system(size: 12))
             .padding(.horizontal, inline == nil ? 7 : 0)
             .frame(maxWidth: .infinity, minHeight: 22, alignment: inline ?? .leading)
             .background(inline != nil ? Color.clear : Color(white: hovering || showing ? 0.27 : 0.21))

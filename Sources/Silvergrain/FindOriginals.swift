@@ -61,7 +61,7 @@ struct FindOriginals: View {
                             HStack {
                                 if locating || lib.reviewingMoves {
                                     Text("Verified  \(eligible.count)  ·  Checked  \(checked.count)  ·  Keeping old paths  \(results.count - checked.count)")
-                                        .lineLimit(1).minimumScaleFactor(0.85)
+                                        .lineLimit(1)
                                 } else {
                                     Text("Verified  \(eligible.count)  ·  Originals  \(results.count)")
                                 }

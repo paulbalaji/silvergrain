@@ -40,7 +40,7 @@ struct CurvePanel: View {
     var body: some View {
         VStack(spacing: 5) {
             HStack(spacing: 4) {
-                Text("Adjust").foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
+                Text("Adjust").foregroundStyle(Color(white: 0.78)).lineLimit(1)
                 ForEach(CurveMode.allCases, id: \.self) { item in
                     Button {
                         mode = item
@@ -192,7 +192,7 @@ struct CurvePanel: View {
             if let selected, curve.points.indices.contains(selected) {
                 let point = curve.points[selected]
                 Text("Input \(Int((point.x * 255).rounded()))    Output \(Int((point.y * 255).rounded()))")
-                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+                    .monospacedDigit().lineLimit(1)
                 Button {
                     value[keyPath: mode.key].remove(selected)
                     self.selected = nil
@@ -200,7 +200,7 @@ struct CurvePanel: View {
                 } label: { Image(systemName: "minus.circle") }
                     .disabled(selected == 0 || selected == curve.points.count - 1).help("Remove selected point")
             } else {
-                Text(mode.rawValue + " point curve").foregroundStyle(.secondary)
+                Text(mode.rawValue + " point curve").foregroundStyle(Color(white: 0.78))
             }
             Spacer(minLength: 0)
             Button("Linear") {
