@@ -720,6 +720,8 @@ test "two instances can open an older catalogue at once" {
     try testing.expectEqual(c.SQLITE_OK, c.sqlite3_open(path.ptr, &db));
     try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, older, null, null, null));
 
+    // The app waits here too, since the commit can meet the second one reading.
+    _ = c.sqlite3_busy_timeout(db, 5000);
     // The first instance is still adding the column when the second one looks for it.
     try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, "BEGIN IMMEDIATE; ALTER TABLE photos ADD COLUMN rendering TEXT", null, null, null));
     var second: ?*Catalogue = null;
