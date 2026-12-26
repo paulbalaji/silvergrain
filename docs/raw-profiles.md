@@ -19,7 +19,7 @@ For Nikon ZR, check the full-resolution NEF subdirectory for [NEFInfo distortion
 
 ## Render a Q3 from the sensor mosaic
 
-This offline experiment compares a complete Zig render with the app's Apple decoder. It needs Zig 0.17.1 and the [comparison environment](../README.md#compare-with-lightroom-locally). Use an original 60 MP Leica Q3 DNG and its two [neutral exports](reference-rendering.md). Use new output paths. Keep sensor dumps as private as the original.
+This offline experiment compares a complete Zig render with the app's Apple decoder. It needs Zig 0.17.1 and the [comparison environment](lightroom-rendering.md#compare-with-lightroom-locally). Use an original 60 MP Leica Q3 DNG and its two [neutral exports](reference-rendering.md). Use new output paths. Keep sensor dumps as private as the original.
 
 ```sh
 .build/toolchain/bin/python-zig run Zig/q3_mosaic.zig -OReleaseSafe -- "$raw" .build/q3.u16
@@ -137,7 +137,7 @@ Set `RENDER_PAIRS` to the built executable and run `python -m unittest Scripts.t
 
 ### Export Adobe Color with import detail
 
-The [File menu option](../README.md#export-adobe-color-with-import-detail) uses Lightroom Classic’s local Adobe Color Look and the matching Adobe Standard camera profile. It runs the same Zig renderer as the untouched import comparisons below. The regular Adobe Color and Adobe Monochrome commands still use the controlled 0 EV paths. None of these commands apply Develop edits or change catalogue defaults.
+The [File menu option](../README.md#export-an-unedited-tiff) uses Lightroom Classic’s local Adobe Color Look and the matching Adobe Standard camera profile. It runs the same Zig renderer as the untouched import comparisons below. The regular Adobe Color and Adobe Monochrome commands still use the controlled 0 EV paths. None of these commands apply Develop edits or change catalogue defaults.
 
 | Original | Import comparison | Desktop test input |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ The mean fell on all three. The largest single difference rose on two.
 
 ### Export a controlled Q3 TIFF
 
-The [Leica Q3 profile export](../README.md#export-a-leica-q3-profile-tiff) uses the same 0 EV renderer as `--q3-sdr` below. It requires the full-size 60 MP DNG layout, EXIF orientation 1 or 8, ISO 100–500 and the local **LEICA Q3 Adobe Standard v2** DCP. Silvergrain checks the camera and ISO again in the original and verifies the profile name inside the DCP. A renamed first-generation profile is rejected. The command skips Develop adjustments and crops.
+The [Leica Q3 profile export](../README.md#export-an-unedited-tiff) uses the same 0 EV renderer as `--q3-sdr` below. It requires the full-size 60 MP DNG layout, EXIF orientation 1 or 8, ISO 100–500 and the local **LEICA Q3 Adobe Standard v2** DCP. Silvergrain checks the camera and ISO again in the original and verifies the profile name inside the DCP. A renamed first-generation profile is rejected. The command skips Develop adjustments and crops.
 
 The supported ISO range covers the low-ISO controls. The [high-ISO comparisons](reference-rendering.md#reconstruct-high-iso-q3-adobe-color) missed the Adobe Color targets. Keep these controlled exports separate from untouched imports and from the optional Monochrome replay. For a real desktop test, set `Q3_DNG` and point `Q3_PROFILE_RESOURCES` at Lightroom Classic’s Resources folder before running `Scripts/zig.sh test`.
 
@@ -786,7 +786,7 @@ The Zig reader accepts SDR profiles that reach white before the final input, con
 
 ## Render camera profile stages
 
-For a full-frame experiment, use the LibRaw build above and the [comparison environment](../README.md#compare-with-lightroom-locally). Use a fresh output directory and new filenames. Keep the original, DCP, settings and references local.
+For a full-frame experiment, use the LibRaw build above and the [comparison environment](lightroom-rendering.md#compare-with-lightroom-locally). Use a fresh output directory and new filenames. Keep the original, DCP, settings and references local.
 
 ```sh
 LIBRAW_ROOT="$PWD/.build/LibRaw" Scripts/profile-probe.sh Frame.ARW Camera.dcp auto --output .build/camera-frame
@@ -969,7 +969,7 @@ Each of eight Bayer charts varies As Shot gains and includes 16 bands at 24 inpu
 
 ### Export a controlled R6 Mark III TIFF
 
-Use the [File menu](../README.md#export-an-r6-mark-iii-profile-tiff) for Adobe Color or Adobe Monochrome at 0 EV. Select an upright, full-size ISO 100 RAW CR3 or its lossless DNG conversion from Lightroom Classic. Supported lenses are the RF20mm F1.4 L VCM, RF45mm F1.2 STM and RF50mm F1.4 L VCM. C-RAW is unsupported.
+Use the [File menu](../README.md#export-an-unedited-tiff) for Adobe Color or Adobe Monochrome at 0 EV. Select an upright, full-size ISO 100 RAW CR3 or its lossless DNG conversion from Lightroom Classic. Supported lenses are the RF20mm F1.4 L VCM, RF45mm F1.2 STM and RF50mm F1.4 L VCM. C-RAW is unsupported.
 
 RenderPairs also accepts a neutral control. Set `raw` to the CR3 or DNG path and supply the matching local Adobe Standard DCP. Use a new output path for each render.
 
@@ -3412,7 +3412,7 @@ on the original grid, where it fell from 0.3707 to 0.3552 across
 
 ## Recover an unsupported mosaic
 
-Two original files failed in the macOS 27.3 decoder. For those specific modes, the offline converter writes an uncompressed mosaic DNG that Silvergrain can open. Use the [pinned LibRaw build](#run-the-camera-space-probe) and the [comparison environment](../README.md#compare-with-lightroom-locally). Use a new destination on a local volume that supports hard links.
+Two original files failed in the macOS 27.3 decoder. For those specific modes, the offline converter writes an uncompressed mosaic DNG that Silvergrain can open. Use the [pinned LibRaw build](#run-the-camera-space-probe) and the [comparison environment](lightroom-rendering.md#compare-with-lightroom-locally). Use a new destination on a local volume that supports hard links.
 
 ```sh
 export LIBRAW_ROOT="$PWD/.build/LibRaw"
@@ -3617,7 +3617,7 @@ remains off.
 
 ### Export a controlled 5D Mark IV TIFF
 
-The [File menu command](../README.md#export-a-5d-mark-iv-profile-tiff) uses the same renderer as `--5d4-sdr` with Adobe Color or Adobe Monochrome at 0 EV. It reads the original again to check the camera, full-size layout, EXIF orientation 1 and ISO 100 before loading the local Canon EOS 5D Mark IV Adobe Standard DCP and selected Look. Both standard and Dual Pixel RAW produce a 6720 × 4480 TIFF. The second Dual Pixel image does not contribute to the output.
+The [File menu command](../README.md#export-an-unedited-tiff) uses the same renderer as `--5d4-sdr` with Adobe Color or Adobe Monochrome at 0 EV. It reads the original again to check the camera, full-size layout, EXIF orientation 1 and ISO 100 before loading the local Canon EOS 5D Mark IV Adobe Standard DCP and selected Look. Both standard and Dual Pixel RAW produce a 6720 × 4480 TIFF. The second Dual Pixel image does not contribute to the output.
 
 For a desktop integration check, set `CANON_CR2` to a supported file and `CANON_PROFILE_RESOURCES` to the Lightroom Classic Resources folder before running `Scripts/zig.sh test`. Keep these comparisons separate from untouched imports, high-ISO detail tests and the offline Monochrome replay.
 
@@ -5596,7 +5596,7 @@ Black endpoint disagreements on Sony rose by 47 of 32,741,376 pixels. White disa
 
 ### Render a Nikon ZR SDR comparison
 
-The [desktop profile export](../README.md#export-a-nikon-zr-profile-tiff)
+The [desktop profile export](../README.md#export-an-unedited-tiff)
 shares the 0 EV Adobe Color and Adobe Monochrome renderer below. It
 checks the original against the import digest and verifies the lossless
 layout, embedded correction data and ISO 100 before rendering. Choose
@@ -5914,7 +5914,7 @@ available targets. The highest alternate p95 fell from 2.99888 to
 and colour gradient checks on the primary references, 48 improved
 and 240 tied. All six scenes came from one shoot with one zoom lens
 and were used to tune the correction. This comparison only covers
-`--zr-import`, shared by the desktop Adobe Color with Import Detail export.
+`--zr-import`, shared by the desktop Adobe Color with Sharpening and Noise Reduction export.
 The controlled profiles are separate.
 
 ### Compare a reduced Nikon ZR import preview
@@ -6448,7 +6448,7 @@ three passed the thresholds, though the main frame still missed
 3,551 pixels where Lightroom reached white in at least one channel.
 In the app, both exposure routes produced identical pixels and missed
 the thresholds on every frame. Develop cannot apply Adobe Standard at
-+1 EV. The separate [iPhone profile export](../README.md#export-an-iphone-profile-tiff)
++1 EV. The separate [iPhone profile export](../README.md#export-an-unedited-tiff)
 uses Adobe Standard at 0 EV. This test covers one exposure change on three
 development frames. Other exposure values and Develop edits remain open.
 
@@ -6747,10 +6747,10 @@ orientation tags throughout.
 
 ### Render a GR III SDR comparison
 
-The [GR III TIFF export](../README.md#export-a-gr-iii-profile-tiff) in the
+The [GR III TIFF export](../README.md#export-an-unedited-tiff) in the
 File menu runs the same 0 EV Adobe Color and Adobe Monochrome paths.
 It reads the profiles from the local Lightroom Classic installation.
-With a valid EXIF ISO, [Adobe Color with Import Detail](#export-adobe-color-with-import-detail)
+With a valid EXIF ISO, [Adobe Color with Sharpening and Noise Reduction](#export-adobe-color-with-import-detail)
 also runs the `--gr3-import` path. Neutral and +1 EV remain in RenderPairs.
 
 On 34 public GR III DNGs at ISO 100 to 500, all 68 desktop TIFFs matched
@@ -8337,7 +8337,7 @@ Scripts/zig.sh render -- --a7iv-sdr "$raw" "$dcp" "$mono_out" "$mono"
 Scripts/zig.sh render -- --a7iv-mono-noise "$raw" "$dcp" "$noise_out" "$mono"
 ```
 
-The [desktop TIFF command](../README.md#export-a-sony-α7-iv-profile-tiff)
+The [desktop TIFF command](../README.md#export-an-unedited-tiff)
 uses the same controlled Adobe Color and Adobe Monochrome renderer at
 0 EV. It checks the original for the ILCE-7M4 model, upright orientation,
 the full-size mosaic and active lateral correction tables. The measured
@@ -10294,7 +10294,7 @@ gave +0.270 and +0.873 L*. The desktop renderer remains unchanged.
 
 #### Check brightness at Q3 colour edges
 
-The **Adobe Color with Import Detail** TIFF export and `--q3-import`
+The **Adobe Color with Sharpening and Noise Reduction** TIFF export and `--q3-import`
 use this correction with Adobe Standard v2 at ISO 100 to 500. They
 estimate brightness before white balance with one red, two green and
 one blue sample. The renderer maps those weights through the camera
