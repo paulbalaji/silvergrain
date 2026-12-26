@@ -5,12 +5,26 @@ Batch and frame numbers are one-based. Exit 1 if no pair qualifies,
 """
 import argparse
 import json
+from itertools import combinations
 from pathlib import Path
 
 if __package__:
-    from . import exposure_response as response
+    from . import exposure_response as response, reference_score
 else:
     import exposure_response as response
+    import reference_score
+
+
+def _repeats(frames, matched):
+    """Equal neutral controls do not guarantee identical Looks across batches."""
+    result = []
+    eligible = ((index, target) for index, target in frames if index in matched)
+    for (first, a), (second, b) in combinations(eligible, 2):
+        if a.identity != b.identity or a.settings != b.settings:
+            continue
+        images = response._pair((a.path, b.path))
+        result.append(dict(first=first, second=second, identical=reference_score.identical(*images)))
+    return result
 
 
 def match(zero, plus, *, monochrome):
@@ -35,8 +49,10 @@ def match(zero, plus, *, monochrome):
                 rejected.append(dict(zero=first, plus=second, reason=str(exc)))
             else:
                 matches.append(dict(zero=first, plus=second, primary=primary))
+    repeats = dict(zero=_repeats(low, {m["zero"] for m in matches}),
+                   plus=_repeats(high, {m["plus"] for m in matches}))
     return dict(look="Adobe Monochrome" if monochrome else "Adobe Color",
-                zero_frames=len(low), plus_frames=len(high), matches=matches, rejected=rejected)
+                zero_frames=len(low), plus_frames=len(high), matches=matches, rejected=rejected, repeats=repeats)
 
 
 def main(argv=None):

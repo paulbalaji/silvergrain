@@ -669,11 +669,28 @@ class ExposureResponseTests(unittest.TestCase):
             self.assertEqual(report["zero_frames"], 1)
             self.assertEqual(report["plus_frames"], 4)
             self.assertEqual(report["rejected"], [])
+            self.assertEqual(report["repeats"], {
+                "zero": [], "plus": [dict(first=[1, 2], second=[2, 2], identical=True)]})
             self.assertEqual([(m["zero"], m["plus"]) for m in report["matches"]],
                              [([1, 1], [1, 2]), ([1, 1], [2, 2])])
             for match in report["matches"]:
                 self.assertEqual(match["primary"], dict(reference=9, reference_neutral=9,
                                                         reference_effect_zero=9, reference_effect_plus=9))
+
+    def test_discovery_reports_look_drift_separately_at_each_exposure(self):
+        zero = self.capture("next_zero", False)[0]
+        plus = self.capture("next_plus", True)[0]
+        for root, name, image in ((zero, "Frame001.tif", self.base), (plus, "Frame002.tif", self.bright)):
+            changed = image.copy()
+            changed[-1, -1] += 1
+            for stage in ("mono", "mono_repeat"):
+                self.write(root / stage / name, changed)
+        for mono in (True, False):
+            report = exposure_pairs.match([self.zero[0], zero], [self.plus[0], plus], monochrome=mono)
+            self.assertEqual(len(report["matches"]), 4)
+            self.assertEqual(report["repeats"], {
+                "zero": [dict(first=(1, 1), second=(2, 1), identical=not mono)],
+                "plus": [dict(first=(1, 2), second=(2, 2), identical=not mono)]})
 
     def test_discovery_keeps_valid_pair_when_another_capture_drifts(self):
         good = self.capture("stable", True)[0]
@@ -687,6 +704,7 @@ class ExposureResponseTests(unittest.TestCase):
         status, report = self.discovery(self.plus[0], good)
         self.assertEqual(status, 0)
         self.assertEqual([m["plus"] for m in report["matches"]], [[2, 2]])
+        self.assertEqual(report["repeats"], {"zero": [], "plus": []})
         self.assertEqual([m["plus"] for m in report["rejected"]], [[1, 2]])
 
     def test_discovery_checks_the_selected_look_and_registration(self):

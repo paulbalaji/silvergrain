@@ -1017,10 +1017,20 @@ neutrals and each Look against its own neutral. Unmatched combinations
 include a reason. Exit 1 means no match qualified. Invalid captures or
 reused exports stop the check with exit 2.
 
-Select references before scoring candidates. Treat alternate matches of
-one original as repeated measurements. Count the original once. The
-response command rechecks the chosen pair and the candidate renders.
-Untouched imports require their own repeat check.
+Check `repeats.zero` and `repeats.plus` before choosing a pair. Each entry
+compares two eligible renders of the selected Look at the **same** exposure
+with matching RAW, profile, white balance, Lightroom build and process.
+`first` and `second` use the same batch and frame numbering as the matches.
+An empty list means there was no such comparison. `identical` requires
+equal RGB16 pixels across the entire image.
+
+Two captures can match both neutrals and agree on Adobe Color while
+Adobe Monochrome differs. Check each Look separately. A difference does
+not invalidate the individual captures or change the exit status. Keep
+each import’s exposure pair together and report whether the result
+holds for the alternate capture. Choose references before scoring and
+count each original once. The response command rechecks the chosen pair
+and the candidate renders. Untouched imports require their own repeat check.
 
 For every pixel subtract the 0 EV L* from the +1 EV L* within each
 pair. Compare each renderer’s change with Lightroom’s. The JSON reports
