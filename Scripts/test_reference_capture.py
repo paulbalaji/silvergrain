@@ -228,6 +228,86 @@ class ReferenceCaptureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Clarity control"):
             validate(self.root, look_plus_one=True)
 
+    def paired_options(self):
+        base = self.root.resolve()
+        (base / "complete").write_text("1\n")
+        catalogue = base / "SilvergrainReference/SilvergrainReference.lrcat"
+        catalogue.parent.mkdir()
+        catalogue.write_bytes(b"SQLite format 3\0")
+        color, mono = base.parent / "color.xmp", base.parent / "mono.xmp"
+        color.write_text(COLOR)
+        mono.write_text(MONO)
+        self.frames = [(self.source, "Adobe Standard")]
+        return dict(reuse_catalogue=base, look_pair="Adobe Color", color=color, monochrome=mono)
+
+    def test_paired_look_requires_reuse_and_explicit_profiles_without_other_sweeps(self):
+        options = self.paired_options()
+        root = self.root.parent / "pair"
+        for override in (dict(reuse_catalogue=None), dict(color=None), dict(monochrome=None),
+                         dict(look_pair="Other"), dict(isolate_clarity=True), dict(look_plus_one=True),
+                         dict(lens_sweep=True), dict(reverse_lens_sweep=True)):
+            with self.subTest(override=override):
+                with self.assertRaises(ValueError):
+                    prepare(root, self.frames, "16.1", "15.4", paired_look=True, **(options | override))
+                self.assertFalse(root.exists())
+
+    def test_paired_look_uses_one_catalogue_and_two_independent_runs(self):
+        options = self.paired_options()
+        base = options["reuse_catalogue"]
+        root = base.parent / "paired batch"
+        other = base.parent / "second.CR2"
+        other.write_bytes(b"second")
+        self.frames.append((other, "Adobe Standard v2"))
+        expected = prepare(base.parent / "single", self.frames, "16.1", "15.4", **options)
+        prepare(root, self.frames, "16.1", "15.4", paired_look=True, **options)
+        ev0, ev1 = root / "ev0", root / "ev1"
+        for arm, manifest in ((ev0, expected), (ev1, dict(expected, look_exposure_ev=1))):
+            self.assertEqual(json.loads((arm / "manifest.json").read_text()), manifest)
+            for stage in (*STAGES, "look", "look_repeat", "mono", "mono_repeat"):
+                self.assertEqual(list((arm / stage).iterdir()), [])
+            self.assertFalse((arm / "complete").exists())
+        self.assertEqual(len(expected["frames"]), len(self.frames))
+        for frame, (source, _) in zip(expected["frames"], self.frames):
+            for arm in (ev0, ev1):
+                copy = arm / "inputs" / frame["file"]
+                self.assertEqual(copy.read_bytes(), source.read_bytes())
+                self.assertEqual(copy.stat().st_nlink, 1)
+                self.assertFalse(copy.is_symlink())
+
+        entry = root / "SilvergrainReference.lua"
+        self.assertEqual(list(root.rglob("*.lua")), [entry])
+        script = entry.read_text()
+        # Archived catalogues require the original script prefix, including frame order.
+        prefix = (f'local root = "{ev0}/"\nlocal release, process = "16.1", "15.4"\n'
+                  'local frames = {\n    {"Frame001.dng", "Adobe Standard"},\n'
+                  '    {"Frame002.CR2", "Adobe Standard v2"}\n}\n')
+        self.assertTrue(script.startswith(prefix))
+        self.assertIn(f'local outputs = {{root, "{ev1}/"}}', script)
+        self.assertIn("output .. stage", script)
+        self.assertIn("output .. file", script)
+        self.assertEqual(script.count("catalog:addPhoto("), 1)
+        # Both untouched pairs must precede any edits to the shared catalogue photo.
+        run = script[script.index("local function run()"):]
+        _, preflight, imports, controlled, finish = run.split("ipairs(outputs)")
+        self.assertLess(preflight.index("startReadback("), preflight.index("catalog:addPhoto("))
+        self.assertIn("output = destination", imports)
+        self.assertLess(imports.index("'imported'"), imports.index("'imported_repeat'"))
+        self.assertIn("output = destination", controlled)
+        self.assertIn("local lookExposure = 0", script)
+        self.assertIn("index == 2 and 1 or lookExposure", controlled)
+        stages = ("look", "look_repeat", "mono", "mono_repeat", "neutral", "perturbed", "repeat")
+        positions = {stage: controlled.index(f"capture(photo, name, '{stage}'") for stage in stages}
+        self.assertEqual(list(positions.values()), sorted(positions.values()))
+        self.assertIn("settings.ConvertToGrayscale = false", controlled[:positions["look"]])
+        reset = controlled[positions["mono_repeat"]:positions["neutral"]]
+        self.assertIn("settings.ConvertToGrayscale = false", reset)
+        self.assertIn("settings.Exposure2012 = 0", reset)
+        self.assertIn("destination .. 'complete'", finish)
+        self.assertIn(f'"{base}/SilvergrainReference/SilvergrainReference.lrcat"', script)
+        with self.assertRaises(FileExistsError):
+            prepare(root, self.frames, "16.1", "15.4", paired_look=True, **options)
+        self.assertEqual(entry.read_text(), script)
+
     def test_look_plus_one_requires_explicit_profiles_and_matching_exposures(self):
         self.capture()
         color = self.root.parent / "color.xmp"

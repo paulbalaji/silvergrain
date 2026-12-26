@@ -34,6 +34,8 @@ local keys = {'ProcessVersion', 'CameraProfile', 'WhiteBalance', 'Temperature', 
     'Exposure2012', 'Contrast2012', 'Highlights2012', 'Shadows2012', 'Whites2012', 'Blacks2012',
     'Clarity2012', 'Texture', 'Dehaze', 'Vibrance', 'Saturation', 'Sharpness',
     'LuminanceSmoothing', 'ColorNoiseReduction', 'LensProfileEnable', 'AutoLateralCA'}
+-- Only the export destination changes. Catalogue and Develop guards stay bound to the first input.
+local output, temperature, tint
 local function capture(photo, name, stage, settings, lensBase)
     checkCatalog()
     if settings then
@@ -74,6 +76,10 @@ local function capture(photo, name, stage, settings, lensBase)
         end
     end
     assert(actual.Temperature and actual.Tint, 'Missing white balance in ' .. stage)
+    if #outputs > 1 and stage ~= 'imported' and stage ~= 'imported_repeat' then
+        if not temperature then temperature, tint = actual.Temperature, actual.Tint end
+        assert(actual.Temperature == temperature and actual.Tint == tint, 'White balance changed in ' .. stage)
+    end
     local isLook = stage == 'look' or stage == 'look_repeat'
     local off = stage == 'off' or stage == 'off_repeat'
     local isMono = off or stage == 'mono' or stage == 'mono_repeat'
@@ -87,7 +93,7 @@ local function capture(photo, name, stage, settings, lensBase)
     local fixed = table.concat(fields, '\t', 3, #fields - 2)
     local file = off and 'off.tsv' or isMono and 'mono.tsv' or isLook and 'look.tsv'
                  or lensBase and 'lens.tsv' or 'readback.tsv'
-    local trace = assert(io.open(root .. file, 'a'))
+    local trace = assert(io.open(output .. file, 'a'))
     trace:write(record, '\n')
     trace:close()
     assert(tostring(actual.ProcessVersion) == process, 'Unexpected process version')
@@ -116,7 +122,7 @@ local function capture(photo, name, stage, settings, lensBase)
             end
         end
     end
-    local dest = root .. stage
+    local dest = output .. stage
     local target = dest .. '/' .. name:gsub('%.[^.]+$', '.tif')
     assert(not files.exists(target), 'Output exists')
     local session = export { photosToExport = {photo}, exportSettings = {
@@ -148,30 +154,37 @@ local function sweep(photo, name, prefix, baseline)
     end
 end
 
-local function run()
-    checkCatalog()
-    assert(reuseCatalogue or #catalog:getAllPhotos() == 0, 'An empty catalogue is required')
-    local v = app.versionTable()
-    assert(v.major .. '.' .. v.minor == release, 'Unexpected Lightroom version')
-    assert(not files.exists(root .. 'readback.tsv'), 'Start with a new run directory')
-    local trace = assert(io.open(root .. 'readback.tsv', 'w'))
+local function startReadback(output, v)
+    assert(not files.exists(output .. 'readback.tsv'), 'Start with a new run directory')
+    local trace = assert(io.open(output .. 'readback.tsv', 'w'))
     trace:write(release, '\t', tostring(v.revision), '\t', tostring(v.build), '\n')
     local header = 'file\tstage\tlook\t' .. table.concat(keys, '\t') .. '\n'
     trace:write(header)
     trace:close()
     if lookPair then
         for _, file in ipairs({'look.tsv', monochrome and 'mono.tsv', isolateClarity and 'off.tsv' or nil}) do
-            assert(not files.exists(root .. file), 'Look readback exists')
-            local extra = assert(io.open(root .. file, 'w'))
+            assert(not files.exists(output .. file), 'Look readback exists')
+            local extra = assert(io.open(output .. file, 'w'))
             extra:write(header)
             extra:close()
         end
     end
     if lensSwitches then
-        assert(not files.exists(root .. 'lens.tsv'), 'Lens readback exists')
-        local lens = assert(io.open(root .. 'lens.tsv', 'w'))
+        assert(not files.exists(output .. 'lens.tsv'), 'Lens readback exists')
+        local lens = assert(io.open(output .. 'lens.tsv', 'w'))
         lens:write(header)
         lens:close()
+    end
+end
+
+local function run()
+    checkCatalog()
+    assert(reuseCatalogue or #catalog:getAllPhotos() == 0, 'An empty catalogue is required')
+    local v = app.versionTable()
+    assert(v.major .. '.' .. v.minor == release, 'Unexpected Lightroom version')
+    for _, destination in ipairs(outputs) do
+        assert(not files.exists(destination .. "complete"), 'Run already completed')
+        startReadback(destination, v)
     end
     for _, frame in ipairs(frames) do
         local name, profile = frame[1], frame[2]
@@ -185,42 +198,53 @@ local function run()
         end)
         assert(photo and photo:getRawMetadata('path') == path, 'Expected a fresh input copy')
         tasks.sleep(1)
-        local imported, importBase = capture(photo, name, 'imported')
-        assert(capture(photo, name, 'imported_repeat') == imported, 'Import settings changed')
-        if lensSwitches then sweep(photo, name, 'I', importBase) end
-        local settings = {CameraProfile = profile, Look = {}, WhiteBalance = 'As Shot',
-            Exposure2012 = 0, Contrast2012 = 0, Highlights2012 = 0, Shadows2012 = 0,
-            Whites2012 = 0, Blacks2012 = 0, Texture = 0, Clarity2012 = 0, Dehaze = 0,
-            Vibrance = 0, Saturation = 0, Sharpness = 0, LuminanceSmoothing = 0,
-            ColorNoiseReduction = 0, LensProfileEnable = 0, AutoLateralCA = 0}
-        if lookPair then
-            settings.Exposure2012 = lookExposure
-            settings.Look = copyLook(colorLook)
-            local withLook = capture(photo, name, 'look', settings)
-            assert(capture(photo, name, 'look_repeat') == withLook, 'Look readback changed')
-            if monochrome then
-                local gray = capture(photo, name, 'mono', {
-                    CameraProfile = profile, Exposure2012 = lookExposure, ConvertToGrayscale = true, Look = copyLook(monochrome)})
-                assert(capture(photo, name, 'mono_repeat') == gray, 'Monochrome readback changed')
-                if isolateClarity then
-                    local cancelled = capture(photo, name, 'off', {Clarity2012 = -8})
-                    assert(capture(photo, name, 'off_repeat') == cancelled, 'Clarity readback changed')
-                end
-                settings.ConvertToGrayscale = false
-            end
-            settings.Look = {}
-            settings.Exposure2012 = 0
+        temperature, tint = nil, nil
+        for _, destination in ipairs(outputs) do
+            output = destination
+            local imported, importBase = capture(photo, name, 'imported')
+            assert(capture(photo, name, 'imported_repeat') == imported, 'Import settings changed')
+            if lensSwitches then sweep(photo, name, 'I', importBase) end
         end
-        local first, neutralBase = capture(photo, name, 'neutral', settings)
-        settings.Exposure2012 = 1
-        capture(photo, name, 'perturbed', settings)
-        settings.Exposure2012 = 0
-        assert(capture(photo, name, 'repeat', settings) == first, 'Neutral settings changed')
-        if lensSwitches then sweep(photo, name, 'N', neutralBase) end
+        for index, destination in ipairs(outputs) do
+            output = destination
+            local lookExposure = index == 2 and 1 or lookExposure
+            local settings = {CameraProfile = profile, Look = {}, WhiteBalance = 'As Shot',
+                Exposure2012 = 0, Contrast2012 = 0, Highlights2012 = 0, Shadows2012 = 0,
+                Whites2012 = 0, Blacks2012 = 0, Texture = 0, Clarity2012 = 0, Dehaze = 0,
+                Vibrance = 0, Saturation = 0, Sharpness = 0, LuminanceSmoothing = 0,
+                ColorNoiseReduction = 0, LensProfileEnable = 0, AutoLateralCA = 0}
+            if lookPair then
+                if #outputs > 1 then settings.ConvertToGrayscale = false end
+                settings.Exposure2012 = lookExposure
+                settings.Look = copyLook(colorLook)
+                local withLook = capture(photo, name, 'look', settings)
+                assert(capture(photo, name, 'look_repeat') == withLook, 'Look readback changed')
+                if monochrome then
+                    local gray = capture(photo, name, 'mono', {
+                        CameraProfile = profile, Exposure2012 = lookExposure, ConvertToGrayscale = true, Look = copyLook(monochrome)})
+                    assert(capture(photo, name, 'mono_repeat') == gray, 'Monochrome readback changed')
+                    if isolateClarity then
+                        local cancelled = capture(photo, name, 'off', {Clarity2012 = -8})
+                        assert(capture(photo, name, 'off_repeat') == cancelled, 'Clarity readback changed')
+                    end
+                    settings.ConvertToGrayscale = false
+                end
+                settings.Look = {}
+                settings.Exposure2012 = 0
+            end
+            local first, neutralBase = capture(photo, name, 'neutral', settings)
+            settings.Exposure2012 = 1
+            capture(photo, name, 'perturbed', settings)
+            settings.Exposure2012 = 0
+            assert(capture(photo, name, 'repeat', settings) == first, 'Neutral settings changed')
+            if lensSwitches then sweep(photo, name, 'N', neutralBase) end
+        end
     end
-    local done = assert(io.open(root .. 'complete', 'w'))
-    done:write(tostring(#frames), '\n')
-    done:close()
+    for _, destination in ipairs(outputs) do
+        local done = assert(io.open(destination .. 'complete', 'w'))
+        done:write(tostring(#frames), '\n')
+        done:close()
+    end
 end
 
 tasks.startAsyncTask(function()

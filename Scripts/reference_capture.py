@@ -104,7 +104,12 @@ def adobe_look(path, *, mono):
 
 def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalogue=None,
             look_pair=None, color=None, monochrome=None, reverse_lens_sweep=False,
-            look_plus_one=False, isolate_clarity=False):
+            look_plus_one=False, isolate_clarity=False, paired_look=False):
+    if paired_look:
+        if reuse_catalogue is None or color is None or monochrome is None or look_pair != "Adobe Color":
+            raise ValueError("--paired-look requires --reuse-catalogue, --look-pair 'Adobe Color', --color and --monochrome")
+        if look_plus_one or isolate_clarity or lens_sweep or reverse_lens_sweep:
+            raise ValueError("--paired-look excludes --look-plus-one, Clarity isolation and lens sweeps")
     if isolate_clarity and monochrome is None:
         raise ValueError("--isolate-clarity requires --monochrome")
     if look_plus_one and (color is None or monochrome is None):
@@ -140,43 +145,48 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
         mono_sha, mono_look = adobe_look(monochrome, mono=True)
 
     root.mkdir(parents=True, exist_ok=False)
-    for directory in ("inputs", "imported", "imported_repeat", "neutral", "perturbed", "repeat"):
-        (root / directory).mkdir()
+    outputs = (root / "ev0", root / "ev1") if paired_look else (root,)
+    stages = ["inputs", "imported", "imported_repeat", "neutral", "perturbed", "repeat"]
     manifest = dict(lightroom=lightroom, process=process, frames=[])
     if catalogue:
         manifest["reuse_catalogue"] = True
     if look_pair:
         manifest["look_pair"] = look_pair
-        for stage in ("look", "look_repeat"):
-            (root / stage).mkdir()
+        stages.extend(("look", "look_repeat"))
     if look_plus_one:
         manifest["look_exposure_ev"] = 1
     if color is not None:
         manifest["color"] = color_sha
     if monochrome is not None:
         manifest["monochrome"] = mono_sha
-        for stage in ("mono", "mono_repeat"):
-            (root / stage).mkdir()
+        stages.extend(("mono", "mono_repeat"))
     if isolate_clarity:
         manifest["isolate_clarity"] = True
-        for stage in ("off", "off_repeat"):
-            (root / stage).mkdir()
+        stages.extend(("off", "off_repeat"))
     if switches:
         manifest["lens_sweep"] = True
         for prefix in ("I", "N"):
             for flags in switches:
                 for repeat in "abc":
-                    (root / (prefix + flags + repeat)).mkdir()
+                    stages.append(prefix + flags + repeat)
+    for output in outputs:
+        if paired_look:
+            output.mkdir()
+        for stage in stages:
+            (output / stage).mkdir()
     for source, name, profile in sources:
-        copy = root / "inputs" / name
-        shutil.copyfile(source, copy)
-        checksum = digest(copy)
-        if checksum != digest(source):
-            raise ValueError("Input copy mismatch")
+        checksum = digest(source)
+        for output in outputs:
+            copy = output / "inputs" / name
+            shutil.copyfile(source, copy)
+            if digest(copy) != checksum:
+                raise ValueError("Input copy mismatch")
         manifest["frames"].append(dict(file=name, sha256=checksum, profile=profile))
-    (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    for index, output in enumerate(outputs):
+        arm = dict(manifest, look_exposure_ev=1) if index else manifest
+        (output / "manifest.json").write_text(json.dumps(arm, indent=2) + "\n")
 
-    header = script_header(root, manifest)
+    header = script_header(outputs[0], manifest)
     header += f"local reuseCatalogue = {quote(str(catalogue)) if catalogue else 'nil'}\n"
     header += f"local lookPair = {quote(look_pair) if look_pair else 'nil'}\n"
     header += f"local lookExposure = {int(look_plus_one)}\n"
@@ -184,6 +194,7 @@ def prepare(root, frames, lightroom, process, *, lens_sweep=False, reuse_catalog
     header += f"local monochrome = {mono_look}\n"
     header += f"local isolateClarity = {'true' if isolate_clarity else 'false'}\n"
     header += lens_line(switches) + "\n"
+    header += "local outputs = {root" + (", " + quote(str(outputs[1]) + "/") if paired_look else "") + "}\n"
     script = Path(__file__).with_name("reference_capture.lua").read_text()
     (root / "SilvergrainReference.lua").write_text(header + script)
     return manifest
@@ -196,6 +207,8 @@ if __name__ == "__main__":
     parser.add_argument("--lightroom", required=True)
     parser.add_argument("--process", required=True)
     parser.add_argument("--look-pair", help="Also export neutral controls retaining this exact imported Look")
+    parser.add_argument("--paired-look", action="store_true",
+                        help="Export ev0 and ev1 from one import with explicit Adobe Color and Monochrome in a reused catalogue")
     parser.add_argument("--look-plus-one", action="store_true",
                         help="Set +1 EV for the explicit Adobe Color and Monochrome pairs only")
     parser.add_argument("--color", type=Path, metavar="XMP",
@@ -214,5 +227,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     prepare(args.root, args.frame, args.lightroom, args.process, lens_sweep=args.lens_sweep,
             reverse_lens_sweep=args.reverse_lens_sweep, look_plus_one=args.look_plus_one,
-            isolate_clarity=args.isolate_clarity,
+            isolate_clarity=args.isolate_clarity, paired_look=args.paired_look,
             reuse_catalogue=args.reuse_catalogue, look_pair=args.look_pair, color=args.color, monochrome=args.monochrome)

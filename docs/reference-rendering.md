@@ -865,7 +865,26 @@ step less accurate. Compare two versions of the renderer against the same
 repeated Lightroom exports. Use controlled As Shot SDR renders with the
 same Look throughout. Keep untouched import and edited Develop tests separate.
 
-Use a normal capture and a second capture with `--look-plus-one`. Both
+To capture both exposures from the same catalogue photo, use a fresh
+directory and the [reused test catalogue](#reuse-the-silvergrain-catalogue).
+Use `Adobe Standard v2` for the tested Q3.
+
+```sh
+"$py" Scripts/reference_capture.py "$pair" --reuse-catalogue "$base" \
+  --lightroom 16.1 --process 15.4 --frame "$raw" 'Adobe Standard' \
+  --look-pair 'Adobe Color' --color "$color_xmp" --monochrome "$mono_xmp" --paired-look
+```
+
+Run `$pair/SilvergrainReference.lua` once. The script imports only the
+`ev0` input copy. Each run retains its own verified copy of the RAW.
+Both untouched import pairs precede all edits. Lightroom then exports
+the two profiles at 0 EV and again at +1 EV, with a separate neutral
+sequence for each. Wait for both `ev0/complete` and `ev1/complete`.
+Validate `$pair/ev0` normally and `$pair/ev1` with `--look-plus-one`.
+Use these directories as the two captures below. Score import repeats
+separately. This mode excludes lens sweeps and Clarity isolation.
+
+Separate normal and `--look-plus-one` captures also work. Both
 must record the selected XMP digest. For Adobe Color, supply `--color`
 when preparing **both** captures. A zero-exposure run that records
 only the Look name cannot establish that the profile versions match.
