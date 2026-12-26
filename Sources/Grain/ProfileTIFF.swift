@@ -97,6 +97,11 @@ package enum ExportProfile: String, Sendable {
     }
 }
 
+// Lightroom opens ProRAW with the DNG's embedded profile instead of Adobe Color.
+package enum LightroomLook: Equatable, Sendable {
+    case adobe(ExportProfile), embedded
+}
+
 extension Photo {
     package var exportProfiles: [ExportProfile] {
         guard let camera = profileCamera else { return [] }
@@ -108,21 +113,20 @@ extension Photo {
         return offerImport ? [.color, .importColor, .monochrome] : [.color, .monochrome]
     }
 
-    // Adobe Color for JPEGs, or nil if the renderer would drop an edit or
-    // disagree with the lens switch. Crop and rotation happen afterwards.
-    package var matchedProfile: ExportProfile? {
-        // Lightroom opens ProRAW with its embedded profile. Adobe Color would
-        // move it further away than Apple RAW.
-        guard let camera = profileCamera, camera != .iphone else { return nil }
-        let profile: ExportProfile = exportProfiles.contains(.importColor) ? .importColor : .color
+    // Lightroom's default look for JPEGs, or nil if the renderer would drop an
+    // edit or disagree with the lens switch. Crop and rotation happen afterwards.
+    package var lightroomLook: LightroomLook? {
+        guard let camera = profileCamera else { return nil }
+        let imported = exportProfiles.contains(.importColor)
         let corrects = switch camera {
         case .q3, .zr: true
-        case .a7iv: profile == .importColor
+        case .a7iv: imported
         case .r6: edits.lens
         case .canon5d4, .gr3, .iphone: false
         }
         let edited = hasDeliveryEdits(except: [.crop, .lensProfile])
-        return sg_delivery_match(edited, correctable, edits.lens, corrects) ? profile : nil
+        guard sg_delivery_match(edited, correctable, edits.lens, corrects) else { return nil }
+        return camera == .iphone ? .embedded : .adobe(imported ? .importColor : .color)
     }
 
     // Menu hint only. Recheck the layout and ISO on the verified original.
@@ -165,12 +169,16 @@ extension Imaging {
     // cancellation or a failure after rendering is still an error.
     func matchedFrame(_ photo: Photo, edge: Int, resources: URL) throws -> CGImage? {
         try Task.checkCancellation()
-        guard let camera = photo.profileCamera, let profile = photo.matchedProfile else { return nil }
+        guard let camera = photo.profileCamera, let look = photo.lightroomLook else { return nil }
         let raw = try Self.verifiedOriginal(photo)
         let image: CGImage
         do {
-            image = try Self.renderProfile(profile, raw: raw, camera: camera, resources: resources,
-                                           r6Lens: camera == .r6 && photo.edits.lens)
+            image = switch look {
+            case .embedded: try Self.renderProRAW(raw)
+            case .adobe(let profile):
+                try Self.renderProfile(profile, raw: raw, camera: camera, resources: resources,
+                                       r6Lens: camera == .r6 && photo.edits.lens)
+            }
         } catch is Failure { return nil }
         var geometry = Edits()
         geometry.apply(photo.edits, groups: [.crop])

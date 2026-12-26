@@ -22,7 +22,7 @@ extension Checks {
         let input = folder.appending(path: "ricoh.dng")
         try syntheticDNG(model: "RICOH GR III", at: input)
         var ricoh = try await engine.ingest(input)
-        try expect(ricoh.profileCamera == .gr3 && ricoh.matchedProfile == .color, "GR III without ISO matches Adobe Color")
+        try expect(ricoh.profileCamera == .gr3 && ricoh.lightroomLook == .adobe(.color), "GR III without ISO matches Adobe Color")
         try await checkEligibility(ricoh)
         ricoh.edits.turns = 1
         ricoh.edits.crop = .square
@@ -62,7 +62,8 @@ extension Checks {
         let env = ProcessInfo.processInfo.environment
         for (path, resources) in [("Q3_DNG", "Q3_PROFILE_RESOURCES"), ("GR3_DNG", "GR3_PROFILE_RESOURCES"),
                                   ("CANON_CR2", "CANON_PROFILE_RESOURCES"), ("R6_CR3", "R6_PROFILE_RESOURCES"),
-                                  ("A7IV_ZOOM_ARW", "A7IV_PROFILE_RESOURCES"), ("ZR_NEF", "ZR_PROFILE_RESOURCES")] {
+                                  ("A7IV_ZOOM_ARW", "A7IV_PROFILE_RESOURCES"), ("ZR_NEF", "ZR_PROFILE_RESOURCES"),
+                                  ("IPHONE_DNG", "IPHONE_PROFILE_RESOURCES")] {
             guard let path = env[path], let resources = env[resources] else { continue }
             try await checkMatchedPixels(URL(fileURLWithPath: path), resources: URL(fileURLWithPath: resources),
                                          engine: engine, folder: folder)
@@ -86,15 +87,15 @@ extension Checks {
     }
 
     private static func checkEligibility(_ original: Photo) async throws {
-        func profile(_ change: (inout Edits) -> Void) -> ExportProfile? {
+        func profile(_ change: (inout Edits) -> Void) -> LightroomLook? {
             var photo = original
             change(&photo.edits)
-            return photo.matchedProfile
+            return photo.lightroomLook
         }
-        try expect(profile { $0.turns = 3; $0.crop = .wide; $0.centerX = 0.2 } == .color &&
-                   profile { $0.framing = CropFraming(rect: [0.1, 0.1, 0.8, 0.9], angle: 2) } == .color,
+        try expect(profile { $0.turns = 3; $0.crop = .wide; $0.centerX = 0.2 } == .adobe(.color) &&
+                   profile { $0.framing = CropFraming(rect: [0.1, 0.1, 0.8, 0.9], angle: 2) } == .adobe(.color),
                    "rotation, crop and straightening can match Lightroom")
-        try expect(profile { $0.finishing = FinishingEdits(); $0.finishing?.radius = 2; $0.vibrance = 0 } == .color,
+        try expect(profile { $0.finishing = FinishingEdits(); $0.finishing?.radius = 2; $0.vibrance = 0 } == .adobe(.color),
                    "dormant settings do not block a Lightroom match")
         let blockers: [(String, (inout Edits) -> Void)] = [
             ("exposure", { $0.exposure = 0.1 }), ("white balance", { $0.warmth = 100 }),
@@ -121,23 +122,23 @@ extension Checks {
             return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: fields))
         }
         // Expected look with the lens switch on, then off.
-        let cases: [(String, Photo, ExportProfile?, ExportProfile?)] = [
-            ("GR III", try record("RICOH GR III", "dng", iso: 200, correctable: false), .importColor, .importColor),
-            ("5D Mark IV", try record("Canon EOS 5D Mark IV", "cr2", iso: 100, correctable: false), .importColor, .importColor),
-            ("Leica Q3", try record("LEICA Q3", "dng", iso: 100, correctable: true), .importColor, nil),
-            ("Nikon ZR", try record("NIKON ZR", "nef", iso: 100, correctable: true), .importColor, nil),
-            ("R6 Mark III", try record("Canon EOS R6 Mark III", "cr3", iso: 100, correctable: true), .color, .color),
+        let cases: [(String, Photo, LightroomLook?, LightroomLook?)] = [
+            ("GR III", try record("RICOH GR III", "dng", iso: 200, correctable: false), .adobe(.importColor), .adobe(.importColor)),
+            ("5D Mark IV", try record("Canon EOS 5D Mark IV", "cr2", iso: 100, correctable: false), .adobe(.importColor), .adobe(.importColor)),
+            ("Leica Q3", try record("LEICA Q3", "dng", iso: 100, correctable: true), .adobe(.importColor), nil),
+            ("Nikon ZR", try record("NIKON ZR", "nef", iso: 100, correctable: true), .adobe(.importColor), nil),
+            ("R6 Mark III", try record("Canon EOS R6 Mark III", "cr3", iso: 100, correctable: true), .adobe(.color), .adobe(.color)),
             ("α7 IV with a measured lens",
-             try record("ILCE-7M4", "arw", iso: 100, lens: "FE 24-105mm F4 G OSS", correctable: true), .importColor, nil),
-            ("α7 IV with another lens", try record("ILCE-7M4", "arw", iso: 100, lens: "Other", correctable: true), nil, .color),
-            ("iPhone ProRAW", try record("iPhone 18 Pro", "dng", iso: 80, size: (6048, 8064), correctable: false), nil, nil),
+             try record("ILCE-7M4", "arw", iso: 100, lens: "FE 24-105mm F4 G OSS", correctable: true), .adobe(.importColor), nil),
+            ("α7 IV with another lens", try record("ILCE-7M4", "arw", iso: 100, lens: "Other", correctable: true), nil, .adobe(.color)),
+            ("iPhone ProRAW", try record("iPhone 18 Pro", "dng", iso: 80, size: (6048, 8064), correctable: false), .embedded, .embedded),
             ("unsupported ISO", try record("NIKON ZR", "nef", iso: 200, correctable: true), nil, nil),
             ("another camera", try record("LEICA Q3 43", "dng", iso: 100, correctable: true), nil, nil)
         ]
         for (name, photo, on, off) in cases {
             var disabled = photo
             disabled.edits.lens = false
-            try expect(photo.matchedProfile == on && disabled.matchedProfile == off,
+            try expect(photo.lightroomLook == on && disabled.lightroomLook == off,
                        "\(name) follows the lens switch when matching Lightroom")
         }
     }
@@ -155,15 +156,18 @@ extension Checks {
                    "a changed original fails instead of falling back")
     }
 
-    // Compare the delivered JPEG with the existing profile TIFF, converted by
+    // Compare the delivered JPEG with the existing TIFF export, converted by
     // ColorSync outside Core Image. The R6 TIFF leaves lens correction off.
     private static func checkMatchedPixels(_ url: URL, resources: URL, engine: Imaging, folder: URL) async throws {
         var photo = try await engine.ingest(url, copyTo: folder)
         guard let camera = photo.profileCamera else { throw Failure("Expected a supported camera") }
         if camera == .r6 { photo.edits.lens = false }
-        guard let profile = photo.matchedProfile else { throw Failure("Expected a matching look for \(camera.rawValue)") }
         let tiff = folder.appending(path: "reference.tif")
-        try await engine.exportProfileTIFF(photo, profile: profile, resources: resources, to: tiff)
+        switch photo.lightroomLook {
+        case .adobe(let profile): try await engine.exportProfileTIFF(photo, profile: profile, resources: resources, to: tiff)
+        case .embedded: try await engine.exportUneditedProRAW(photo, to: tiff)
+        case nil: throw Failure("Expected a matching look for \(camera.rawValue)")
+        }
         let reference = try Pixels(CGImageSourceCreateWithURL(tiff as CFURL, nil))
         try FileManager.default.removeItem(at: tiff)
 
@@ -173,9 +177,9 @@ extension Checks {
         let close = try full.difference(reference) { ($0, $1) }
         let far = apple.width == reference.width && apple.height == reference.height ?
             try apple.difference(reference) { ($0, $1) }.mean : .infinity
-        print("Matched \(camera.rawValue) \(profile.rawValue): mean \(close.mean), max \(close.max), standard mean \(far)")
+        print("Matched \(camera.rawValue): mean \(close.mean), max \(close.max), standard mean \(far)")
         try expect(matched.unmatched == 0 && close.mean < 1 && close.mean < far / 2,
-                   "\(camera.rawValue) JPEG matches its profile TIFF")
+                   "\(camera.rawValue) JPEG matches its TIFF export")
 
         // Quarter turn clockwise, then the central square.
         photo.edits.turns = 1

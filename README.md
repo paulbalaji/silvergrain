@@ -85,7 +85,7 @@ Press **R** and choose a fixed aspect. Drag the thirds grid to reposition the cr
 
 Select one 48 MP iPhone 18 Pro DNG and choose **File → Export Unedited ProRAW TIFF…**. Choose a new filename. Silvergrain reads the original’s embedded profile and writes an upright 6048 × 8064, 16-bit ProPhoto RGB TIFF. It skips Develop edits, including crops. Use the regular JPEG export to include edits.
 
-This command supports the [tested linear DNG layout](docs/raw-profiles.md#compare-an-untouched-iphone-18-pro-import) from the three rear cameras, with orientation 6. It requires the original and stops if the file changed, the layout is unsupported or the destination exists. It needs no external profile. Develop and JPEG export still use Apple RAW.
+This command supports the [tested linear DNG layout](docs/raw-profiles.md#compare-an-untouched-iphone-18-pro-import) from the three rear cameras, with orientation 6. It requires the original and stops if the file changed, the layout is unsupported or the destination exists. It needs no external profile. Develop uses Apple RAW. JPEG export does too unless you turn on [Match Lightroom](#match-lightroom-in-jpegs).
 
 ### Export Adobe Color with import detail
 
@@ -97,7 +97,7 @@ Like **Adobe Color…**, it uses the local Lightroom Classic profiles, As Shot w
 
 Select one [supported 48 MP iPhone 18 Pro DNG](docs/raw-profiles.md#render-an-iphone-18-pro-sdr-comparison). Choose **File → Export iPhone TIFF → Adobe Color…** or **Adobe Monochrome…** and a new filename. Silvergrain reads the original to identify the main, ultra wide or telephoto camera. It uses the matching Adobe Standard camera profile and selected Look from a local installation of Lightroom Classic. Lightroom can stay closed.
 
-The full-size 16-bit ProPhoto RGB TIFF uses As Shot white balance at 0 EV and skips Develop edits and crops. Monochrome [approximates +8 Clarity](docs/raw-profiles.md#check-iphone-monochrome-contrast). For the original’s embedded look, use [Export Unedited ProRAW TIFF](#export-an-unedited-proraw-tiff). Develop previews and JPEG exports still use Apple RAW.
+The full-size 16-bit ProPhoto RGB TIFF uses As Shot white balance at 0 EV and skips Develop edits and crops. Monochrome [approximates +8 Clarity](docs/raw-profiles.md#check-iphone-monochrome-contrast). For the original’s embedded look, use [Export Unedited ProRAW TIFF](#export-an-unedited-proraw-tiff). Develop uses Apple RAW. JPEG export does too unless you turn on [Match Lightroom](#match-lightroom-in-jpegs), which uses the embedded look.
 
 ### Export a 5D Mark IV profile TIFF
 
@@ -151,7 +151,7 @@ For a file size requirement, enable **Limit to** in **File Settings**. The limit
 
 ### Match Lightroom in JPEGs
 
-Turn on **Match Lightroom** under **File Settings** in **Export** to render supported RAWs with the Adobe Color look from Lightroom Classic on this Mac. It is off by default. Silvergrain remembers the choice when you export. **Develop still previews with Apple RAW, so these JPEGs will look different from what you see there.**
+Turn on **Match Lightroom** under **File Settings** in **Export** to render supported RAWs with Lightroom Classic’s default look. For most cameras that is the Adobe Color look installed on this Mac. For [supported iPhone 18 Pro DNGs](#export-an-unedited-proraw-tiff) it is the profile embedded in the file. The option needs Lightroom Classic on this Mac. It is off by default. Silvergrain remembers the choice when you export. **Develop still previews with Apple RAW, so these JPEGs will look different from what you see there.**
 
 Each photo must be from one of the cameras below and meet the format, ISO and lens limits listed for its TIFF export above. Rotation, crop, straightening, long edge and file size limits still apply. Any other active edit keeps the photo on the normal renderer. So does a RAW and JPEG pair when Silvergrain develops the camera JPEG. The status bar counts JPEGs that were not matched. If the original changed, the export fails.
 
@@ -162,9 +162,9 @@ Lens corrections follow the switch in Develop:
 | Leica Q3, Nikon ZR | Matched with the corrections in the file | Normal renderer |
 | Sony α7 IV | Matched for the [two measured lenses](#export-a-sony-α7-iv-profile-tiff). Normal renderer for others | Normal renderer for the two measured lenses. Matched without distortion or shading correction for others |
 | R6 Mark III | Matched on CR3 with [distortion, shading and default detail](docs/raw-profiles.md#correct-r6-lens-distortion-and-shading-from-the-cr3). Normal renderer for converted DNGs | Matched without distortion, shading or import detail |
-| 5D Mark IV, GR III | Matched. These files have no lens switch | No lens switch |
+| 5D Mark IV, GR III, iPhone 18 Pro | Matched. These files have no lens switch | No lens switch |
 
-The Q3, ZR, 5D Mark IV, GR III and the two measured α7 IV lenses include [import detail](#export-adobe-color-with-import-detail). A GR III file without a recorded ISO omits it. The iPhone 18 Pro always uses the normal renderer. Lightroom opens its ProRAW files with their embedded profile, and Adobe Color looks very different. Use [Export Unedited ProRAW TIFF](#export-an-unedited-proraw-tiff) for the embedded look.
+The Q3, ZR, 5D Mark IV, GR III and the two measured α7 IV lenses include [import detail](#export-adobe-color-with-import-detail). A GR III file without a recorded ISO omits it.
 
 ### Change the canvas background
 

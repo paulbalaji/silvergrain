@@ -152,7 +152,17 @@ Set the corresponding `Q3_PROFILE_RESOURCES`, `GR3_PROFILE_RESOURCES`, `CANON_PR
 
 The detail approximation varies by camera and scene. It does not include the optional offline replays. Sony α7 IV import detail requires an installed RAW lens profile matching the original lens, focal length and aperture. The R6 Mark III offers controlled profiles only. The iPhone’s separate unedited export uses the embedded ProRAW profile.
 
-[Match Lightroom](../README.md#match-lightroom-in-jpegs) in JPEG export uses the same renderer, then applies crop, rotation and resizing. Core Image converts the ProPhoto RGB16 pixels to 8-bit sRGB once. This excludes the iPhone. Set the same variables, or `R6_CR3` and `R6_PROFILE_RESOURCES`, to compare a quality 1.0 JPEG with the profile TIFF converted to sRGB by ColorSync. On one public original per camera, the mean difference was 0.47 to 0.91 of 255 levels and the largest was 7. JPEG encoding alone accounts for a mean of 0.58 and a maximum of 7 on the GR III. For the R6 Mark III this check turns lens corrections off, like the TIFF. With corrections on, a separate comparison with the `--r6-lens` TIFF gave a mean of 0.48 and a maximum of 7.
+[Match Lightroom](../README.md#match-lightroom-in-jpegs) in JPEG export uses the same renderer, or the embedded ProRAW renderer for the iPhone, then applies crop, rotation and resizing. Core Image converts the ProPhoto RGB16 pixels to 8-bit sRGB once. Set the same variables, or `R6_CR3` and `R6_PROFILE_RESOURCES`, or `IPHONE_DNG` and `IPHONE_PROFILE_RESOURCES`, to compare a quality 1.0 JPEG with the TIFF export converted to sRGB by ColorSync. On one public original per camera, the mean difference was 0.47 to 0.91 of 255 levels and the largest was 7. JPEG encoding alone accounts for a mean of 0.58 and a maximum of 7 on the GR III. For the R6 Mark III this check turns lens corrections off, like the TIFF. With corrections on, a separate comparison with the `--r6-lens` TIFF gave a mean of 0.48 and a maximum of 7.
+
+We also compared quality 1.0 JPEGs from three public iPhone 18 Pro DNGs, one per rear camera, with Lightroom’s untouched TIFFs in 8-bit sRGB. These are channel differences out of 255 levels.
+
+| Frame | Apple RAW mean | Match Lightroom mean | Apple RAW maximum | Match Lightroom maximum |
+|---|---:|---:|---:|---:|
+| 1 | 4.009 | 1.452 | 109 | 127 |
+| 2 | 4.812 | 1.180 | 68 | 72 |
+| 3 | 2.399 | 1.036 | 39 | 24 |
+
+The mean fell on all three. The largest single difference rose on two.
 
 ### Export a controlled Q3 TIFF
 

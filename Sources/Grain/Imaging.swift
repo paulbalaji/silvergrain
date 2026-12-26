@@ -10,7 +10,7 @@ package struct ExportOptions: Sendable {
     package var longEdge = 0
     package var quality = 0.92
     package var maxJPEGBytes: Int?
-    // Lightroom Classic's resources folder. Set only to match its Adobe Color rendering.
+    // Lightroom Classic's resources folder. Set only to match its default look.
     package var lightroom: URL?
     package var prefix = ""
     package var startNumber = 1
