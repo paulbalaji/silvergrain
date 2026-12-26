@@ -678,6 +678,28 @@ test "iPhone rejects singular calibration before normalisation rounds the rows" 
     try std.testing.expectError(error.InvalidMatrix, calibration(.{ 1, 0, 0, 0, 1, 0.2, 0.5, 0.5, 0.1 }));
 }
 
+fn patchDistance(a: Vector, b: Vector) f64 {
+    var squared: f64 = 0;
+    for (a, b) |x, y| squared += (x - y) * (x - y);
+    return @sqrt(squared);
+}
+
+test "the first white balance step from a warm capture keeps grey continuous" {
+    // Public tungsten capture, expressed in the test camera's calibration.
+    const k = 2318.165;
+    const capture = try matrix.cameraWhite(multiply(try calibrationAt(dual_fixture, k), try whiteXYZ(k, 0.011)));
+    const kelvin, const tint = try asShot(dual_fixture, capture);
+    const grey = multiply(try cameraToProPhoto(dual_fixture, capture), capture);
+    for ([_][2]f64{ .{ -25, 0 }, .{ 25, 0 }, .{ 0, -1 }, .{ 0, 1 } }) |step| {
+        const dk, const dt = step;
+        const first = try customToProPhoto(dual_fixture, capture, .{ kelvin + dk, tint + dt });
+        const second = try customToProPhoto(dual_fixture, capture, .{ kelvin + 2 * dk, tint + 2 * dt });
+        const next = multiply(first, capture);
+        const change = patchDistance(grey, next);
+        try std.testing.expect(change > 0 and change <= 2 * patchDistance(next, multiply(second, capture)));
+    }
+}
+
 test "adjacent RAW white balance steps keep grey continuous across the Bradford limit" {
     const identity = Matrix{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
     var p = dual_fixture;
@@ -720,9 +742,7 @@ test "adjacent RAW white balance steps keep grey continuous across the Bradford 
             const m = try customToProPhoto(p, @splat(1), .{ k, tint });
             const patch = multiply(m, @splat(998.0 / 65535.0));
             if (step > 0) {
-                var squared: f64 = 0;
-                for (patch, previous) |a, b| squared += (a - b) * (a - b);
-                const distance = @sqrt(squared);
+                const distance = patchDistance(patch, previous);
                 if (step >= 3) try std.testing.expect(last <= 2 * @max(before, distance));
                 before = last;
                 last = distance;
