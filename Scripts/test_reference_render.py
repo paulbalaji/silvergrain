@@ -16,6 +16,7 @@ if __package__:
     from .test_prophoto import profile
     from .exposure_sweep import identical
     from .test_enhanced_profile import LOOK, RAW, PACKED, XML, encode
+    from .synthetic_dng import write_target
     from .test_reference_capture import MONO
 else:
     import prophoto
@@ -23,6 +24,7 @@ else:
     from test_prophoto import profile
     from exposure_sweep import identical
     from test_enhanced_profile import LOOK, RAW, PACKED, XML, encode
+    from synthetic_dng import write_target
     from test_reference_capture import MONO
 
 
@@ -84,6 +86,19 @@ class ReferenceRenderTests(unittest.TestCase):
                 self.assertEqual(image.mode, "RGB")
                 diff = np.asarray(image)[::32, ::32].astype(float) - pixels[::32, ::32, :3] / 257
                 self.assertLess(np.mean(np.abs(diff)), 10)
+
+    def test_matched_export_never_falls_back_to_apple_raw(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "Chart.dng"
+            write_target(source)
+            pair = dict(raw=str(source), settings="", neutral=True, tiff=True)
+            pairs = [pair, dict(pair, matched="Adobe Color"), dict(pair, matched="Unknown")]
+            (root / "inputs.json").write_text(json.dumps(pairs))
+            subprocess.run([os.environ["RENDER_PAIRS"], root], check=True, capture_output=True, timeout=60)
+            written = [json.loads((root / f"{i}.json").read_text())["written"] for i in range(3)]
+            self.assertEqual(written, [True, False, False])
+            self.assertEqual([p.parent.name for p in root.glob("*/frame-0001.tif")], ["0"])
 
     def test_direct_wide_gamut_output(self):
         with tempfile.TemporaryDirectory() as folder:

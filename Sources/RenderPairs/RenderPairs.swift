@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Grain
 
 // Private scratch directory and ordered inputs are supplied by Scripts/compare.py.
@@ -12,6 +12,7 @@ import Grain
         let tiff: Bool?
         let decoderExposure: Bool?
         let proPhotoReference: String?
+        let matched: String?
     }
 
     struct Result: Encodable {
@@ -45,6 +46,16 @@ import Grain
             let paths = index.matches(for: photo).map(\.path)
             print(String(decoding: try JSONEncoder().encode(paths), as: UTF8.self))
         }
+    }
+
+    // The app's Lightroom profile export. It refuses unsupported originals and never falls back to Apple RAW.
+    private static func exportMatched(_ photo: Photo, profile name: String, with engine: Imaging, to output: URL) async throws {
+        guard let profile = ExportProfile(rawValue: name),
+              let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.adobe.LightroomClassicCC7"),
+              let resources = Bundle(url: app)?.resourceURL else {
+            throw Failure("Matched export requires a known profile and Lightroom Classic.")
+        }
+        try await engine.exportProfileTIFF(photo, profile: profile, resources: resources, to: output)
     }
 
     static func main() async throws {
@@ -119,7 +130,10 @@ import Grain
                 let folder = root.appending(path: String(index))
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
                 let written: Bool
-                if pair.tiff == true {
+                if let matched = pair.matched {
+                    try await exportMatched(photo, profile: matched, with: engine, to: folder.appending(path: "frame-0001.tif"))
+                    written = true
+                } else if pair.tiff == true {
                     try await engine.writeComparisonTIFF(photo, to: folder.appending(path: "frame-0001.tif"),
                                                          decoderExposure: pair.decoderExposure ?? photo.isRaw,
                                                          proPhotoReference: pair.proPhotoReference.map { URL(fileURLWithPath: $0) })
