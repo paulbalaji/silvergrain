@@ -5,8 +5,7 @@ struct SectionTitle: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(Color(white: 0.84))
-            .shadow(color: .black.opacity(0.8), radius: 1, y: 1).lineLimit(1)
+        Text(text).font(.system(size: 13)).foregroundStyle(Color(white: 0.84)).lineLimit(1)
     }
 }
 
@@ -18,7 +17,15 @@ struct Sidebar: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 3) {
-                TextField("Search photos, tags…", text: $lib.filter.search).textFieldStyle(StudioFieldStyle())
+                TextField("", text: $lib.filter.search).textFieldStyle(StudioFieldStyle())
+                    .overlay(alignment: .leading) {
+                        // AppKit draws its own placeholder too dark to read here.
+                        if lib.filter.search.isEmpty {
+                            Text("Search photos, tags…").foregroundStyle(Color(white: 0.6)).lineLimit(1)
+                                .padding(.horizontal, 7).allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityLabel("Search photos, tags…")
                 if lib.develop {
                     Divider().padding(.vertical, 8)
                     PresetPanel(lib: lib)
@@ -125,7 +132,7 @@ struct Sidebar: View {
                     $0.isEmpty ? "All photographers" : $0
                 }
                 MetadataFilters(lib: lib).padding(.top, 4)
-            }.padding(10).controlSize(.small).font(.system(size: 11.5))
+            }.padding(10).controlSize(.small).font(.system(size: 12))
         }.clipped()
     }
 
@@ -157,7 +164,7 @@ struct Sidebar: View {
                     Text(String(count)).monospacedDigit().fixedSize()
                     Image(systemName: "chevron.right").font(.system(size: 9))
                 }
-                .font(.system(size: 11.5)).padding(.horizontal, 6).frame(height: 23)
+                .font(.system(size: 12)).padding(.horizontal, 6).frame(height: 23)
                 .background(Color.white.opacity(0.08)).contentShape(Rectangle())
             }
             .buttonStyle(.plain).disabled(!lib.canUpdateOriginals || lib.scanningFolders).accessibilityLabel("\(title), \(count)")
@@ -294,9 +301,9 @@ struct Inspector: View {
                     HStack(spacing: 6) {
                         field("Capture")
                         Button { lib.sheet = .time } label: {
-                            HStack {
+                            HStack(spacing: 4) {
                                 Text(photo.displayCapture.isEmpty ? "Adjust time…" : photo.displayCapture)
-                                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                                    .monospacedDigit().lineLimit(1).allowsTightening(true)
                                     .foregroundStyle(photo.displayCapture == photo.capture ? Color.primary : .selectionInk)
                                 Image(systemName: "clock.arrow.circlepath")
                             }
@@ -361,10 +368,10 @@ struct Inspector: View {
                 .buttonStyle(ClassicActionStyle()).padding(.horizontal, 10).frame(height: layout.footer)
             }
         }
-        .font(.system(size: 11.5)).controlSize(.small).buttonStyle(.plain)
+        .font(.system(size: 12)).controlSize(.small).buttonStyle(.plain)
         .toggleStyle(StudioToggleStyle())
         .environment(\.inspectorLayout, layout)
-        .foregroundStyle(Color(white: 0.86)).background(Color(white: 0.193))
+        .foregroundStyle(Color(white: 0.88)).background(Color(white: 0.193))
         .onChange(of: photo.id) { lib.draft = nil }
         .onDisappear { lib.draft = nil }
     }
@@ -388,7 +395,7 @@ struct Inspector: View {
             if histogramOpen {
                 Histogram(lib: lib, photo: displayed).frame(height: layout.histogram).border(.black)
                 // Keep the same slider under the pointer when the next frame lacks EXIF.
-                Text(photo.settings).lineLimit(1).minimumScaleFactor(0.8).monospacedDigit().frame(height: 22)
+                Text(photo.settings).lineLimit(1).allowsTightening(true).monospacedDigit().frame(height: 22)
                     .accessibilityHidden(photo.settings.isEmpty).help(photo.settings)
             }
             if !lib.develop { rating.padding(.top, 6) }
@@ -401,7 +408,6 @@ struct Inspector: View {
                 .contentShape(Rectangle())
                 .foregroundStyle(active ? Color.white : Color(white: 0.66))
                 .overlay(alignment: .bottom) { if active { Circle().fill(.white).frame(width: 3) } }
-                .shadow(color: .black.opacity(0.6), radius: 1, y: 1)
         }.help(title).accessibilityLabel(title)
     }
 
@@ -471,7 +477,7 @@ struct Inspector: View {
             }.buttonStyle(DevelopPill()).frame(height: 26)
             rule
             HStack(spacing: 18) {
-                Text("Profile").foregroundStyle(Color(white: 0.76))
+                Text("Profile").foregroundStyle(Color(white: 0.8))
                 StudioPicker("Profile", selection: setting(\.profile), options: Profile.allCases, inline: .leading) { $0.rawValue }
                     .foregroundStyle(Color(white: 0.88))
             }.frame(height: 39)
@@ -483,10 +489,9 @@ struct Inspector: View {
                 } label: {
                     Image(systemName: "eyedropper").font(.system(size: 23, weight: .light))
                         .foregroundStyle(lib.sampling ? .white : Color(white: 0.8))
-                        .shadow(color: .black, radius: 1, y: 1)
                         .frame(width: 31, height: 31).background(.black.opacity(0.12), in: Circle())
                 }.help("Pick a neutral area (W)")
-                Text("WB").foregroundStyle(Color(white: 0.76)).frame(width: 48, alignment: .trailing)
+                Text("WB").foregroundStyle(Color(white: 0.8)).frame(width: 48, alignment: .trailing)
                 StudioPicker("White balance", selection: whiteBalance,
                              options: ["As Shot", "Auto", "Daylight", "Cloudy", "Tungsten"], inline: .trailing) { $0 }
                     .padding(.trailing, 28)
@@ -530,8 +535,7 @@ struct Inspector: View {
                 Text(title)
             }
         }
-        .font(.system(size: 11.5)).foregroundStyle(Color(white: 0.76))
-        .shadow(color: .black.opacity(0.75), radius: 1, y: 1)
+        .font(.system(size: 12)).foregroundStyle(Color(white: 0.8))
         .padding(.top, 8).padding(.bottom, 2)
         .contentShape(Rectangle())
         .gesture(TapGesture().modifiers(.option).onEnded { reset(group) })
@@ -589,7 +593,7 @@ struct Inspector: View {
                     Spacer(minLength: 0)
                     Button("Reset crop") { lib.cropEdits.nativeCrop = .original }
                         .buttonStyle(StudioButtonStyle()).help("Remove imported crop and straightening")
-                }.lineLimit(1).minimumScaleFactor(0.85).padding(.top, 3)
+                }.lineLimit(1).padding(.top, 3)
             } else if lib.cropEdits.crop != .original {
                 DevelopSlider("Horizontal", value: $lib.cropEdits.centerX, range: 0...1, neutral: 0.5, digits: 2)
                 DevelopSlider("Vertical", value: $lib.cropEdits.centerY, range: 0...1, neutral: 0.5, digits: 2)
@@ -643,7 +647,7 @@ struct Inspector: View {
     }
 
     private func field(_ title: String) -> some View {
-        Text(title).foregroundStyle(.secondary).frame(width: 61, alignment: .leading)
+        Text(title).foregroundStyle(Color(white: 0.78)).frame(width: 64, alignment: .leading)
     }
 
     @ViewBuilder private func detail(_ title: String, _ value: String) -> some View {
@@ -739,8 +743,7 @@ struct PanelTitle: View {
     let title: String
     init(_ title: String) { self.title = title }
     var body: some View {
-        Text(title).foregroundStyle(Color(white: 0.76)).font(.system(size: 11.5))
-            .shadow(color: .black.opacity(0.75), radius: 1, y: 1)
+        Text(title).foregroundStyle(Color(white: 0.8)).font(.system(size: 12))
             .padding(.leading, 67).padding(.top, 9).padding(.bottom, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -751,14 +754,12 @@ struct DisclosureMark: View {
     var body: some View {
         Image(systemName: open ? "arrowtriangle.down.fill" : "arrowtriangle.left.fill")
             .font(.system(size: 10)).foregroundStyle(Color(white: 0.73))
-            .shadow(color: .black, radius: 0.6, y: 0.5)
     }
 }
 
 private struct DevelopPill: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 11.5))
-            .shadow(color: .black.opacity(0.7), radius: 1, y: 1)
+        configuration.label.font(.system(size: 12))
             .frame(minWidth: 47, minHeight: 19)
             .background(.black.opacity(configuration.isPressed ? 0.28 : 0.11), in: Capsule())
     }
@@ -810,12 +811,12 @@ private struct Fold<Content: View>: View {
                 Button { open.toggle() } label: {
                     HStack(spacing: 9) {
                         Spacer()
-                        Text(title).font(.system(size: 14.5))
+                        Text(title).font(.system(size: 14))
                         DisclosureMark(open: open)
                     }.padding(.trailing, 5).frame(height: 27).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
-            .foregroundStyle(Color(white: 0.73)).shadow(color: .black.opacity(0.5), radius: 1, y: 1)
+            .foregroundStyle(Color(white: 0.78))
             if open {
                 content().padding(.horizontal, layout.panelInset).padding(.vertical, 6).panelSurface()
             } else {

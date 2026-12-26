@@ -86,9 +86,9 @@ struct LensPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 11) {
-                Button("Profile") { manual = false }.foregroundStyle(manual ? Color.secondary : .white)
+                Button("Profile") { manual = false }.foregroundStyle(manual ? Color(white: 0.78) : .white)
                 Divider().frame(height: 12)
-                Button("Manual") { manual = true }.foregroundStyle(manual ? Color.white : .secondary)
+                Button("Manual") { manual = true }.foregroundStyle(manual ? Color.white : Color(white: 0.78))
             }.frame(maxWidth: .infinity).frame(height: 24)
             PanelRule()
             if manual {
