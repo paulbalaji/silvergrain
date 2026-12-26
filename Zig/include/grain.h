@@ -32,7 +32,7 @@ bool sg_zr_rectilinear(const uint8_t *bytes, size_t len, double values[17]);
 
 // iPhone 18 Pro linear DNG, orientation 6. Preflight checks the layout and
 // embedded Apple profile without decoding the compressed tiles.
-// Both return 0 on success, 1 for unsupported input, 3 for a bad profile
+// Both return 0 on success, 1 for an unsupported layout, 3 for a bad profile
 // or processing failure. Rendering also returns 2 for incorrect dimensions.
 int32_t sg_iphone_import_check(const uint8_t *raw, size_t len);
 // Upright 6048 x 8064 opaque native-endian ProPhoto RGBA16. Discard on error.
@@ -48,6 +48,12 @@ int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
 // and a matching Adobe Standard v2 DCP. RenderPairs accepts a wider range.
 bool sg_q3_profile_supported(const uint8_t *bytes, size_t len);
 bool sg_q3_profile_v2(const uint8_t *dcp, size_t len);
+
+// Original CR3 with a measured RF lens table. Does not decode the mosaic.
+bool sg_r6_lens_supported(const uint8_t *bytes, size_t len);
+
+// The profile renderers return 11 before decoding if the white balance
+// needs a gain outside the measured highlight range.
 
 // Edited lens-on, automatic CA off. Original R6 Mark III CR3 at ISO 100.
 // Supply Adobe Color for default detail, or omit the Look for neutral.
@@ -120,6 +126,8 @@ int32_t sg_iphone_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
 
 // The desktop GR III TIFF export and RenderPairs share these two calls.
 // Same SDR layout and Look inputs. Query the oriented GR III crop first.
+// Preflight for desktop exports. Import also needs a valid EXIF ISO.
+bool sg_gr3_profile_supported(const uint8_t *bytes, size_t len, bool imported);
 bool sg_gr3_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);
 // Detail import requires the measured ISO 500 layout and Adobe Color.
 // Perturbed adds one stop to controlled renders only.

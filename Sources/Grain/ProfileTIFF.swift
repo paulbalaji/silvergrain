@@ -18,53 +18,65 @@ package enum ProfileCamera: String, Sendable {
         }
     }
 
-    func profileName(for raw: Data) throws -> String {
+    // Check everything the file itself can decide before profiles are read.
+    func profileName(for raw: Data, imported: Bool = false, r6Lens: Bool = false) throws -> String {
+        func check(_ supported: (UnsafePointer<UInt8>?, Int) -> Bool) -> Bool {
+            raw.withUnsafeBytes { supported($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+        }
         switch self {
         case .canon5d4:
-            let supported = raw.withUnsafeBytes { bytes in
-                sg_5d4_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            guard check({ sg_5d4_profile_supported($0, $1) }) else {
+                throw UnsupportedOriginal("Expected a supported upright full-size 5D Mark IV CR2 at ISO 100.")
             }
-            guard supported else { throw Failure("Expected a supported upright full-size 5D Mark IV CR2 at ISO 100.") }
             return "Canon EOS 5D Mark IV Adobe Standard"
         case .r6:
-            let supported = raw.withUnsafeBytes { bytes in
-                sg_r6_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
-            }
-            guard supported else { throw Self.invalidR6 }
+            guard check({ sg_r6_supported($0, $1) }) else { throw UnsupportedOriginal(Self.invalidR6) }
+            guard !r6Lens || check({ sg_r6_lens_supported($0, $1) }) else { throw UnsupportedOriginal(Self.invalidR6Lens) }
             return "Canon EOS R6 Mark III Adobe Standard"
-        case .gr3: return "RICOH GR III Adobe Standard"
-        case .q3:
-            let supported = raw.withUnsafeBytes { bytes in
-                sg_q3_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        case .gr3:
+            guard check({ sg_gr3_profile_supported($0, $1, imported) }) else {
+                throw UnsupportedOriginal("Expected a supported full-size GR III DNG.")
             }
-            guard supported else { throw Failure("Expected a supported 60 MP Leica Q3 DNG at ISO 100–500.") }
+            return "RICOH GR III Adobe Standard"
+        case .q3:
+            guard check({ sg_q3_profile_supported($0, $1) }) else {
+                throw UnsupportedOriginal("Expected a supported 60 MP Leica Q3 DNG at ISO 100–500.")
+            }
             return "LEICA Q3 Adobe Standard v2"
         case .a7iv:
-            let supported = raw.withUnsafeBytes { bytes in
-                sg_a7iv_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            guard check({ sg_a7iv_profile_supported($0, $1) }) else {
+                throw UnsupportedOriginal("Expected an upright Sony α7 IV ARW, compressed at ISO 250 or lossless at ISO 100.")
             }
-            guard supported else { throw Failure("Expected an upright Sony α7 IV ARW, compressed at ISO 250 or lossless at ISO 100.") }
+            guard !imported || check({ sg_a7iv_import_lens($0, $1) != 0 }) else {
+                throw UnsupportedOriginal("Unsupported Sony α7 IV lens or capture settings for import detail.")
+            }
             return "Sony ILCE-7M4 Adobe Standard"
         case .zr:
-            let supported = raw.withUnsafeBytes { bytes in
-                sg_zr_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            guard check({ sg_zr_profile_supported($0, $1) }) else {
+                throw UnsupportedOriginal("Expected a supported upright lossless Nikon ZR NEF at ISO 100.")
             }
-            guard supported else { throw Failure("Expected a supported upright lossless Nikon ZR NEF at ISO 100.") }
             return "Nikon ZR Adobe Standard"
         case .iphone:
             return try raw.withUnsafeBytes { bytes in
                 guard let source = bytes.bindMemory(to: UInt8.self).baseAddress,
                       let model = sg_iphone_profile_model(source, bytes.count) else {
-                    throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
+                    throw UnsupportedOriginal("Expected a supported linear iPhone 18 Pro DNG.")
                 }
                 return "Apple " + String(cString: model) + " Adobe Standard"
             }
         }
     }
 
-    fileprivate static let invalidR6 = Failure(
+    fileprivate static let invalidR6 =
         "Expected a supported upright lossless R6 Mark III CR3 or converted DNG at ISO 100 with an RF20mm, RF45mm or RF50mm lens."
-    )
+    fileprivate static let invalidR6Lens = "Expected an upright ISO 100 R6 Mark III CR3 with a supported RF lens table."
+}
+
+// The renderer does not cover this file yet. Thrown before decoding. JPEG export
+// may use Apple RAW instead. Every other error fails the photo.
+package struct UnsupportedOriginal: LocalizedError {
+    package let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
 }
 
 package enum ExportProfile: String, Sendable {
@@ -76,8 +88,8 @@ package enum ExportProfile: String, Sendable {
 
     package var lookName: String { self == .importColor ? Self.color.rawValue : rawValue }
 
-    func read(for camera: ProfileCamera, raw: Data, from resources: URL) throws -> (Data, SDRLook) {
-        let name = try camera.profileName(for: raw)
+    func read(for camera: ProfileCamera, raw: Data, r6Lens: Bool, from resources: URL) throws -> (Data, SDRLook) {
+        let name = try camera.profileName(for: raw, imported: self == .importColor, r6Lens: r6Lens)
         let standard = resources.appending(path: "CameraProfiles/Adobe Standard/\(name).dcp")
         let xmp = resources.appending(path: "Settings/Adobe/Profiles/Adobe Raw/\(lookName).xmp")
         do {
@@ -158,28 +170,33 @@ extension Imaging {
 
     private static func renderProfile(_ profile: ExportProfile, raw: Data, camera: ProfileCamera,
                                       resources: URL, r6Lens: Bool = false) throws -> CGImage {
-        let (dcp, look) = try profile.read(for: camera, raw: raw, from: resources)
+        let (dcp, look) = try profile.read(for: camera, raw: raw, r6Lens: r6Lens, from: resources)
         let imported = profile == .importColor
         let shading = camera == .a7iv && imported ? try SonyShading.read(for: raw, from: resources) : nil
         return try renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look, imported: imported,
                                      r6Lens: r6Lens, sonyShading: shading)
     }
 
-    // Nil means the renderer cannot match this photo. A changed original,
-    // cancellation or a failure after rendering is still an error.
+    // Nil means the renderer does not cover this photo yet. Once it accepts the
+    // file, any error fails the export instead of changing renderer.
     func matchedFrame(_ photo: Photo, edge: Int, resources: URL) throws -> CGImage? {
         try Task.checkCancellation()
-        guard let camera = photo.profileCamera, let look = photo.lightroomLook else { return nil }
-        let raw = try Self.verifiedOriginal(photo)
+        guard let camera = photo.profileCamera, let look = photo.lightroomLook,
+              let stamp = try FileStamp(photo.url), stamp.size <= Self.originalLimit else { return nil }
         let image: CGImage
         do {
+            let raw = try Self.verifiedOriginal(photo)
             image = switch look {
             case .embedded: try Self.renderProRAW(raw)
             case .adobe(let profile):
                 try Self.renderProfile(profile, raw: raw, camera: camera, resources: resources,
                                        r6Lens: camera == .r6 && photo.edits.lens)
             }
-        } catch is Failure { return nil }
+        } catch is UnsupportedOriginal {
+            return nil
+        } catch let error as Failure {
+            throw Failure("Could not match Lightroom. \(error.localizedDescription)")
+        }
         var geometry = Edits()
         geometry.apply(photo.edits, groups: [.crop])
         return try render(CIImage(cgImage: image), edits: geometry, edge: edge)
@@ -320,13 +337,13 @@ extension Imaging {
             }
             switch status {
             case 0: break
-            case 1 where r6Lens: throw Failure("Expected an upright ISO 100 R6 Mark III CR3 with a supported RF lens table.")
-            case 1 where camera == .r6: throw ProfileCamera.invalidR6
+            case 1 where r6Lens: throw Failure(ProfileCamera.invalidR6Lens)
+            case 1 where camera == .r6: throw Failure(ProfileCamera.invalidR6)
             case 1 where camera == .iphone: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
             case 1 where camera == .a7iv: throw Failure("Expected a supported upright full-size α7 IV ARW.")
             case 1 where camera == .zr: throw Failure("Expected a supported upright lossless Nikon ZR NEF.")
             case 4 where camera == .iphone: throw Failure("Unsupported or mismatched iPhone 18 Pro camera profile.")
-            case 4 where camera == .r6: throw Failure("Unsupported R6 Mark III camera profile or white balance.")
+            case 4 where camera == .r6: throw Failure("Unsupported R6 Mark III camera profile.")
             case 4: throw Failure("Unsupported or mismatched \(camera.rawValue) camera profile.")
             case 8: throw Failure("Unsupported Look or mismatched base profile.")
             case 9 where camera == .canon5d4 && detail:
@@ -334,6 +351,7 @@ extension Imaging {
             case 9 where detail: throw Failure("GR III detail requires a supported ISO 500 DNG.")
             case 9: throw Failure("\(camera.rawValue) import requires a valid EXIF ISO.")
             case 10 where camera == .a7iv: throw Failure("Invalid or mismatched Sony RAW lens profile.")
+            case 11: throw UnsupportedOriginal("The \(camera.rawValue) white balance is outside the supported range.")
             default: throw Failure("Unsupported \(camera.rawValue) input or rendering failure (\(status)).")
             }
             try Task.checkCancellation()

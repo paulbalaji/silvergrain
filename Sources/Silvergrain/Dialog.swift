@@ -314,11 +314,11 @@ private struct ExportPanel: View {
                     Text(options.quality, format: .percent.precision(.fractionLength(0)))
                         .monospacedDigit().frame(width: 40, alignment: .trailing)
                 }
-                row("RAW look") {
+                row("RAW profile") {
                     Toggle("Match Lightroom", isOn: $matchLightroom)
                         .disabled(lightroom == nil).opacity(lightroom == nil ? 0.6 : 1)
-                        .help("Use Lightroom Classic’s default look on supported RAWs with only crop or rotation edits. " +
-                              "Everything else exports as usual. Develop won’t show this look.")
+                        .help("Use Lightroom Classic’s default profile on supported RAWs with only crop or rotation edits. " +
+                              "Everything else uses the standard export. Develop won’t show this profile.")
                     if lightroom == nil {
                         Text("Lightroom Classic was not found.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }

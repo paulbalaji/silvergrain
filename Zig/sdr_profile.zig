@@ -928,7 +928,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     const retained = if (retain) allocator.alloc(u16, stride * rows_raw) catch return 5 else null;
     defer if (retained) |raw| allocator.free(raw);
     const transform = Transform.init(p, "Sony ILCE-7M4", 0, input.neutral) catch return 4;
-    const ramp, const patch = sonyExposure(transform.neutral, ev, perturbed) catch return 4;
+    const ramp, const patch = sonyExposure(transform.neutral, ev, perturbed) catch return headroom.unsupported_gain;
     const camera = sony.corrected(allocator, &input, mode, if (shading) |*values| values else null, retained) catch |err| {
         return switch (err) {
             error.ExpectedLosslessIso12800 => 9,
@@ -1245,7 +1245,7 @@ fn finishZr(source: ZrSource, calibration_iso: u16, dcp: []const u8, rgba: [][4]
         .he_star => |input| input.neutral,
     };
     const transform = Transform.init(p, "Nikon ZR", 0, neutral) catch return 4;
-    const ramp, const patch = controlledExposure(transform.neutral, ev, perturbed) catch return 4;
+    const ramp, const patch = controlledExposure(transform.neutral, ev, perturbed) catch return headroom.unsupported_gain;
     const allocator = std.heap.page_allocator;
     const camera = (switch (source) {
         .lossless => |input| zr.cameraFrame(allocator, input, zrLosslessDirections(calibration_iso, look != null)),
@@ -1587,6 +1587,20 @@ pub export fn sg_gr3_dimensions(bytes: [*]const u8, len: usize, width: *usize, h
     return true;
 }
 
+// Desktop preflight. Import also needs the EXIF ISO.
+pub export fn sg_gr3_profile_supported(bytes: [*]const u8, len: usize, imported: bool) bool {
+    _ = gr3.parse(bytes[0..len]) catch return false;
+    if (imported) _ = gr3.importIso(bytes[0..len]) catch return false;
+    return true;
+}
+
+test "GR III preflight only requires a valid ISO for import" {
+    const data = gr3.fixture();
+    try std.testing.expect(sg_gr3_profile_supported(&data, data.len, false));
+    try std.testing.expect(!sg_gr3_profile_supported(&data, data.len, true));
+    try std.testing.expect(!sg_gr3_profile_supported(&data, data.len - 1, false));
+}
+
 pub fn gr3Shoulder(neutral: RGB, ramp: f64, treatment: Treatment, iso: u16, perturbed: bool) !?headroom.PatchShoulder {
     if (treatment == .imported) {
         // Keep higher sensitivities on the directional path, including
@@ -1805,7 +1819,7 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     if ((detail_output != null or output == .controlled) and !q3ProfileV2(p)) return 4;
     if (p.curve != null or p.disable_black or !(p.exposure_offset >= 0 and p.exposure_offset <= 32)) return 4;
     const transform = Transform.init(p, "LEICA Q3", 0, calibration.neutral) catch return 4;
-    const ramp, const patch = controlledExposure(transform.neutral, p.exposure_offset, perturbed) catch return 4;
+    const ramp, const patch = controlledExposure(transform.neutral, p.exposure_offset, perturbed) catch return headroom.unsupported_gain;
     const allocator = std.heap.page_allocator;
     const sensor_iso = if (treatment == .monochrome or (treatment == .prophoto and output == .standard))
         dng.q3ImportIso(data) catch 0

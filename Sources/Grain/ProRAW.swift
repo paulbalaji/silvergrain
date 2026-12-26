@@ -33,8 +33,10 @@ extension Imaging {
         try writeRenderedTIFF(image, to: destination)
     }
 
+    static let originalLimit = 256 << 20
+
     static func verifiedOriginal(_ photo: Photo) throws -> Data {
-        let raw = try readCameraFile(photo.url, limit: 256 << 20)
+        let raw = try readCameraFile(photo.url, limit: originalLimit)
         let digest = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
         guard digest == photo.digest else { throw Failure("Original changed since import. Export skipped.") }
         try Task.checkCancellation()
@@ -48,7 +50,7 @@ extension Imaging {
             // Reject other DNG layouts before reserving the 48 MP output buffer.
             switch sg_iphone_import_check(source, bytes.count) {
             case 0: break
-            case 1: throw Failure("Expected a supported linear iPhone 18 Pro DNG.")
+            case 1: throw UnsupportedOriginal("Expected a supported linear iPhone 18 Pro DNG.")
             default: throw Failure("Invalid embedded profile in iPhone 18 Pro DNG.")
             }
             let width = 6048, height = 8064

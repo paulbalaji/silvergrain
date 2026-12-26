@@ -39,6 +39,10 @@ fn shoulder(knee: f64, x: f64) f64 {
 // A compact fit to synthetic neutral patches only, measured at zero baseline.
 // Vary the maximum channel gain via AsShotNeutral. A positive baseline changes
 // both the input level and the available headroom. See docs/raw-profiles.md.
+// Render status for a white balance outside the measured gains. It depends on
+// the DCP, so renderers check it before they decode.
+pub const unsupported_gain: c_int = 11;
+
 pub const PatchShoulder = struct {
     knee: f64,
     width: f64,

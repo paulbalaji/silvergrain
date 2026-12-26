@@ -44,7 +44,7 @@ package struct DeliveryReport: Sendable {
     package fileprivate(set) var written = [URL]()
     package fileprivate(set) var skipped = [String]()
     package fileprivate(set) var failed = [String]()
-    // JPEGs that asked for a Lightroom match but kept the standard renderer.
+    // JPEGs the Lightroom renderer does not cover yet. Failures are never counted here.
     package fileprivate(set) var unmatched = 0
 }
 

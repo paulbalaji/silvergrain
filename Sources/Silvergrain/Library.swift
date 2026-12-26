@@ -810,7 +810,7 @@ final class Library {
                 failures += report.failed
             }
             status = "\(written) exported  ·  \(skipped.count) skipped  ·  \(failures.count) failed"
-            if unmatched > 0 { status += "  ·  \(unmatched) not matched to Lightroom" }
+            if unmatched > 0 { status += "  ·  \(unmatched) \(unmatched == 1 ? "JPEG" : "JPEGs") not matched to Lightroom" }
             if !rendered.isEmpty {
                 try Task.checkCancellation()
                 do {

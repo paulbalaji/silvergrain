@@ -14,9 +14,11 @@ extension Checks {
         let withDetail: [ExportProfile] = [.color, .importColor, .monochrome]
         try expect(jpeg.exportProfiles.isEmpty, "ordinary images have no profile menu")
         let input = root.appending(path: "ricoh.dng")
-        try FileManager.default.copyItem(at: jpeg.url, to: input)
+        let layout = try acceptedDNG
+        try layout.write(to: input)
         var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(jpeg)) as? [String: Any] ?? [:]
         record["url"] = input.absoluteString
+        record["digest"] = SHA256.hash(data: layout).map { String(format: "%02x", $0) }.joined()
         record["camera"] = "RICOH GR III       "
         record["exif"] = [String: Double]()
         let fake = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
@@ -50,6 +52,7 @@ extension Checks {
         let nef = root.appending(path: "nikon.nef")
         try FileManager.default.copyItem(at: jpeg.url, to: nef)
         record["url"] = nef.absoluteString
+        record["digest"] = jpeg.digest
         record["camera"] = "NIKON ZR"
         record["exif"] = ["iso": 100]
         let nikon = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
