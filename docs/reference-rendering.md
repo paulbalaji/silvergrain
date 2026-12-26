@@ -1147,6 +1147,48 @@ Ultra wide at +1 EV. Compared with the old neutral, this diagnostic
 increased +1 EV telephoto reversals after adding the reference change from
 15,716 to 15,839. The desktop renderer does not use this correction.
 
+#### Check the spatial reach of Monochrome Clarity
+
+A local filter using only a 207 × 207 window of the cancelled image
+cannot reproduce the normal result on these four synthetic GR III charts.
+Lightroom Classic 16.1 build 202612111216, process 15.4, rendered them at
+0 EV with Adobe Standard, As Shot 6150 K and tint +10. At zero-based
+(x, y) = (1507, 1560), the entire centred window matched across all four
+charts in the cropped mosaic, neutral, +1 EV neutral, Adobe Color and
+cancelled Monochrome. Normal Monochrome differed. All repeats matched.
+
+| Surround left of the falling step | Surround right | Cancelled RGB16 code | Normal RGB16 code |
+| --- | --- | ---: | ---: |
+| Bright | Dark | 8936 | 8617 |
+| Dark | Bright | 8936 | 8583 |
+| Bright | Bright | 8936 | 8455 |
+| Dark | Dark | 8936 | 8634 |
+
+Each code is one channel of a grayscale ProPhoto TIFF. The comparison
+requires a wider neighbourhood or information from elsewhere in the
+image. It does not establish a filter radius or identify the algorithm.
+
+A single tone curve for the whole image also misses a difference within
+one frame. In the third chart, the 185 × 185 windows centred at (404, 1560)
+and (1596, 1560) matched in the mosaic, neutral, Adobe Color and cancelled
+Monochrome. Both cancelled centres read 8936. Normal Monochrome gave
+8653 and 8452. Swapping the surrounds in the fourth chart swapped the
+two results exactly.
+
+To repeat the layout, use a 2000 × 1664 visible RGGB mosaic with black
+64 and white 16312. Divide it into eight horizontal bands of 208 rows
+and two equal columns. Centre a rising step in the left column and a
+falling step in the right. Use RGB sensor codes (491, 1364, 922) for
+bright, (91, 145, 118) for dark in the top four bands and (304, 795, 546)
+for dark in the bottom four. Keep 32, 48, 96 and 192 pixels on each side
+of the step in successive bands, repeating the sequence in the lower half.
+Fill the rest of each right cell as above and swap bright and dark in
+the left cell’s surround. Set the first and last 48 pixels of each cell
+to black. This preserves each row’s histogram across the four charts.
+Without the black strips the neutral levels differed, invalidating that
+comparison. Check the cancelled pixels before attributing a difference
+to Clarity.
+
 ### Measure Monochrome by hue before tone
 
 The optional offline replay converts mapped RGB to gray before both tone
