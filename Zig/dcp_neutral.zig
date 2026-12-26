@@ -271,8 +271,7 @@ fn iphoneWhite(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog
     const first = try calibration(a);
     const second = try calibration(d65);
     var kelvin = try dualTemperature(p, white, first, second);
-    var share = try weight(p, kelvin);
-    var xyz = try solveLinear(interpolate(first, second, share), white);
+    var xyz = try solveLinear(interpolate(first, second, try weight(p, kelvin)), white);
     for (xyz) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
 
     // A valid embedded white just inside the last line can snap to 1650 K.
@@ -284,13 +283,11 @@ fn iphoneWhite(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog
 
         // Rebuild XYZ at the rounded settings and update the DCP weight too.
         kelvin = snapped_kelvin;
-        share = try weight(p, kelvin);
         xyz = try whiteXYZ(kelvin, tint);
     }
 
     // Project that same white through the DCP before restoring AnalogBalance.
-    const target = interpolate(try calibration(p.matrix1), try calibration(p.matrix2), share);
-    var neutral = multiply(target, xyz);
+    var neutral = multiply(try calibrationAt(p, kelvin), xyz);
     for (&neutral, analog) |*v, gain| {
         v.* *= gain;
         if (!std.math.isFinite(v.*) or v.* <= 0) return error.InvalidNeutral;
