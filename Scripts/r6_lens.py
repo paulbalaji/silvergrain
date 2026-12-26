@@ -82,11 +82,9 @@ def _optics(packet, lens, focal, aperture, info):
     if (not np.isfinite(knots).all() or r[0] != 0 or light[0] != 1 or r[-1] < corner or light[-1] <= 0
             or np.any(r[1:] <= r[:-1]) or np.any(light[1:] > light[:-1])):
         raise ValueError("Invalid R6 lens shading knots")
-    # The RF20mm can fall below 1/8 illumination beyond the crop. The Zig
-    # sampler checks that source radius increases up to the mapped corner.
-    # Keep the full interpolation segment containing that corner.
-    if focal == 20:
-        knots = knots[:np.searchsorted(r, corner) + 1]
+    # Keep the segment enclosing the mapped corner, as in Zig/r6_lens.zig.
+    # Illumination can fall below 1/8 farther out, including on the RF45mm.
+    knots = knots[:np.searchsorted(r, corner) + 1]
     if knots[-1, 1] < .125:
         raise ValueError("Unsupported R6 lens shading gain")
     return radius, radial, knots

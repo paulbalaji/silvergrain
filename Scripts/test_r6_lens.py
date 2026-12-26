@@ -73,10 +73,19 @@ class R6LensTests(unittest.TestCase):
                 scale = 6982 * focal / 36 / radius
                 expected = .98 * np.array([1., *self.curve]) / scale**np.arange(0, 8, 2)
                 np.testing.assert_allclose(radial, expected, rtol=1e-12, atol=0)
-                np.testing.assert_allclose(knots, np.array(KNOTS) * [scale, 1], rtol=1e-12, atol=0)
+                np.testing.assert_allclose(knots, np.array(KNOTS[:-1]) * [scale, 1], rtol=1e-12, atol=0)
                 for array in (radial, knots):
                     self.assertEqual(array.dtype, np.float64)
                     self.assertTrue(array.flags.c_contiguous)
+
+    def test_rf45_shading_ignores_low_illumination_beyond_the_mapped_corner(self):
+        self.fixture(45, [(0, 1), (.4, .4), (.46, .125), (.49, .099988)])
+        _, radial, knots = self.read()
+        self.assertLess(knots[-2, 0], radial.sum())
+        self.assertGreater(knots[-1, 0], radial.sum())
+        self.assertEqual(knots[-1, 1], .125)
+        with self.assertRaisesRegex(ValueError, "shading gain"):
+            self.read(self.xml.replace("0.46, 0.125", "0.46, 0.124"))
 
     def test_rf20_shading_keeps_the_segment_through_the_crop_corner(self):
         points = [(0, 1), (.75, .4), (1, .18), (1.1, .1)]

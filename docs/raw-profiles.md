@@ -2455,8 +2455,15 @@ the minimum supported illumination of 1/8. Validate the whole curve
 for finite, increasing radii and positive, nonincreasing illumination.
 Keep the first knot at or beyond the mapped corner and every earlier
 knot. All retained points must meet the 1/8 limit. The sampler checks
-that source radius increases throughout the crop. RF45mm and RF50mm
-still use their complete curves.
+that source radius increases throughout the crop.
+
+The converted DNG reader now uses the native CR3 reader’s crop
+rule for all three lenses. It accepted all 15 paired conversions
+above, up from 10. On Photography Blog RF45mm F1.2 STM frames 03,
+04, 05, 06 and 16 at f/1.2, the final illumination sample was
+0.099988. The first sample covering the mapped corner ranged from
+0.214382 to 0.264803. Applying the 1/8 limit to the unused tail had
+rejected all five profiles.
 
 Repeat the [lens sweep](reference-rendering.md#diagnose-lens-repeatability)
 on both originals in the same file order, reversing the switch order
