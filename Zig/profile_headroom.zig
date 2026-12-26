@@ -265,7 +265,16 @@ pub fn beforeLook(transform: probe.Transform, camera: RGB, ramp: f64, patch: ?Pa
         // after compression so HueSatMap still sees pre-exposure values.
         const curve = patch orelse return error.MissingShoulder;
         for (&rgb) |*v| v.* *= ramp;
-        rgb = curves.applyTone(rgb, curve, PatchShoulder.eval);
+        // A negative minimum keeps falling as the peak compresses. Using
+        // it as the dark endpoint can pull a positive middle channel below
+        // black. Anchor at zero instead, retaining signed ratios for the DCP.
+        const peak = @max(rgb[0], rgb[1], rgb[2]);
+        if (peak > curve.knee and @min(rgb[0], rgb[1], rgb[2]) < 0) {
+            const scale = curve.eval(peak) / peak;
+            for (&rgb) |*v| v.* *= scale;
+        } else {
+            rgb = curves.applyTone(rgb, curve, PatchShoulder.eval);
+        }
         for (&rgb) |*v| v.* /= ramp;
     }
     if (transform.map1) |a| rgb = mapped(a, transform.map2 orelse a, transform.share, rgb);

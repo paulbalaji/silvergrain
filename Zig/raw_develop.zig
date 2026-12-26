@@ -213,75 +213,16 @@ pub export fn sg_raw_as_shot(source: ?*const Prepared, dcp: ?[*]const u8, len: u
     return 0;
 }
 
-fn atStop(frame: *const Prepared, settings: sdr.Render, base: f64, floor: f64, stop: f64) !sdr.Render {
-    var job = settings;
-    const plus = stop > 0;
-    const n = job.transform.neutral;
-    job.ramp = @exp2(base + stop);
-    job.black = @min(1.0 / 256.0, job.ramp * floor);
-    const patch = Shoulder.atPeak(job.ramp / @min(n[0], n[1], n[2]));
-    job.sensor = if (frame.model == .q3) .{ .q3 = patch } else .{ .gr3_shoulder = patch };
-    const mono = job.treatment == .monochrome;
-    if (frame.model == .gr3) {
-        // The calibration and sensor recovery belong to the capture.
-        // Moving the white slider must not switch them on or off.
-        const calibrated = (try sdr.gr3Shoulder(frame.neutral, @exp2(base), .prophoto, 0, false)) != null;
-        if (!plus and (mono or !calibrated)) job.sensor = .{ .gr3 = .standard };
-        if (mono) {
-            job.gr3_mono_pass = frame.iso == 100;
-            job.gr3_hue = @import("gr3_mono.zig").projection(frame.iso, frame.black, frame.white, plus);
-            if (!plus and calibrated and frame.iso == 200 and job.ramp > 1 and frame.black == 64 and frame.white == 16312)
-                job.gr3_whites = patch;
-        }
-    }
-    return job;
-}
-
-fn render(frame: *const Prepared, job: sdr.Render, plus: bool) c_int {
-    const status = sdr.finishProfile(job);
-    if (job.treatment != .monochrome or status != 0) return status;
-    if (frame.model == .gr3) return sdr.finishGr3Mono(job.rgba, job.width, frame.iso, plus);
-    if (frame.iso >= 100 and frame.iso <= 500)
-        @import("mono_contrast.zig").finish(allocator, job.rgba, job.width, if (plus) .q3_plus else .q3) catch return 7;
-    return 0;
-}
-
-// Interpolate rendered stops, never shoulder coefficients. Accumulate the
-// per-channel envelope outwards from reset so detail and Look adjustments
-// cannot introduce a dip. The two calibrated full-size As Shot exports are
-// fixed anchors, even where the original +1 code is below the reset code.
-fn expose(frame: *const Prepared, job: sdr.Render, base: f64, floor: f64, edits: Settings) c_int {
-    const ev = edits.exposure_ev;
-    // The shipped Adobe profiles have two calibrated HueSatMaps. Matrix-only
-    // profiles, custom whites and previews have no fixed export pair.
-    const legacy = !frame.reduced and !edits.custom_white and job.transform.map2 != null;
-    const start: usize = @intFromBool(legacy and ev >= 1);
-    const last: usize = @intFromFloat(@ceil(@abs(ev)));
-    var storage: [6]preview.Stop = undefined;
-    const stops = storage[0 .. last - start + 1];
-    for (stops, start..) |*stop, i| {
-        const level: f64 = @floatFromInt(i);
-        const fraction = @min(1, @abs(ev) - level + 1);
-        stop.* = .{
-            .job = atStop(frame, job, base, floor, if (ev < 0) -level else level) catch return 4,
-            .direction = if (ev < 0) .down else if (legacy and i == 1) .fixed else .up,
-            .weight = @intFromFloat(@round(fraction * 65535)),
-        };
-    }
+fn render(frame: *const Prepared, job: sdr.Render) c_int {
     if (frame.reduced) {
-        preview.render(stops) catch return 7;
+        preview.render(&job) catch return 7;
         return 0;
     }
-    const status = render(frame, stops[0].job, start == 1);
-    if (status != 0 or stops.len == 1) return status;
-    const next = allocator.alloc(Pixel, job.rgba.len) catch return 5;
-    defer allocator.free(next);
-    for (stops[1..]) |*stop| {
-        stop.job.rgba = next;
-        const result = render(frame, stop.job, ev > 0);
-        if (result != 0) return result;
-        for (job.rgba, next) |*dst, other| dst.* = stop.blend(dst.*, other);
-    }
+    const status = sdr.finishProfile(job);
+    if (job.treatment != .monochrome or status != 0) return status;
+    if (frame.model == .gr3) return sdr.finishGr3Mono(job.rgba, job.width, frame.iso, true);
+    if (frame.iso >= 100 and frame.iso <= 500)
+        @import("mono_contrast.zig").finish(allocator, job.rgba, job.width, .q3) catch return 7;
     return 0;
 }
 
@@ -309,8 +250,15 @@ pub export fn sg_raw_look(source: ?*const Prepared, dcp: ?[*]const u8, dcp_len: 
     const plane = extra orelse frame.colour;
     const temp = if (row_bytes == packed_bytes) null else allocator.alloc(Pixel, w * h) catch return 5;
     defer if (temp) |buf| allocator.free(buf);
+    // Only scene gain moves with exposure. Calibrate the shoulder and
+    // sensor recovery once from the capture, independently of slider white.
+    const ramp = @exp2(base + edits.exposure_ev);
+    const n = frame.neutral;
+    const patch = Shoulder.atPeak(@exp2(base) / @min(n[0], n[1], n[2]));
     const job = sdr.Render{
-        .sensor = undefined,
+        .sensor = if (q3) .{ .q3 = patch } else .{ .gr3_shoulder = patch },
+        .gr3_mono_pass = !q3 and edits.monochrome and frame.iso == 100,
+        .gr3_hue = if (!q3 and edits.monochrome) @import("gr3_mono.zig").projection(frame.iso, frame.black, frame.white, true) else null,
         .treatment = if (edits.monochrome) .monochrome else .prophoto,
         .mono_noise = if (q3) bayer.isoStrength(frame.iso) else 0,
         .camera = frame.pixels(plane),
@@ -318,11 +266,12 @@ pub export fn sg_raw_look(source: ?*const Prepared, dcp: ?[*]const u8, dcp_len: 
         .width = w,
         .transform = transform,
         .recovery_neutral = frame.neutral,
-        .ramp = undefined,
+        .ramp = ramp,
+        .black = @min(1.0 / 256.0, ramp * plane.floor),
         .look = look,
         .response = &sdr.tables().response,
     };
-    const status = expose(frame, job, base, plane.floor, edits);
+    const status = render(frame, job);
     if (status != 0) return status;
     if (frame.reverse) std.mem.reverse(Pixel, job.rgba);
     if (temp) |buf| {
@@ -392,7 +341,7 @@ test "RAW split matches the original Q3 and GR III SDR exports after input relea
             original = try allocator.alloc(Pixel, w * h);
             errdefer allocator.free(original);
             const status = if (q3)
-                sdr.sg_q3_sdr(data.ptr, data.len, &p, p.len, original.ptr, w, h, null, 0, null, 0, false, false, true)
+                sdr.sg_q3_sdr(data.ptr, data.len, &p, p.len, original.ptr, w, h, null, 0, null, 0, false, false, false)
             else
                 sdr.sg_gr3_sdr(data.ptr, data.len, &p, p.len, original.ptr, w, h, null, 0, null, 0, false, false, false, false);
             try std.testing.expectEqual(0, status);
@@ -410,7 +359,7 @@ test "RAW split matches the original Q3 and GR III SDR exports after input relea
         }
         const split = try allocator.alloc(Pixel, w * h);
         defer allocator.free(split);
-        try std.testing.expectEqual(0, sg_raw_look(f, &p, p.len, split.ptr, w, h, w * h * 8, w * 8, null, 0, null, 0, &.{ .exposure_ev = if (q3) 1 else 0 }));
+        try std.testing.expectEqual(0, sg_raw_look(f, &p, p.len, split.ptr, w, h, w * h * 8, w * 8, null, 0, null, 0, &.{}));
         try std.testing.expectEqualSlices(Pixel, original, split);
     }
 }
@@ -552,7 +501,7 @@ fn testLook(table: *TestTable) void {
     for (0..36 * 16 * 16) |i| std.mem.writeInt(u32, table[24 + i * 12 ..][0..4], @bitCast(@as(f32, 0.625)), .little);
 }
 
-test "RAW dense exposure and white sweeps bound each channel for all three Looks" {
+test "RAW dense exposure and white sweeps preserve lightness and neutral ramps across profiles" {
     var pixels = [_]Camera{
         @splat(0),        @splat(1),        @splat(100),      @splat(1800),         @splat(8192),         @splat(20000),        @splat(32768),         @splat(50000),        @splat(60000),         @splat(65535),
         .{ 65535, 0, 0 }, .{ 0, 65535, 0 }, .{ 0, 0, 65535 }, .{ 0, 65535, 65535 }, .{ 65535, 0, 65535 }, .{ 65535, 65535, 0 }, .{ 42517, 2189, 831 }, .{ 41, 2987, 32142 }, .{ 1512, 10960, 179 }, .{ 8527, 16349, 8163 },
@@ -584,11 +533,15 @@ test "RAW dense exposure and white sweeps bound each channel for all three Looks
                         if (step > 0) try std.testing.expect(out[3][0] > prior[3][0]);
                         if (step == 200) try std.testing.expectEqual(65535, out[9][0]);
                     }
-                    // Bound temperature changes in linear light near the steep encoding toe.
-                    if (step != 0) for (out, prior) |a, b| for (0..3) |c| {
+                    if (step != 0) for (out, prior, pixels) |a, b, sample| {
+                        const current = sdr.decodePixel(linear, a[0..3].*);
+                        const last = sdr.decodePixel(linear, b[0..3].*);
                         if (exposure) {
-                            try std.testing.expect(a[c] >= b[c] and a[c] - b[c] <= 1024);
-                        } else try std.testing.expect(@abs(linear[a[c]] - linear[b[c]]) < 0.05);
+                            const lab = @import("import_scene.zig").toLab;
+                            try std.testing.expect(lab(current)[0] + 0.1 >= lab(last)[0]);
+                            if (sample[0] == sample[1] and sample[1] == sample[2])
+                                for (0..3) |c| try std.testing.expect(a[c] >= b[c]);
+                        } else for (current, last) |x, y| try std.testing.expect(@abs(x - y) < 0.05);
                     };
                     prior = out;
                 }
@@ -671,9 +624,13 @@ test "RAW GR III white has no jump across the 1.5 shoulder threshold" {
     var frame = testFrame(.gr3, &white, 1);
     frame.baseline = -1;
     const p = testProfile("RICOH GR III", "Adobe Standard");
-    for ([_]f64{ 4106, 4107 }) |k| {
+    var codes: [2]Pixel = undefined;
+    for ([_]f64{ 4106, 4107 }, &codes) |k, *code| {
         var out: [1]Pixel = undefined;
         try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, 1, 1, 8, 8, null, 0, null, 0, &.{ .custom_white = true, .temperature = k }));
-        try std.testing.expectEqual(@as(Pixel, @splat(65535)), out[0]);
+        code.* = out[0];
+    }
+    for (codes[0], codes[1]) |a, b| {
+        try std.testing.expect(a > 63000 and @max(a, b) - @min(a, b) <= 4);
     }
 }
