@@ -478,6 +478,63 @@ This predicts q of 1.71986 and 1.58886 EV against 1.72237 and 1.54955 EV from Co
 
 The estimate has limits. On the original seven photos, using each camera’s own crop and black level, the largest pivot error was 0.334 EV on the α7 IV. On the two additional R6s, we simulated the power curve on archived app resets. We applied it to Standard in linear sRGB and added the resulting luminance change to the Monochrome reset. This beat holding zero on signed response RMS for all 12 registered edits. The +75 edits still failed the old build’s registration check. Across 2,296,224 sites, pooled RMS fell from 4.146 to 2.859 L\*, but mean output ΔE00 rose from 11.009 to 11.288. The app reset was already 13.7 L\* too bright. Check absolute output alongside the signed change.
 
+#### Testing the starting brightness on the R6
+
+A separate experiment reduced both reset and Contrast errors on the
+RF45mm F1.2 STM at f/1.2. It uses a linear Core Image render and the
+lens’s illumination curve. The app does not apply this treatment.
+
+Use [Photography Blog](https://www.photographyblog.com/reviews/canon_eos_r6_mark_iii_review)
+ISO 100 files 03 and 06. We had studied their resets. We fixed the
+prediction before capturing the edits. For each Look, export Contrast
+0, −100, −50, +50, +100 and 0 in that order with the settings above.
+The four Lightroom resets repeated exactly. Use the same batch throughout. An
+older 03 Color reset differed at 5,303,524 pixels even with the same
+numerical white balance.
+
+1. On macOS 27.3, use the full upright 6960 × 4640 output of
+   `CIRAWFilter` decoder 8 at 0 EV. Set boost, shadow bias, sharpness,
+   noise reductions and local tone mapping to zero where supported.
+   Disable gamut mapping and optional lens correction. Render Float32
+   in extended linear sRGB.
+2. Compute the radius from the pixel centre to (3480, 2320), divided
+   by the crop half-diagonal. Multiply all channels by the interpolated
+   lens illumination at this radius and by
+   `(15871 / 13483) × 2^(0.26 − 0.50)`. The exposure constants are
+   specific to this test. Use all 23 shading knots, including the
+   running minimum correction in [the CR3 reader](../Zig/r6_lens.zig).
+   This grid has no geometric warp. The reciprocal correction on a
+   warped image uses a smaller range of source radii.
+3. For Color convert to linear ProPhoto RGB with D50 adaptation.
+   For Monochrome use linear sRGB luminance with weights
+   (0.2126, 0.7152, 0.0722). Apply the
+   [fitted Standard response](../Zig/profile_render.zig) by channel,
+   then the power adjustment above with RAW estimates q = 2.03613 and
+   1.74157 respectively. Apply the corresponding XMP point curve in
+   sRGB transfer coordinates and encode ProPhoto RGB16. This
+   approximation omits the Look tables.
+
+Use every site on the stride-13 grid, without the final subsampling. All 16 Lightroom edits
+aligned with their resets. The linear render also aligned with all
+20 distinct exports. At `ac9e6bc`, RenderPairs used Standard and
+Monochrome. It reported CameraProfile, ProcessVersion and AutoLateralCA
+as unsupported. Require nine aligned tiles against the app reset
+and Lightroom endpoint too. Both app modes failed at +100 on both files
+and at +50 on 06. The ten remaining edits cover 1,913,520 sites.
+Measure each change relative to its own reset.
+
+| Matched edits | App | Experiment |
+| --- | ---: | ---: |
+| Mean output ΔE00 | 17.160 | 1.331 |
+| Signed change RMS (L\*) | 11.667 | 0.351 |
+| Output ΔE00 ≥10 (sites) | 1,397,305 | 19 |
+| Reversals among 1,770,300 changes over 1 L\* | 82,296 | 353 |
+
+Both frames came from one shoot. On frame 05 the same treatment
+introduced five new reversals on Monochrome −100 and increased missed
+changes from 688 to 1,483. Count a miss when Lightroom moves more
+than 1 L\* and the prediction moves less than 0.25 L\*.
+
 ### Exposure through zero in Develop
 
 At `a7474c2`, moving from −0.01 to 0 to +0.01 EV briefly replaced the RAW preview with a JPEG. The 512 px ZR Navigator also changed height from 342 to 341 pixels and back. Keep the 2048 px decoder active at zero, including for Before. A cold preview can take longer because it checks the digest and decodes the RAW. Grid and filmstrip keep the JPEG. Offline fallback frames retry the original on reconnect.
