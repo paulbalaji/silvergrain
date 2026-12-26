@@ -24,7 +24,7 @@ const curves = @import("dcp_curve.zig");
 const Transform = @import("profile_probe.zig").Transform;
 const Camera = [3]u16;
 const RGB = [3]f64;
-const workers = 8;
+pub const workers = 8;
 const enhanced = @import("enhanced_profile.zig");
 const detail = @import("colour_detail.zig");
 const scene = @import("import_scene.zig");
@@ -62,6 +62,30 @@ pub fn decodeTable(table: *[65536]f64) void {
     for (table, 0..) |*v, i| v.* = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 65535.0, 461.0 / 256.0);
 }
 
+const Tables = struct {
+    response: profile.Response,
+    decode: [65536]f64,
+};
+
+// Publish immutable tables once, including when concurrent previews start.
+pub fn tables() *const Tables {
+    const Cache = struct {
+        var data: Tables = undefined;
+        var ready = std.atomic.Value(bool).init(false);
+        var lock: std.atomic.Mutex = .unlocked;
+    };
+    if (!Cache.ready.load(.acquire)) {
+        while (!Cache.lock.tryLock()) std.atomic.spinLoopHint();
+        defer Cache.lock.unlock();
+        if (!Cache.ready.load(.monotonic)) {
+            profile.sg_fitted_response(&Cache.data.response);
+            decodeTable(&Cache.data.decode);
+            Cache.ready.store(true, .release);
+        }
+    }
+    return &Cache.data;
+}
+
 // Recover only near-white output that still has headroom in the sensor.
 // At the opposite extreme, a clipped triplet has no detail to recover.
 fn canonColorWeight(camera: Camera, plain: Camera) f64 {
@@ -89,7 +113,7 @@ fn canonColorBlend(plain: Camera, recovered: Camera, weight: f64) Camera {
 
 // Keep the full active area until bicubic correction has sampled the margins.
 // Only the upright crop and one strip of floating point codes are needed here.
-fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, neutral: RGB, w: usize, h: usize, relative: bool, noise: bayer.Q3Noise) ![]Camera {
+pub fn corrected(allocator: std.mem.Allocator, data: []const u8, geometry: [17]f64, neutral: RGB, w: usize, h: usize, relative: bool, noise: bayer.Q3Noise) ![]Camera {
     const frame = if (relative)
         try q3.relativeFrame(allocator, data, h > w, neutral, noise)
     else
@@ -276,6 +300,7 @@ pub const Render = struct {
     gr3_mono_pass: bool = false,
     gr3_hue: ?gr3_mono.Projection = null,
     gr3_whites: ?headroom.PatchShoulder = null,
+    recovery_neutral: ?RGB = null,
 
     // The R6 strip still holds the original filtered samples here.
     // Measure the change in peak code with the longer shoulder.
@@ -288,12 +313,12 @@ pub const Render = struct {
         return r6Drop(low, @max(codes[0], codes[1], codes[2]), @max(alt[0], alt[1], alt[2]));
     }
 
-    fn linearPixel(self: *const Render, i: usize) !RGB {
+    pub fn linearPixel(self: *const Render, i: usize) !RGB {
         var src = headroom.unpack(self.camera[i]);
         if (self.canon_bias > 0) src = canon_shadow.adjust(src, self.transform.neutral, self.canon_bias);
         var linear = switch (self.sensor) {
             .gr3_shoulder, .r6, .q3, .a7iv, .zr => |patch| blk: {
-                const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.transform.neutral);
+                const recovered = headroom.recoverAt(self.camera, self.width, i, src, self.recovery_neutral orelse self.transform.neutral);
                 break :blk try headroom.develop(self.transform, recovered, self.ramp, self.transform.look, patch, true);
             },
             .iphone => try headroom.develop(self.transform, src, self.ramp, self.transform.look, null, false),
@@ -315,7 +340,23 @@ pub const Render = struct {
         return linear;
     }
 
-    fn develop(self: *const Render, i: usize) !RGB {
+    pub fn gr3HueCode(self: *const Render, i: usize, projection: gr3_mono.Projection) !u16 {
+        const look = self.look.?;
+        const src = try self.linearPixel(i);
+        const mapped = look.map(src);
+        const early = look.finish(@splat(profile.lookup(self.response, maps.chartGray(mapped))))[0];
+        const late = look.finish(curves.applyTone(mapped, self.response, profile.lookup));
+        const plus = self.sensor == .gr3_shoulder;
+        const neutral = if (projection == .guarded) scene.luminance(curves.applyTone(src, self.response, profile.lookup)) else null;
+        return gr3_mono.hueCode(if (plus) gr3MonoLuminance(late) else scene.luminance(late), early, plus, neutral);
+    }
+
+    pub fn monoCode(self: *const Render, linear: RGB) u16 {
+        const shoulder = self.sensor == .gr3_shoulder;
+        return proPhoto(if (shoulder) gr3MonoLuminance(linear) else monoLuminance(scene.luminance(linear), self.mono_noise));
+    }
+
+    pub fn develop(self: *const Render, i: usize) !RGB {
         if (self.sensor == .iphone) {
             if (self.sensor.iphone) |curve| {
                 return curve.develop(self.transform, headroom.unpack(self.camera[i]), self.ramp, self.black, self.response, self.look);
@@ -643,14 +684,7 @@ pub const Render = struct {
                         continue;
                     }
                     if (self.gr3_hue) |projection| {
-                        const look = self.look.?;
-                        const src = plain.linearPixel(i) catch return;
-                        const mapped = look.map(src);
-                        const early = look.finish(@splat(profile.lookup(self.response, maps.chartGray(mapped))))[0];
-                        const late = look.finish(curves.applyTone(mapped, self.response, profile.lookup));
-                        const plus = self.sensor == .gr3_shoulder;
-                        const neutral = if (projection == .guarded) scene.luminance(curves.applyTone(src, self.response, profile.lookup)) else null;
-                        const code = gr3_mono.hueCode(if (plus) gr3MonoLuminance(late) else scene.luminance(late), early, plus, neutral);
+                        const code = plain.gr3HueCode(i, projection) catch return;
                         out.* = .{ code, code, code, 65535 };
                         continue;
                     }
@@ -668,7 +702,7 @@ pub const Render = struct {
                         .srgb => encode(linear),
                         .monochrome => blk: {
                             const shoulder = self.sensor == .gr3_shoulder;
-                            const code = proPhoto(if (shoulder) gr3MonoLuminance(linear) else monoLuminance(scene.luminance(linear), self.mono_noise));
+                            const code = self.monoCode(linear);
                             if (self.gr3_mono_pass) {
                                 out.* = if (shoulder) gr3_mono.packRed(linear, code) else gr3_mono.packBlue(linear, code);
                                 continue;
@@ -695,27 +729,31 @@ pub const Render = struct {
     }
 
     pub fn render(self: *const Render) !void {
-        var ok: [workers]bool = @splat(false);
-        var threads: [workers - 1]std.Thread = undefined;
-        var started: usize = 0;
-        {
-            defer for (threads[0..started]) |thread| thread.join();
-            for (&threads, 0..) |*thread, i| {
-                thread.* = try std.Thread.spawn(.{}, run, .{ self, i, &ok[i] });
-                started += 1;
-            }
-            self.run(workers - 1, &ok[workers - 1]);
-        }
-        for (ok) |success| if (!success) return error.InvalidSample;
+        try parallel(self, run);
     }
 };
+
+pub fn parallel(context: anytype, comptime worker: anytype) !void {
+    var ok: [workers]bool = @splat(false);
+    var threads: [workers - 1]std.Thread = undefined;
+    var started: usize = 0;
+    {
+        defer for (threads[0..started]) |thread| thread.join();
+        for (&threads, 0..) |*thread, i| {
+            thread.* = try std.Thread.spawn(.{}, worker, .{ context, i, &ok[i] });
+            started += 1;
+        }
+        worker(context, workers - 1, &ok[workers - 1]);
+    }
+    for (ok) |success| if (!success) return error.InvalidSample;
+}
 
 // Caller owns disjoint, tightly packed upright RGBA16 sRGB. Discard on failure.
 pub export fn sg_q3_profile(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize) c_int {
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .standard, w, h, .srgb, null, false);
 }
 
-fn q3ProfileV2(p: profiles.Profile) bool {
+pub fn q3ProfileV2(p: profiles.Profile) bool {
     return std.mem.eql(u8, p.model, "LEICA Q3") and std.mem.eql(u8, p.name, "Adobe Standard v2");
 }
 
@@ -809,6 +847,8 @@ pub export fn sg_a7iv_sdr_noise(bytes: [*]const u8, len: usize, dcp: [*]const u8
     return renderSony(bytes, len, dcp, dcp_len, rgba, w, h, table, table_len, points, points_len, false, .colour, null, 0, false, perturbed, false);
 }
 
+pub const sony_baseline = 0.35;
+
 fn sonyExposure(neutral: RGB, ev: f64, perturbed: bool) !struct { f64, headroom.PatchShoulder } {
     // On the α7 IV, advancing the shoulder with exposure clipped more
     // whites on every aligned frame. Keep its calibration at base gain.
@@ -895,6 +935,16 @@ test "Sony +1 EV doubles scene gain and preserves the base shoulder" {
     try std.testing.expectEqual(original, patch);
 }
 
+pub fn finishSonyMono(rgba: [][4]u16, width: usize, lossless: bool, plus: bool) c_int {
+    const allocator = std.heap.page_allocator;
+    if (lossless) {
+        mono_projection.finish(allocator, rgba, width, .a7iv) catch return 7;
+    } else {
+        @import("mono_texture.zig").finish(allocator, rgba, width, if (plus) .a7iv_plus else .a7iv) catch return 7;
+    }
+    return 0;
+}
+
 fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, mono: bool, mode: @import("arw2_render.zig").Mode, rows: ?[*]const sony_shading.Row, row_count: usize, zoom: bool, perturbed: bool, replay_source: bool) c_int {
     const sony = @import("sony_frame.zig");
     if (w != sony.width or h != sony.height) return 2;
@@ -913,7 +963,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     // Both measured ARW layouts use +0.35 EV. The converted DNG's
     // camera calibration varies between bodies. Infer the illuminant
     // directly from this original's neutral and the supplied DCP.
-    const ev = 0.35 + p.exposure_offset;
+    const ev = sony_baseline + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const allocator = std.heap.page_allocator;
     const shading = if (rows) |samples| blk: {
@@ -957,12 +1007,7 @@ fn renderSony(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, 
     });
     allocator.free(camera);
     if (status != 0) return status;
-    if (native_mono) {
-        switch (input.layout) {
-            .lossless => mono_projection.finish(allocator, rgba[0 .. w * h], w, .a7iv) catch return 7,
-            .compressed => @import("mono_texture.zig").finish(allocator, rgba[0 .. w * h], w, if (perturbed) .a7iv_plus else .a7iv) catch return 7,
-        }
-    }
+    if (native_mono) return finishSonyMono(rgba[0 .. w * h], w, input.layout == .lossless, perturbed);
     if (mode == .colour) @import("sony_color_detail.zig").finish(allocator, rgba[0 .. w * h], w) catch return 7;
     if (retained) |raw| {
         // cameraFrame compacts the rows before interpolation. The green
@@ -1217,7 +1262,9 @@ test "HE star controlled Color shadows taper with a black floor and retain endpo
     try std.testing.expectEqual(grey, frame[2]);
 }
 
-fn zrLosslessDirections(iso: u16, has_look: bool) bayer.DirectionMode {
+pub const zr_baseline = 0.25;
+
+pub fn zrLosslessDirections(iso: u16, has_look: bool) bayer.DirectionMode {
     return if (iso == 100 and has_look) .shared else .local;
 }
 
@@ -1228,17 +1275,27 @@ test "ZR lossless shares green directions only for ISO 100 with a Look" {
         try std.testing.expectEqual(.local, zrLosslessDirections(iso, true));
 }
 
+pub fn zrLookMode(iso: u16, plus: bool) @import("dcp_map.zig").LookMode {
+    if (iso != 100) return .standard;
+    return if (plus) .zr_plus_one else .zr;
+}
+
+pub fn finishZrMono(rgba: [][4]u16, width: usize, iso: u16) c_int {
+    if (iso == 100)
+        @import("mono_texture.zig").finish(std.heap.page_allocator, rgba, width, .zr) catch return 7;
+    return 0;
+}
+
 fn finishZr(source: ZrSource, calibration_iso: u16, dcp: []const u8, rgba: [][4]u16, source_look: ?enhanced.Look, mono: bool, imported: bool, perturbed: bool) c_int {
     var look = source_look;
     if (look) |*l| {
-        if (!mono and !imported and calibration_iso == 100)
-            l.mode = if (perturbed) .zr_plus_one else .zr;
+        if (!mono and !imported) l.mode = zrLookMode(calibration_iso, perturbed);
     }
     const p = profiles.parse(dcp) catch return 4;
     if (look != null and !supportsLook(p.name)) return 8;
     // The six matched lossless conversions have identity calibration
     // and +0.25 EV baseline exposure. Use the original NEF white balance.
-    const ev = 0.25 + p.exposure_offset;
+    const ev = zr_baseline + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
     const neutral = switch (source) {
         .lossless => |input| input.neutral,
@@ -1270,9 +1327,7 @@ fn finishZr(source: ZrSource, calibration_iso: u16, dcp: []const u8, rgba: [][4]
     });
     allocator.free(camera);
     if (status != 0 or !mono) return status;
-    if (calibration_iso == 100)
-        @import("mono_texture.zig").finish(allocator, rgba, w, .zr) catch return 7;
-    return 0;
+    return finishZrMono(rgba, w, calibration_iso);
 }
 
 test "ZR HE star requires the entire sensor, exact crop, known mode and complete Look" {
@@ -1549,7 +1604,7 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     const status = runProfile(.{
         .response = &response,
         .hue_projection = mono and !replay_source,
-        .sensor = .{ .iphone = if (!mono and !mono_neutral) profile.Phone.init(transform, @exp2(ev), transform.look, look, &storage) else null },
+        .sensor = .{ .iphone = if (!mono and !mono_neutral) profile.Phone.init(transform.neutral, @exp2(ev), transform.look, look, &storage) else null },
         .look = look,
         .treatment = if (mono) .monochrome else .prophoto,
         .camera = frame,
@@ -1676,11 +1731,7 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
         .edge_green
     else
         .profile;
-    // Both portrait tags share the orientation 8 sampling grid and Bayer
-    // phase. They differ by a half turn after all strip filters finish.
-    var working = input;
-    if (input.orientation == 6) working.orientation = 8;
-    const frame = ricoh.cameraFrame(allocator, working, interpolation) catch return 5;
+    const frame = ricoh.cameraFrame(allocator, input, interpolation) catch return 5;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
     // Keep controlled black estimation independent of import defaults.
@@ -1696,8 +1747,8 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
         .gr3_import_profile = imported and patch != null and !replay_only,
         .gr3_mono_pass = mono_pass,
         .gr3_hue = if (look != null) gr3_mono.projection(mono_iso, input.black, input.white, perturbed) else null,
-        .gr3_whites = if (mono_iso == 200 and !perturbed and look != null and ramp > 1 and input.black == 64 and input.white == 16312)
-            gr3Shoulder(transform.neutral, ramp, .prophoto, 0, false) catch return 4
+        .gr3_whites = if (!perturbed and look != null)
+            gr3Whites(mono_iso, input.black, input.white, transform.neutral, ramp) catch return 4
         else
             null,
         .look = look,
@@ -1710,15 +1761,25 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
     });
     allocator.free(frame);
     if (status != 0) return status;
-    if (mono_pass) {
-        const table = allocator.create([65536]f64) catch return 7;
-        defer allocator.destroy(table);
-        decodeTable(table);
-        if (perturbed) gr3_mono.finish(true, rgba[0 .. w * h], w, table) else gr3_mono.finish(false, rgba[0 .. w * h], w, table);
-    } else if (mono_iso >= 320 and mono_iso <= 500) {
-        @import("mono_contrast.zig").finish(allocator, rgba[0 .. w * h], w, if (perturbed) .gr3_plus else .gr3) catch return 7;
-    }
+    const result = finishGr3Mono(rgba[0 .. w * h], w, mono_iso, perturbed);
+    if (result != 0) return result;
     if (input.orientation == 6) std.mem.reverse([4]u16, rgba[0 .. w * h]);
+    return 0;
+}
+
+pub fn gr3Whites(iso: u16, black: u16, white: u16, neutral: RGB, ramp: f64) !?headroom.PatchShoulder {
+    if (iso != 200 or ramp <= 1 or black != 64 or white != 16312) return null;
+    return gr3Shoulder(neutral, ramp, .prophoto, 0, false);
+}
+
+pub fn finishGr3Mono(rgba: [][4]u16, w: usize, mono_iso: u16, perturbed: bool) c_int {
+    const allocator = std.heap.page_allocator;
+    if (mono_iso == 100) {
+        const table = &tables().decode;
+        if (perturbed) gr3_mono.finish(true, rgba, w, table) else gr3_mono.finish(false, rgba, w, table);
+    } else if (mono_iso >= 320 and mono_iso <= 500) {
+        @import("mono_contrast.zig").finish(allocator, rgba, w, if (perturbed) .gr3_plus else .gr3) catch return 7;
+    }
     return 0;
 }
 
@@ -1772,7 +1833,7 @@ test "Q3 Monochrome sensor response fades in and leaves white fixed" {
 
 const Q3Output = union(enum) { standard, mono_replay, pair: struct { plain: [*][4]u16, detail: ?[*][4]u16 }, detail, controlled: [*][4]u16 };
 
-fn q3Noise(treatment: Treatment, has_look: bool, iso: u16, v2: bool) bayer.Q3Noise {
+pub fn q3Noise(treatment: Treatment, has_look: bool, iso: u16, v2: bool) bayer.Q3Noise {
     // Share the green estimate between Standard and Color before applying
     // the Look. Native Monochrome keeps its calibrated green plane.
     return .{
@@ -1871,19 +1932,20 @@ fn runProfile(settings: Render) c_int {
     if (job.camera_chroma > 0) {
         @import("camera_guide.zig").filter(allocator, job.camera, job.width, job.transform.neutral, job.camera_chroma) catch return 6;
     }
+    return finishProfile(job);
+}
+
+// The prepared Develop path has already measured black at sensor resolution.
+pub fn finishProfile(settings: Render) c_int {
+    var job = settings;
     if (job.treatment == .imported or ((job.sensor == .q3 or job.sensor == .zr or job.sensor == .gr3_shoulder) and job.treatment == .prophoto)) {
-        const table = allocator.create([65536]f64) catch return 7;
-        decodeTable(table);
-        job.decode = table;
+        job.decode = &tables().decode;
     }
-    defer if (job.decode) |table| allocator.destroy(table);
     job.render() catch return 7;
     if (job.gr3_whites) |curve| {
         const strength = gr3_mono.whiteStrength(job.rgba);
         if (strength == 0) return 0;
-        const table = allocator.create([65536]f64) catch return 7;
-        defer allocator.destroy(table);
-        decodeTable(table);
+        const table = &tables().decode;
         // Reuse the same camera samples, black estimate and Look. Keep
         // the original grey in alpha until the rolling pass has finished.
         job.sensor = .{ .gr3_shoulder = curve };
@@ -1942,13 +2004,42 @@ fn sampleFloor(pixels: []const Camera, width: usize, white: RGB, samples: []f64,
         const first = (y0 + 17 * y) * width + x0;
         for (0..cols) |x| {
             const rgb = pixels[first + 17 * x];
-            samples[y * cols + x] = @min(
-                @as(f64, @floatFromInt(rgb[0])) / white[0],
-                @as(f64, @floatFromInt(rgb[1])) / white[1],
-                @as(f64, @floatFromInt(rgb[2])) / white[2],
-            );
+            samples[y * cols + x] = minimumChannel(rgb, white);
         }
     }
+    return floorPercentiles(samples, noise);
+}
+
+fn minimumChannel(rgb: Camera, white: RGB) f64 {
+    return @min(
+        @as(f64, @floatFromInt(rgb[0])) / white[0],
+        @as(f64, @floatFromInt(rgb[1])) / white[1],
+        @as(f64, @floatFromInt(rgb[2])) / white[2],
+    );
+}
+
+// Linear DNGs need the external DCP to resolve white. Keep only the
+// original black sampling sites so reduced frames can resolve it too.
+pub fn blackSites(allocator: std.mem.Allocator, pixels: []const Camera, width: usize) ![]Camera {
+    const cols = 1 + (width - 9) / 17;
+    const rows = 1 + (pixels.len / width - 9) / 17;
+    const sites = try allocator.alloc(Camera, cols * rows);
+    for (0..rows) |y| {
+        for (0..cols) |x| sites[y * cols + x] = pixels[(8 + 17 * y) * width + 8 + 17 * x];
+    }
+    return sites;
+}
+
+pub fn siteBlack(allocator: std.mem.Allocator, sites: []const Camera, neutral: RGB) !f64 {
+    var white = try matrix.cameraWhite(neutral);
+    for (&white) |*v| v.* *= 65535;
+    const samples = try allocator.alloc(f64, sites.len);
+    defer allocator.free(samples);
+    for (sites, samples) |rgb, *v| v.* = minimumChannel(rgb, white);
+    return floorPercentiles(samples, false);
+}
+
+fn floorPercentiles(samples: []f64, noise: bool) f64 {
     std.mem.sortUnstable(f64, samples, {}, std.sort.asc(f64));
     if (noise) {
         const median = percentile(samples, 0.005);

@@ -5,9 +5,25 @@ Zig is the default for new application logic. Keep platform services behind a na
 ## Current boundary
 
 - [build.zig](../build.zig) builds the engine and the [executable entry point](../Zig/main.zig) for Apple Silicon, targeting macOS 14 with M1 instructions and runtime safety checks. SwiftPM builds a static host and the developer tools. The app, tools and checks use the same Zig object.
-- [Portable Zig](../Zig/portable.zig) handles workspace transitions, layout, selection, shortcuts, slider gestures, capture times, histogram bins, focus, colour tables, curves and render planning. It builds without Apple frameworks. [SQLite](../Zig/catalogue.zig) owns the schema, queries, transactions and writer checks. Swift still encodes the existing JSON records.
+- [Portable Zig](../Zig/portable.zig) handles workspace transitions, layout, selection, shortcuts, slider gestures, capture times, histogram bins, focus, colour tables, curves and render planning. It builds without Apple frameworks. [SQLite](../Zig/catalogue.zig) owns the schema, queries, transactions and writer checks. Swift still encodes the existing JSON records. Zig also copies each photo’s `rendering` value into its own column.
 - [Develop sliders](../Sources/Silvergrain/DevelopSlider.swift) use Zig geometry and a [Metal shader](../Zig/slider.metal). Objective-C returns the rendered pixels asynchronously. SwiftUI shows the same geometry while waiting and on machines without Metal. This path still copies a small texture for each changed control.
 - SwiftUI and AppKit own the event loop, views, text, accessibility and native dialogs. Swift still owns projects, photo records, history, jobs and parts of the processing pipeline. Apple frameworks provide RAW decoding, colour management, Vision, Core Image and GPU execution. See the [remaining migration](https://github.com/paulbalaji/silvergrain/issues/64). Keep imaging research and experiments separate in Neuro.
+
+## Rendering versions
+
+[Rendering.swift](../Sources/Grain/Rendering.swift) numbers each renderer. Version 1 is Apple RAW with Core Image. Photos without a saved version are version 1. A build draws only `Rendering.current`, so there is no choice of renderer per photo. A build refuses to open a catalogue that holds a photo with a newer version. It checks before it writes anything, because saving a photo would drop edits it does not know.
+
+To replace Apple RAW ([#74](https://github.com/paulbalaji/silvergrain/issues/74)):
+
+1. The switch must run `Imaging.keepPreview` on every edited photo whose original is online while Apple RAW still exists. This saves the finished picture at up to 2048 px. Nothing calls it yet.
+2. Set `Rendering.current` to 2 and delete the Apple RAW path. `Catalogue.loadUpdated` already runs each time a catalogue opens. It then moves every photo to version 2 in one save and keeps the earlier edit values. If the save fails, the catalogue does not open and nothing changes. Keep the edit values the same in this step, because kept pictures are found by their edits.
+3. Pass the renderer’s profiles to `Imaging(profile:)`. No renderer has an external profile yet, so every preview name says `none`.
+
+After that, Silvergrain shows an offline photo with the picture kept in step 1 if the edits have not changed since. Otherwise it applies the edits to an older neutral preview. Both are marked **Preview out of date**.
+
+`PreviewKey` names saved previews and frames in memory. It combines the original’s hash, version, decoder, profile and either the lens correction or a hash of the edits. The decoder is the macOS build for RAW files. The profile is a hash of its files. Edits at their defaults do not count, so a new setting keeps existing names. If you add a new group of settings, add it to `PreviewKey.defaults`. JPEG, HEIC, PNG and TIFF originals keep their old preview names on version 1. A RAW preview from before this scheme has no macOS build, so it counts as out of date. A new preview drawn from the original replaces the same picture from other macOS builds. Previews from other versions and profiles stay, since another project may need them while its original is offline. Delete the version 1 previews in a separate step after the switch.
+
+A build from before versions existed cannot make that check. It ignores the version and drops it from the JSON when it saves a photo. It does not touch the `rendering` column, so the version and earlier edits return when a newer build opens the catalogue. That build draws updated photos with its own renderer. A virtual copy made there starts at version 1 and moves when a newer build opens the catalogue. A read-only catalogue without the column does not open, and the message says why.
 
 ## Verify
 

@@ -51,6 +51,12 @@ pub const PatchShoulder = struct {
     pub fn init(neutral: RGB, ramp: f64) !PatchShoulder {
         const peak = ramp / @min(neutral[0], neutral[1], neutral[2]);
         if (!(peak >= 1.5 and peak <= 4)) return error.UnsupportedGain;
+        return atPeak(peak);
+    }
+
+    // Slider gain remains unbounded by the measured shoulder domain.
+    pub fn atPeak(gain: f64) PatchShoulder {
+        const peak = std.math.clamp(gain, 1.5, 4);
         const knots = [_][3]f64{
             .{ 1.5, 0.289, 1.222 },             .{ 2, 0.221, 0.959 }, .{ 2333.0 / 1024.0, 0.214, 0.874 },
             .{ 2600.0 / 1024.0, 0.210, 0.824 }, .{ 3, 0.213, 0.811 }, .{ 4, 0.213, 0.812 },
@@ -263,7 +269,16 @@ pub fn beforeLook(transform: probe.Transform, camera: RGB, ramp: f64, patch: ?Pa
         // after compression so HueSatMap still sees pre-exposure values.
         const curve = patch orelse return error.MissingShoulder;
         for (&rgb) |*v| v.* *= ramp;
-        rgb = curves.applyTone(rgb, curve, PatchShoulder.eval);
+        // A negative minimum keeps falling as the peak compresses. Using
+        // it as the dark endpoint can pull a positive middle channel below
+        // black. Anchor at zero instead, retaining signed ratios for the DCP.
+        const peak = @max(rgb[0], rgb[1], rgb[2]);
+        if (peak > curve.knee and @min(rgb[0], rgb[1], rgb[2]) < 0) {
+            const scale = curve.eval(peak) / peak;
+            for (&rgb) |*v| v.* *= scale;
+        } else {
+            rgb = curves.applyTone(rgb, curve, PatchShoulder.eval);
+        }
         for (&rgb) |*v| v.* /= ramp;
     }
     if (transform.map1) |a| rgb = mapped(a, transform.map2 orelse a, transform.share, rgb);

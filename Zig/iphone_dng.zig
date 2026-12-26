@@ -127,7 +127,7 @@ pub fn parse(data: []const u8) !Input {
     return input;
 }
 
-fn fixture(name: []const u8) [3548]u8 {
+pub fn fixture(name: []const u8) [3548]u8 {
     var data: [3548]u8 = @splat(0);
     @memcpy(data[0..8], "MM\x00*\x00\x00\x00\x08");
     data[9] = 15;

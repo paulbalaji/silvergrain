@@ -10,7 +10,7 @@ struct Histogram: View {
     @ViewState private var failed: HistogramKey?
 
     var body: some View {
-        let key = HistogramKey(url: photo.url, originalRevision: photo.retryPreviewOnReconnect(edge: 512) ? lib.originalRevision : 0,
+        let key = HistogramKey(url: photo.url, originalRevision: photo.retryPreviewOnReconnect(edge: 512) ? lib.revision(for: photo) : 0,
                                digest: photo.digest, edits: photo.edits)
         let plot = plotted?.key.digest == key.digest ? plotted?.plot : nil
         Canvas { context, size in

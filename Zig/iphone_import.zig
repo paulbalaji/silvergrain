@@ -14,17 +14,34 @@ const width = frame.width;
 const height = frame.height;
 
 fn transform(input: *const phone.Input) !Matrix {
-    // These DNGs store unity-neutral RGB. Solve the white in the space
-    // of the embedded ColorMatrix tags, then undo AnalogBalance once.
-    var reciprocal: Pixel = undefined;
-    for (&reciprocal, input.analog) |*v, gain| v.* = 1 / gain;
-    const white = try matrix.cameraWhite(reciprocal);
-    var m = try neutral.cameraToProPhoto(.{
-        .matrix1 = input.first,
-        .matrix2 = input.second,
+    return embeddedMatrix(input.first, input.second, input.analog, null);
+}
+
+pub fn embeddedWhite(first: Matrix, second: Matrix, analog: Pixel) !struct { @import("dcp.zig").Profile, Pixel } {
+    const calibration = @import("dcp.zig").Profile{
+        .matrix1 = first,
+        .matrix2 = second,
         .illuminant1 = 17,
         .illuminant2 = 21,
-    }, white);
+    };
+    // The linear DNG is already balanced. Adapt to the requested white,
+    // but always undo the original AnalogBalance exactly once.
+    var reciprocal: Pixel = undefined;
+    for (&reciprocal, analog) |*v, gain| v.* = 1 / gain;
+    const white = try matrix.cameraWhite(reciprocal);
+    return .{ calibration, white };
+}
+
+pub fn embeddedMatrix(first: Matrix, second: Matrix, analog: Pixel, custom: ?[2]f64) !Matrix {
+    const calibration, const white = try embeddedWhite(first, second, analog);
+    var m = if (custom) |selected| blk: {
+        const pair, const mix = neutral.slider(try neutral.asShot(calibration, white), selected);
+        const target = try neutral.customToProPhoto(calibration, pair[0], pair[1]);
+        if (mix == 1) break :blk target;
+        var source = try neutral.cameraToProPhoto(calibration, white);
+        for (&source, target) |*v, to| v.* += mix * (to - v.*);
+        break :blk source;
+    } else try neutral.cameraToProPhoto(calibration, white);
     for (&m, 0..) |*v, i| v.* *= white[i % 3];
     return m;
 }
@@ -190,19 +207,35 @@ fn level(value: f64) f64 {
     return std.math.clamp(v - shoulder, 0, 1);
 }
 
-const Render = struct {
+// Full and reduced frames both start from linear camera samples. Only
+// native resolution runs the spatial detail filters after the profile.
+pub const Tone = struct {
     profile: Profile,
     m: Matrix,
     exposure: f64,
+
+    pub fn apply(self: *const Tone, camera: Camera, x: usize, y: usize) Pixel {
+        var rgb = linear(self.m, camera, self.exposure);
+        const gain = self.profile.gain(x, y, rgb);
+        // Preserve over-range values until after gain and compression.
+        for (&rgb) |*v| v.* = level(v.* * gain);
+        return self.profile.curve.apply(rgb);
+    }
+
+    pub fn finish(self: Tone, rgba: [*][4]u16) !void {
+        const rows: *[height]Row = @ptrCast(rgba);
+        const job = Render{ .tone = self, .output = rows };
+        try job.run(std.heap.page_allocator);
+    }
+};
+
+const Render = struct {
+    tone: Tone,
     output: []Row,
 
     fn row(self: *const Render, y: usize, src: *const Row, dst: []Sample) void {
         for (dst, src, 0..) |*out, c, x| {
-            var rgb = linear(self.m, c[0..3].*, self.exposure);
-            const gain = self.profile.gain(x, y, rgb);
-            // Preserve over-range values until after gain and compression.
-            for (&rgb) |*v| v.* = level(v.* * gain);
-            const toned = self.profile.curve.apply(rgb);
+            const toned = self.tone.apply(c[0..3].*, x, y);
             out.* = .{ .rgb = toned, .lab = scene.toLab(toned) };
         }
     }
@@ -278,9 +311,8 @@ fn render(bytes: []const u8, output: ?[*][4]u16) c_int {
         error.OutOfMemory => 3,
         else => 1,
     };
-    const rows: *[height]Row = @ptrCast(rgba);
-    const job = Render{ .profile = profile, .m = m, .exposure = @exp2(input.baseline), .output = rows };
-    job.run(allocator) catch return 3;
+    const tone = Tone{ .profile = profile, .m = m, .exposure = @exp2(input.baseline) };
+    tone.finish(rgba) catch return 3;
     return 0;
 }
 
