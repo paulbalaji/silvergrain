@@ -10470,6 +10470,27 @@ The SHA-256 prefixes of the two reference pixel buffers in little-endian
 RGB16 order were `d8ea939ad8f5c8b9` and `447d5c6e55ae576b`.
 Both pairs describe the same exposure.
 
+We also ran the prototype on all 17 photos at full size. All 34
+Silvergrain input renders matched `8f7046c` pixel for pixel. For each
+photo the Lightroom import matched its repeat and all nine registration
+tiles aligned. The prototype converted even unchanged Lab pixels back to
+RGB16. The script preserves those original RGB16 pixels to avoid one-code
+rounding changes. We checked the command against the prototype on Q4
+and Q5. Every corrected score and gradient count matched.
+
+| Measure | Native | Offline prototype |
+| --- | ---: | ---: |
+| Passes out of 17 | 16 | 17 |
+| Mean frame ΔE00 | 0.682408 | 0.642979 |
+| Mean frame p95 ΔE00 | 1.879960 | 1.742385 |
+| Mean linear Y SSIM | 0.998271 | 0.998510 |
+| Pixels at ΔE00 ≥ 3 out of 1,025,418,240 | 15,015,056 | 11,243,538 |
+
+On the 15 photos outside the fit, mean ΔE00 fell from 0.652973
+to 0.618789. Frame C added 7,190 spurious colour edges despite
+lower mean error. Across all 2,050,566,928 adjacent pairs, the
+spurious colour edge count fell from 2,605,485 to 2,546,958.
+
 Keep this correction experimental. It needs two renders and a
 per-pixel model. On the second Q4 reference, 72,800,459 adjacent
 pairs with brighter reference endpoint Y at least 0.125 had 5,459
