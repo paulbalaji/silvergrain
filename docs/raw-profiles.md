@@ -7230,10 +7230,10 @@ native Monochrome command does not apply this trial.
 
 #### Measure green at red sites on GR III profiles
 
-Full-size GR III neutral, Adobe Color and Adobe Monochrome profile
-renders now estimate missing green at red sites using the As Shot
+Full-size GR III neutral and Adobe Color profile renders
+estimate missing green at red sites using the As Shot
 red neutral. The camera's measured samples stay fixed. The ISO 500
-detail option and the offline import and Monochrome replays keep
+detail option, Adobe Monochrome and both calibrated replays keep
 their previous interpolation. For ordinary imports see the
 [sharpening comparison](#rebalance-gr-iii-sharpening-after-interpolation).
 
@@ -7272,7 +7272,13 @@ improved on these five metrics. Across 192 million pixels there
 were 1,898 more missed chroma gradients. Sample 27 also had more
 reversed chroma gradients. We used these scenes during development.
 
-| Adobe Monochrome, 22 originals | 0 EV before | 0 EV after | +1 EV before | +1 EV after |
+We also tested this interpolation on Adobe Monochrome in `c109aea`.
+It changed which pixels fell at zero compared with the calibrated
+Monochrome replay. The public raw.pixls.us sample 3115 had two such
+differences at 0 EV. We restored the earlier green estimate for
+Monochrome. The following results describe the trial.
+
+| Adobe Monochrome trial, 22 originals | 0 EV before | 0 EV after | +1 EV before | +1 EV after |
 | --- | ---: | ---: | ---: | ---: |
 | Mean ΔE00 | 0.429768 | 0.428756 | 0.507283 | 0.506138 |
 | Mean frame p95 ΔE00 | 1.379166 | 1.376395 | 1.481981 | 1.478186 |
@@ -7290,10 +7296,10 @@ studies used these photographs. Adobe Color mean ΔE00 improved from
 had more missed black channel values. At +1 EV it had 664 fewer
 pixels at ΔE00 ≥ 10 overall but 197 more among the 573,462 red
 sites with reference linear Y ≥ 0.85. L* RMS error also rose.
-The two untouched imports and all six import and Monochrome
-replay comparisons matched the previous RGB16 output exactly.
+During that trial, the two untouched imports and all six import and
+Monochrome replay comparisons matched the previous RGB16 output exactly.
 
-Monochrome mean ΔE00 rose on sample 17 by 0.00075 at 0 EV and
+In the Monochrome trial, mean ΔE00 rose on sample 17 by 0.00075 at 0 EV and
 0.00275 at +1 EV. Across the four reserved Monochrome renders,
 mean ΔE00 rose from 0.47194 to 0.47269 while the number of pixels
 at ΔE00 ≥ 3 fell by 2,140 and the number at ΔE00 ≥ 10 fell by 32.
@@ -10122,10 +10128,10 @@ found three unreliable tiles and no shifts.
 
 At ISO 100 to 500 with Adobe Standard v2, the Q3 renderer estimates
 missing green at red sites with a minimum relative exponent of ¼.
-This applies to controlled Adobe Color and Adobe Monochrome, ordinary
+This applies to controlled Adobe Color, ordinary
 Adobe Color import, the detail export and both import pair modes.
-The neutral render without a Look, calibrated Monochrome replay
-and higher sensitivities keep the earlier reconstruction.
+The neutral render without a Look, Adobe Monochrome, its calibrated
+replay and higher sensitivities keep the earlier reconstruction.
 
 The green neighbours are one pixel from the centre. The red neighbours
 are two pixels away. For a smooth quadratic signal, the curvature
@@ -10138,7 +10144,7 @@ The estimate at blue sites and all measured samples stay unchanged.
 We initially tried ¼ in both directions. Only Q5 had a red neutral
 above 0.5. Decreasing the exponent there raised the count of pixels
 at ΔE00 ≥ 3 by 614 in controlled Color and 166 in ordinary import.
-Monochrome mean error rose too. That result motivated the lower
+That result motivated the lower
 bound. Q5 keeps its original pixels and supplies no independent
 evidence for warmer lighting.
 
@@ -10155,7 +10161,7 @@ We rendered all 17 photos with the old exponent and with a fixed
 quarter. The after column uses the old output for Q5 and a quarter
 for the other 16, as selected by the new lower bound. We checked
 the final renderer against those outputs at full resolution on
-C, D and Q5 for both controlled Looks and C, X2 and Q5 for import.
+C, D and Q5 for controlled Color and C, X2 and Q5 for import.
 The RGB16 pixels matched exactly.
 
 | Controlled Adobe Color | Before | After |
@@ -10166,14 +10172,6 @@ The RGB16 pixels matched exactly.
 | Pixels with ΔE00 ≥ 10 | 180,155 | 171,387 |
 | Linear Y SSIM | 0.999474 | 0.999489 |
 
-| Controlled Adobe Monochrome | Before | After |
-| --- | ---: | ---: |
-| Mean ΔE00 | 0.448519 | 0.447961 |
-| Mean frame p95 ΔE00 | 1.457618 | 1.456074 |
-| Pixels with ΔE00 ≥ 3 | 5,981,044 | 5,963,753 |
-| Pixels with ΔE00 ≥ 10 | 1,864 | 1,850 |
-| Linear Y SSIM | 0.997339 | 0.997353 |
-
 | Untouched Adobe Color import | Before | After |
 | --- | ---: | ---: |
 | Mean ΔE00 | 0.712297 | 0.709192 |
@@ -10182,17 +10180,32 @@ The RGB16 pixels matched exactly.
 | Pixels with ΔE00 ≥ 10 | 132,254 | 127,406 |
 | Linear Y SSIM | 0.998066 | 0.998106 |
 
-All 17 controlled renders in each Look passed the frame checks
+All 17 controlled Color renders passed the frame checks
 before and after the change. Mean and p95 improved on all 16
 changed Color frames. The count at ΔE00 ≥ 3 fell by 543,562.
 There were more such errors in the highlights of B, F and Q8.
-Monochrome mean and p95 improved on
-15 photos and rose slightly on Q7. Q7 and Q8 gained 102 and 32
+
+We also tested the same change on Adobe Monochrome in `17e4773`.
+The controlled render and the calibrated replay disagreed at
+the black or white endpoints on frame C. We kept the earlier
+reconstruction for both. All 17 frames passed the image metrics
+in both versions.
+
+| Controlled Adobe Monochrome | Current | Trial |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.448519 | 0.447961 |
+| Mean frame p95 ΔE00 | 1.457618 | 1.456074 |
+| Pixels with ΔE00 ≥ 3 | 5,981,044 | 5,963,753 |
+| Pixels with ΔE00 ≥ 10 | 1,864 | 1,850 |
+| Linear Y SSIM | 0.997339 | 0.997353 |
+
+Monochrome mean and p95 improved on 15 photos in the trial
+and rose slightly on Q7. Q7 and Q8 gained 102 and 32
 pixels at ΔE00 ≥ 3. Three other photos gained one pixel each at
 ΔE00 ≥ 10. Luminance gradient RMS error fell on all 16 changed
 Monochrome renders.
 
-The same 15 untouched imports passed both times. D still exceeded
+For Adobe Color, the same 15 untouched imports passed both times. D still exceeded
 both the mean and p95 limits at 1.00727 and 3.23775. Q4 still
 exceeded the mean limit at 1.12674. Reversed luminance gradients
 fell by 358,790. Missed chroma gradients rose from 3,611,857 to
