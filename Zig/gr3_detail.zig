@@ -17,7 +17,7 @@ fn wide(i: usize, size: usize) [5]f64 {
     return .{ 1, 4, 6, 4, 1 };
 }
 
-pub const Chroma = enum { local, adaptive };
+pub const Chroma = enum { local, adaptive, balanced };
 
 pub fn adjust(input: []const Sample, w: usize, index: usize, rotated: bool, mode: Chroma) [3]f64 {
     const centre = input[index];
@@ -56,7 +56,9 @@ pub fn adjust(input: []const Sample, w: usize, index: usize, rotated: bool, mode
     // Undo the quarter turn before identifying the measured RGGB site.
     // The crop and the first row of every halo are even in sensor space.
     const phase = if (rotated) (x & 1) + 1 - (y & 1) else (x & 1) + (y & 1);
-    const dl, const da, const db = centre.delta;
+    const dl, const raw_a, const db = centre.delta;
+    // The red-site green correction already carries some red-green detail.
+    const da = if (mode == .balanced) raw_a / 2 else raw_a;
     // Transfer the colour detail lost to noise reduction back to lightness.
     // The three measured channels need different gains on this sensor.
     const lift = switch (phase) {
@@ -74,7 +76,7 @@ pub fn adjust(input: []const Sample, w: usize, index: usize, rotated: bool, mode
     lab[0] += weight * light / @sqrt(1 + light * light / 9);
     inline for (1..3) |c| {
         const chroma = switch (mode) {
-            .local => -0.5 * edge[c],
+            .local, .balanced => -0.5 * edge[c],
             .adaptive => -0.375 * (1 - 0.5 * flat) * fine[c] + (0.375 * flat - 0.25) * delta[c],
         };
         lab[c] += weight * chroma;
@@ -147,7 +149,7 @@ test "GR III detail requires both the recorded sensitivity and a measured level 
 }
 
 test "GR III detail keeps flat colour, two-pixel shadow margins and highlights exact" {
-    for ([_]Chroma{ .local, .adaptive }) |mode| {
+    for ([_]Chroma{ .local, .adaptive, .balanced }) |mode| {
         const flat = Sample{ .lab = .{ 52, 6, -4 }, .delta = @splat(0), .y = 0.2 };
         var samples: [25]Sample = @splat(flat);
         for (0..samples.len) |i| try std.testing.expectEqual(flat.lab, adjust(&samples, 5, i, false, mode));
@@ -167,7 +169,7 @@ test "GR III detail keeps flat colour, two-pixel shadow margins and highlights e
 }
 
 test "GR III detail follows sensor phase through orientation 8 including clamped edges" {
-    for ([_]Chroma{ .local, .adaptive }) |mode| {
+    for ([_]Chroma{ .local, .adaptive, .balanced }) |mode| {
         const w = 8;
         const h = 6;
         var source: [w * h]Sample = undefined;
@@ -222,4 +224,16 @@ test "GR III second pass transfers only corrected lightness and protects shadow 
     }
     samples[12].y = 0.9375;
     try std.testing.expectEqual(samples[12].lab, refine(&samples, 5, 12));
+}
+
+test "GR III balanced import halves the red-green contribution to the lightness lift" {
+    const flat = Sample{ .lab = .{ 52, 6, -4 }, .delta = .{ 0, 4, 1 }, .y = 0.2 };
+    var samples: [36]Sample = @splat(flat);
+    const full = samples;
+    for (&samples) |*p| p.delta[1] /= 2;
+    for (0..samples.len) |i| {
+        const expected = adjust(&samples, 6, i, false, .local);
+        try std.testing.expectEqual(expected, adjust(&full, 6, i, false, .balanced));
+        try std.testing.expect(expected[0] != adjust(&full, 6, i, false, .local)[0]);
+    }
 }

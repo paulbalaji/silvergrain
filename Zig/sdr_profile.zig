@@ -271,6 +271,7 @@ pub const Render = struct {
     r6_hue_weight: u32 = 0,
     camera_chroma: f64 = 0,
     mono_noise: f64 = 0,
+    gr3_import_profile: bool = false,
     gr3_mono_pass: bool = false,
     gr3_hue: ?gr3_mono.Projection = null,
     gr3_whites: ?headroom.PatchShoulder = null,
@@ -497,7 +498,7 @@ pub const Render = struct {
     }
 
     fn importDetail(self: *const Render, allocator: std.mem.Allocator, sharp: []Camera, unfiltered: []const [4]u16, transfer: ?[]const f64, first: usize, begin: usize, end: usize) !void {
-        const mode: gr3_detail.Chroma = if (self.sensor == .gr3 and self.sensor.gr3 == .detail) .adaptive else .local;
+        const mode: gr3_detail.Chroma = if (self.gr3_import_profile) .balanced else if (self.sensor == .gr3 and self.sensor.gr3 == .detail) .adaptive else .local;
         const table = self.decode.?;
         const samples = try allocator.alloc(scene.DetailSample, sharp.len);
         defer allocator.free(samples);
@@ -1608,10 +1609,10 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
     const ramp = @exp2(ev);
     const patch = gr3Shoulder(transform.neutral, ramp, treatment, iso, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
-    // Import detail and both replays were calibrated against the original green plane.
+    // Both replays were calibrated against the original green plane.
     const interpolation: ricoh.Interpolation = if (imported and patch == null)
         .directional
-    else if (imported or replay_only)
+    else if (replay_only)
         .edge_green
     else
         .profile;
@@ -1632,6 +1633,7 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
         else
             .{ .gr3 = if (detail_import) .detail else if (!iso500) .standard else if (replay_only) .replay else .iso500 },
         .import_iso = iso,
+        .gr3_import_profile = imported and patch != null and !replay_only,
         .gr3_mono_pass = mono_pass,
         .gr3_hue = if (look != null) gr3_mono.projection(mono_iso, input.black, input.white, perturbed) else null,
         .gr3_whites = if (mono_iso == 200 and !perturbed and look != null and ramp > 1 and input.black == 64 and input.white == 16312)
