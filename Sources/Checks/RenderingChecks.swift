@@ -145,8 +145,8 @@ extension Checks {
         let moved = try Catalogue.project(file, cache: cache, rendering: 2).loadUpdated()
         for rows in [moved, try Catalogue.project(file, cache: cache, rendering: 2).load()] {
             try expect(rows.map(\.renderingVersion) == [2, 2] && rows.map(\.edits) == photos.map(\.edits) &&
-                       rows.map { $0.rendering?.earlier.map(\.version) } == [[1], [1]] &&
-                       rows.map { $0.rendering?.earlier.map(\.edits) } == photos.map { [$0.edits] },
+                       rows.map(\.rendering?.earlier?.version) == [1, 1] &&
+                       rows.map(\.rendering?.earlier?.edits) == photos.map(\.edits),
                        "one update moves every photo and keeps the earlier edits")
         }
 
@@ -154,14 +154,14 @@ extension Checks {
         try run(file, "UPDATE photos SET record=json_set(json_remove(record,'$.rendering'),'$.rating',4,'$.edits.contrast',1.3)")
         let returned = try Catalogue.project(file, cache: cache, rendering: 2).load()
         try expect(returned.map(\.renderingVersion) == [2, 2] && returned.allSatisfy { $0.rating == 4 && $0.edits.contrast == 1.3 } &&
-                   returned.map { $0.rendering?.earlier.map(\.edits) } == photos.map { [$0.edits] },
+                   returned.map(\.rendering?.earlier?.edits) == photos.map(\.edits),
                    "a save from an older build keeps the version, old edits and its own changes")
         // The saved format itself, so a renamed field cannot lose old edits.
         try run(file, """
-            UPDATE photos SET rendering='{"version":2,"earlier":[{"version":1,"edits":{"exposure":0.7,"contrast":1.1,\
-            "saturation":0.9,"warmth":250,"tint":12,"crop":"1:1","centerX":0.5,"centerY":0.4,"turns":1,"lens":false}}]}'
+            UPDATE photos SET rendering='{"version":2,"earlier":{"version":1,"edits":{"exposure":0.7,"contrast":1.1,\
+            "saturation":0.9,"warmth":250,"tint":12,"crop":"1:1","centerX":0.5,"centerY":0.4,"turns":1,"lens":false}}}'
             """)
-        let written = try Catalogue.project(file, cache: cache, rendering: 2).load()[0].rendering?.earlier.first?.edits
+        let written = try Catalogue.project(file, cache: cache, rendering: 2).load()[0].rendering?.earlier?.edits
         try expect(written?.exposure == 0.7 && written?.tint == 12 && written?.crop == .square && written?.centerY == 0.4 &&
                    written?.lens == false, "earlier edits read back from a saved catalogue")
 
@@ -252,6 +252,13 @@ extension Checks {
         try manager.removeItem(at: source)
 
         try manager.moveItem(at: away, to: source)
+        // Rewriting the original while it is drawn must not replace or delete a preview.
+        let original = try Data(contentsOf: source), names = try manager.contentsOfDirectory(atPath: cache.path)
+        let busy = Imaging(previews: cache, rawDecoder: "26B2") { _ in try? original.write(to: source); return nil }
+        let swapped = try await busy.load(photo, edge: 640)
+        try expect(try swapped.outdated && close(swapped.image, stale.image) &&
+                   Set(manager.contentsOfDirectory(atPath: cache.path)) == Set(names),
+                   "an original that changes while it is drawn leaves every preview alone")
         let fresh = try await updated.load(photo, edge: 640)
         try expect(!fresh.outdated && !close(fresh.image, stale.image) && !manager.fileExists(atPath: old.path) &&
                    manager.fileExists(atPath: cache.appending(path: previewFile(photo, "1", decoder: "26B2")).path),
@@ -398,6 +405,11 @@ extension Checks {
         try expect(name == "edits_fb5c709e4c236f4cfebde87c1a7f210c", "finished pictures from this build keep their names, found \(name)")
         edits.colour?.mixer["Red"]?.hue = 11
         try expect(try name != PreviewKey.picture(edits: PreviewKey.json(edits), defaults: defaults), "a changed setting is another picture")
+        var turned = Edits()
+        turned.framing = CropFraming(rect: [0, 0, 1, 1], angle: 45)
+        try expect(try PreviewKey.picture(edits: PreviewKey.json(turned), defaults: defaults) !=
+                       PreviewKey.picture(edits: PreviewKey.json(Edits()), defaults: defaults),
+                   "a full-frame crop at 45 degrees is not an uncropped picture")
     }
 
     private static func exported(_ photo: Photo, _ engine: Imaging, _ folder: URL) async throws -> CGImage {

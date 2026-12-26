@@ -15,14 +15,9 @@ package struct Rendering: Codable, Hashable, Sendable {
         package let edits: Edits
     }
 
-    package let version: Int
-    // The edits as they were before each update, oldest first.
-    package let earlier: [Earlier]
-
-    init(version: Int = Rendering.current, earlier: [Earlier] = []) {
-        self.version = version
-        self.earlier = earlier
-    }
+    package var version = current
+    // The edits as they were before the last update.
+    package var earlier: Earlier?
 }
 
 extension Photo {
@@ -30,8 +25,7 @@ extension Photo {
 
     package mutating func updateRendering(to version: Int) {
         guard version > renderingVersion else { return }
-        rendering = Rendering(version: version, earlier: (rendering?.earlier ?? []) +
-                              [.init(version: renderingVersion, edits: edits)])
+        rendering = Rendering(version: version, earlier: .init(version: renderingVersion, edits: edits))
     }
 }
 
@@ -140,7 +134,7 @@ package struct PreviewKey: Hashable, Sendable {
         colour.grading = controls(ColourEdits.zones)
         colour.primaries = controls(ColourEdits.primaryNames)
         var edits = Edits()
-        edits.framing = CropFraming(rect: [0, 0, 1, 1], angle: 45)
+        edits.framing = CropFraming(rect: [0, 0, 1e-9, 1e-9], angle: 45)
         (edits.basic, edits.curves, edits.colour, edits.finishing) = (BasicEdits(), CurveEdits(), colour, FinishingEdits())
         return edits
     }()

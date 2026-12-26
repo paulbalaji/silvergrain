@@ -15,6 +15,7 @@ const save_folders =
     \\ON CONFLICT(key) DO UPDATE SET record=excluded.record
 ;
 const project_schema = std.fmt.comptimePrint("PRAGMA application_id = {d}; {s}", .{ application_id, photos_schema });
+const newer_failure = "A newer version of Silvergrain updated this catalogue. Open it with that version.";
 const open_failure = "Cannot open the Silvergrain catalogue.";
 
 const Error = error{Catalogue};
@@ -24,6 +25,7 @@ const Catalogue = struct {
     db: ?*c.sqlite3 = null,
     writer: ?*c.sqlite3_stmt = null,
     version: c_int = 0,
+    newest: i64,
     writing: enum { none, normal, relink } = .none,
     message: [*c]const u8 = "",
     owned: [*c]u8 = null,
@@ -95,19 +97,19 @@ const Catalogue = struct {
     }
 
     // A newer build can save edits that this one would drop. Leave its catalogue alone.
-    fn refuseNewer(self: *Catalogue, newest: i64) Error!void {
+    fn refuseNewer(self: *Catalogue) Error!void {
         if (!try self.hasRendering()) return;
         const query = try self.prepare("SELECT 1 FROM photos WHERE json_extract(rendering,'$.version') > ? LIMIT 1");
         defer _ = c.sqlite3_finalize(query);
-        if (c.sqlite3_bind_int64(query, 1, newest) != c.SQLITE_OK) return self.sqliteFail();
+        if (c.sqlite3_bind_int64(query, 1, self.newest) != c.SQLITE_OK) return self.sqliteFail();
         switch (c.sqlite3_step(query)) {
-            c.SQLITE_ROW => return self.fail("A newer version of Silvergrain updated this catalogue. Open it with that version."),
+            c.SQLITE_ROW => return self.fail(newer_failure),
             c.SQLITE_DONE => {},
             else => return self.sqliteFail(),
         }
     }
 
-    fn connect(self: *Catalogue, path: [*:0]const u8, project: bool, create: bool, newest: i64) Error!void {
+    fn connect(self: *Catalogue, path: [*:0]const u8, project: bool, create: bool) Error!void {
         const creation: c_int = if (create) c.SQLITE_OPEN_CREATE else 0;
         const flags = @as(c_int, c.SQLITE_OPEN_READWRITE) | creation;
         if (c.sqlite3_open_v2(path, &self.db, flags, null) != c.SQLITE_OK) return self.fail(open_failure);
@@ -116,13 +118,11 @@ const Catalogue = struct {
         defer _ = c.sqlite3_busy_timeout(self.db, 0);
         if (!create) try self.validate();
         // Before anything below can write.
-        try self.refuseNewer(newest);
+        try self.refuseNewer();
         if (create) try self.exec(if (project) project_schema else photos_schema);
         try self.exec(settings_schema);
         try self.addRendering();
         self.version = try self.dataVersion();
-        // A newer build may have updated it since. After this, saving fails instead.
-        try self.refuseNewer(newest);
     }
 
     fn begin(self: *Catalogue, sql: [*:0]const u8) Error!void {
@@ -186,6 +186,8 @@ const Catalogue = struct {
         switch (c.sqlite3_step(rows)) {
             c.SQLITE_DONE => return false,
             c.SQLITE_ROW => {
+                // Only the photo query has this column.
+                if (c.sqlite3_column_int(rows, 2) != 0) return self.fail(newer_failure);
                 const text = c.sqlite3_column_text(rows, 0);
                 if (text == null) return self.sqliteFail();
                 record.* = text;
@@ -207,9 +209,9 @@ pub export fn sg_catalogue_open(path: [*:0]const u8, project: bool, create: bool
     // SQLite's allocator keeps this module independent of how libc is linked.
     const memory = c.sqlite3_malloc64(@sizeOf(Catalogue)) orelse return -1;
     const self: *Catalogue = @ptrCast(@alignCast(memory));
-    self.* = .{};
+    self.* = .{ .newest = newest };
     out.* = self;
-    return status(self.connect(path, project, create, newest));
+    return status(self.connect(path, project, create));
 }
 
 pub export fn sg_catalogue_close(catalogue: ?*Catalogue) void {
@@ -279,11 +281,16 @@ pub export fn sg_catalogue_error(catalogue: ?*const Catalogue) [*c]const u8 {
 }
 
 pub export fn sg_catalogue_query_photos(self: *Catalogue) ?*Rows {
-    return self.prepare(
+    // A newer build can update the catalogue after it opens here. One statement
+    // sees one snapshot, so check the version again with the photos.
+    const rows = self.prepare(
         \\SELECT CASE WHEN rendering IS NULL THEN record
-        \\  ELSE json_set(record,'$.rendering',json(rendering)) END, path
+        \\  ELSE json_set(record,'$.rendering',json(rendering)) END, path,
+        \\  (SELECT max(json_extract(rendering,'$.version')) FROM photos) > ?
         \\FROM photos ORDER BY rowid
-    ) catch null;
+    ) catch return null;
+    _ = c.sqlite3_bind_int64(rows, 1, self.newest);
+    return rows;
 }
 
 pub export fn sg_catalogue_photo_matches(rows: *Rows, key: [*:0]const u8) bool {
@@ -666,7 +673,7 @@ test "an older build saves a photo without losing its rendering version or earli
     try testing.expectEqual(c.SQLITE_OK, c.sqlite3_open(path.ptr, &db));
     try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, older_schema ++ "INSERT INTO photos VALUES('/a','" ++ untouched ++ "')", null, null, null));
 
-    const rendering = "\"rendering\":{\"version\":2,\"earlier\":[{\"version\":1,\"edits\":{\"exposure\":0.5,\"crop\":\"1:1\"}}]}";
+    const rendering = "\"rendering\":{\"version\":2,\"earlier\":{\"version\":1,\"edits\":{\"exposure\":0.5,\"crop\":\"1:1\"}}}";
     const newer = "{\"rating\":1," ++ rendering ++ "}";
     {
         const self = try testOpen(path, true, false);
@@ -682,11 +689,24 @@ test "an older build saves a photo without losing its rendering version or earli
     const self = try testOpen(path, true, false);
     defer sg_catalogue_close(self);
     try expectRecords(sg_catalogue_query_photos(self), self, &.{ untouched, "{\"rating\":5," ++ rendering ++ "}" });
-    // Going back to a record without a version clears the copy too.
+    // A newer build updates another photo while this one has the catalogue open.
+    try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, "INSERT INTO photos VALUES('/c','{}','{\"version\":3}')", null, null, null));
+    const rows = sg_catalogue_query_photos(self).?;
+    var record: [*c]const u8 = null;
+    var length: usize = 0;
+    try testing.expectEqual(-1, sg_catalogue_next(self, rows, &record, &length));
+    sg_catalogue_rows_close(rows);
+    try expectMessage(newer_failure, self);
+}
+
+test "saving a record without a version clears the saved copy" {
+    const self = try testOpen(":memory:", false, true);
+    defer sg_catalogue_close(self);
     try testing.expectEqual(0, sg_catalogue_begin_photos(self));
+    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", "{\"rendering\":{\"version\":2}}"));
     try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", "{}"));
     try testing.expectEqual(0, sg_catalogue_commit(self));
-    try expectRecords(sg_catalogue_query_photos(self), self, &.{ untouched, "{}" });
+    try expectRecords(sg_catalogue_query_photos(self), self, &.{"{}"});
 }
 
 test "two instances can open an older catalogue at once" {

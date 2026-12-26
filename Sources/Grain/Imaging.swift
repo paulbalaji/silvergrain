@@ -180,16 +180,6 @@ package actor Imaging {
         return listing?[digest] ?? []
     }
 
-    // Saves a picture just drawn from the original, then deletes the same picture
-    // from other macOS builds. Otherwise each update would leave another full set.
-    func replacePreview(_ key: PreviewKey, with data: Data) throws {
-        guard let file = file(key) else { return }
-        try data.write(to: file, options: .atomic)
-        for name in savedFiles(key.digest) where name != key.file && key.replaces(name) {
-            try? FileManager.default.removeItem(at: previews.appending(path: name))
-        }
-    }
-
     // The closest saved picture when the right one is missing. The newest
     // version comes first, then the latest file.
     private func older(_ key: PreviewKey, edge: Int) -> CGImage? {
@@ -543,7 +533,7 @@ package actor Imaging {
         return nil
     }
 
-    private func makeProxy(_ photo: Photo, lens: Bool, edge: Int) throws -> CGImage {
+    private func makeProxy(_ photo: Photo, lens: Bool, edge: Int, stamp: FileStamp) throws -> CGImage {
         // A reinserted card can reuse the path. Never cache its frame under another original's digest.
         guard try Self.digest(photo.url) == photo.digest else {
             throw Failure("Original changed since import. Preview skipped.")
@@ -556,7 +546,15 @@ package actor Imaging {
         guard let data = try? jpeg(frame, quality: 0.94),
               let proxy = CGImageSourceCreateWithData(data as CFData, nil),
               let thumbnail = Self.thumbnail(proxy, edge: edge) else { return frame }
-        try? replacePreview(neutralKey(photo, lens: lens), with: data)
+        let key = neutralKey(photo, lens: lens)
+        // The file can be swapped after it was hashed.
+        guard try FileStamp(photo.url) == stamp else { throw Failure("Original changed since import. Preview skipped.") }
+        guard let file = file(key), (try? data.write(to: file, options: .atomic)) != nil else { return thumbnail }
+        // Delete the same picture from other macOS builds. Otherwise each update
+        // would leave another full set.
+        for name in savedFiles(key.digest) where name != key.file && key.replaces(name) {
+            try? FileManager.default.removeItem(at: previews.appending(path: name))
+        }
         return thumbnail
     }
 
@@ -575,7 +573,7 @@ package actor Imaging {
             if edge == 2048 { activePreview = (file, frame) }
             source = frame
         } else if let stamp = try? FileStamp(photo.url), !stamp.placeholder {
-            do { source = try makeProxy(photo, lens: edits.lens, edge: proxyEdge) }
+            do { source = try makeProxy(photo, lens: edits.lens, edge: proxyEdge, stamp: stamp) }
             catch {
                 // The original changed, is unreadable or macOS no longer supports it.
                 // Its older picture is still this photograph, unlike a stand-in.
