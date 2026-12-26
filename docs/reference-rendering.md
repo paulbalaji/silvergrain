@@ -431,6 +431,36 @@ Each treatment used 24,385,536 pixels per frame. On the initial frame both versi
 
 All 12 Lightroom pairs and repeated app outputs matched exactly within each renderer. All 108 coarse and 924 dense tiles aligned in the new app. None of the 12 comparisons met both colour targets. The High Efficiency★ sample has a different correction mode and still requires conversion.
 
+### Contrast in Develop
+
+We predicted how Adobe Monochrome responded to Contrast on two EOS R6 Mark III frames held out for this test, Photography Blog ISO 100 CR3s 04 and 16. The test needed three Adobe Color exports of **each frame** and its Monochrome reset. Silvergrain cannot yet estimate the pivot independently.
+
+We first tested Contrast ±50 and ±100 at 0 EV on one public RAW per required camera. After undoing each Look’s point curve, the Color and Monochrome pivots estimated from ±100 agreed within 0.000019 in encoded units. We froze the model before testing new frames and settings.
+
+Use Lightroom Classic 16.1 build 202612111216, process 15.4, SDR, Adobe Standard, As Shot and controlled settings at 0 EV. Export full-size upright ProPhoto RGB16 TIFFs for both Looks at Contrast 0, −75, −25, +25, +75 and 0 again. Insert −100 and +100 after the first Color reset for calibration only. Check hashes and readbacks. All four resets repeated exactly. All 20 edits aligned on nine tiles each. Each nonzero edit ran once.
+
+Sample both dimensions with `[6::13,4::13]` (zero based), flatten pixels in row order and take `[::32][:9600]`. Decode normalized RGB with exponent 461/256. Let `E` and `D` encode and decode the sRGB transfer. For each Look, interpolate its XMP point pairs divided by 255 with a natural cubic on 65,537 equally spaced points. Interpolate this table linearly in either direction. Call the forward curves `C` and `M`.
+
+For Color, transform each pixel’s minimum and maximum separately with `C⁻¹(E(value))`. Keep reset spans below 0.04. For each extremum let `x` be reset and `d` the +100 value minus −100. Require `0.25 < x < 0.70`, `abs(d) < 0.01` and at least three qualifying extrema. Start from Monochrome reset linear D50 luminance `Y`.
+
+```text
+p = D(median(x − d/1.25))
+s = Contrast2012/100
+γ = log(0.5)/log(p)
+t = D(M⁻¹(E(Y)))^γ
+w = 1 − abs(2 × t − 1)
+g = 1 + 0.76 × s × w               if s ≥ 0
+g = 1/(1 + (2^(−s) − 1) × w)          if s < 0
+v = clamp(0.5 + (t − 0.5) × g, 0, 1)^(1/γ)
+Y′ = D(M(E(v)))
+```
+
+Compare predicted and exported D50 L\* before rounding the prediction. The eight edits averaged 0.00352 L\* RMS error with equal weight per edit. Pivots 0.303051 and 0.341616 gave frame means of 0.00379 and 0.00326 L\*, both below the predeclared 0.05. Maximum absolute error reached 0.20441 L\* across 47,840 samples. None of 41,867 changes over 1 L\* reversed. With a fixed pivot at sRGB 0.45 the same power curve averaged 3.524 L\* RMS error.
+
+We also estimated the pivot from the spread of reset luminance. All six variants lost to leaving Contrast at zero on every Monochrome edit. For Color, mapping only the point curves on RGB extrema and adjusting Contrast per channel beat mapping extrema throughout on L\* RMS (0.02289 vs 0.05674), but lost on a\*b\* RMS (0.16055 vs 0.15947).
+
+A separate trial replaced the app’s linear Contrast adjustment with an sRGB cubic that kept black, 0.45 and white fixed. We rejected it. On the same two RAWs in Standard and Monochrome, 12 of 16 edits aligned across both builds and against Lightroom. All four +75 edits failed registration in the old build. On the full stride-13 grid, holding reset beat the cubic on L\* response RMS for all 12. Counting Lightroom changes over 1 L\*, reversals rose from 75,089 to 1,206,271 of 1,939,634 samples. The app already started 12.7 to 14.8 L\* too bright. Check the pivot on matching resets separately from the final RAW result.
+
 ### Exposure through zero in Develop
 
 At `a7474c2`, moving from −0.01 to 0 to +0.01 EV briefly replaced the RAW preview with a JPEG. The 512 px ZR Navigator also changed height from 342 to 341 pixels and back. Keep the 2048 px decoder active at zero, including for Before. A cold preview can take longer because it checks the digest and decodes the RAW. Grid and filmstrip keep the JPEG. Offline fallback frames retry the original on reconnect.
