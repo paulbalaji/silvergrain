@@ -433,7 +433,7 @@ All 12 Lightroom pairs and repeated app outputs matched exactly within each rend
 
 ### Contrast in Develop
 
-We predicted how Adobe Monochrome responded to Contrast on two EOS R6 Mark III frames held out for this test, Photography Blog ISO 100 CR3s 04 and 16. The test needed three Adobe Color exports of **each frame** and its Monochrome reset. Silvergrain cannot yet estimate the pivot independently.
+We predicted how Adobe Monochrome responded to Contrast on two EOS R6 Mark III frames held out for this test, Photography Blog ISO 100 CR3s 04 and 16. The test needed three Adobe Color exports of **each frame** and its Monochrome reset. The app still lacks an independent pivot estimate.
 
 We first tested Contrast ±50 and ±100 at 0 EV on one public RAW per required camera. After undoing each Look’s point curve, the Color and Monochrome pivots estimated from ±100 agreed within 0.000019 in encoded units. We froze the model before testing new frames and settings.
 
@@ -460,6 +460,23 @@ Compare predicted and exported D50 L\* before rounding the prediction. The eight
 We also estimated the pivot from the spread of reset luminance. All six variants lost to leaving Contrast at zero on every Monochrome edit. For Color, mapping only the point curves on RGB extrema and adjusting Contrast per channel beat mapping extrema throughout on L\* RMS (0.02289 vs 0.05674), but lost on a\*b\* RMS (0.16055 vs 0.15947).
 
 A separate trial replaced the app’s linear Contrast adjustment with an sRGB cubic that kept black, 0.45 and white fixed. We rejected it. On the same two RAWs in Standard and Monochrome, 12 of 16 edits aligned across both builds and against Lightroom. All four +75 edits failed registration in the old build. On the full stride-13 grid, holding reset beat the cubic on L\* response RMS for all 12. Counting Lightroom changes over 1 L\*, reversals rose from 75,089 to 1,206,271 of 1,939,634 samples. The app already started 12.7 to 14.8 L\* too bright. Check the pivot on matching resets separately from the final RAW result.
+
+#### Estimating the Contrast pivot from RAW
+
+On those two R6 files we could replace all three Color exports with one statistic from the RAW. This offline test still starts the edit from Lightroom’s Monochrome reset. We knew the reference pivots before this test. We selected the statistic on the original seven photos and five synthetic charts, then fixed it before measuring the two additional mosaics.
+
+Use the 6960 × 4640 crop starting at (172, 108) in each 7144 × 4760 RGGB mosaic. We assumed frame 04 shared frame 16’s crop. Average the 32 green samples in each nonoverlapping 8 × 8 box. Subtract 512, floor the result at one code and take its negative base-two logarithm. Call these values `e`. Use linear interpolation for percentiles. For a nonzero range, compute
+
+```text
+h = percentile(e, 0.01)
+d = percentile(e, 99.99)
+q = −log₂(0.18) − 2 + 4 × (mean(e) − h)/(d − h)
+p = 2^(−q)
+```
+
+This predicts q of 1.71986 and 1.58886 EV against 1.72237 and 1.54955 EV from Color. With the same Monochrome calculation and samples above, mean per-edit RMS fell from 3.525 L\* at fixed sRGB 0.45 to 0.086 L\*. All eight edits improved. None of the 41,867 strong changes reversed. The maximum absolute error was 0.441 L\*.
+
+The estimate has limits. On the original seven photos, using each camera’s own crop and black level, the largest pivot error was 0.334 EV on the α7 IV. On the two additional R6s, we simulated the power curve on archived app resets. We applied it to Standard in linear sRGB and added the resulting luminance change to the Monochrome reset. This beat holding zero on signed response RMS for all 12 registered edits. The +75 edits still failed the old build’s registration check. Across 2,296,224 sites, pooled RMS fell from 4.146 to 2.859 L\*, but mean output ΔE00 rose from 11.009 to 11.288. The app reset was already 13.7 L\* too bright. Check absolute output alongside the signed change.
 
 ### Exposure through zero in Develop
 
