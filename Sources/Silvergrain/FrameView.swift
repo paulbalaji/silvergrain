@@ -11,19 +11,20 @@ struct FrameView: View {
     var clipping = false
     var cropEditor: Library?
     var sampling: ((CGPoint) -> Void)?
-    @ViewState private var rendered: (request: Request, image: CGImage)?
+    @ViewState private var rendered: (request: Request, image: CGImage, notice: PreviewNotice?, revision: Int)?
     @ViewState private var failure: (request: Request, revision: Int, reason: String)?
     @ViewState private var loading: Request?
 
     private struct Request: Equatable {
         let path, digest: String
+        let rendering: Int
         let edge: Int
         let originalRevision: Int
         let before: Bool
         var edits: Edits
 
         func sameSource(as other: Request) -> Bool {
-            path == other.path && digest == other.digest && before == other.before && edge == other.edge
+            path == other.path && digest == other.digest && rendering == other.rendering && before == other.before && edge == other.edge
         }
     }
 
@@ -45,10 +46,12 @@ struct FrameView: View {
     }
 
     var body: some View {
-        let request = Request(path: photo.id, digest: photo.digest, edge: edge,
+        let request = Request(path: photo.id, digest: photo.digest, rendering: photo.renderingVersion, edge: edge,
                               originalRevision: photo.retryPreviewOnReconnect(edge: edge, original: before) ? originalRevision : 0,
                               before: before, edits: before ? Edits() : photo.edits)
-        let ready = rendered?.request == request ? rendered?.image
+        // Try again after each check of the originals until the drive returns.
+        let outdated = rendered?.request == request && rendered?.notice == .outdated && rendered?.revision != originalRevision
+        let ready = outdated ? nil : rendered?.request == request ? rendered?.image
             : engine.cachedPreview(photo, edge: edge, original: before)
         // Keep the last complete edit until its replacement arrives. Across
         // selections, use only the new photograph's matching filmstrip pixels.
@@ -57,7 +60,7 @@ struct FrameView: View {
         let failed = failure?.request == request ? failure : nil
         let retry = photo.retryFailedThumbnail(edge: edge, failedAt: failed?.revision, revision: originalRevision)
         let error = retry ? nil : failed?.reason
-        let task = retry ? Work.retry(request, originalRevision) : work(request, ready: ready != nil)
+        let task = retry || outdated ? Work.retry(request, originalRevision) : work(request, ready: ready != nil)
 
         // Attach the render task to a stable parent, not the changing children.
         ZStack {
@@ -93,27 +96,33 @@ struct FrameView: View {
                         } catch { /* The frame arrived or the request changed. */ }
                     }
             }
+            if edge != 512, error == nil, rendered?.request.sameSource(as: request) == true, let notice = rendered?.notice {
+                Label(notice.title, systemImage: "clock.arrow.circlepath")
+                    .font(.system(size: 11)).foregroundStyle(.orange)
+                    .padding(4).background(.black.opacity(0.65)).help(notice.help(for: photo))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(4)
+            }
             if let error {
                 Label("Preview unavailable", systemImage: "exclamationmark.triangle")
                     .padding(4).background(.black.opacity(0.65)).help(error)
             }
         }
         .task(id: task, priority: edge == 2048 ? .userInitiated : .medium) {
-            guard error == nil, rendered?.request != request else { return }
+            guard error == nil, outdated || rendered?.request != request else { return }
             loading = nil
             do {
-                let result: CGImage
-                if let ready { result = ready }
+                let result: Imaging.Preview
+                if let ready { result = (ready, nil) }
                 else {
                     // Keep Navigator from starting a second RAW decode during a drag.
                     if edge == 512, photo.isRaw, request.edits.exposure != 0, retained != nil {
                         try await Task.sleep(for: .milliseconds(100))
                     }
-                    result = try await engine.preview(photo, edge: edge, original: before)
+                    result = try await engine.load(photo, edge: edge, original: before)
                 }
                 try Task.checkCancellation()
                 failure = nil
-                rendered = (request, result)
+                rendered = (request, result.image, result.notice, originalRevision)
             } catch {
                 if !Task.isCancelled { failure = (request, originalRevision, error.localizedDescription) }
             }

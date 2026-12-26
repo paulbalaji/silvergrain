@@ -1,9 +1,12 @@
-// SQLite storage behind Sources/Grain/Catalogue.swift. Records are opaque JSON here.
+// SQLite storage behind Sources/Grain/Catalogue.swift. Records are opaque JSON
+// here, except for the file URL and $.rendering. An older build replaces the
+// whole record when it saves a photo and drops keys it does not know. It never
+// touches the rendering column, so that copy is the one to trust.
 const std = @import("std");
 const c = @import("sqlite");
 
 const application_id = 0x5347524E; // SGRN
-const photos_schema = "CREATE TABLE IF NOT EXISTS photos(path TEXT PRIMARY KEY, record TEXT NOT NULL)";
+const photos_schema = "CREATE TABLE IF NOT EXISTS photos(path TEXT PRIMARY KEY, record TEXT NOT NULL, rendering TEXT)";
 const filters_schema = "CREATE TABLE IF NOT EXISTS saved_filters(id INTEGER PRIMARY KEY, record TEXT NOT NULL)";
 const metadata_schema = "CREATE TABLE IF NOT EXISTS catalogue_metadata(key TEXT PRIMARY KEY, record TEXT NOT NULL)";
 const settings_schema = filters_schema ++ ";" ++ metadata_schema;
@@ -68,6 +71,14 @@ const Catalogue = struct {
         _ = c.sqlite3_finalize(try self.prepare("SELECT path, record FROM photos LIMIT 0"));
     }
 
+    // Changes the table definition only. No photo record is rewritten.
+    fn addRendering(self: *Catalogue) Error!void {
+        const query = try self.prepare("SELECT 1 FROM pragma_table_info('photos') WHERE name='rendering'");
+        const found = c.sqlite3_step(query) == c.SQLITE_ROW;
+        _ = c.sqlite3_finalize(query);
+        if (!found) try self.exec("ALTER TABLE photos ADD COLUMN rendering TEXT");
+    }
+
     fn connect(self: *Catalogue, path: [*:0]const u8, project: bool, create: bool) Error!void {
         const creation: c_int = if (create) c.SQLITE_OPEN_CREATE else 0;
         const flags = @as(c_int, c.SQLITE_OPEN_READWRITE) | creation;
@@ -78,6 +89,7 @@ const Catalogue = struct {
             try self.validate();
         }
         try self.exec(settings_schema);
+        try self.addRendering();
         self.version = try self.dataVersion();
     }
 
@@ -235,7 +247,11 @@ pub export fn sg_catalogue_error(catalogue: ?*const Catalogue) [*c]const u8 {
 }
 
 pub export fn sg_catalogue_query_photos(self: *Catalogue) ?*Rows {
-    return self.prepare("SELECT record, path FROM photos ORDER BY rowid") catch null;
+    return self.prepare(
+        \\SELECT CASE WHEN rendering IS NULL THEN record
+        \\  ELSE json_set(record,'$.rendering',json(rendering)) END, path
+        \\FROM photos ORDER BY rowid
+    ) catch null;
 }
 
 pub export fn sg_catalogue_photo_matches(rows: *Rows, key: [*:0]const u8) bool {
@@ -271,8 +287,8 @@ pub export fn sg_catalogue_rows_close(rows: ?*Rows) void {
 
 pub export fn sg_catalogue_begin_photos(self: *Catalogue) i32 {
     return status(self.begin(
-        \\INSERT INTO photos(path,record) VALUES(?,?)
-        \\ON CONFLICT(path) DO UPDATE SET record=excluded.record
+        \\INSERT INTO photos(path,record,rendering) VALUES(?1,?2,json_extract(?2,'$.rendering'))
+        \\ON CONFLICT(path) DO UPDATE SET record=excluded.record, rendering=excluded.rendering
     ));
 }
 
@@ -357,11 +373,11 @@ test "records round trip in insertion order and updates keep their place" {
     defer sg_catalogue_close(self);
     try expectRecords(sg_catalogue_query_filters(self), self, &.{});
     try testing.expectEqual(0, sg_catalogue_begin_photos(self));
-    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", "one"));
-    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/a", "two"));
-    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", "caf\u{e9}"));
+    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", "\"one\""));
+    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/a", "\"two\""));
+    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", "\"caf\u{e9}\""));
     try testing.expectEqual(0, sg_catalogue_commit(self));
-    try expectRecords(sg_catalogue_query_photos(self), self, &.{ "caf\u{e9}", "two" });
+    try expectRecords(sg_catalogue_query_photos(self), self, &.{ "\"caf\u{e9}\"", "\"two\"" });
     for ([_][*:0]const u8{ "[]", "[1]" }) |value| {
         try testing.expectEqual(0, sg_catalogue_begin_filters(self));
         try testing.expectEqual(0, sg_catalogue_put_filters(self, value));
@@ -421,7 +437,7 @@ test "cancelled and failed folder writes roll back the photo moves too" {
     const before = "[\"file:///old/\"]";
     const after = "[\"file:///new/\"]";
     try testing.expectEqual(0, sg_catalogue_save_tracked_folders(self, before));
-    try self.exec("INSERT INTO photos VALUES('/old/a','{\"url\":\"old\"}')");
+    try self.exec("INSERT INTO photos(path,record) VALUES('/old/a','{\"url\":\"old\"}')");
     for ([_]bool{ false, true }) |reject| {
         if (reject) try self.exec(
             \\CREATE TRIGGER reject_update BEFORE UPDATE ON catalogue_metadata
@@ -447,9 +463,9 @@ test "cancelled and failed folder writes roll back the photo moves too" {
 test "rollback discards the write, keeps the message and allows another write" {
     const self = try testOpen(":memory:", false, true);
     defer sg_catalogue_close(self);
-    try testing.expectEqual(-1, sg_catalogue_put_photo(self, "/a", "one"));
+    try testing.expectEqual(-1, sg_catalogue_put_photo(self, "/a", "\"one\""));
     try testing.expectEqual(0, sg_catalogue_begin_photos(self));
-    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/a", "one"));
+    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/a", "\"one\""));
     // The photo statement has no record bound, which the schema rejects.
     try testing.expectEqual(-1, sg_catalogue_put_filters(self, "/b"));
     sg_catalogue_rollback(self);
@@ -457,9 +473,9 @@ test "rollback discards the write, keeps the message and allows another write" {
     try expectMessage("NOT NULL constraint failed: photos.record", self);
     try expectRecords(sg_catalogue_query_photos(self), self, &.{});
     try testing.expectEqual(0, sg_catalogue_begin_photos(self));
-    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/a", "two"));
+    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/a", "\"two\""));
     try testing.expectEqual(0, sg_catalogue_commit(self));
-    try expectRecords(sg_catalogue_query_photos(self), self, &.{"two"});
+    try expectRecords(sg_catalogue_query_photos(self), self, &.{"\"two\""});
 }
 
 test "backup snapshots committed WAL rows, preserves unknown data and opens as a project" {
@@ -473,7 +489,7 @@ test "backup snapshots committed WAL rows, preserves unknown data and opens as a
     defer sg_catalogue_close(live);
     try live.exec(
         \\PRAGMA journal_mode=WAL;
-        \\INSERT INTO photos VALUES('/offline','{"extra":true}');
+        \\INSERT INTO photos(path,record) VALUES('/offline','{"extra":true}');
         \\INSERT INTO saved_filters VALUES(1,'[1]');
         \\INSERT INTO catalogue_metadata VALUES('future','other');
         \\CREATE TABLE future(data BLOB);
@@ -483,7 +499,7 @@ test "backup snapshots committed WAL rows, preserves unknown data and opens as a
     const folders = "[\"file:///offline/\"]";
     try testing.expectEqual(0, sg_catalogue_save_tracked_folders(live, folders));
     try testing.expectEqual(0, sg_catalogue_begin_photos(live));
-    try testing.expectEqual(0, sg_catalogue_put_photo(live, "/offline", "unfinished"));
+    try testing.expectEqual(0, sg_catalogue_put_photo(live, "/offline", "\"unfinished\""));
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "copy", .data = "" });
     try testing.expectEqual(0, sg_catalogue_backup(source, true, copy));
     try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "copy-wal", .{}));
@@ -496,7 +512,7 @@ test "backup snapshots committed WAL rows, preserves unknown data and opens as a
     try testing.expect(scalarEquals(restored.db, "SELECT hex(data) FROM future", "1234"));
     try testing.expect(scalarEquals(restored.db, "PRAGMA journal_mode", "delete"));
     try testing.expectEqual(0, sg_catalogue_commit(live));
-    try expectRecords(sg_catalogue_query_photos(live), live, &.{"unfinished"});
+    try expectRecords(sg_catalogue_query_photos(live), live, &.{"\"unfinished\""});
     try testing.expectEqual(-1, sg_catalogue_backup(source, true, copy));
     try expectRecords(sg_catalogue_query_photos(restored), restored, &.{"{\"extra\":true}"});
 }
@@ -510,7 +526,7 @@ test "backup upgrades only the copy of a default catalogue without settings tabl
     defer testing.allocator.free(copy);
     const live = try testOpen(source, false, true);
     defer sg_catalogue_close(live);
-    try live.exec("DROP TABLE saved_filters; DROP TABLE catalogue_metadata; INSERT INTO photos VALUES('/b','two'),('/a','one')");
+    try live.exec("DROP TABLE saved_filters; DROP TABLE catalogue_metadata; INSERT INTO photos(path,record) VALUES('/b','\"two\"'),('/a','\"one\"')");
     try testing.expectEqual(-1, sg_catalogue_backup(source, false, copy));
     try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "copy", .{}));
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "copy", .data = "x" });
@@ -523,7 +539,7 @@ test "backup upgrades only the copy of a default catalogue without settings tabl
     try testing.expect(scalarEquals(live.db, "SELECT count(*) FROM sqlite_schema WHERE name IN ('saved_filters','catalogue_metadata')", "0"));
     const restored = try testOpen(copy, true, false);
     defer sg_catalogue_close(restored);
-    try expectRecords(sg_catalogue_query_photos(restored), restored, &.{ "two", "one" });
+    try expectRecords(sg_catalogue_query_photos(restored), restored, &.{ "\"two\"", "\"one\"" });
     try expectRecords(sg_catalogue_query_filters(restored), restored, &.{});
     try expectRecords(sg_catalogue_query_tracked_folders(restored), restored, &.{});
 }
@@ -564,7 +580,7 @@ test "a commit from another connection blocks later writes" {
     const second = try testOpen(path, true, false);
     defer sg_catalogue_close(second);
     // A connection's own commits never block it.
-    for ([_][*:0]const u8{ "one", "two" }) |value| {
+    for ([_][*:0]const u8{ "\"one\"", "\"two\"" }) |value| {
         try testing.expectEqual(0, sg_catalogue_begin_photos(second));
         try testing.expectEqual(0, sg_catalogue_put_photo(second, "/a", value));
         try testing.expectEqual(0, sg_catalogue_commit(second));
@@ -578,7 +594,7 @@ test "a commit from another connection blocks later writes" {
     // The rejected write released its lock.
     try testing.expectEqual(0, sg_catalogue_begin_filters(second));
     sg_catalogue_rollback(second);
-    try expectRecords(sg_catalogue_query_photos(first), first, &.{"two"});
+    try expectRecords(sg_catalogue_query_photos(first), first, &.{"\"two\""});
 }
 
 test "opening a project never creates or modifies another file" {
@@ -602,4 +618,40 @@ test "opening a project never creates or modifies another file" {
     try expectMessage("Choose a writable Silvergrain project.", handle);
     sg_catalogue_close(handle);
     try testing.expectEqual(c.SQLITE_ERROR, c.sqlite3_exec(db, "SELECT 1 FROM saved_filters", null, null, null));
+}
+
+test "an older build saves a photo without losing its rendering version or earlier edits" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testPath(&tmp, "older");
+    defer testing.allocator.free(path);
+    // Both statements are what builds before the rendering column run.
+    const older_schema = "PRAGMA application_id=1397183054; CREATE TABLE photos(path TEXT PRIMARY KEY, record TEXT NOT NULL);";
+    const older_save = "INSERT INTO photos(path,record) VALUES('/b','{\"rating\":5}') ON CONFLICT(path) DO UPDATE SET record=excluded.record";
+    const untouched = "{ \"z\":1.50, \"a\":1e1 }";
+    var db: ?*c.sqlite3 = null;
+    defer _ = c.sqlite3_close(db);
+    try testing.expectEqual(c.SQLITE_OK, c.sqlite3_open(path.ptr, &db));
+    try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, older_schema ++ "INSERT INTO photos VALUES('/a','" ++ untouched ++ "')", null, null, null));
+
+    const newer = "{\"rating\":1,\"rendering\":{\"version\":2,\"earlier\":[{\"version\":1}]}}";
+    {
+        const self = try testOpen(path, true, false);
+        defer sg_catalogue_close(self);
+        try testing.expect(scalarEquals(self.db, "SELECT record FROM photos WHERE rendering IS NULL", untouched));
+        try expectRecords(sg_catalogue_query_photos(self), self, &.{untouched});
+        try testing.expectEqual(0, sg_catalogue_begin_photos(self));
+        try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", newer));
+        try testing.expectEqual(0, sg_catalogue_commit(self));
+        try expectRecords(sg_catalogue_query_photos(self), self, &.{ untouched, newer });
+    }
+    try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, older_save, null, null, null));
+    const self = try testOpen(path, true, false);
+    defer sg_catalogue_close(self);
+    try expectRecords(sg_catalogue_query_photos(self), self, &.{ untouched, "{\"rating\":5,\"rendering\":{\"version\":2,\"earlier\":[{\"version\":1}]}}" });
+    // Going back to a record without a version clears the copy too.
+    try testing.expectEqual(0, sg_catalogue_begin_photos(self));
+    try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", "{}"));
+    try testing.expectEqual(0, sg_catalogue_commit(self));
+    try expectRecords(sg_catalogue_query_photos(self), self, &.{ untouched, "{}" });
 }

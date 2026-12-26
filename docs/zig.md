@@ -5,9 +5,20 @@ Zig is the default for new application logic. Keep platform services behind a na
 ## Current boundary
 
 - [build.zig](../build.zig) builds the engine and the [executable entry point](../Zig/main.zig) for Apple Silicon, targeting macOS 14 with M1 instructions and runtime safety checks. SwiftPM builds a static host and the developer tools. The app, tools and checks use the same Zig object.
-- [Portable Zig](../Zig/portable.zig) handles workspace transitions, layout, selection, shortcuts, slider gestures, capture times, histogram bins, focus, colour tables, curves and render planning. It builds without Apple frameworks. [SQLite](../Zig/catalogue.zig) owns the schema, queries, transactions and writer checks. Swift still encodes the existing JSON records.
+- [Portable Zig](../Zig/portable.zig) handles workspace transitions, layout, selection, shortcuts, slider gestures, capture times, histogram bins, focus, colour tables, curves and render planning. It builds without Apple frameworks. [SQLite](../Zig/catalogue.zig) owns the schema, queries, transactions and writer checks. Swift still encodes the existing JSON records. Zig also copies each photo’s `rendering` value into its own column.
 - [Develop sliders](../Sources/Silvergrain/DevelopSlider.swift) use Zig geometry and a [Metal shader](../Zig/slider.metal). Objective-C returns the rendered pixels asynchronously. SwiftUI shows the same geometry while waiting and on machines without Metal. This path still copies a small texture for each changed control.
 - SwiftUI and AppKit own the event loop, views, text, accessibility and native dialogs. Swift still owns projects, photo records, history, jobs and parts of the processing pipeline. Apple frameworks provide RAW decoding, colour management, Vision, Core Image and GPU execution. See the [remaining migration](https://github.com/paulbalaji/silvergrain/issues/64). Keep imaging research and experiments separate in Neuro.
+
+## Rendering versions
+
+[Rendering.swift](../Sources/Grain/Rendering.swift) numbers each renderer. Version 1 is Apple RAW with Core Image. Photos without a saved version use version 1. Imports save the current version, and import, Develop and export all follow the version of the photo.
+
+- **Add a renderer.** Give it the next number, add that number to `Rendering.drawable` and choose the path from `photo.renderingVersion`. Change `Rendering.current` to make it the default for imports. Never reuse a number.
+- **Update a photo.** `Library.updateRendering` saves the finished preview, keeps the old edits and changes the version in one Undo step. It stops if the original is needed and offline. `Photo.restoreEarlierRendering` brings the old edits back after a relaunch. Neither has a menu command yet.
+- **Delete a renderer.** Take its number out of `drawable`. Its photos then show the preview saved at the update. Photos that were never updated show their last preview without edits, and say so. They cannot be exported until they are updated. To keep edited previews of those photos, run `Imaging.keepPreview` on them in a release that still has the old renderer.
+- **Name a preview.** `PreviewKey` is the only source of names for saved previews and frames in memory. It combines the original’s hash, version, decoder, profile and lens correction. The decoder is the macOS build for RAW files. The profile is a hash of the file contents. Files from before this scheme have no macOS build, so they count as out of date.
+
+An older build ignores the version and drops it from the JSON when it saves a photo. It does not touch the `rendering` column, so the version and old edits return when a newer build opens the catalogue. The older build draws updated photos with its own renderer. A virtual copy made there starts at version 1.
 
 ## Verify
 

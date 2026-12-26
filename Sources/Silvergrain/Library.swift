@@ -440,6 +440,22 @@ final class Library {
         }
     }
 
+    // Moves photos to a newer version in one undoable step. The old edits stay
+    // in the catalogue, and their last preview stays on disk.
+    func updateRendering(_ targets: Set<String>, to version: Int = Rendering.current) async throws {
+        let before = photos.filter { targets.contains($0.id) && $0.renderingVersion < version }
+        for photo in before {
+            try Task.checkCancellation()
+            try await viewer.keepPreview(photo)
+        }
+        try Task.checkCancellation()
+        let kept = Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0) })
+        guard draft == nil, photos.allSatisfy({ kept[$0.id] == nil || kept[$0.id]?.edits == $0.edits }) else {
+            throw Failure("The edits changed. Try again.")
+        }
+        change(Set(kept.keys)) { $0.updateRendering(to: version) }
+    }
+
     func resetBasic(_ group: BasicGroup) {
         guard develop, draft == nil, let photo = active else { return }
         let sync = sg_sync_selection(workspace, selected.contains(photo.id))

@@ -400,7 +400,7 @@ extension Checks {
 
     // A small uncompressed Bayer gradient. Core Image can decode it, but the
     // camera readers reject its layout.
-    private static func syntheticDNG(model: String, at url: URL) throws {
+    static func syntheticDNG(model: String, at url: URL) throws {
         let width = 768, height = 512
         func le<T: FixedWidthInteger>(_ values: [T]) -> Data { values.reduce(into: Data()) { data, value in
             withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }

@@ -137,6 +137,8 @@ package struct Photo: Identifiable, Codable, Sendable {
             }
         }
     }
+    // Nil in catalogues from before versions existed. Read renderingVersion.
+    package internal(set) var rendering: Rendering?
     package var flag = Flag.none
     package var rating = 0
     package var photographer = ""
@@ -210,7 +212,8 @@ package final class Catalogue {
     private init(file: URL, cache: URL, project: Bool, create: Bool) throws {
         self.file = file
         projectURL = project ? file : nil
-        // Shared disposable previews are keyed by original digest and lens mode, never by edits.
+        // Projects share these previews. PreviewKey names each file. Never delete them here:
+        // for an offline original they may be the only picture left.
         previews = cache.appending(path: "Previews")
         try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
         var handle: OpaquePointer?

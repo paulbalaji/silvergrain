@@ -68,7 +68,7 @@ extension Checks {
         let regenerated = try await engine.preview(photo, edge: 300)
         try expect(regenerated.width == 300, "matching original can regenerate a missing preview")
 
-        try manager.removeItem(at: cache.appending(path: "\(photo.digest)-0.jpg"))
+        try manager.removeItem(at: cache.appending(path: previewFile(photo, "0")))
         var cropped = photo
         guard let framing = CropFraming(rect: [0.25, 0.25, 0.75, 0.75], angle: 0) else {
             throw Failure("Invalid preview crop fixture.")
@@ -92,7 +92,7 @@ extension Checks {
             for name in ["medium.CR2", "small.CR2"] {
                 let original = try await engine.ingest(samples.appending(path: name))
                 try checkDetailSupport(original, folder: folder)
-                let proxy = cache.appending(path: "\(original.digest)-edge-1.jpg")
+                let proxy = cache.appending(path: previewFile(original, "edge-1"))
                 try expect(manager.fileExists(atPath: proxy.path), "reduced CR2 uses a fresh proxy for \(name)")
                 let preview = try await engine.preview(original, edge: 2048)
                 let full = try await rawReference(engine: engine, photo: original, edge: 2048)
@@ -109,6 +109,11 @@ extension Checks {
             guard path.hasPrefix("/") else { throw Failure("Use an absolute synthetic DNG path.") }
             try await rawPreviewChecks(input: URL(fileURLWithPath: path), folder: folder)
         }
+    }
+
+    static func previewFile(_ photo: Photo, _ picture: String, decoder: String? = nil) -> String {
+        PreviewKey(digest: photo.digest, version: photo.renderingVersion,
+                   decoder: decoder ?? (photo.isRaw ? PreviewKey.macOSBuild : "image"), picture: picture).file!
     }
 
     private static func offlineLensChecks(photo: Photo, bytes: Data, folder: URL) async throws {
@@ -460,7 +465,7 @@ extension Checks {
         let broken = folder.appending(path: "BrokenGrid")
         try manager.createDirectory(at: broken, withIntermediateDirectories: false)
         let grid = Imaging(previews: broken)
-        let damaged = broken.appending(path: "\(neutral.digest)-1.jpg")
+        let damaged = broken.appending(path: previewFile(neutral, "1"))
         try Data().write(to: damaged)
         try await expectError("a damaged grid preview needs the original") {
             _ = try await grid.preview(neutral, edge: 640)
@@ -516,18 +521,18 @@ extension Checks {
         try expect(try proxies() == initial, "reconnecting preserves the neutral RAW proxy")
         let regenerated = try await borrowed.preview(lensOff, edge: 640)
         try expect(borrowed.cachedPreview(lensOff, edge: 640) === regenerated &&
-                   manager.fileExists(atPath: cache.appending(path: "\(neutral.digest)-0.jpg").path),
+                   manager.fileExists(atPath: cache.appending(path: previewFile(neutral, "0")).path),
                    "reconnected RAW regenerates a matching lens-off proxy")
         let updated = try await optics.preview(migrated, edge: 640)
         try expect(optics.cachedPreview(migrated, edge: 640) === updated &&
-                   manager.fileExists(atPath: cache.appending(path: "\(migrated.digest)-optics.jpg").path),
+                   manager.fileExists(atPath: cache.appending(path: previewFile(migrated, "optics")).path),
                    "reconnected Q3 regenerates its corrected preview under a separate key")
 
         // Only the previous lens-corrected proxy is available offline.
         let nikon = try cameraRecord(neutral, camera: "NIKON ZR", url: folder.appending(path: "Offline.NEF"))
         let previous = folder.appending(path: "Previous")
         try manager.createDirectory(at: previous, withIntermediateDirectories: false)
-        let key = "\(nikon.digest)-optics.jpg"
+        let key = previewFile(nikon, "optics")
         try manager.copyItem(at: cache.appending(path: key), to: previous.appending(path: key))
         let disconnected = Imaging(previews: previous)
         let tile = try await disconnected.preview(nikon, edge: 640)

@@ -182,9 +182,6 @@ extension Imaging {
         let camera = tiff[kCGImagePropertyTIFFModel] as? String ?? ""
         let width = properties[kCGImagePropertyPixelWidth] as? Int ?? image.width
         let height = properties[kCGImagePropertyPixelHeight] as? Int ?? image.height
-        let revision = Photo.proxyRevision(camera, input, size: CGSize(width: width, height: height), lens: true)
-        let file = cache(digest, lens: true, revision: revision)
-        try jpeg(image, quality: 0.94).write(to: file, options: .atomic)
 
         let url: URL
         if let folder {
@@ -199,6 +196,10 @@ extension Imaging {
                      settings: settings.joined(separator: "  ·  "), tags: tags, focus: sharpness,
                      correctable: Self.supportsLensCorrection(input))
         photo.exif = metadata
+        photo.rendering = Rendering()
+        if let file = file(neutralKey(photo, lens: true)) {
+            try jpeg(image, quality: 0.94).write(to: file, options: .atomic)
+        }
         // Ingest has already verified the original and any destination copy.
         photo.requiresLensWarp = Self.requiredLensWarp(url, expected: nil)
         if photo.format == "NEF", photo.requiresLensWarp != nil { photo.nefWarpChecked = true }
