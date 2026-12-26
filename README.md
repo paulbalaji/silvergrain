@@ -172,6 +172,6 @@ There is no video support. The [Lightroom comparison](docs/lightroom-coverage.md
 
 ## Technical documentation
 
-[App structure, data and tests](docs/zig.md) · [Compare with Lightroom](docs/lightroom-rendering.md#compare-with-lightroom-locally) · [Reference tests](docs/reference-rendering.md) · [RAW renderers](docs/raw-profiles.md) · [Screenshots and website](docs/screenshots.md)
+[App structure, data and tests](docs/zig.md) · [Compare with Lightroom](docs/lightroom-rendering.md#compare-with-lightroom-locally) · [Reference tests](docs/reference-rendering.md) · [RAW renderers](docs/raw-profiles.md) · [Apple silicon](docs/apple-silicon.md) · [Screenshots and website](docs/screenshots.md)
 
 [Issues](https://github.com/paulbalaji/silvergrain/issues) · [MIT licence](LICENSE)
