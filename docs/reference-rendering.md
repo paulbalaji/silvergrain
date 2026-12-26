@@ -478,6 +478,70 @@ This predicts q of 1.71986 and 1.58886 EV against 1.72237 and 1.54955 EV from Co
 
 The estimate has limits. On the original seven photos, using each camera’s own crop and black level, the largest pivot error was 0.334 EV on the α7 IV. On the two additional R6s, we simulated the power curve on archived app resets. We applied it to Standard in linear sRGB and added the resulting luminance change to the Monochrome reset. This beat holding zero on signed response RMS for all 12 registered edits. The +75 edits still failed the old build’s registration check. Across 2,296,224 sites, pooled RMS fell from 4.146 to 2.859 L\*, but mean output ΔE00 rose from 11.009 to 11.288. The app reset was already 13.7 L\* too bright. Check absolute output alongside the signed change.
 
+#### Does image size change the Contrast pivot?
+
+We saw a change between 2016 and 2048 pixels per side on synthetic
+Leica Q3 mosaics. To reproduce it, use a Q3 DNG for camera identity
+and the two calibration matrices and illuminants. The generator reads
+no source pixels, serial number or presets. Choose a new output directory.
+
+```sh
+.build/metrics-env/bin/python Scripts/contrast_scale.py "$q3" .build/contrast-scale
+```
+
+Import each of the four six-file batches separately into SilvergrainReference in
+filename order. Use Adobe Standard v2, As Shot (5450, +14), SDR at 0 EV.
+Export Adobe Color at zero, Adobe Monochrome at zero and Monochrome at
+Contrast −100 twice each. Use full-size ProPhoto RGB16. In Classic 16.1
+build 202612111216, process 15.4, all 72 repeat pairs matched exactly.
+
+Estimate q from the Monochrome equation above using each file’s own
+reset. Minimize RMS error in D50 L\* over the 196 neutral patch centers.
+For a crop of width w and height h these are x = (i + 1.5)w/16 and
+y = (j + 1.5)h/16 for i and j from 0 through 13. Keep the Color repeats
+separate. The dark squares are 16 × 16 sensor sites on a 64-site lattice
+in the upper margin. Coordinates start at zero in the default crop.
+
+| Phase batch | q at (16, 16) | q at (20, 20) | q at (24, 24) |
+| --- | ---: | ---: | ---: |
+| 1024 × 1024, one row | 1.06709 | 0.88033 | 1.06710 |
+| 2048 × 2048, two rows | 1.08973 | 2.08636 | 2.54418 |
+
+Both sizes devote 1/256 of the crop to black squares. Moving the
+first square eight sites on both axes changed q by less than 0.00002 EV
+on the smaller chart and by 1.45445 EV on the larger one. A fixed
+eight-pixel grid cannot explain both.
+
+The other three batches use a single row starting at (24, 24).
+In the steps batch q stayed between 1.054 and 1.065 EV at 1280, 1536,
+1792, 1920 and 2016 pixels per side. It reached 2.52910 EV at 2176.
+
+The five registered rectangles all fell between 2.532 and 2.545 EV,
+including both orientations of 2048 × 1024 and 2304 × 1920, plus
+3072 × 1280. This supports a change with the longer edge. The 2048 × 1024 pair
+has fewer pixels than the 2016 × 2016 square and the same short
+edge as the 1024 × 1024 square. Exclude 4096 × 1024 because seven of
+its 18 registration tiles failed. The default grid passed all 378 tiles
+on the other 17 files in these three batches.
+
+The longside batch repeated the test on either side of two boundaries.
+All 108 registration tiles passed. The change also appears in portrait
+orientation. The last pair changes height by 64 sites, the others
+change width by 32.
+
+| Default crop | q (EV) | Larger crop | q (EV) | Change (EV) |
+| --- | ---: | --- | ---: | ---: |
+| 2016 × 1280 | 1.06329 | 2048 × 1280 | 2.54218 | +1.47889 |
+| 4064 × 1664 | 2.52255 | 4096 × 1664 | 2.82780 | +0.30524 |
+| 1664 × 4064 | 2.51863 | 1664 × 4128 | 2.81662 | +0.29800 |
+
+This result does not establish a sampling rule for photographs.
+On seven public files, switching the green average from 8 × 8 to
+16 × 16 increased mean absolute q error from 0.0499 to 0.0539 EV.
+Both estimates substituted the highest white-balanced channel mean
+when the green mean reached sensor white. On four additional R6 files
+the error fell from 0.0312 to 0.0185 EV.
+
 #### Moving a dark strip through the crop
 
 The green average misses two effects on a synthetic GR III mosaic. Position within an eight-pixel period matters on both axes. The two green positions in an RGGB cell also give different results.

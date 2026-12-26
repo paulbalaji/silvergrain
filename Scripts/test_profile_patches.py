@@ -9,8 +9,9 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import profile_patches as patches, warp_controls
+    from . import contrast_scale, profile_patches as patches, warp_controls
 else:
+    import contrast_scale
     import profile_patches as patches
     import warp_controls
 
@@ -29,6 +30,55 @@ class PatchTests(unittest.TestCase):
                 (50735, "s", 0, "Private serial")]
         tifffile.imwrite(self.source, np.zeros((2, 2), np.uint16), metadata=None,
                          extratags=[(*t, False) for t in tags])
+
+    def test_contrast_scale_changes_only_crop_and_dark_squares(self):
+        root = self.root / "controls"
+        original = self.source.read_bytes()
+        contrast_scale.generate(root, self.source)
+        self.assertEqual(self.source.read_bytes(), original)
+        with self.assertRaises(FileExistsError):
+            contrast_scale.generate(root, self.source)
+
+        grid = None
+        expected = {
+            "phase": [(1024, 1024), (2048, 2048)],
+            "steps": [(n, n) for n in (1280, 1536, 1792, 1920, 2016, 2176)],
+            "longside": [(2016, 1280), (2048, 1280), (4064, 1664),
+                         (4096, 1664), (1664, 4064), (1664, 4128)],
+            "rectangles": [(2048, 1024), (1024, 2048), (2304, 1920),
+                           (1920, 2304), (3072, 1280), (4096, 1024)],
+        }
+        for batch, shapes in expected.items():
+            files = sorted((root / batch).glob("*.dng"))
+            self.assertEqual(len(files), 6)
+            for i, path in enumerate(files):
+                self.assertEqual(path.name, f"Frame{i+1:03d}.dng")
+                if batch == "phase":
+                    w, h = shapes[i//3]
+                    start, rows = 16 + 4*(i%3), 1 + i//3
+                else:
+                    w, h = shapes[i]
+                    start, rows = 24, 1
+                with tifffile.TiffFile(path) as dng:
+                    page = dng.pages[0]
+                    self.assertEqual(page.shape, (h+8, w+16))
+                    self.assertEqual(page.tags[50719].value, (4, 4))
+                    self.assertEqual(page.tags[50720].value, (w, h))
+                    self.assertNotIn(50735, page.tags)
+                    crop = page.asarray()[4:4+h, 4:4+w]
+                y, x = np.nonzero(crop == 512)
+                self.assertEqual(len(y), rows * (w//64) * 16**2)
+                self.assertTrue(np.all(y < h//16))
+                self.assertTrue(np.all((y-start) % 64 < 16))
+                self.assertTrue(np.all((x-start) % 64 < 16))
+                dy, dx = h//16, w//16
+                centers = crop[dy:15*dy, dx:15*dx].reshape(14, dy, 14, dx)
+                cy, cx = 2*(dy//4), 2*(dx//4)  # Start on red even when a patch is 126 pixels wide.
+                samples = centers[:, cy:cy+2, :, cx:cx+2]
+                if grid is None:
+                    grid = samples.copy()
+                    self.assertEqual(len(np.unique(grid[:, 0, :, 1])), 196)
+                np.testing.assert_array_equal(samples, grid)
 
     def test_camera_tags_and_synthetic_rggb(self):
         original = self.source.read_bytes()
