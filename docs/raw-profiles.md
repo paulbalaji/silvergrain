@@ -566,6 +566,28 @@ contained no samples in that range. This checks the exported codes
 only. Requantising a Q3 Adobe Color render increased false colour
 transitions on a high ISO sample, so we kept the RGB16 writer unchanged.
 
+We extended this check across the full RGB16 range in Lightroom
+Classic 16.1, process 15.4. For each curve, evaluate all 65,536 linear
+inputs `i/65535`, multiply by 65,535 and round to the nearest integer.
+Count individual channel samples outside that set of codes. We used
+full-size ProPhoto RGB16 exports of 23 public GR III frames with
+controlled Adobe Standard and Adobe Color at 0 and +1 EV. Each of the
+four groups of 23 exports contained the same 51,566 distinct codes.
+
+| Encoding curve | Samples outside the set (of 6,624,000,000) |
+|---|---:|
+| Inverse ICC transfer curve `x^(256/461)` | 2,751,403,384 |
+| `x^(1/1.8)` | 90,939,735 |
+| `x^(1/1.8)` with the cubic shadow segment | 3,585,873 |
+
+The cubic model missed 24 distinct codes and predicted 24 others,
+each one level away. We repeated the four settings on one public
+frame from each of the other six required cameras. All 2,743,400,448
+channel samples fell in the observed GR III set, including 1,434,641
+outside the cubic model. Every code above 31,212 occurred in the GR III
+exports. A histogram alone cannot identify the linear input for each
+output or establish pixel accuracy.
+
 The tone-only profile gives a separate estimate of the slope at black.
 Use the 233 patches with all three identity indices below 64. Fit the
 tone-only indices against the identity indices through the origin with
