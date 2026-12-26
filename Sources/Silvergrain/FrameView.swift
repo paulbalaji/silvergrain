@@ -59,6 +59,11 @@ struct FrameView: View {
         let error = retry ? nil : failed?.reason
         let task = retry ? Work.retry(request, originalRevision) : work(request, ready: ready != nil)
 
+        #if TIMING
+        let input = WindowTiming.input
+        let _ = WindowTiming.frame(image, edge: edge, photo: photo.id, current: ready != nil,
+                                   complete: ready != nil || retained != nil, input: input)
+        #endif
         // Attach the render task to a stable parent, not the changing children.
         ZStack {
             if let image {
@@ -101,6 +106,14 @@ struct FrameView: View {
         .task(id: task, priority: edge == 2048 ? .userInitiated : .medium) {
             guard error == nil, rendered?.request != request else { return }
             loading = nil
+            #if TIMING
+            let requested = CACurrentMediaTime()
+            defer {
+                if ready == nil, let area = WindowTiming.area(edge) {
+                    WindowTiming.waited(area, requested, CACurrentMediaTime(), !Task.isCancelled)
+                }
+            }
+            #endif
             do {
                 let result: CGImage
                 if let ready { result = ready }
@@ -112,6 +125,9 @@ struct FrameView: View {
                     result = try await engine.preview(photo, edge: edge, original: before)
                 }
                 try Task.checkCancellation()
+                #if TIMING
+                if ready == nil { WindowTiming.rendered(result, edge: edge, input: input, requested: requested) }
+                #endif
                 failure = nil
                 rendered = (request, result)
             } catch {

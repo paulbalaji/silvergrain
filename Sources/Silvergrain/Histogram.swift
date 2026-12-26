@@ -13,6 +13,9 @@ struct Histogram: View {
         let key = HistogramKey(url: photo.url, originalRevision: photo.retryPreviewOnReconnect(edge: 512) ? lib.originalRevision : 0,
                                digest: photo.digest, edits: photo.edits)
         let plot = plotted?.key.digest == key.digest ? plotted?.plot : nil
+        #if TIMING
+        let input = WindowTiming.input
+        #endif
         Canvas { context, size in
             if !curveBackground {
                 for part in 1...3 {
@@ -21,6 +24,9 @@ struct Histogram: View {
                 }
             }
             guard let plot else { return }
+            #if TIMING
+            if !curveBackground { WindowTiming.drewHistogram() }
+            #endif
             // Leave room inside the inspector border for distinct 0 and 255 bars.
             let inset: CGFloat = curveBackground ? 0 : 1
             let width = size.width - inset * 2
@@ -67,9 +73,16 @@ struct Histogram: View {
         .task(id: key, priority: .utility) {
             failed = nil
             if plotted?.key == key { return }
+            #if TIMING
+            let requested = CACurrentMediaTime()
+            defer { WindowTiming.waited(.histogram, requested, CACurrentMediaTime(), !Task.isCancelled) }
+            #endif
             do {
                 let result = try await HistogramCache.shared.channels(for: photo, key: key, viewer: lib.viewer, editing: plot != nil)
                 try Task.checkCancellation()
+                #if TIMING
+                if !curveBackground { WindowTiming.plotted(photo: photo.id, input: input, requested: requested) }
+                #endif
                 plotted = (key, result)
             } catch {
                 if !Task.isCancelled { failed = key; plotted = nil }

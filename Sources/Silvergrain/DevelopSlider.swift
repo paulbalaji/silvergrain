@@ -126,6 +126,9 @@ struct DevelopSlider: View {
                     Color.clear
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
+                #if TIMING
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTiming.sliders[title] = $0 }
+                #endif
                 .contentShape(Rectangle())
                 .gesture(slide(width: geo.size.width))
                 .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })

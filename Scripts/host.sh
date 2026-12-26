@@ -6,6 +6,11 @@ action=$1
 engine=$2
 shift 2
 build=(swift build -c release)
+if [[ $action == timing ]]; then
+    # The hooks need a compile flag. Keep these objects away from the app's.
+    export SILVERGRAIN_TIMING=1
+    build+=(--scratch-path .build/timing)
+fi
 bin=$("${build[@]}" --show-bin-path)
 tool() {
     local name=$1
@@ -23,6 +28,7 @@ case "$action" in
     render) tool RenderPairs "$@"; exit ;;
     bench) tool KernelBench "$@"; exit ;;
     workflow) tool WorkflowBench "$@"; exit ;;
+    timing) tool WindowBench "$@"; exit ;;
     app) ;;
     *) exit 2 ;;
 esac
