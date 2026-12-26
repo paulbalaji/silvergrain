@@ -10381,6 +10381,104 @@ both import pair modes. Regenerate offline replay inputs together.
 Monochrome, neutral without a Look and high ISO use their existing
 interpolation.
 
+### Measure the Q3 import response offline
+
+[This diagnostic](../Scripts/q3_response.py) measures how much of the
+remaining error can be predicted from two current Silvergrain renders.
+It fits in memory and prints one JSON record per evaluation. No output
+TIFF or fitted weights are saved. The app stays unchanged.
+
+Use public 60 MP Leica Q3 DNGs at ISO 100 to 500. For each exposure
+put four upright ProPhoto RGB16 TIFFs in its own folder under
+`.build/q3`. Supply the local Adobe Standard v2 DCP and Adobe Color
+Look to both Silvergrain commands. Use As Shot white balance and 0 EV.
+
+| File | Producer |
+| --- | --- |
+| `color.tif` | [Silvergrain controlled Color](#render-a-q3-sdr-comparison) with `--q3-sdr` |
+| `import.tif` | [Silvergrain untouched import](#compare-a-q3-untouched-import) with `--q3-import` |
+| `imported.tif` | Lightroom Classic untouched Adobe Color import |
+| `repeat.tif` | Second independent Lightroom export of that import |
+
+Check the source DNG, profile and settings when preparing the files.
+The tool checks size, registration and exact repeat pixels. It cannot
+identify a camera or an export's producer from the TIFF alone.
+Keep the originals, exports and profiles local.
+
+Use the two public Photography Blog files in this order. The first
+column uses the labels in the [Q3 detail comparison](#compare-native-q3-import-detail).
+
+| Frame | Original DNG SHA-256 |
+| --- | --- |
+| D | `615aa02c1c06b2c176f3f06dc52cbdc656fc8fc502a4078ff5e8a6227a765950` |
+| E | `ae4003939ea3db2ae03451b42715a1a8db7452f9deb285cb8ea8c2a8202006cd` |
+
+```sh
+py=.build/metrics-env/bin/python
+set --
+for name in D E Q4 Q5; do
+  dir=".build/q3/$name"
+  case "$name" in
+    D|E) mode=--fit ;;
+    *) mode=--evaluate ;;
+  esac
+  set -- "$@" "$mode" "$dir/color.tif" "$dir/import.tif" "$dir/imported.tif" "$dir/repeat.tif"
+done
+VECLIB_MAXIMUM_THREADS=1 "$py" -m Scripts.q3_response "$@"
+```
+
+We used NumPy 2.0.2. Each record includes the ordered SHA-256 hashes of the
+native import pixels used for fitting and the hash of the evaluated
+import. A different pixel hash alone cannot establish a new exposure.
+
+The model trains on 273 blocks from each calibration frame. It reads
+the central colour, local contrast and derivatives of the import and
+the difference between the import and controlled Color. It predicts
+a D50 Lab change. Prediction reads only Silvergrain pixels. The two
+Lightroom exports provide a checked training target or evaluation pair.
+
+A 3×3 lightness variance of `v` in controlled Color scales the change
+by `v / (8 + v)`. A separable `[1 2 1] / 4` blur smooths the chroma
+change. Each lightness correction is bounded by the largest absolute
+lightness difference between the two renders in the 3×3 neighbourhood.
+Chroma uses the largest length of the corresponding `a*` and `b*` difference
+vector. The bounds kept synthetic grey steps neutral. The output retains
+the original pixel if any channel of the native or predicted RGB16
+pixel reaches either endpoint.
+
+The experiment used the low-ISO reconstruction in `8f7046c` and
+Lightroom Classic 16.1 build 202612111216, process 15.4, Adobe Color,
+sharpening 40 and colour noise reduction 25. We checked sampled regions
+on 17 known public photos, including [X1 through X3](#check-three-more-q3-imports).
+D and E supplied the training pixels. Q4 and X2 informed the variance
+weight and all 17 informed the review before adding the magnitude bounds.
+The table covers two full-size development frames from the example command,
+60,318,720 pixels and nine aligned tiles per comparison. These photos
+cannot establish transfer to a fresh shoot.
+
+| Measure | Q4 native | Q4 corrected | Q5 native | Q5 corrected |
+| --- | ---: | ---: | ---: | ---: |
+| Mean ΔE00 | 1.069050 | 0.988999 | 0.551626 | 0.545149 |
+| p95 ΔE00 | 2.724575 | 2.470964 | 1.241978 | 1.223737 |
+| Linear Y SSIM | 0.997375 | 0.998140 | 0.997486 | 0.997545 |
+| Pixels at ΔE00 ≥ 3 | 2,266,381 | 1,651,100 | 26,470 | 22,201 |
+
+Only Q4 missed the native mean threshold. Both corrected frames passed
+all three thresholds. We repeated the evaluation using the same native renders and a second
+repeatable Classic import pair. Mean ΔE00 fell from 1.069348 to 0.989328.
+The SHA-256 prefixes of the two reference pixel buffers in little-endian
+RGB16 order were `d8ea939ad8f5c8b9` and `447d5c6e55ae576b`.
+Both pairs describe the same exposure.
+
+Keep this correction experimental. It needs two renders and a
+per-pixel model. On the second Q4 reference, 72,800,459 adjacent
+pairs with brighter reference endpoint Y at least 0.125 had 5,459
+additional missed luminance edges and 1,751 more spurious colour edges.
+On Q5 we separately checked signed display gradients. Across
+120,621,584 pairs, those with maximum channel error of at least
+eight sRGB8 levels fell from 72,239 to 69,753. Among pairs touching
+a reference red value of zero, the count rose by 496.
+
 ### Replay Q3 detail residuals
 
 This offline experiment keeps the normal low-ISO correction as a starting
