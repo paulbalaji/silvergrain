@@ -13,7 +13,31 @@ pub const lenses = [_]struct { name: [:0]const u8, mm: u16, id: u16 }{
     .{ .name = "RF50mm F1.4 L VCM", .mm = 50, .id = 325 },
 };
 
+// The two recorded sensor ranges agree with the lossless Lightroom
+// conversions. Check both ISO tags and all levels before selecting one.
+pub const Sensitivity = enum(u16) {
+    iso100 = 100,
+    iso640 = 640,
+
+    pub fn parse(iso: u16) !Sensitivity {
+        return std.enums.fromInt(Sensitivity, iso) orelse error.UnsupportedCamera;
+    }
+
+    pub fn black(self: Sensitivity) u16 {
+        return if (self == .iso100) 512 else 2048;
+    }
+
+    pub fn white(self: Sensitivity) u16 {
+        return if (self == .iso100) 13995 else 14351;
+    }
+
+    pub fn baseline(self: Sensitivity) f64 {
+        return if (self == .iso100) 0.26 else 0.28;
+    }
+};
+
 pub const Identity = struct {
+    sensitivity: Sensitivity,
     focal: u16,
     neutral: [3]f64,
 };
@@ -49,10 +73,10 @@ fn lensModel(exif: []const u8, maker: []const u8, lens: []const u8) !u16 {
 
 // ColorData version 66. The four optical black levels precede normal
 // white and specular white. The latter defines the measured sensor span.
-fn asShot(color: []const u8) ![3]f64 {
+fn asShot(color: []const u8, sensitivity: Sensitivity) ![3]f64 {
     if (color.len != 3778 * 2 or short(color, 0) != 66) return error.UnsupportedColorData;
-    for (656..660) |i| if (short(color, i) != 512) return error.UnsupportedLevels;
-    if (short(color, 661) != 13995) return error.UnsupportedLevels;
+    for (656..660) |i| if (short(color, i) != sensitivity.black()) return error.UnsupportedLevels;
+    if (short(color, 661) != sensitivity.white()) return error.UnsupportedLevels;
     const red = short(color, 105);
     const blue = short(color, 108);
     if (short(color, 106) != 1024 or short(color, 107) != 1024 or
@@ -64,11 +88,12 @@ pub fn read(boxes: cr3.Container) !Identity {
     const root = boxes.cmt1;
     const exif = boxes.cmt2;
     const maker = boxes.cmt3;
+    const sensitivity = try Sensitivity.parse(try scalar(exif, 34855));
     const model = "Canon EOS R6 Mark III\x00";
     if (!std.mem.eql(u8, try cr3.field(root, 271, 2, 6), "Canon\x00") or
         !std.mem.eql(u8, try cr3.field(root, 272, 2, model.len), model) or
         try long(maker, 0x10) != model_id or try scalar(root, 274) != 1 or
-        try scalar(exif, 34855) != 100 or try long(exif, 34866) != 100) return error.UnsupportedCamera;
+        try long(exif, 34866) != @backingInt(sensitivity)) return error.UnsupportedCamera;
 
     // Canon CameraSettings quality 4 is RAW. Reject C-RAW even when
     // the nominal sensor dimensions and the recording crop agree.
@@ -80,7 +105,9 @@ pub fn read(boxes: cr3.Container) !Identity {
         short(sensor, 5) != 172 or short(sensor, 6) != 108 or
         short(sensor, 7) != 7131 or short(sensor, 8) != 4747 or
         try scalar(exif, 40962) != 6960 or try scalar(exif, 40963) != 4640) return error.UnsupportedCrop;
-    return .{ .focal = try lensModel(exif, maker, boxes.lens), .neutral = try asShot(boxes.color) };
+    const focal = try lensModel(exif, maker, boxes.lens);
+    if (sensitivity == .iso640 and focal == 50) return error.UnsupportedLens;
+    return .{ .focal = focal, .neutral = try asShot(boxes.color, sensitivity), .sensitivity = sensitivity };
 }
 
 test "R6 version 66 retains As Shot integer gain precision and requires all four recorded black levels" {
@@ -90,11 +117,23 @@ test "R6 version 66 retains As Shot integer gain precision and requires all four
         std.mem.writeInt(u16, bytes[i * 2 ..][0..2], value, .little);
     for (656..660) |i| bytes[i * 2 + 1] = 2;
     std.mem.writeInt(u16, bytes[1322..1324], 13995, .little);
-    try std.testing.expectEqual([3]f64{ 1024.0 / 1949.0, 1, 1024.0 / 1833.0 }, try asShot(&bytes));
-    try std.testing.expectError(error.UnsupportedColorData, asShot(bytes[0..1324]));
+    try std.testing.expectEqual([3]f64{ 1024.0 / 1949.0, 1, 1024.0 / 1833.0 }, try asShot(&bytes, .iso100));
+    try std.testing.expectError(error.UnsupportedColorData, asShot(bytes[0..1324], .iso100));
     for ([_]usize{ 656, 657, 658, 659, 661 }) |i| {
         bytes[i * 2] ^= 1;
-        try std.testing.expectError(error.UnsupportedLevels, asShot(&bytes));
+        try std.testing.expectError(error.UnsupportedLevels, asShot(&bytes, .iso100));
         bytes[i * 2] ^= 1;
     }
+    try std.testing.expectError(error.UnsupportedLevels, asShot(&bytes, .iso640));
+    for (656..660) |i| bytes[i * 2 + 1] = 8;
+    std.mem.writeInt(u16, bytes[1322..1324], 14351, .little);
+    _ = try asShot(&bytes, .iso640);
+    try std.testing.expectError(error.UnsupportedLevels, asShot(&bytes, .iso100));
+}
+
+test "R6 profile sensitivity excludes unmeasured indices" {
+    try std.testing.expectEqual(Sensitivity.iso100, try Sensitivity.parse(100));
+    try std.testing.expectEqual(Sensitivity.iso640, try Sensitivity.parse(640));
+    for ([_]u16{ 0, 99, 101, 160, 200, 639, 641, 65535 }) |iso|
+        try std.testing.expectError(error.UnsupportedCamera, Sensitivity.parse(iso));
 }

@@ -957,9 +957,9 @@ Each of eight Bayer charts varies As Shot gains and includes 16 bands at 24 inpu
 
 ### Export a controlled R6 Mark III TIFF
 
-Use the [File menu](../README.md#export-an-r6-mark-iii-profile-tiff) for Adobe Color or Adobe Monochrome at 0 EV. Select an upright, full-size ISO 100 RAW CR3 or its lossless DNG conversion from Lightroom Classic. Supported lenses are the RF20mm F1.4 L VCM, RF45mm F1.2 STM and RF50mm F1.4 L VCM. C-RAW is unsupported.
+Use the [File menu](../README.md#export-an-r6-mark-iii-profile-tiff) for Adobe Color or Adobe Monochrome at 0 EV. Select an upright, full-size RAW CR3 or its lossless DNG conversion from Lightroom Classic. At ISO 100, use the RF20mm F1.4 L VCM, RF45mm F1.2 STM or RF50mm F1.4 L VCM. At ISO 640, use the RF20mm or RF45mm. C-RAW is unsupported.
 
-RenderPairs also accepts a neutral control. Set `raw` to the CR3 or DNG path and supply the matching local Adobe Standard DCP. Use a new output path for each render.
+At ISO 640, use only the two commands with a Look. Neutral, +1 EV, lens correction and calibration replay require ISO 100. Set `raw` to the CR3 or DNG path and supply the matching local Adobe Standard DCP. Use a new output path for each render.
 
 ```sh
 Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" neutral.tif
@@ -969,7 +969,9 @@ Scripts/zig.sh render -- --r6-sdr "$raw" "$canon_dcp" mono.tif "$mono_xmp"
 
 The app and RenderPairs decode both formats in Zig without LibRaw. They retain four columns and two rows outside the active area for relative Bayer interpolation, apply the per-channel warp and write the 6960 × 4640 crop in 16-bit ProPhoto RGB. The DNG supplies AsShotNeutral, calibration and the exposure offset. The [original CR3 path](#compare-an-original-r6-mark-iii-cr3) uses Canon metadata. These commands skip optional distortion and shading corrections and Develop edits. Use [the separate lens comparison](#correct-r6-lens-distortion-and-shading-from-the-cr3) on an original CR3 to test distortion and shading. When a conversion retains the recognized Canon MakerNote layout, conflicting body, quality or RF lens identifiers rule it out. Missing private data does not rule out a conversion. C-RAW remains unsupported.
 
-Native Monochrome [approximates +8 Clarity at 0 and +1 EV](#check-r6-mark-iii-monochrome-contrast). Append `--replay-source` to the Monochrome command for the earlier comparison below. Put it before `--perturbed` for the +1 EV replay. Both replay commands skip the hue blend and native local contrast.
+At ISO 640, [Photography Blog samples](https://www.photographyblog.com/reviews/canon_eos_r6_mark_iii_review) 08 (RF45mm) and 38 (RF20mm) supplied the sensor levels of 2048 black and 14351 white. Both Lightroom conversions recorded a +0.28 EV baseline. Both profiles passed on both CR3s against repeatable full-size Lightroom Classic 16.1 exports at 0 EV, process 15.4. The two DNGs produced byte-identical TIFFs to their CR3s. These are two development scenes from one shoot. Other ISOs between 100 and 640 remain unsupported.
+
+Native Monochrome [approximates +8 Clarity at 0 and +1 EV](#check-r6-mark-iii-monochrome-contrast) at ISO 100 and at 0 EV only at ISO 640. At ISO 100, append `--replay-source` to the Monochrome command for the earlier comparison below. Put it before `--perturbed` for the +1 EV replay. Both replay commands skip the hue blend and native local contrast.
 
 On twelve public ISO 100 conversions from the three tested lenses, all 36 controlled renders passed against matching, repeatable Lightroom Classic 16.1 exports at process 15.4. The prior column uses the offline DHT/DCB reconstruction below on the same frames. Each value averages twelve full-frame measurements. Lower ΔE00 is better.
 
@@ -987,7 +989,7 @@ At +1 EV, eleven eligible frames passed in each Adobe profile. With relative int
 
 ### Compare an original R6 Mark III CR3
 
-Use the [same RenderPairs command](#export-a-controlled-r6-mark-iii-tiff) directly on the original CR3. For example, compare Adobe Color at 0 EV and Adobe Monochrome at +1 EV.
+Use the [same RenderPairs command](#export-a-controlled-r6-mark-iii-tiff) directly on the original ISO 100 CR3. For example, compare Adobe Color at 0 EV and Adobe Monochrome at +1 EV.
 
 ```sh
 Scripts/zig.sh render -- --r6-sdr "$cr3" "$canon_dcp" cr3-color.tif "$color_xmp"
@@ -3605,9 +3607,23 @@ remains off.
 
 ### Export a controlled 5D Mark IV TIFF
 
-The [File menu command](../README.md#export-a-5d-mark-iv-profile-tiff) uses the same renderer as `--5d4-sdr` with Adobe Color or Adobe Monochrome at 0 EV. It reads the original again to check the camera, full-size layout, EXIF orientation 1 and ISO 100 before loading the local Canon EOS 5D Mark IV Adobe Standard DCP and selected Look. Both standard and Dual Pixel RAW produce a 6720 × 4480 TIFF. The second Dual Pixel image does not contribute to the output.
+The [File menu command](../README.md#export-a-5d-mark-iv-profile-tiff) uses the same renderer as `--5d4-sdr` with Adobe Color or Adobe Monochrome at 0 EV. It reads the original again to check the camera, full-size layout, EXIF orientation 1 and ISO before loading the local Canon EOS 5D Mark IV Adobe Standard DCP and selected Look. Both standard and Dual Pixel RAW produce a 6720 × 4480 TIFF. The second Dual Pixel image does not contribute to the output.
 
-For a desktop integration check, set `CANON_CR2` to a supported file and `CANON_PROFILE_RESOURCES` to the Lightroom Classic Resources folder before running `Scripts/zig.sh test`. Keep these comparisons separate from untouched imports, high-ISO detail tests and the offline Monochrome replay.
+Standard RAW and Import Detail require ISO 100. Dual Pixel RAW also supports ISO 125, 160, 400 and 640. These extra settings use the existing directional reconstruction. The adaptive shadow, highlight and Monochrome Clarity treatments remain specific to ISO 100.
+
+On [public Dual Pixel files](https://www.photographyblog.com/reviews/canon_eos_5d_mark_iv_review/sample_images) from one shoot, we compared both controlled Looks at 0 EV to repeatable Lightroom Classic 16.1 exports, process 15.4. Each passing frame had nine aligned tiles, mean ΔE00 below 1, p95 below 3 and linear Y SSIM above 0.99. These are development frames.
+
+| ISO | Frames | Adobe Color passes | Adobe Monochrome passes | Both pass |
+|---:|---:|---:|---:|---:|
+| 125 | 5 | 4 | 5 | 4 |
+| 160 | 3 | 3 | 3 | 3 |
+| 200 | 2 | 1 | 1 | 1 |
+| 400 | 3 | 3 | 3 | 3 |
+| 640 | 2 | 2 | 2 | 2 |
+
+At ISO 125, sample 65 missed Color mean ΔE00 at 1.01782. At ISO 200, sample 80 had three ambiguous tiles in both Looks. Only sample 11 qualified, so ISO 200 remains unavailable. No intermediate ISO is inferred from these results.
+
+For a desktop integration check, set `CANON_CR2` to a supported ISO 100 file and `CANON_PROFILE_RESOURCES` to the Lightroom Classic Resources folder before running `Scripts/zig.sh test`. Keep these comparisons separate from untouched imports, high-ISO detail tests and the offline Monochrome replay.
 
 ### Recover shadow detail on the 5D Mark IV
 

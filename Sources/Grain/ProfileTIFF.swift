@@ -18,13 +18,16 @@ package enum ProfileCamera: String, Sendable {
         }
     }
 
-    func profileName(for raw: Data) throws -> String {
+    func profileName(for raw: Data, imported: Bool) throws -> String {
         switch self {
         case .canon5d4:
             let supported = raw.withUnsafeBytes { bytes in
-                sg_5d4_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+                sg_5d4_profile_supported(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, imported)
             }
-            guard supported else { throw Failure("Expected a supported upright full-size 5D Mark IV CR2 at ISO 100.") }
+            guard supported else {
+                let iso = imported ? "ISO 100" : "ISO 100 or Dual Pixel RAW at ISO 125, 160, 400 or 640"
+                throw Failure("Expected an upright full-size 5D Mark IV CR2 at \(iso).")
+            }
             return "Canon EOS 5D Mark IV Adobe Standard"
         case .r6:
             let supported = raw.withUnsafeBytes { bytes in
@@ -63,7 +66,7 @@ package enum ProfileCamera: String, Sendable {
     }
 
     fileprivate static let invalidR6 = Failure(
-        "Expected a supported upright lossless R6 Mark III CR3 or converted DNG at ISO 100 with an RF20mm, RF45mm or RF50mm lens."
+        "Expected a supported upright lossless R6 Mark III CR3 or converted DNG at ISO 100 (RF20mm, RF45mm or RF50mm) or ISO 640 (RF20mm or RF45mm)."
     )
 }
 
@@ -77,7 +80,7 @@ package enum ExportProfile: String, Sendable {
     package var lookName: String { self == .importColor ? Self.color.rawValue : rawValue }
 
     func read(for camera: ProfileCamera, raw: Data, from resources: URL) throws -> (Data, SDRLook) {
-        let name = try camera.profileName(for: raw)
+        let name = try camera.profileName(for: raw, imported: self == .importColor)
         let standard = resources.appending(path: "CameraProfiles/Adobe Standard/\(name).dcp")
         let xmp = resources.appending(path: "Settings/Adobe/Profiles/Adobe Raw/\(lookName).xmp")
         do {
@@ -103,6 +106,7 @@ extension Photo {
         let offerImport = switch camera {
         case .gr3: (1...65534).contains(cameraSettings.iso ?? 0)
         case .a7iv: SonyShading.supports(self)
+        case .canon5d4: cameraSettings.iso == 100
         default: camera.supportsImportDetail
         }
         return offerImport ? [.color, .importColor, .monochrome] : [.color, .monochrome]
@@ -111,8 +115,8 @@ extension Photo {
     // Menu hint only. Recheck the layout and ISO on the verified original.
     package var profileCamera: ProfileCamera? {
         switch (format, camera.trimmingCharacters(in: .whitespacesAndNewlines)) {
-        case ("CR2", "Canon EOS 5D Mark IV") where cameraSettings.iso == 100: .canon5d4
-        case (let type, "Canon EOS R6 Mark III") where (type == "CR3" || type == "DNG") && cameraSettings.iso == 100: .r6
+        case ("CR2", "Canon EOS 5D Mark IV") where [100, 125, 160, 400, 640].contains(cameraSettings.iso ?? 0): .canon5d4
+        case (let type, "Canon EOS R6 Mark III") where (type == "CR3" || type == "DNG") && (cameraSettings.iso == 100 || cameraSettings.iso == 640): .r6
         case ("DNG", "RICOH GR III"): .gr3
         case ("DNG", "LEICA Q3") where (100...500).contains(cameraSettings.iso ?? 0): .q3
         case _ where proRAWCandidate: .iphone

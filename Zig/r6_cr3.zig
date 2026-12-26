@@ -1,4 +1,4 @@
-//! Per-frame ISO 100 CR3 calibration from Canon ColorData and lens samples.
+//! Per-frame CR3 calibration from Canon ColorData and lens samples.
 const std = @import("std");
 const mosaic = @import("r6_mosaic.zig");
 const Geometry = @import("r6_geometry.zig").Geometry;
@@ -17,14 +17,14 @@ pub fn read(data: []const u8) !Frame {
     const boxes = try container.parse(data);
     const camera = try identity.read(boxes);
     return .{
-        .cal = try calibration(camera.neutral, std.mem.bytesAsSlice(u16, boxes.color)),
+        .cal = try calibration(camera.sensitivity, camera.neutral, std.mem.bytesAsSlice(u16, boxes.color)),
         .geometry = try optics(camera.focal, std.mem.bytesAsSlice(u16, boxes.lens)),
         .planes = try crx.parse(boxes.raw),
         .lens = std.mem.bytesAsSlice(u16, boxes.lens),
     };
 }
 
-fn calibration(neutral: [3]f64, c: []align(1) const u16) !mosaic.Calibration {
+fn calibration(sensitivity: identity.Sensitivity, neutral: [3]f64, c: []align(1) const u16) !mosaic.Calibration {
     if (c[111] != 1024 or c[112] != 1024) return error.InvalidColor;
     for ([_]u16{ c[110], c[113] }) |gain| {
         if (gain < 1024 or gain > 16383) return error.InvalidColor;
@@ -35,7 +35,8 @@ fn calibration(neutral: [3]f64, c: []align(1) const u16) !mosaic.Calibration {
         .neutral = neutral,
         .diagonal = .{ @round(1938e4 / float(c[110])) / 1e4, 1, @round(1736e4 / float(c[113])) / 1e4 },
         .signature = "com.adobe",
-        .baseline = 0.26,
+        .sensitivity = sensitivity,
+        .baseline = sensitivity.baseline(),
     };
 }
 
@@ -100,11 +101,11 @@ test "R6 calibrates from the daylight gains independently of As Shot" {
     const neutral = [3]f64{ 0.5, 1, 2.0 / 3.0 };
     color[110] = 2000;
     color[113] = 1800;
-    const cal = try calibration(neutral, &color);
+    const cal = try calibration(.iso100, neutral, &color);
     try std.testing.expectEqual([3]f64{ 0.5, 1, 2.0 / 3.0 }, cal.neutral);
     try std.testing.expectEqual([3]f64{ 0.969, 1, 0.9644 }, cal.diagonal);
     color[113] = 0;
-    try std.testing.expectError(error.InvalidColor, calibration(neutral, &color));
+    try std.testing.expectError(error.InvalidColor, calibration(.iso100, neutral, &color));
 }
 
 test "R6 CR3 fits signed lateral displacement and rejects inconsistent tables" {

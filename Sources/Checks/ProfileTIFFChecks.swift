@@ -90,6 +90,13 @@ extension Checks {
         record["height"] = 4480
         let canon = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
         try expect(canon.profileCamera == .canon5d4 && canon.exportProfiles == withDetail, "5D Mark IV menu recognises an ISO 100 CR2")
+        for iso in [99, 101, 125, 160, 200, 250, 400, 639, 640, 641] {
+            var candidate = record
+            candidate["exif"] = ["iso": iso]
+            let photo = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: candidate))
+            let expected = [125, 160, 400, 640].contains(iso) ? controlled : []
+            try expect(photo.exportProfiles == expected, "5D Mark IV profile choices at ISO \(iso)")
+        }
         for profile in canon.exportProfiles {
             do {
                 try await engine.exportProfileTIFF(canon, profile: profile, resources: root, to: output)
@@ -140,6 +147,12 @@ extension Checks {
         record["exif"] = ["iso": 100]
         record["width"] = 6960
         record["height"] = 4640
+        for iso in [99, 101, 639, 640, 641] {
+            var candidate = record
+            candidate["exif"] = ["iso": iso]
+            let photo = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: candidate))
+            try expect(photo.exportProfiles == (iso == 640 ? controlled : []), "R6 Mark III profile choices at ISO \(iso)")
+        }
         let r6 = try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
         try expect(r6.profileCamera == .r6 && r6.exportProfiles == controlled, "R6 Mark III menu recognises an ISO 100 DNG")
         do {

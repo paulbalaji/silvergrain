@@ -104,10 +104,10 @@ pub fn canon5d4(comptime black: comptime_int, comptime relative: bool, raw: []co
     return interpolate(.{ .black = black, .relative = relative }, raw, width, height, output, neutral, .{});
 }
 
-/// Controlled ISO 100 EOS R6 Mark III. The caller clips the mosaic at
+/// Controlled EOS R6 Mark III. The caller clips the mosaic at
 /// the DNG white level and retains the extra DHT/DCB camera margins.
-pub fn r6(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
-    const levels = Levels{ .black = 512, .white = 13995, .relative = true, .allow_zero = true };
+pub fn r6(comptime black: u16, comptime white: u16, raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64) !void {
+    const levels = Levels{ .black = black, .white = white, .relative = true, .allow_zero = true };
     try interpolate(levels, raw, width, height, output, neutral, .{});
     // Match the independent probe's single-precision truncation at each
     // measured site. Only the two missing colours come from interpolation.
@@ -122,8 +122,11 @@ pub fn r6(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutr
 test "R6 relative preserves measured codes with the Canon level span and truncation" {
     const samples = [_]u16{ 0, 513, 514, 13995 };
     var pixels: [4][3]u16 = undefined;
-    try r6(&samples, 2, 2, &pixels, .{ 0.5, 1, 0.6 });
+    try r6(512, 13995, &samples, 2, 2, &pixels, .{ 0.5, 1, 0.6 });
     for (pixels, [4]usize{ 0, 1, 1, 2 }, [4]u16{ 0, 4, 9, 65535 }) |pixel, c, value|
+        try std.testing.expectEqual(value, pixel[c]);
+    try r6(2048, 14351, &.{ 2048, 2049, 2050, 14351 }, 2, 2, &pixels, .{ 0.5, 1, 0.6 });
+    for (pixels, [4]usize{ 0, 1, 1, 2 }, [4]u16{ 0, 5, 10, 65535 }) |pixel, c, value|
         try std.testing.expectEqual(value, pixel[c]);
 }
 

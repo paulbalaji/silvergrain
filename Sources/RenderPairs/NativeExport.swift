@@ -223,7 +223,7 @@ enum NativeExport {
             note = " · untouched import"
         } else if look?.monochrome != true {
             note = ""
-        } else if mode == .iphoneSDR && !replaySource {
+        } else if (mode == .iphoneSDR || mode == .r6SDR) && !replaySource {
             note = " · approximates +8 Clarity"
         } else if mode == .q3SDR && !replaySource {
             note = " · approximates +8 Clarity at ISO 100–500"
@@ -233,7 +233,7 @@ enum NativeExport {
             note = " · approximates +8 Clarity on upright ISO 100 CR2s"
         } else if mode == .gr3SDR && !replaySource {
             note = " · approximates +8 Clarity at ISO 320–500"
-        } else if mode == .zrSDR || (mode == .r6SDR && !replaySource) {
+        } else if mode == .zrSDR {
             note = " · approximates +8 Clarity at ISO 100"
         } else {
             note = " · omits +8 Clarity"

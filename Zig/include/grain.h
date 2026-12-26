@@ -56,7 +56,8 @@ int32_t sg_r6_lens(const uint8_t *bytes, size_t len, const uint8_t *profile,
                    const uint8_t *table, size_t table_len, const uint8_t *points,
                    size_t points_len);
 
-// Upright ISO 100 R6 Mark III lossless CR3 or converted DNG, controlled 0 or +1 EV.
+// Upright R6 Mark III lossless CR3 or converted DNG. ISO 100 supports
+// 0 and +1 EV. ISO 640 requires a controlled Look at 0 EV on RF20 or RF45.
 bool sg_r6_supported(const uint8_t *bytes, size_t len);
 int32_t sg_r6_sdr(const uint8_t *bytes, size_t len, const uint8_t *profile,
                   size_t profile_len, uint16_t *rgba, size_t width, size_t height,
@@ -134,9 +135,9 @@ int32_t sg_gr3_sdr_replay(const uint8_t *bytes, size_t len, const uint8_t *profi
                           const uint8_t *table, size_t table_len, const uint8_t *points,
                           size_t points_len, bool imported, bool perturbed);
 
-// Desktop 5D Mark IV profile exports require upright full-size ISO 100 CR2,
-// standard or Dual Pixel. Leave imported, perturbed and color_detail false for 0 EV.
-bool sg_5d4_profile_supported(const uint8_t *bytes, size_t len);
+// Upright full-size CR2 at ISO 100. Controlled Dual Pixel exports also
+// accept ISO 125, 160, 400 and 640. Import detail stays at ISO 100.
+bool sg_5d4_profile_supported(const uint8_t *bytes, size_t len, bool imported);
 
 // Same SDR layout and Look inputs. Query the oriented 5D Mark IV crop first.
 bool sg_5d4_dimensions(const uint8_t *bytes, size_t len, size_t *width, size_t *height);

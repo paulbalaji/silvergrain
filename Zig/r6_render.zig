@@ -1,4 +1,4 @@
-//! Controlled ISO 100 R6 Mark III renders from an original CR3 or its lossless DNG conversion.
+//! Controlled R6 Mark III renders from an original CR3 or its lossless DNG conversion.
 const std = @import("std");
 const sdr = @import("sdr_profile.zig");
 const profile = @import("profile_render.zig");
@@ -21,11 +21,10 @@ const Source = struct {
 };
 
 fn inspect(data: []const u8) !Source {
-    if (std.mem.startsWith(u8, data, "II")) return .{
-        .cal = try mosaic.calibration(data),
-        .geometry = try geometry.read(data),
-        .planes = null,
-    };
+    if (std.mem.startsWith(u8, data, "II")) {
+        const cal = try mosaic.calibration(data);
+        return .{ .cal = cal, .geometry = try geometry.read(data, cal.sensitivity), .planes = null };
+    }
     const file = try cr3.read(data);
     return .{ .cal = file.cal, .geometry = file.geometry, .planes = file.planes };
 }
@@ -37,18 +36,20 @@ export fn sg_r6_supported(bytes: [*]const u8, len: usize) bool {
 
 // Keep the extra four columns and two rows outside ActiveArea used in
 // the original CR3 interpolation. Both offsets preserve the RGGB phase.
-fn reconstruct(allocator: std.mem.Allocator, raw: []u16, neutral: RGB) ![]Pixel {
+fn reconstruct(allocator: std.mem.Allocator, raw: []u16, cal: mosaic.Calibration) ![]Pixel {
     defer allocator.free(raw);
     const w = mosaic.sensor_width - 158;
     const h = mosaic.sensor_height - 96;
     const active = raw[0 .. w * h];
     for (0..h) |y| {
         const row = raw[(y + 96) * mosaic.sensor_width + 158 ..][0..w];
-        for (row, active[y * w ..][0..w]) |sample, *dst| dst.* = @min(sample, 13995);
+        for (row, active[y * w ..][0..w]) |sample, *dst| dst.* = @min(sample, cal.sensitivity.white());
     }
     const rgb = try allocator.alloc(Pixel, active.len);
     errdefer allocator.free(rgb);
-    try @import("bayer.zig").r6(active, w, h, rgb, neutral);
+    switch (cal.sensitivity) {
+        inline else => |s| try @import("bayer.zig").r6(s.black(), s.white(), active, w, h, rgb, cal.neutral),
+    }
     return rgb;
 }
 
@@ -70,6 +71,7 @@ fn cameraTransform(p: @import("dcp.zig").Profile, neutral: RGB, diagonal: RGB, s
 export fn sg_r6_lens(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize) c_int {
     if (w != camera.width or h != camera.height) return 1;
     const file = cr3.read(bytes[0..len]) catch return 1;
+    if (file.cal.sensitivity != .iso100) return 1;
     const lens = @import("r6_lens.zig").fit(file.lens) catch return 1;
     const cal = file.cal;
     const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 4;
@@ -90,7 +92,7 @@ export fn sg_r6_lens(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: 
         defer allocator.free(pixels);
         {
             const raw = crx.decode(allocator, file.planes) catch return 1;
-            const rgb = reconstruct(allocator, raw, cal.neutral) catch return 1;
+            const rgb = reconstruct(allocator, raw, cal) catch return 1;
             defer allocator.free(rgb);
             camera.correct(allocator, rgb, pixels, file.geometry.planes, file.geometry.radius, lens) catch return 5;
         }
@@ -139,6 +141,7 @@ export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: u
     const data = bytes[0..len];
     const file = inspect(data) catch return 1;
     const cal = file.cal;
+    if (cal.sensitivity == .iso640 and (perturbed or replay_source or table_len == 0 or points_len == 0)) return 1;
     const g = file.geometry;
     const allocator = std.heap.page_allocator;
     const raw = if (file.planes) |planes|
@@ -147,7 +150,7 @@ export fn sg_r6_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: u
         mosaic.decode(allocator, data) catch return 1;
     const output: [*]Pixel = @ptrCast(rgba);
     const floor = blk: {
-        const rgb = reconstruct(allocator, raw, cal.neutral) catch return 1;
+        const rgb = reconstruct(allocator, raw, cal) catch return 1;
         defer allocator.free(rgb);
         break :blk camera.prepare(allocator, rgb, output[0..count], g.planes, g.radius, cal.neutral) catch return 5;
     };
