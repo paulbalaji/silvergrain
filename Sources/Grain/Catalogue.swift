@@ -212,8 +212,7 @@ package final class Catalogue {
     private init(file: URL, cache: URL, project: Bool, create: Bool) throws {
         self.file = file
         projectURL = project ? file : nil
-        // Projects share these previews. PreviewKey names each file. Never delete them here:
-        // for an offline original they may be the only picture left.
+        // Projects share these previews. PreviewKey names each file.
         previews = cache.appending(path: "Previews")
         try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
         var handle: OpaquePointer?
@@ -245,6 +244,18 @@ package final class Catalogue {
     package func load() throws -> [Photo] {
         var photos = [Photo]()
         try readPhotos { photo, _ in photos.append(photo) }
+        return photos
+    }
+
+    // Moves every photo to this build's renderer in one save and keeps the earlier
+    // edit values. Writes nothing until Rendering.current goes up. If the save
+    // fails, this throws and the catalogue stays as it was.
+    package func loadUpdated(to version: Int = Rendering.current) throws -> [Photo] {
+        var photos = try load()
+        let behind = photos.indices.filter { photos[$0].renderingVersion < version }
+        guard !behind.isEmpty else { return photos }
+        for i in behind { photos[i].updateRendering(to: version) }
+        try save(behind.map { photos[$0] })
         return photos
     }
 

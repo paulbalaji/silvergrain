@@ -197,9 +197,7 @@ extension Imaging {
                      correctable: Self.supportsLensCorrection(input))
         photo.exif = metadata
         photo.rendering = Rendering()
-        if let file = file(neutralKey(photo, lens: true)) {
-            try jpeg(image, quality: 0.94).write(to: file, options: .atomic)
-        }
+        try replacePreview(neutralKey(photo, lens: true), with: jpeg(image, quality: 0.94))
         // Ingest has already verified the original and any destination copy.
         photo.requiresLensWarp = Self.requiredLensWarp(url, expected: nil)
         if photo.format == "NEF", photo.requiresLensWarp != nil { photo.nefWarpChecked = true }

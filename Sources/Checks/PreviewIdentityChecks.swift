@@ -187,8 +187,10 @@ extension Checks {
         try expect(fallback.width > 0 && q3Preview.cachedPreview(special, edge: 640) == nil &&
                    special.retryPreviewOnReconnect(edge: 640),
                    "an older lens-off Q3 preview is temporary while disconnected")
-        let matching = try await engine.preview(capable, edge: 640)
-        let preferred = try await engine.preview(raw, edge: 640)
+        // Older previews are listed once, when the app first needs one.
+        let reopened = Imaging(previews: cache)
+        let matching = try await reopened.preview(capable, edge: 640)
+        let preferred = try await reopened.preview(raw, edge: 640)
         try expect(try pixels(matching) == pixels(preferred), "a matching older lens mode takes priority")
 
         let damaged = cache.appending(path: "\(raw.digest)-edge-0.jpg")
@@ -196,18 +198,18 @@ extension Checks {
         raw.edits.basic?.profile = .mono
         capable.edits = raw.edits
         for edge in [640, 512, 2048] {
-            let exact = try await engine.preview(capable, edge: edge)
+            let exact = try await reopened.preview(capable, edge: edge)
             try Data().write(to: damaged, options: .withoutOverwriting)
-            let fallback = try await engine.preview(raw, edge: edge)
+            let fallback = try await reopened.preview(raw, edge: edge)
             let same = try matches(fallback, exact)
-            try expect(same && engine.cachedPreview(raw, edge: edge) == nil,
+            try expect(same && reopened.cachedPreview(raw, edge: edge) == nil,
                        "damaged proxy falls back to matching older lens mode without caching at \(edge)")
             try FileManager.default.removeItem(at: damaged)
         }
         try FileManager.default.removeItem(at: legacy)
         try Data([1]).write(to: raw.url)
         try await expectError("a different mounted original cannot use the borrowed proxy") {
-            _ = try await engine.preview(raw, edge: 640)
+            _ = try await reopened.preview(raw, edge: 640)
         }
     }
 

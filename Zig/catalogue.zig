@@ -71,18 +71,36 @@ const Catalogue = struct {
         _ = c.sqlite3_finalize(try self.prepare("SELECT path, record FROM photos LIMIT 0"));
     }
 
+    fn hasRendering(self: *Catalogue) Error!bool {
+        const query = try self.prepare("SELECT 1 FROM pragma_table_info('photos') WHERE name='rendering'");
+        defer _ = c.sqlite3_finalize(query);
+        return switch (c.sqlite3_step(query)) {
+            c.SQLITE_ROW => true,
+            c.SQLITE_DONE => false,
+            else => self.sqliteFail(),
+        };
+    }
+
     // Changes the table definition only. No photo record is rewritten.
     fn addRendering(self: *Catalogue) Error!void {
-        const query = try self.prepare("SELECT 1 FROM pragma_table_info('photos') WHERE name='rendering'");
-        const found = c.sqlite3_step(query) == c.SQLITE_ROW;
-        _ = c.sqlite3_finalize(query);
-        if (!found) try self.exec("ALTER TABLE photos ADD COLUMN rendering TEXT");
+        if (try self.hasRendering()) return;
+        if (c.sqlite3_db_readonly(self.db, "main") != 0)
+            return self.fail("This catalogue is read-only. Make it writable to open it.");
+        try self.exec("BEGIN IMMEDIATE");
+        self.writing = .normal;
+        errdefer self.rollback();
+        // Another instance may have added it while this one waited for the lock.
+        if (!try self.hasRendering()) try self.exec("ALTER TABLE photos ADD COLUMN rendering TEXT");
+        try self.commit();
     }
 
     fn connect(self: *Catalogue, path: [*:0]const u8, project: bool, create: bool) Error!void {
         const creation: c_int = if (create) c.SQLITE_OPEN_CREATE else 0;
         const flags = @as(c_int, c.SQLITE_OPEN_READWRITE) | creation;
         if (c.sqlite3_open_v2(path, &self.db, flags, null) != c.SQLITE_OK) return self.fail(open_failure);
+        // Two instances can open the same catalogue at once. Saves still fail straight away.
+        _ = c.sqlite3_busy_timeout(self.db, 5000);
+        defer _ = c.sqlite3_busy_timeout(self.db, 0);
         if (create) {
             try self.exec(if (project) project_schema else photos_schema);
         } else {
@@ -634,7 +652,8 @@ test "an older build saves a photo without losing its rendering version or earli
     try testing.expectEqual(c.SQLITE_OK, c.sqlite3_open(path.ptr, &db));
     try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, older_schema ++ "INSERT INTO photos VALUES('/a','" ++ untouched ++ "')", null, null, null));
 
-    const newer = "{\"rating\":1,\"rendering\":{\"version\":2,\"earlier\":[{\"version\":1}]}}";
+    const rendering = "\"rendering\":{\"version\":2,\"earlier\":[{\"version\":1,\"edits\":{\"exposure\":0.5,\"crop\":\"1:1\"}}]}";
+    const newer = "{\"rating\":1," ++ rendering ++ "}";
     {
         const self = try testOpen(path, true, false);
         defer sg_catalogue_close(self);
@@ -648,10 +667,54 @@ test "an older build saves a photo without losing its rendering version or earli
     try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, older_save, null, null, null));
     const self = try testOpen(path, true, false);
     defer sg_catalogue_close(self);
-    try expectRecords(sg_catalogue_query_photos(self), self, &.{ untouched, "{\"rating\":5,\"rendering\":{\"version\":2,\"earlier\":[{\"version\":1}]}}" });
+    try expectRecords(sg_catalogue_query_photos(self), self, &.{ untouched, "{\"rating\":5," ++ rendering ++ "}" });
     // Going back to a record without a version clears the copy too.
     try testing.expectEqual(0, sg_catalogue_begin_photos(self));
     try testing.expectEqual(0, sg_catalogue_put_photo(self, "/b", "{}"));
     try testing.expectEqual(0, sg_catalogue_commit(self));
     try expectRecords(sg_catalogue_query_photos(self), self, &.{ untouched, "{}" });
+}
+
+test "two instances can open an older catalogue at once" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testPath(&tmp, "shared");
+    defer testing.allocator.free(path);
+    var db: ?*c.sqlite3 = null;
+    defer _ = c.sqlite3_close(db);
+    const older = "PRAGMA application_id=1397183054; CREATE TABLE photos(path TEXT PRIMARY KEY, record TEXT NOT NULL);" ++ settings_schema;
+    try testing.expectEqual(c.SQLITE_OK, c.sqlite3_open(path.ptr, &db));
+    try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, older, null, null, null));
+
+    // The first instance is still adding the column when the second one looks for it.
+    try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, "BEGIN IMMEDIATE; ALTER TABLE photos ADD COLUMN rendering TEXT", null, null, null));
+    var second: ?*Catalogue = null;
+    var result: i32 = -1;
+    const opening = try std.Thread.spawn(.{}, struct {
+        fn open(file: [*:0]const u8, handle: *?*Catalogue, out: *i32) void {
+            out.* = sg_catalogue_open(file, true, false, handle);
+        }
+    }.open, .{ path.ptr, &second, &result });
+    _ = c.sqlite3_sleep(200);
+    try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, "COMMIT", null, null, null));
+    opening.join();
+    defer sg_catalogue_close(second);
+    try testing.expectEqual(0, result);
+    try testing.expectEqual(0, sg_catalogue_begin_photos(second.?));
+}
+
+test "a read-only catalogue without the version column says so" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testPath(&tmp, "locked");
+    defer testing.allocator.free(path);
+    var db: ?*c.sqlite3 = null;
+    try testing.expectEqual(c.SQLITE_OK, c.sqlite3_open(path.ptr, &db));
+    try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, "CREATE TABLE photos(path TEXT PRIMARY KEY, record TEXT NOT NULL);" ++ settings_schema, null, null, null));
+    _ = c.sqlite3_close(db);
+    try testing.expectEqual(0, std.c.chmod(path.ptr, 0o400));
+    var handle: ?*Catalogue = null;
+    try testing.expectEqual(-1, sg_catalogue_open(path, false, true, &handle));
+    defer sg_catalogue_close(handle);
+    try expectMessage("This catalogue is read-only. Make it writable to open it.", handle);
 }

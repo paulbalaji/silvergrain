@@ -11,14 +11,19 @@ Zig is the default for new application logic. Keep platform services behind a na
 
 ## Rendering versions
 
-[Rendering.swift](../Sources/Grain/Rendering.swift) numbers each renderer. Version 1 is Apple RAW with Core Image. Photos without a saved version use version 1. Imports save the current version, and import, Develop and export all follow the version of the photo.
+[Rendering.swift](../Sources/Grain/Rendering.swift) numbers each renderer. Version 1 is Apple RAW with Core Image. Photos without a saved version are version 1. A build draws only `Rendering.current`, so there is no choice of renderer per photo. It refuses to draw, export or change the edits of a photo from a newer build. Ratings, flags, keywords and collections still work.
 
-- **Add a renderer.** Give it the next number, add that number to `Rendering.drawable` and choose the path from `photo.renderingVersion`. Change `Rendering.current` to make it the default for imports. Never reuse a number.
-- **Update a photo.** `Library.updateRendering` saves the finished preview, keeps the old edits and changes the version in one Undo step. It stops if the original is needed and offline. `Photo.restoreEarlierRendering` brings the old edits back after a relaunch. Neither has a menu command yet.
-- **Delete a renderer.** Take its number out of `drawable`. Its photos then show the preview saved at the update. Photos that were never updated show their last preview without edits, and say so. They cannot be exported until they are updated. To keep edited previews of those photos, run `Imaging.keepPreview` on them in a release that still has the old renderer.
-- **Name a preview.** `PreviewKey` is the only source of names for saved previews and frames in memory. It combines the original’s hash, version, decoder, profile and lens correction. The decoder is the macOS build for RAW files. The profile is a hash of the file contents. Files from before this scheme have no macOS build, so they count as out of date.
+To replace Apple RAW ([#74](https://github.com/paulbalaji/silvergrain/issues/74)):
 
-An older build ignores the version and drops it from the JSON when it saves a photo. It does not touch the `rendering` column, so the version and old edits return when a newer build opens the catalogue. The older build draws updated photos with its own renderer. A virtual copy made there starts at version 1.
+1. While Apple RAW is still in the app, run `Imaging.keepPreview` on every edited photo whose original is online. This saves the finished picture at up to 2048 px. Nothing calls it yet.
+2. Set `Rendering.current` to 2 and delete the Apple RAW path. `Catalogue.loadUpdated` already runs each time a catalogue opens. It then moves every photo to version 2 in one save and keeps the earlier edit values. If the save fails, the catalogue does not open and nothing changes. Keep the edit values the same in this step, because kept pictures are found by their edits.
+3. Pass the renderer’s profiles to `Imaging(profile:)`. No renderer has an external profile yet, so every preview name says `none`.
+
+After that, Silvergrain shows an offline photo with the picture kept in step 1 if the edits have not changed since. Otherwise it applies the edits to an older neutral preview. Both are marked **Preview out of date**.
+
+`PreviewKey` names saved previews and frames in memory. It combines the original’s hash, version, decoder, profile and either the lens correction or a hash of the edits. The decoder is the macOS build for RAW files. The profile is a hash of its files. Edits at their defaults do not count, so a new setting keeps existing names. If you add a new group of settings, add it to `PreviewKey.defaults`. JPEG, HEIC, PNG and TIFF originals keep their old preview names on version 1. A RAW preview from before this scheme has no macOS build, so it counts as out of date. A new preview drawn from the original replaces the older ones for that photo.
+
+An older build ignores the version and drops it from the JSON when it saves a photo. It does not touch the `rendering` column, so the version and earlier edits return when a newer build opens the catalogue. The older build draws updated photos with its own renderer. A virtual copy made there starts at version 1 and moves when a newer build opens the catalogue. A read-only catalogue without the column does not open, and the message says why.
 
 ## Verify
 

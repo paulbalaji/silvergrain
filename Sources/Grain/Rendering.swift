@@ -3,15 +3,12 @@ import Darwin
 import Foundation
 
 // Which renderer a photo's edits were made with. Version numbers are saved in
-// catalogues, so never reuse one. A new renderer gets the next number.
+// catalogues, so never reuse one. A photo without a saved version is version 1,
+// Apple RAW with Core Image. The renderer that replaces it gets the next number.
 package struct Rendering: Codable, Hashable, Sendable {
-    // Apple RAW and Core Image. A photo without a saved version is always this
-    // one, even after newer versions exist.
-    package static let first = 1
-    // Imports use this version. File import, Develop and export all follow the photo.
-    package static let current = first
-    // The versions this build can draw. Take one out when its renderer is deleted.
-    package static let drawable: Set<Int> = [first]
+    // The only version this build draws. Raising it moves every photo when its
+    // catalogue opens. See Catalogue.loadUpdated.
+    package static let current = 1
 
     package struct Earlier: Codable, Hashable, Sendable {
         package let version: Int
@@ -29,20 +26,18 @@ package struct Rendering: Codable, Hashable, Sendable {
 }
 
 extension Photo {
-    package var renderingVersion: Int { rendering?.version ?? Rendering.first }
+    package var renderingVersion: Int { rendering?.version ?? 1 }
 
-    // Moves the edits to a newer version and keeps the old values. Save the
-    // photo's preview first with Imaging.keepPreview.
-    package mutating func updateRendering(to version: Int = Rendering.current) {
+    package mutating func updateRendering(to version: Int) {
         guard version > renderingVersion else { return }
         rendering = Rendering(version: version, earlier: (rendering?.earlier ?? []) +
                               [.init(version: renderingVersion, edits: edits)])
     }
 
-    package mutating func restoreEarlierRendering() {
-        guard let rendering, let last = rendering.earlier.last else { return }
-        self.rendering = Rendering(version: last.version, earlier: rendering.earlier.dropLast())
-        edits = last.edits
+    // Why this build must not draw, export or change the photo's edits.
+    package func undrawable(by version: Int = Rendering.current) -> String? {
+        guard renderingVersion > version else { return nil }
+        return "This photo was edited in a newer Silvergrain. Update the app to edit or export it."
     }
 }
 
@@ -87,6 +82,9 @@ package struct PreviewKey: Hashable, Sendable {
 
     // Nil when a profile is missing: no file can be this picture.
     package var file: String? {
+        // JPEG, HEIC, PNG and TIFF never go through the RAW decoder. Their first
+        // version keeps the names, and so the files, from before versions existed.
+        if decoder == "image", version == 1, profile == nil { return "\(digest)-\(picture).jpg" }
         let look: String
         if let profile {
             guard let hash = profile.hash else { return nil }
@@ -98,14 +96,59 @@ package struct PreviewKey: Hashable, Sendable {
     // The version of a file that shows this same picture from another decoder,
     // profile revision or older renderer. Names from before versions existed,
     // such as digest-edge-1.jpg, are the first version from an unknown macOS.
+    // An older renderer had other profiles, so only compare those within a version.
     package func version(ofOlder name: String) -> Int? {
         guard name.hasPrefix(digest + "-"), name.hasSuffix(".jpg") else { return nil }
         let parts = name.dropFirst(digest.count + 1).dropLast(4).split(separator: ".", omittingEmptySubsequences: false)
         guard let last = parts.last, last == picture else { return nil }
-        if parts.count == 1 { return profile == nil ? Rendering.first : nil }
+        if parts.count == 1 { return profile == nil || version > 1 ? 1 : nil }
         guard parts.count == 4, parts[0].first == "v", let found = Int(parts[0].dropFirst()), found <= version,
-              parts[2].split(separator: "_").first.map(String.init) == profile?.name ?? "none" else { return nil }
+              found < version || parts[2].split(separator: "_").first.map(String.init) == profile?.name ?? "none"
+        else { return nil }
         return found
+    }
+
+    // Names a finished picture by its edits. Settings at their defaults don't count,
+    // so adding one to a later build keeps the names of pictures saved before it.
+    static func picture(_ edits: Edits) throws -> String {
+        picture(edits: try json(edits), defaults: try json(defaults))
+    }
+
+    package static func picture(edits: Any, defaults: Any) -> String {
+        let text = changes(edits, from: defaults, at: "").sorted().joined(separator: "\n")
+        return "edits_" + hex(SHA256.hash(data: Data(text.utf8))).prefix(32)
+    }
+
+    package static func json(_ edits: Edits) throws -> Any {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(edits))
+    }
+
+    // Every group of settings that is optional or keyed by name, at its defaults.
+    package static let defaults: Edits = {
+        func controls(_ names: [String]) -> [String: ColourControl] {
+            Dictionary(uniqueKeysWithValues: names.map { ($0, ColourControl()) })
+        }
+        var colour = ColourEdits()
+        colour.mixer = controls(ColourEdits.names)
+        colour.grading = controls(ColourEdits.zones)
+        colour.primaries = controls(ColourEdits.primaryNames)
+        var edits = Edits()
+        (edits.basic, edits.curves, edits.colour, edits.finishing) = (BasicEdits(), CurveEdits(), colour, FinishingEdits())
+        return edits
+    }()
+
+    // One line per setting. Swift writes the numbers, since the system's JSON
+    // text can change between macOS versions.
+    private static func changes(_ value: Any, from normal: Any?, at path: String) -> [String] {
+        if let fields = value as? [String: Any] {
+            let defaults = normal as? [String: Any]
+            return fields.flatMap { changes($1, from: defaults?[$0], at: path + "." + $0) }
+        }
+        if (value as? NSObject) == (normal as? NSObject) { return [] }
+        if let list = value as? [Any] {
+            return ["\(path)=\(list.count)"] + list.enumerated().flatMap { changes($1, from: nil, at: path + ".\($0)") }
+        }
+        return ["\(path)=\((value as? NSNumber).map { "\($0.doubleValue)" } ?? "\(value)")"]
     }
 
     static func token(_ text: String) -> String {
@@ -121,38 +164,4 @@ package struct PreviewKey: Hashable, Sendable {
         guard sysctlbyname("kern.osversion", &bytes, &size, nil, 0) == 0 else { return "unknown" }
         return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
     }()
-}
-
-// Why a preview is not what Silvergrain would draw now. Nil means it is.
-package enum PreviewNotice: Equatable, Sendable {
-    // The original can’t be read and the saved preview comes from another macOS or version.
-    case outdated
-    // This build cannot draw the photo's version. The saved preview has its edits.
-    case saved
-    // As above, but only a preview without the edits was saved.
-    case unedited
-
-    package var title: String {
-        switch self {
-        case .outdated: "Preview out of date"
-        case .saved: "Saved preview"
-        case .unedited: "Saved preview without your edits"
-        }
-    }
-
-    package func help(for photo: Photo) -> String {
-        switch self {
-        case .outdated: "This saved preview is older and may differ from your export. Reconnect the original to update it."
-        case .saved: photo.undrawable + " This is the last saved preview."
-        case .unedited: photo.undrawable + " Your edits are kept, but this saved preview doesn’t show them."
-        }
-    }
-}
-
-extension Photo {
-    var undrawable: String {
-        renderingVersion > Rendering.current
-            ? "This photo was edited in a newer Silvergrain. Update the app to edit or export it."
-            : "This photo uses an older process version that Silvergrain can no longer draw."
-    }
 }

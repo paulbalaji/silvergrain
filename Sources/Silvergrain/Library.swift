@@ -210,6 +210,10 @@ final class Library {
     var checkingOriginals = false
     private(set) var originalRevision = 0
 
+    // Retry a preview when its original comes back, not on every check while
+    // it is still unavailable.
+    func revision(for photo: Photo) -> Int { issue(for: photo) == nil ? originalRevision : 0 }
+
     func issue(for photo: Photo) -> OriginalIssue? { originalIssues[photo.url] }
 
     func showOriginalIssues(_ issues: [URL: OriginalIssue]) {
@@ -277,7 +281,7 @@ final class Library {
         self.catalogue = catalogue
         viewer = Imaging(previews: catalogue.previews)
         worker = Imaging(previews: catalogue.previews)
-        photos = try catalogue.load()
+        photos = try catalogue.loadUpdated()
         trackedFolders = try catalogue.trackedFolders()
         savedFilters = try catalogue.savedFilters()
         index()
@@ -440,22 +444,6 @@ final class Library {
         }
     }
 
-    // Moves photos to a newer version in one undoable step. The old edits stay
-    // in the catalogue, and their last preview stays on disk.
-    func updateRendering(_ targets: Set<String>, to version: Int = Rendering.current) async throws {
-        let before = photos.filter { targets.contains($0.id) && $0.renderingVersion < version }
-        for photo in before {
-            try Task.checkCancellation()
-            try await viewer.keepPreview(photo)
-        }
-        try Task.checkCancellation()
-        let kept = Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0) })
-        guard draft == nil, photos.allSatisfy({ kept[$0.id] == nil || kept[$0.id]?.edits == $0.edits }) else {
-            throw Failure("The edits changed. Try again.")
-        }
-        change(Set(kept.keys)) { $0.updateRendering(to: version) }
-    }
-
     func resetBasic(_ group: BasicGroup) {
         guard develop, draft == nil, let photo = active else { return }
         let sync = sg_sync_selection(workspace, selected.contains(photo.id))
@@ -464,7 +452,9 @@ final class Library {
         updateEdits(sync ? selected : [photo.id]) { $0.edits.reset(group) }
     }
 
-    private func updateEdits(_ targets: Set<String>, _ update: (inout Photo) -> Void) {
+    // Returns how many photos were skipped.
+    @discardableResult
+    private func updateEdits(_ targets: Set<String>, _ update: (inout Photo) -> Void) -> Int {
         var indices = [Int](), changed = [Photo]()
         for i in photos.indices where targets.contains(photos[i].id) {
             var item = photos[i]
@@ -473,9 +463,9 @@ final class Library {
             indices.append(i)
             changed.append(item)
         }
-        guard !indices.isEmpty else { return }
+        guard !indices.isEmpty else { return 0 }
         before = false
-        saveChanges(at: indices, changed)
+        return saveChanges(at: indices, changed)
     }
 
     func monochrome() {
@@ -537,7 +527,7 @@ final class Library {
         case .matched: break
         }
         var changed = 0, missing = 0, outside = 0
-        updateEdits(selected.subtracting([source.id])) { photo in
+        let skipped = updateEdits(selected.subtracting([source.id])) { photo in
             switch photo.matchedExposure(to: source) {
             case .matched(let exposure):
                 if photo.edits.exposure != exposure {
@@ -549,9 +539,10 @@ final class Library {
             }
         }
         guard error == nil else { return }
-        status = "Exposure · \(changed) changed"
+        status = "Exposure · \(changed - skipped) changed"
         if missing > 0 { status += " · \(missing) missing EXIF" }
         if outside > 0 { status += " · \(outside) outside ±5 EV" }
+        if skipped > 0 { status += " · \(skipped) skipped" }
     }
 
     func syncImmediately() {
@@ -618,8 +609,23 @@ final class Library {
         saveChanges(at: indices, changed)
     }
 
-    private func saveChanges(at indices: [Int], _ changed: [Photo]) {
-        guard !indices.isEmpty else { return }
+    // Every change of edits ends here, so this is where photos edited in a newer
+    // Silvergrain are left out. Returns how many.
+    @discardableResult
+    private func saveChanges(at indices: [Int], _ changed: [Photo]) -> Int {
+        let all = zip(indices, changed)
+        let kept = all.filter { i, p in p.edits == photos[i].edits || photos[i].undrawable() == nil }
+        let skipped = changed.count - kept.count
+        if skipped > 0 {
+            guard !kept.isEmpty else {
+                error = skipped == 1 ? changed[0].undrawable()
+                    : "These \(skipped) photos were edited in a newer Silvergrain. Update the app to edit them."
+                return skipped
+            }
+            status = "Skipped \(skipped) edited in a newer Silvergrain"
+        }
+        let (indices, changed) = (kept.map(\.0), kept.map(\.1))
+        guard !indices.isEmpty else { return 0 }
         do {
             let prior = indices.map { photos[$0] }
             try catalogue.save(changed)
@@ -647,6 +653,7 @@ final class Library {
             if case .album(let title) = scope, !photos.contains(where: { $0.albums.contains(title) }) { scope = .all }
             index()
         } catch { self.error = error.localizedDescription }
+        return skipped
     }
 
     func run(_ operation: @escaping @MainActor () async throws -> Void) {

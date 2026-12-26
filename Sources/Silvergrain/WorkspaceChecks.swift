@@ -41,8 +41,7 @@ import SwiftUI
         print("PASS Colour Mixer and B&W Mix targets, profile changes and resets")
         try checkSettings(root)
         print("PASS named subsets, selective Copy, Paste, Sync and Previous across cameras, Undo and Redo")
-        try checkRendering(root)
-        print("PASS process version update keeps old edits, virtual copies, Undo, Redo and reopen")
+        try checkNewerPhoto(root)
         try checkCrop(root)
         print("PASS staged Crop, aspect swap, Cancel, Enter, selection, Auto Sync and Undo")
         try checkExposureMatch(root)
@@ -70,56 +69,60 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
     return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
 }
 
-@MainActor private func checkRendering(_ root: URL) throws {
-    let catalogue = try Catalogue(at: root.appending(path: "Rendering"))
-    let file = root.appending(path: "rendering.png")
-    let pixel = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
-                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
-    guard let pixel, let png = NSBitmapImageRep(cgImage: pixel).representation(using: .png, properties: [:]) else {
-        throw Failure("Rendering fixture")
-    }
-    try png.write(to: file)
-    var photo = try workspacePhoto(file, bytes: png, width: 8, height: 8)
-    photo.edits.exposure = 0.5
-    var copy = photo
-    copy.virtualCopy = "proof"
-    copy.edits.exposure = -0.5
-    let missing = try workspacePhoto(root.appending(path: "gone.png"), bytes: Data([9]))
-    try catalogue.save([photo, copy, missing])
+// A photo from a newer Silvergrain keeps its edits whatever the user tries.
+@MainActor private func checkNewerPhoto(_ root: URL) throws {
+    let catalogue = try Catalogue(at: root.appending(path: "NewerPhoto"))
+    var newer = try workspacePhoto(root.appending(path: "newer.jpg"), bytes: Data([1]))
+    newer.edits.exposure = 0.5
+    newer.updateRendering(to: Rendering.current + 1)
+    let other = try workspacePhoto(root.appending(path: "older.jpg"), bytes: Data([2]))
+    try catalogue.save([newer, other])
     let lib = try Library(catalogue: catalogue)
     let undo = UndoManager()
     lib.undo = undo
-    func update(_ ids: Set<String>) throws {
-        var result: Result<Void, Error>?
-        Task {
-            do { try await lib.updateRendering(ids, to: 2); result = .success(()) }
-            catch { result = .failure(error) }
+    let file = root.appending(path: "Exposure.xmp")
+    try Data("""
+    <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+      <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/" c:Exposure2012="+2.00"/>
+    </r:RDF>
+    """.utf8).write(to: file)
+    guard let preset = Preset.discover(in: [file]).presets.first else { throw Failure("Exposure preset") }
+    var changed = Edits()
+    changed.contrast = 1.2
+    lib.select(other)
+    lib.send(.develop)
+    lib.commit(other, changed)
+    lib.beginSettings(.copySettings)
+    lib.confirmSettings(Set(EditGroup.allCases))
+    lib.select(newer)
+    undo.removeAllActions()
+    let actions: [(String, () -> Void)] = [
+        ("slider", { lib.commit(newer, changed) }), ("reset", { lib.commit(newer, Edits(), reset: true) }),
+        ("reset group", { lib.resetBasic(.tone) }), ("monochrome", { lib.monochrome() }),
+        ("paste", { lib.paste() }), ("previous", { lib.applyPrevious() }),
+        ("preset", { lib.change { preset.apply(to: &$0) } }), ("rotate", { lib.mark { $0.edits.turns = 1 } })
+    ]
+    for (name, action) in actions {
+        lib.error = nil
+        action()
+        guard lib.photos[0].edits == newer.edits, lib.error == newer.undrawable(), !undo.canUndo else {
+            throw Failure("Changed the edits of a newer photo: \(name)")
         }
-        let limit = Date(timeIntervalSinceNow: 20)
-        while result == nil, Date() < limit { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
-        guard let result else { throw Failure("Update timed out") }
-        try result.get()
     }
-    func versions(_ expected: [Int]) throws {
-        for rows in [lib.photos, try catalogue.load()] {
-            guard lib.error == nil, rows.map(\.renderingVersion) == expected, rows.map(\.edits.exposure) == [0.5, -0.5, 0],
-                  rows.map({ $0.rendering?.earlier.map(\.edits) ?? [] }) == zip(rows, expected).map({ $1 == 2 ? [$0.edits] : [] }) else {
-                throw Failure("Expected versions \(expected)")
-            }
-        }
-    }
-    try versions([1, 1, 1])
-    // One photo without a preview to keep stops the whole step.
-    guard (try? update([photo.id, missing.id])) == nil, !undo.canUndo else { throw Failure("Updated without a preview") }
-    try versions([1, 1, 1])
-    try update([photo.id])
-    try versions([2, 1, 1])
-    guard let kept = try? FileManager.default.contentsOfDirectory(atPath: catalogue.previews.path),
-          kept.contains(where: { $0.contains(".edits_") }) else { throw Failure("Lost the old preview") }
-    undo.undo()
-    try versions([1, 1, 1])
-    undo.redo()
-    try versions([2, 1, 1])
+    lib.error = nil
+    lib.mark { ($0.rating, $0.flag) = (4, .pick) }
+    lib.change { $0.albums.insert("Set") }
+    guard lib.error == nil, lib.photos[0].rating == 4, lib.photos[0].flag == .pick, lib.photos[0].albums == ["Set"],
+          lib.photos[0].edits == newer.edits else { throw Failure("Refused a rating, flag or collection") }
+
+    // Auto Sync changes the rest and says how many it left out.
+    lib.select(other)
+    lib.selected = [newer.id, other.id]
+    lib.autoSync = true
+    changed.contrast = 1.4
+    lib.commit(lib.photos[1], changed)
+    guard lib.error == nil, lib.status == "Skipped 1 edited in a newer Silvergrain", lib.photos[1].edits == changed,
+          try catalogue.load().map(\.edits) == [newer.edits, changed] else { throw Failure("Auto Sync: \(lib.status)") }
 }
 
 @MainActor private func checkCrop(_ root: URL) throws {
@@ -754,7 +757,11 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
           library.issue(for: copy) == .offline, library.issue(for: duplicate) == nil, !undo.canUndo else {
         throw Failure("Unavailable filter lost family identity")
     }
+    let before = [copy, other].map(library.revision)
     library.showOriginalIssues([missing: .offline])
+    guard library.revision(for: copy) == before[0], library.revision(for: other) != before[1] else {
+        throw Failure("Only a returning original should redraw its previews")
+    }
     library.scope = .album("Set")
     library.select(copy, modifiers: .command)
     undo.groupsByEvent = false
