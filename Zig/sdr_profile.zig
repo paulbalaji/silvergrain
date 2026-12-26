@@ -1609,10 +1609,10 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
     const ramp = @exp2(ev);
     const patch = gr3Shoulder(transform.neutral, ramp, treatment, iso, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
-    // Both replays were calibrated against the original green plane.
+    // Monochrome and its calibrated replay must agree on black and white.
     const interpolation: ricoh.Interpolation = if (imported and patch == null)
         .directional
-    else if (replay_only)
+    else if (treatment == .monochrome or replay_only)
         .edge_green
     else
         .profile;
@@ -1739,9 +1739,9 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     const sensor_iso = if (treatment == .monochrome or controlled_colour) dng.q3ImportIso(data) catch 0 else iso;
     const noise = bayer.Q3Noise{
         .iso = sensor_iso,
-        // Both import pair modes share the same reconstruction. The calibrated
-        // Monochrome replay retains the original interpolation.
-        .red_floor = sensor_iso >= 100 and sensor_iso <= 500 and q3ProfileV2(p) and output != .mono_replay,
+        // Apply the same interpolation to both import pair modes. Monochrome
+        // retains the green plane used to calibrate its replay.
+        .red_floor = (controlled_colour or treatment == .imported) and sensor_iso >= 100 and sensor_iso <= 500 and q3ProfileV2(p),
         .colour = treatment == .imported or controlled_colour,
     };
     const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb, noise) catch return 5;
