@@ -305,7 +305,7 @@ test "RAW prepare decodes a constant GR III strip and keeps the active crop afte
     try std.testing.expect(w == gr3.width and h == gr3.height and f.pixels().len == w * h);
     try std.testing.expect(f.model == .gr3 and !f.reverse and !f.reduced);
     try std.testing.expectEqual(@as(f64, 0), f.floor);
-    const code = @as(u16, @intFromFloat(@as(f32, 8192 - 64) * (65535.0 / (16314 - 64))));
+    const code = @as(u16, @intFromFloat(@as(f32, 8192 - 64) * (65535.0 / (16314.0 - 64.0))));
     try std.testing.expectEqual(code, f.pixels()[0][0]);
     try std.testing.expectEqual(code, f.pixels()[w * h - 1][2]);
 }
