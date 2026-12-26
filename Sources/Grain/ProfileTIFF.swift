@@ -89,7 +89,7 @@ package enum ExportProfile: String, Sendable {
                 guard matched else { throw Failure("Mismatched Q3 profile.") }
             }
             let look = try SDRLook(Imaging.readCameraFile(xmp, limit: 1 << 20))
-            guard look.name == lookName else { throw Failure("Mismatched Look.") }
+            guard look.name == lookName else { throw Failure("Mismatched profile.") }
             return (dcp, look)
         } catch {
             throw Failure("Cannot read matching \(name) and \(lookName) profiles from Lightroom Classic.")
@@ -183,7 +183,7 @@ extension Imaging {
                     throw Failure("Q3 replay requires controlled Adobe Monochrome.")
                 }
                 if monoNeutral && (imported || detail || look != nil) {
-                    throw Failure("Q3 Monochrome neutral requires controlled input without a Look.")
+                    throw Failure("Q3 Monochrome neutral requires controlled input without a profile.")
                 }
                 (width, height) = try q3Dimensions(source, count: bytes.count)
             case .gr3:
@@ -282,7 +282,7 @@ extension Imaging {
             case 4 where camera == .iphone: throw Failure("Unsupported or mismatched iPhone 18 Pro camera profile.")
             case 4 where camera == .r6: throw Failure("Unsupported R6 Mark III camera profile or white balance.")
             case 4: throw Failure("Unsupported or mismatched \(camera.rawValue) camera profile.")
-            case 8: throw Failure("Unsupported Look or mismatched base profile.")
+            case 8: throw Failure("Unsupported profile or mismatched base profile.")
             case 9 where camera == .canon5d4 && detail:
                 throw Failure("5D Mark IV colour detail requires ISO 2500–8000 and high optical black levels.")
             case 9 where detail: throw Failure("GR III detail requires a supported ISO 500 DNG.")

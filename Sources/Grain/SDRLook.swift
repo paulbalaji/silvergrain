@@ -11,7 +11,7 @@ package struct SDRLook: Sendable {
 
     private static let crs = "http://ns.adobe.com/camera-raw-settings/1.0/"
     private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-    private static let invalid = Failure("Invalid or unsupported fixed SDR Look.")
+    private static let invalid = Failure("Invalid or unsupported Adobe profile.")
 
     package init(_ data: Data) throws {
         let invalid = Self.invalid

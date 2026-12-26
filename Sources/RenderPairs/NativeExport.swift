@@ -334,7 +334,7 @@ enum NativeExport {
                     throw Failure("\(mode.rawValue) requires a lossless α7 IV ARW at ISO 12800.")
                 }
                 if status == 9 { throw Failure("\(mode.camera) import requires a valid EXIF ISO.") }
-                if status == 8 { throw Failure("Unsupported Look or mismatched base profile.") }
+                if status == 8 { throw Failure("Unsupported profile or mismatched base profile.") }
                 if status == 4 && mode == .q3ResponsePair {
                     throw Failure("Unsupported or mismatched Q3 profile. The response pair requires Adobe Standard v2.")
                 }
