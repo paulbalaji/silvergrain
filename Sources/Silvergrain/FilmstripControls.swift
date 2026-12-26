@@ -6,9 +6,8 @@ struct ClassicActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
         configuration.label
-            .font(.system(size: 13.5)).lineLimit(1).minimumScaleFactor(0.9)
-            .foregroundStyle(Color(white: enabled ? 0.75 : 0.45))
-            .shadow(color: .black.opacity(0.8), radius: 1, x: 1, y: 1.5)
+            .font(.system(size: 13)).lineLimit(1)
+            .foregroundStyle(Color(white: enabled ? 0.9 : 0.55))
             .offset(y: pressed ? 1 : 0)
             .frame(maxWidth: .infinity).frame(height: 26)
             .background(ClassicBevel(top: pressed ? 0.19 : 0.33, bottom: pressed ? 0.26 : 0.235))

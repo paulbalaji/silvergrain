@@ -164,7 +164,7 @@ struct SettingsPicker: View {
         Toggle(isOn: Binding(get: { groups.contains(group) }, set: { on in
             if on { groups.insert(group) } else { groups.remove(group) }
         })) {
-            Text(group.title).lineLimit(1).minimumScaleFactor(0.9)
+            Text(group.title).lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
         }
     }

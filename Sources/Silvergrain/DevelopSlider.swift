@@ -105,20 +105,24 @@ struct DevelopSlider: View {
         HStack(spacing: row.gap) {
             if !compact {
                 let active = activeAdjustment == title
-                Text(title)
-                    .fontWeight(active ? .semibold : .regular)
-                    .foregroundStyle(active ? Color.white : Color(white: 0.78))
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                    .shadow(color: .black.opacity(0.65), radius: 0.6, y: 1)
-                    .frame(width: row.label_width, height: row.label_height, alignment: .trailing).contentShape(Rectangle())
-                    .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { gesture in
-                        focused = true
-                        switch gesture {
-                        case .first: reset()
-                        case .second: targetAdjustment(title, $value, scale.range, scale.digits)
-                        }
-                    })
-                    .help("Click to target \(title) for + and −. Double-click to reset.")
+                // Long names use the panel margin, so the rail keeps its length and the text its size.
+                ViewThatFits(in: .horizontal) {
+                    Text(title)
+                    Text(title).tracking(-0.4)
+                }
+                .fontWeight(active ? .medium : .regular)
+                .foregroundStyle(active ? Color.white : Color(white: 0.8))
+                .lineLimit(1)
+                .frame(width: row.label_width + 6, height: row.label_height, alignment: .trailing).contentShape(Rectangle())
+                .padding(.leading, -6)
+                .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { gesture in
+                    focused = true
+                    switch gesture {
+                    case .first: reset()
+                    case .second: targetAdjustment(title, $value, scale.range, scale.digits)
+                    }
+                })
+                .help("Click to target \(title) for + and −. Double-click to reset.")
             }
             GeometryReader { geo in
                 ZStack {
@@ -142,9 +146,8 @@ struct DevelopSlider: View {
                         }
                     } else {
                         Text(readout).monospacedDigit()
-                            .lineLimit(1).minimumScaleFactor(0.85)
-                            .foregroundStyle(scale.rounded(value) == scale.neutral ? Color(white: 0.7) : .white)
-                            .shadow(color: .black.opacity(0.75), radius: 0.6, y: 1)
+                            .fixedSize()
+                            .foregroundStyle(scale.rounded(value) == scale.neutral ? Color(white: 0.78) : .white)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                             .contentShape(Rectangle()).gesture(slide(width: nil))
                             .help("Click to type a value or drag to adjust. Hold Shift for fine control.")
@@ -153,7 +156,7 @@ struct DevelopSlider: View {
             }
         }
         .padding(.trailing, row.trailing)
-        .font(.system(size: 11.5)).frame(height: compact ? row.rail_height : row.label_height)
+        .font(.system(size: 12)).frame(height: compact ? row.rail_height : row.label_height)
         .focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { key in
             guard !editing else { return .ignored }
@@ -317,7 +320,7 @@ private struct SliderEntry: NSViewRepresentable {
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(string: label)
         field.delegate = context.coordinator
-        field.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        field.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         field.alignment = .right
         field.isBordered = false
         field.backgroundColor = .black.withAlphaComponent(0.4)
