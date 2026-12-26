@@ -2883,6 +2883,43 @@ to 326,996 out of 60,318,720.
 This changes both the direction choice and the green estimate. Reject
 the combination.
 
+### Shift the stripes while holding the green samples fixed
+
+On the same synthetic Q3 crop, compare two ways to raise green by one
+RAW code per affected sample. Raise just the dots at tile coordinates
+(40, 41) and (89, 88), or raise every green sample in columns 40 and 89.
+Measure at the 24 red and blue sites in each 7×7 square around a dot.
+Use the red-only stripe tile for red sites and the blue-only one for blue
+sites. These are comparisons within the mosaic exports.
+
+For channel C, add the following to the rounded base code at C sites,
+using zero-based tile coordinates and the as-shot neutral above.
+
+```text
+round(A × neutral[C] × cos((4x + y + s) × π/12 + k × π/2))
+```
+
+For k = 0 and 1, subtract the exported RGB16 pixel at phase k + 2 from
+the one at k. Compare these signed contrasts between dots and columns.
+Take the largest absolute difference across the three channels.
+Exclude cosine zeros, where t = (4x + y + s + 6k) mod 12 equals 6.
+
+At A = 192 and shifts s = 1, 2 and 3, the difference ranged from 20 to
+452 codes at t = 2 or 10 and from 0 to 17 elsewhere. Before exporting
+shifts 4 and 5, predict at least 18 codes at those two residues and
+less elsewhere. Across Adobe Standard v2 and Adobe Color, all 64
+predicted high and 288 predicted low contrasts agreed. Ignoring the
+shift when predicting the residues missed 80 of 352. Both scored profiles
+repeated exactly in both batches, as did the separate import and
+Monochrome controls.
+
+The response depends on stripe phase. The threshold does not scale
+with amplitude. At shift 4, halving A and the threshold missed 11 of
+176 contrasts. Doubling both missed 56 of 176. At this single shift,
+even residues occur only on red sites and odd ones only on blue.
+These counts describe a chart, not independent photographs or a
+validated interpolation rule.
+
 ### Weight the missing green samples separately
 
 Run `--dht-aahd-green` instead of `--dht-aahd` in the preceding test. Keep the same camera levels, geometry, profiles, exposure and detail settings. This changes AAHD’s share of missing green to 3/8 while leaving red and blue at 1/8. The probe records `aahdWeightsRGB` as [0.125, 0.375, 0.125]. Both methods check the measured channel at each site. The comparison below excludes the separate lens shading change.
