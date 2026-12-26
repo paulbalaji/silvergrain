@@ -15,14 +15,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    const include = b.pathJoin(&.{ sdk, "usr/include" });
-    const sqlite = b.addTranslateC(.{
-        .root_source_file = .{ .cwd_relative = b.pathJoin(&.{ include, "sqlite3.h" }) },
-        .target = target,
-        .optimize = optimize,
-    });
-    sqlite.addIncludePath(.{ .cwd_relative = include });
-    core.addImport("sqlite", sqlite.createModule());
     const engine = b.addObject(.{ .name = "grain", .root_module = core });
     const main = b.addObject(.{ .name = "main", .root_module = b.createModule(.{
         .root_source_file = b.path("Zig/main.zig"),

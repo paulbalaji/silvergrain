@@ -3,7 +3,7 @@
 // whole record when it saves a photo and drops keys it does not know. It never
 // touches the rendering column, so that copy is the one to trust.
 const std = @import("std");
-const c = @import("sqlite");
+const c = @import("sqlite.zig");
 
 const application_id = 0x5347524E; // SGRN
 const photos_schema = "CREATE TABLE IF NOT EXISTS photos(path TEXT PRIMARY KEY, record TEXT NOT NULL, rendering TEXT)";

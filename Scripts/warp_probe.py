@@ -10,7 +10,6 @@ import ctypes as ct
 from functools import lru_cache
 import json
 import math
-import os
 from pathlib import Path
 import struct
 import subprocess
@@ -22,9 +21,11 @@ import tifffile
 if __package__:
     from . import prophoto, registration
     from .dng_reference import _numbers
+    from .kernels import load
 else:
     import prophoto, registration
     from dng_reference import _numbers
+    from kernels import load
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,17 +119,9 @@ def profile_reader(read, info, radius, radial, library, *, shading=None, knots=N
 
 @lru_cache(maxsize=1)
 def _kernel():
-    pinned = ROOT / ".build/toolchain/bin/python-zig"
-    zig = os.environ.get("ZIG") or (pinned if pinned.is_file() else "zig")
-    if subprocess.check_output([zig, "version"], text=True).strip() != "0.17.1":
-        raise ValueError("Expected Zig 0.17.1")
-    with tempfile.TemporaryDirectory() as tmp:
-        lib = Path(tmp) / "warp.dylib"
-        subprocess.run([zig, "build-lib", ROOT / "Zig/warp_probe.zig", "-dynamic", "-lc",
-                        "-O", "ReleaseSafe", f"-femit-bin={lib}"], check=True)
-        library = ct.CDLL(str(lib))
-        warp = library.sg_warp_rectilinear
-        camera = library.sg_warp_camera
+    library = load("warp_probe.zig")
+    warp = library.sg_warp_rectilinear
+    camera = library.sg_warp_camera
     array = np.ctypeslib.ndpointer
     frame = [ct.c_size_t, ct.c_size_t, array(np.float32, ndim=3, flags="C_CONTIGUOUS,WRITEABLE")]
     geometry = [ct.c_double, ct.c_double, ct.c_double, array(np.float64, shape=(3, 4), flags="C_CONTIGUOUS")]
