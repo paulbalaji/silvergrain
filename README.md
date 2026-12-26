@@ -2,7 +2,9 @@
 
 A photo workspace for the Mac, for people who know Lightroom. Import a shoot, cull it, make reversible edits and deliver JPEGs or the original RAWs. The layout, most shortcuts and slider names follow Lightroom Classic. Your catalogue, edits and originals stay on your Mac.
 
-**This is an early source preview.** You build it yourself, and the catalogue format can still change. Keep a separate backup of your originals.
+**This is an early preview.** The catalogue format can still change. Keep a separate backup of your originals.
+
+**[Download the latest version](https://github.com/paulbalaji/silvergrain/releases/latest)** or [build it yourself](#build). [What changed](CHANGELOG.md)
 
 [![Develop workspace with the histogram, tone controls and filmstrip around a Glacier National Park landscape](website/screenshots/develop.jpg)](website/screenshots/develop.jpg)
 
@@ -82,9 +84,19 @@ Use this to start from Lightroom’s colour in another editor. Select one suppor
 
 Every TIFF is full size, 16-bit ProPhoto RGB with As Shot white balance. Your edits and crops are ignored. Silvergrain exports one photo at a time and never replaces an existing file.
 
-## Run
+## Install
 
-You need an Apple Silicon Mac with macOS 14 or later, Swift 6, the macOS SDK, Git and Python 3. These commands install [Zig 0.17.1](https://ziglang.org/download/) inside the project folder. Skip the two Python lines if you already have that version.
+You need an Apple Silicon Mac with macOS 14 or later.
+
+1. Download `Silvergrain-<version>.zip` from the [latest release](https://github.com/paulbalaji/silvergrain/releases/latest), open it and move Silvergrain to Applications.
+2. Open Silvergrain. macOS blocks it the first time, because the app isn't notarised by Apple yet.
+3. Go to **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway**. You only do this once per download. [Apple's guide](https://support.apple.com/en-gb/102445)
+
+Apple can't vouch for an app that isn't notarised, so only use downloads from this repository. Each one has a SHA-256 checksum next to it.
+
+### Build
+
+To build it yourself you also need Swift 6, the macOS SDK, Git and Python 3. These commands install [Zig 0.17.1](https://ziglang.org/download/) inside the project folder. Skip the two Python lines if you already have that version.
 
 ```sh
 git clone https://github.com/paulbalaji/silvergrain.git
@@ -95,7 +107,7 @@ Scripts/package.sh
 open .build/Silvergrain.app
 ```
 
-Run `Scripts/install.sh` to install or update the copy in `/Applications`. There is no notarised download yet.
+Run `Scripts/install.sh` to install or update the copy in `/Applications`.
 
 ## First shoot
 
