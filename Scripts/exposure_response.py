@@ -97,7 +97,7 @@ def _accumulate(totals, target, old, new, *, shared=None):
     for row, actual in zip(totals, (old, new)):
         error = magnitude(actual - target)
         dot = np.einsum("...c,...c->...", actual, target)
-        flags = (error >= 3, mask & (dot < 0), mask & (magnitude(actual) < .25))
+        flags = (error >= 3, error >= 10, mask & (dot < 0), mask & (magnitude(actual) < .25))
         row += (np.square(error).sum(), error.sum(), *map(np.count_nonzero, flags))
         if shared is not None and previous is not None:
             shared += [np.count_nonzero(a & b) for a, b in zip(previous, flags)]
@@ -119,9 +119,9 @@ def _compare(reference, before, after, monochrome):
 
     height, width = reference[0].shape[:2]
     pixels = height * width
-    totals = np.zeros((2, 5))
+    totals = np.zeros((2, 6))
     chroma = np.zeros_like(totals)
-    shared = np.zeros(3, dtype=int)
+    shared = np.zeros(4, dtype=int)
     shared_chroma = np.zeros_like(shared)
     strong = chromatic = 0
     for top in range(0, height, 128):
@@ -140,9 +140,9 @@ def _compare(reference, before, after, monochrome):
 
 def _report(totals, pixels, strong, space, shared=()):
     def metrics(row):
-        squared, absolute, tail, opposite, missed = row
+        squared, absolute, tail, extreme, opposite, missed = row
         return dict(rms=math.sqrt(squared / pixels), mae=float(absolute / pixels),
-                    ge3=int(tail), reversed=int(opposite), missed=int(missed))
+                    ge3=int(tail), ge10=int(extreme), reversed=int(opposite), missed=int(missed))
 
     old, new = map(metrics, totals)
     # Summing the same errors in a different pixel order can change the
@@ -150,7 +150,7 @@ def _report(totals, pixels, strong, space, shared=()):
     worse = [key for key in old if new[key] > old[key] and
              (key not in ("rms", "mae") or not math.isclose(old[key], new[key], rel_tol=1e-14))]
     transitions = {}
-    for key, both in zip(("ge3", "reversed", "missed"), shared):
+    for key, both in zip(("ge3", "ge10", "reversed", "missed"), shared):
         transitions[key] = dict(repaired=old[key] - int(both), introduced=new[key] - int(both),
                                 persistent=int(both))
     return dict(space=space, pixels=pixels, strong=int(strong), before=old, after=new,
@@ -163,8 +163,8 @@ def _profile(looks, neutrals, monochrome):
     axes = {"L*": slice(None)} if monochrome else {
         "Lab": slice(None), "L*": slice(1), "a*b*": slice(1, None),
     }
-    totals = {axis: np.zeros((3, 2, 5)) for axis in axes}
-    shared = {axis: np.zeros((3, 3), dtype=int) for axis in axes}
+    totals = {axis: np.zeros((3, 2, 6)) for axis in axes}
+    shared = {axis: np.zeros((3, 4), dtype=int) for axis in axes}
     strong = {axis: np.zeros(3, dtype=int) for axis in axes}
 
     for top in range(0, height, 128):

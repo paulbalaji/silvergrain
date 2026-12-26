@@ -214,7 +214,7 @@ class ExposureResponseTests(unittest.TestCase):
         response = result["effects"]["response"]
         self.assertLess(response["after"]["rms"], response["before"]["rms"])
         self.assertTrue(all(key.startswith("effects.response.chroma.") for key in result["worse"]))
-        for key in ("ge3", "reversed", "missed"):
+        for key in ("ge3", "ge10", "reversed", "missed"):
             self.assertIn("effects.response.chroma." + key, result["worse"])
             self.assertEqual(response["chroma"]["before"][key], 0)
             self.assertGreater(response["chroma"]["after"][key], 0)
@@ -258,9 +258,43 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertEqual(result["worse"], [])
         self.assertEqual(result["transitions"], {
             "ge3": dict(repaired=2, introduced=2, persistent=1),
+            "ge10": dict(repaired=2, introduced=2, persistent=1),
             "reversed": dict(repaired=1, introduced=1, persistent=1),
             "missed": dict(repaired=1, introduced=1, persistent=0),
         })
+
+    def test_extreme_errors_have_their_own_inclusive_gate(self):
+        below = np.nextafter(10, 0)
+        for old, new, ge3, ge10, worse, moved in (
+            # Fewer pixels reach 3 while one more reaches exactly 10.
+            ((below, 4, 3, 10), (-10, 0, 0, 10), (4, 2), (1, 2), ["ge10"], (0, 1, 1)),
+            # Tied totals hide different pixels crossing 10.
+            ((10, -10, below), (below, -10, 10), (3, 3), (2, 2), [], (1, 1, 1)),
+        ):
+            with self.subTest(old=old):
+                before, after = (np.array(errors, dtype=float)[:, None] for errors in (old, new))
+                totals, shared = np.zeros((2, 6)), np.zeros(4, dtype=int)
+                strong = exposure_response._accumulate(totals, np.zeros_like(before), before, after, shared=shared)
+                report = exposure_response._report(totals, len(old), strong, "L*", shared)
+                self.assertEqual((report["before"]["ge3"], report["after"]["ge3"]), ge3)
+                self.assertEqual((report["before"]["ge10"], report["after"]["ge10"]), ge10)
+                self.assertEqual(report["worse"], worse)
+                repaired, introduced, persistent = moved
+                self.assertEqual(report["transitions"]["ge10"],
+                                 dict(repaired=repaired, introduced=introduced, persistent=persistent))
+
+    def test_one_extreme_blue_error_fails_despite_fewer_chroma_errors(self):
+        zero = np.full((1, 20, 3), 24000, dtype=np.uint16)
+        plus = zero + 8000
+        old, new = plus.copy(), plus.copy()
+        old[..., 2] += 3000
+        new[0, -1, 2] += 9000
+        report = exposure_response._compare((zero, plus), (zero, old), (zero, new), False)
+        chroma = report["chroma"]
+        self.assertEqual((chroma["before"]["ge3"], chroma["after"]["ge3"]), (20, 1))
+        self.assertEqual((chroma["before"]["ge10"], chroma["after"]["ge10"]), (0, 1))
+        self.assertEqual(chroma["transitions"]["ge10"], dict(repaired=0, introduced=1, persistent=0))
+        self.assertEqual(report["worse"], ["chroma.ge10"])
 
     def test_mono_uses_rgb_neutral_and_preserves_last_pixel(self):
         zero = self.base + 1000
@@ -329,7 +363,7 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertAlmostEqual(before["mae"], error.mean())
         self.assertAlmostEqual(before["rms"], np.sqrt(np.mean(error**2)))
         self.assertEqual((before["ge3"], before["missed"], before["reversed"]), (n, 0, n))
-        self.assertEqual(report["after"], dict(rms=0, mae=0, ge3=0, reversed=0, missed=0))
+        self.assertEqual(report["after"], dict(rms=0, mae=0, ge3=0, ge10=0, reversed=0, missed=0))
         self.assertEqual(report["worse"], [])
 
     def test_color_uses_its_own_repeated_pair_and_lightness(self):
@@ -389,7 +423,7 @@ class ExposureResponseTests(unittest.TestCase):
                                   "--after-neutral", *map(str, after))
         self.assertEqual(status, 1)
         self.assertNotIn("chroma", result)
-        self.assertCountEqual(result["worse"], ["neutral.chroma." + key for key in ("rms", "mae", "ge3")])
+        self.assertCountEqual(result["worse"], ["neutral.chroma." + key for key in ("rms", "mae", "ge3", "ge10")])
         self.assertEqual(result["neutral"]["chroma"]["strong"], 0)
 
     def test_reversed_chromatic_response_preserves_length(self):
@@ -448,7 +482,7 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertLess(after["rms"], report["before"]["rms"])
         self.assertLess(after["mae"], report["before"]["mae"])
         self.assertEqual((after["ge3"], after["missed"], after["reversed"]), (4, 1, 1))
-        self.assertCountEqual(report["worse"], ["ge3", "missed", "reversed"])
+        self.assertCountEqual(report["worse"], ["ge3", "ge10", "missed", "reversed"])
 
     def test_rejects_motion_between_exposures_even_if_both_pairs_match(self):
         moved = self.bright.copy()

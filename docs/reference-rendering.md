@@ -801,16 +801,25 @@ Untouched imports require their own repeat check.
 
 For every pixel subtract the 0 EV L* from the +1 EV L* within each
 pair. Compare each renderer’s change with Lightroom’s. The JSON reports
-RMS and mean absolute error in L*, plus the count of absolute errors
-at least 3 L*. Where the reference changes by more than 1 L* in either
+RMS and mean absolute error in L*, plus the counts of absolute errors
+at least 3 L* (`ge3`) and at least 10 L* (`ge10`). A lower `ge3` can
+hide more extreme errors, so an increase in either count fails the
+comparison. Where the reference changes by more than 1 L* in either
 direction, count opposite signs as reversed and changes smaller than
 0.25 L* in magnitude as missed. The counts can overlap.
 
-Check `transitions` even when the totals tie. For each of `ge3`,
+Check `transitions` even when the totals tie. For each of `ge3`, `ge10`,
 `reversed` and `missed`, `repaired` counts pixels that failed only before,
 `introduced` counts pixels that failed only after and `persistent` counts
-pixels that failed in both renders. The three tests are independent.
+pixels that failed in both renders. Each test is counted separately.
 The exit status still follows the aggregate metrics in `worse`.
+
+On one public GR III Adobe Monochrome pair, the change from `8af6697`
+to `d124891` reduced `ge3` from 136,337 to 9,312 of 24 million pixels.
+It repaired both errors of at least 10 L* but introduced 25 others.
+Only `ge10` failed the direct exposure comparison. On a second pair,
+`ge3` fell from 11,808 to 6,436 and the same single error of at least
+10 L* remained.
 
 For Adobe Color, `chroma` separately compares the signed changes in
 D50 a* and b*. Subtract Lightroom’s change vector from the renderer’s
