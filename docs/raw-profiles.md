@@ -10212,6 +10212,65 @@ fell by 358,790. Missed chroma gradients rose from 3,611,857 to
 3,618,568, with increases on twelve photos. The two additional
 reference batches for Q2 and Q4 are excluded from these totals.
 
+#### Share interpolation directions on the Q3
+
+At red and blue sites, neighbouring pixels can disagree about
+whether fine detail runs along a row or a column. These abrupt
+changes in direction can leave false colour after the renderer
+fills in the missing channels. The low-ISO Q3 Adobe Color paths
+now average each site's horizontal weight with the mean of the
+four diagonal weights, twice. The two candidate green values still
+come from that site's own row and column.
+
+The combined weights over the Bayer lattice sum to 64. The centre
+gets 20, the four immediate diagonals get 8 each, the four axial
+sites two pixels away get 2 each and the four outer corners get
+1 each. Each worker keeps five rows of weights and green estimates
+for a strip of 512 columns. The four-pixel border and saturated
+centres keep their earlier green estimates. The one-pass comparison
+needs a three-pixel border. The sensor measurements
+stay fixed.
+
+We compared the preceding revision `a5683fb`, one pass and two
+passes against repeated Lightroom Classic 16.1 exports at 0 EV
+with process 15.4. We chose D and Q4 because their untouched imports
+failed, C for orientation 8, E for fine detail, and Q5 and X2
+because earlier changes had regressed on them. These are development
+photos. Each comparison covers 361,912,320 pixels and 723,729,504
+horizontal and vertical pixel pairs. All 54 required registration
+tiles aligned per render mode.
+
+| Adobe Color, sharpening 0 and colour noise reduction 0 | Before | One pass | Two passes |
+| --- | ---: | ---: | ---: |
+| Mean ΔE00 | 0.692169 | 0.629584 | 0.612928 |
+| Mean frame p95 ΔE00 | 1.991932 | 1.776297 | 1.721720 |
+| Pixels with ΔE00 ≥ 3 | 7,580,184 | 5,190,224 | 4,646,231 |
+| Pixels with ΔE00 ≥ 10 | 126,665 | 64,758 | 56,118 |
+| Reversed luminance gradients | 1,996,587 | 1,347,291 | 1,195,442 |
+| Missed chroma gradients | 505,202 | 377,587 | 347,853 |
+
+| Untouched import, sharpening 40 and colour noise reduction 25 | Before | One pass | Two passes |
+| --- | ---: | ---: | ---: |
+| Mean ΔE00 | 0.809133 | 0.782369 | 0.776137 |
+| Mean frame p95 ΔE00 | 2.198442 | 2.102617 | 2.080681 |
+| Pixels with ΔE00 ≥ 3 | 9,545,201 | 8,227,013 | 7,933,489 |
+| Pixels with ΔE00 ≥ 10 | 99,428 | 65,540 | 60,347 |
+| Reversed luminance gradients | 7,827,598 | 6,885,657 | 6,673,997 |
+| Missed chroma gradients | 1,311,697 | 1,275,091 | 1,269,528 |
+
+All six controlled renders passed before and after. Five untouched
+imports now pass, up from four. On D, mean ΔE00 fell from 1.00727
+to 0.94241 and p95 from 3.23775 to 2.96592. Q4 still missed the
+mean limit of 1 at 1.06905. At a near-white threshold of 65,520
+in RGB16, the imports missed seven more channels and marked three
+more in error. At 65,535, both counts stayed the same. X2 had
+more missed chroma gradients.
+
+This applies to Adobe Standard v2 at ISO 100 to 500, including
+both import pair modes. Regenerate offline replay inputs together.
+Monochrome, neutral without a Look and high ISO use their existing
+interpolation.
+
 ### Replay Q3 detail residuals
 
 This offline experiment keeps the normal low-ISO correction as a starting
