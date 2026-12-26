@@ -1296,9 +1296,52 @@ down gave 0.1447 and 0.1448 respectively. No difference reached 1 L\*.
 
 Preserve the full frame and sampling origin when testing a spatial
 model. The horizontal response repeated approximately every eight pixels
-here. We captured the horizontal positions in increasing order. Repeat
-in a different order before inferring a sampling period. This test
-does not identify the kernel or establish behaviour at other sizes.
+here. We checked capture order in a separate batch with horizontal
+offsets 8, 20, 6, 2, 14, 18, 16, 4, 10, 22, 12 and 0. Export only normal
+and cancelled Monochrome twice per position. All 24 repeats matched.
+The cancelled lower halves were identical. The 12 pairs separated by
+8 or 16 pixels differed by at most 0.002173 L\* RMS in normal Monochrome.
+All 54 other pairs differed by at least 0.003958. Grouping by every
+fourth export position gave overlapping ranges. This test does not
+identify the kernel or establish behaviour at other sizes.
+
+#### Test whether cancelled Monochrome contains enough information
+
+Two synthetic GR III LinearRaw inputs gave the same cancelled Monochrome
+at all 3,328,000 pixels. Ordinary Adobe Monochrome differed at 1,983,973
+pixels, with an RMS difference of 28.727 and a peak of 426 in 16-bit
+ProPhoto codes. None of the differences reached 1 L\*. A deterministic
+filter reading only the exported cancelled image cannot reproduce both
+results. Internal precision and other inputs remain open questions.
+
+Use a new input directory and a separate capture directory. Keep these
+charts together in the specified order at 0 EV.
+
+```sh
+"$py" Scripts/mono_twins.py "$twins"
+"$py" Scripts/reference_capture.py "$capture" --reuse-catalogue "$base" \
+  --lightroom 16.1 --process 15.4 \
+  --frame "$twins/edge.dng" 'Adobe Standard' \
+  --frame "$twins/twin.dng" 'Adobe Standard' \
+  --frame "$twins/positive.dng" 'Adobe Standard' \
+  --look-pair 'Adobe Color' --color "$color_xmp" --monochrome "$mono_xmp" --isolate-clarity
+```
+
+Run the script in the dedicated catalogue and [check the Clarity
+controls](#measure-clarity-separately-from-the-profile). Classic 16.1
+build 202612111216 reported As Shot at 6150 K and tint +10. All 15
+immediate repeat pairs matched. Compare the full RGB16 arrays in each
+stage. Use zero-based positions in the 2000 × 1664 export.
+
+The twin exchanges two 116 × 192 panels of different colours, preserving
+every RGB triplet count. Exactly those 44,544 pixels changed in Adobe
+Color. At (1918, 640), outside the panels, both cancelled exports read
+24636. Ordinary Monochrome changed from 24650 to 25017. The positive
+control brightens two panels of the twin by 10% above black. Compared
+with the twin, all 44,544 brightened pixels changed in cancelled
+Monochrome. Recheck cancelled equality whenever the layout changes.
+Filling most of the chart with stripes of the same colours broke the
+match.
 
 ### Measure Monochrome by hue before tone
 
