@@ -1095,6 +1095,12 @@ average the per-frame values. Exclusions are counted with a reason and never
 count as passes. Frames appear by manifest row, starting at 1, with no file
 names or paths. Exit codes match the scorer below.
 
+Each original must be a RAW file whose own metadata names the listed camera.
+A damaged file or a renderer crash excludes that row and scoring continues.
+Renderer messages are hidden because they can contain paths. If every row
+reports a renderer failure, run `Scripts/camera_check.py` on a public file
+to see the build output.
+
 On 26 December 2026 the [six public frames](#test-both-sdr-looks-from-app-neutral)
 still passed 0/11 import and neutral comparisons at `61e2bdb`. All 11 scores
 matched the values recorded in that section. The R6 Mark III import was

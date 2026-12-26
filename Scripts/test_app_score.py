@@ -1,8 +1,9 @@
 from contextlib import redirect_stderr, redirect_stdout
-import io
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -24,7 +25,7 @@ class AppScoreTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.frame = np.random.default_rng(7).integers(4096, 45000, (219, 235, 3), dtype=np.uint16)
-        self.rows, self.candidates, self.jobs = [], {}, []
+        self.rows, self.candidates, self.jobs, self.models = [], {}, [], {}
 
     def write(self, path, frame):
         tifffile.imwrite(path, frame, photometric="rgb", iccprofile=profile(), metadata=None)
@@ -36,11 +37,12 @@ class AppScoreTests(unittest.TestCase):
         self.write(self.root / f"{name}.tif", self.frame)
         self.write(self.root / f"{name}-repeat.tif", self.frame if repeat is None else repeat)
         self.candidates[str(original.resolve())] = self.frame if candidate is None else candidate
+        self.models[original.resolve()] = camera
         self.rows.append(dict(original=original.name, reference=f"{name}.tif", repeat=f"{name}-repeat.tif",
                               treatment=treatment, camera=camera))
 
     def render(self, pairs, scratch):
-        self.jobs = pairs
+        self.jobs += pairs
         for i, pair in enumerate(pairs):
             self.assertTrue(Path(pair["settings"]).is_file())
             candidate = self.candidates[pair["raw"]]
@@ -50,23 +52,39 @@ class AppScoreTests(unittest.TestCase):
                 self.write(scratch / str(i) / "frame-0001.tif", candidate)
             (scratch / f"{i}.json").write_text(json.dumps(dict(index=i, written=written)))
 
-    def score(self, expected, *options, suffix=".tsv", render=None):
+    def score(self, expected, *options, suffix=".tsv", render=None, identify=None):
         manifest = self.root / f"manifest{suffix}"
         if suffix == ".json":
             manifest.write_text(json.dumps(self.rows))
         else:
             lines = [app_score.FIELDS, *([row[key] for key in app_score.FIELDS] for row in self.rows)]
             manifest.write_text("\n".join("\t".join(line) for line in lines) + "\n")
-        out, err = io.StringIO(), io.StringIO()
-        with patch.object(app_score, "render", render or self.render), redirect_stdout(out), redirect_stderr(err):
+        self.jobs = []
+        # Capture the descriptors as well, since child processes bypass sys.stdout.
+        saved = [os.dup(fd) for fd in (1, 2)]
+        with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err, \
+                patch.object(app_score, "render", render or self.render), \
+                patch.object(app_score, "identify", identify or (lambda p: (self.models[p], None)), create=True):
             try:
-                code = app_score.main([str(manifest), *options])
-            except SystemExit as exc:
-                code = exc.code
-        self.assertEqual(code, expected, err.getvalue())
-        for private in ("holiday", str(self.root)):
-            self.assertNotIn(private, out.getvalue() + err.getvalue())
-        return json.loads(out.getvalue()) if out.getvalue() else err.getvalue()
+                with redirect_stdout(out), redirect_stderr(err):
+                    os.dup2(out.fileno(), 1)
+                    os.dup2(err.fileno(), 2)
+                    try:
+                        code = app_score.main([str(manifest), *options])
+                    except SystemExit as exc:
+                        code = exc.code
+            finally:
+                for fd, copy in zip((1, 2), saved):
+                    os.dup2(copy, fd)
+                    os.close(copy)
+            for stream in (out, err):
+                stream.flush()
+                stream.seek(0)
+            text, errors = out.read(), err.read()
+        for private in ("holiday", str(self.root), "Traceback"):
+            self.assertNotIn(private, text + errors)
+        self.assertEqual(code, expected, errors)
+        return json.loads(text) if text else errors
 
     def test_groups_keep_treatments_apart_and_average_frames(self):
         dark = (self.frame * .6).astype(np.uint16)
@@ -132,13 +150,75 @@ class AppScoreTests(unittest.TestCase):
         self.rows = []
         self.assertIn("nonempty", self.score(2))
 
-    def test_renderer_failure_hides_its_command(self):
+    def test_child_output_stays_private_when_rendering_works_or_fails(self):
+        self.add()
+        chatter = "import sys; print(sys.argv[1]); print(sys.argv[1], file=sys.stderr); sys.exit(int(sys.argv[2]))"
+
+        def noisy(status):
+            def call(pairs, scratch):
+                self.render(pairs, scratch)
+                print(pairs[0]["raw"])
+                subprocess.run([sys.executable, "-c", chatter, pairs[0]["raw"], str(status)], check=True)
+            return call
+
+        self.assertEqual(self.score(0, render=noisy(0))["passed"], 1)
+        self.assertEqual(self.score(2, render=noisy(1))["excluded"], {"renderer did not build or crashed": 1})
+
+    def test_one_crash_keeps_the_other_rows(self):
+        self.add()
         self.add()
 
-        def fail(pairs, scratch):
-            raise subprocess.CalledProcessError(1, ["render", pairs[0]["raw"]])
+        def crash(pairs, scratch):
+            if "holiday-0" in pairs[0]["raw"]:
+                raise subprocess.CalledProcessError(-11, ["render", pairs[0]["raw"]])
+            self.render(pairs, scratch)
 
-        self.assertIn("Cannot build or run", self.score(2, render=fail))
+        report = self.score(2, render=crash)
+        self.assertEqual((report["rows"], report["scored"], report["passed"]), (2, 1, 1))
+
+    def test_malformed_tiffs_are_exclusions(self):
+        whole = self.root / "whole.tif"
+        self.write(whole, self.frame)
+        data = whole.read_bytes()
+        self.add()
+        self.add()
+        broken = dict(zero_pages=b"II*\0" + bytes(4), four_bytes=b"II*\0", empty=b"",
+                      half=data[:len(data) // 2], header=data[:200])
+        for name, content in broken.items():
+            for kind in ("holiday-0.tif", "holiday-0-repeat.tif"):
+                with self.subTest(name, kind=kind):
+                    self.write(self.root / "holiday-0.tif", self.frame)
+                    self.write(self.root / "holiday-0-repeat.tif", self.frame)
+                    (self.root / kind).write_bytes(content)
+                    report = self.score(2)
+                    self.assertEqual((report["rows"], report["passed"]), (2, 1))
+                    self.assertEqual(report["excluded"], {"unsuitable TIFF": 1})
+
+    def test_bad_arguments_are_not_repeated(self):
+        self.add()
+        for options in (("--path", "/holiday"), ("/holiday",), ("--holiday",)):
+            self.assertIn("Invalid arguments", self.score(2, *options))
+
+    def test_the_original_must_be_a_raw_file_from_the_listed_camera(self):
+        reason = {"original is not a RAW file from the listed camera": 1}
+        self.add(camera="NIKON ZR")
+        self.models = dict.fromkeys(self.models, "LEICA Q3")
+        self.assertEqual(self.score(2)["excluded"], reason)
+        self.assertEqual(self.jobs, [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires sips")
+    def test_a_reference_tiff_cannot_be_its_own_original(self):
+        self.add()
+        real = app_score.identify if hasattr(app_score, "identify") else None
+        reference = self.root / "holiday-0.tif"
+        renamed = self.root / "holiday-renamed.DNG"
+        tifffile.imwrite(renamed, self.frame, photometric="rgb", iccprofile=profile(), metadata=None,
+                         extratags=[(272, "s", 0, "LEICA Q3", True)])
+        for path in (reference, renamed):
+            self.rows[0]["original"] = path.name
+            self.candidates[str(path.resolve())] = self.frame
+            report = self.score(2, identify=real)
+            self.assertEqual(report["excluded"], {"original is not a RAW file from the listed camera": 1})
 
 
 if __name__ == "__main__":
