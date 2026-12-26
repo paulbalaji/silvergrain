@@ -66,8 +66,8 @@ int32_t sg_raw_reduce(const sg_raw_frame *source, size_t width, size_t height,
 void sg_raw_release(sg_raw_frame *frame);
 
 // Zero-initialise for As Shot at 0 EV. For a custom white supply both
-// temperature in K (2000..50000) and tint (-150..150). Extreme whites
-// are limited gradually as the sliders move away from As Shot.
+// temperature in K (2000..50000) and tint (-150..150). The As Shot
+// white sets the channel gain limits for extreme selections.
 typedef struct {
     double exposure_ev;  // -5..5
     double temperature;
