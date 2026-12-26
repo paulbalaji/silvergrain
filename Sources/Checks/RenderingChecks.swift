@@ -159,6 +159,11 @@ extension Checks {
             _ = try await updated.load(photo, edge: 640)
         }
         try await expectError("an update needs a current preview to keep") { try await updated.keepPreview(photo) }
+        var edited = photo
+        edited.edits.exposure = 0.8
+        try await expectError("an update never keeps an offline approximation of a RAW edit") {
+            try await Imaging(previews: cache, rawDecoder: "26A1").keepPreview(edited)
+        }
 
         // Another file at the same path must not hide the photo's own picture.
         try fixture(at: source, stripes: false)

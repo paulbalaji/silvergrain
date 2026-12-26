@@ -160,8 +160,8 @@ package actor Imaging {
         CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { thumbnail($0, edge: edge) }
     }
 
-    // Reading a folder of 20,000 previews takes about 30 ms, too long for each tile
-    // of an offline grid. Read it again only after files come or go.
+    // Listing a large folder for each tile of an offline grid is slow. Read it again
+    // only after files come or go.
     private func savedFiles(_ digest: String) -> [String] {
         let attributes = try? FileManager.default.attributesOfItem(atPath: previews.path)
         guard let changed = attributes?[.modificationDate] as? Date else { return [] }
@@ -435,7 +435,9 @@ package actor Imaging {
     package func keepPreview(_ photo: Photo) throws {
         guard drawable.contains(photo.renderingVersion), let file = try file(finishedKey(photo)) else { return }
         let preview = try load(photo, edge: 2048)
-        guard preview.notice == nil else { throw Failure("Reconnect the original of \(photo.name) first.") }
+        // Only frames drawn from the original, or its exact JPEG, reach the display
+        // cache. An offline RAW edit is an approximation.
+        guard cachedPreview(photo, edge: 2048) != nil else { throw Failure("Reconnect the original of \(photo.name) first.") }
         try jpeg(preview.image, quality: 0.94).write(to: file, options: .atomic)
     }
 
