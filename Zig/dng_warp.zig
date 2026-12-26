@@ -283,8 +283,8 @@ pub fn q3Strip(data: []const u8) ![]const u8 {
     return region(data, offset, count);
 }
 
-// Import requires ISO for noise reduction. Controlled Q3 Looks use it when
-// available for interpolation. Neutral does not depend on ISO.
+// Import requires ISO for noise reduction. Controlled Q3 SDR uses it for
+// interpolation when available. The calibrated replay neutral ignores it.
 pub fn q3ImportIso(data: []const u8) !u16 {
     return importIso((try q3Layout(data)).root);
 }

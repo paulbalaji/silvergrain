@@ -219,7 +219,7 @@ class MonoRenderTests(unittest.TestCase):
                     self.assertEqual(len({neutral, native, hue}), 3)
                     self.assertFalse(neutral.parent.exists())
                     base = [self.options["renderer"].resolve(), mode, self.raw, self.dcp]
-                    control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
+                    control = ["--mono-neutral"] if mode in ("--q3-sdr", "--iphone-sdr") else []
                     exposure = ["--perturbed"] if ev else []
                     neutral_flags = ["--replay-source"] if mode == "--5d4-sdr" else []
                     replay_source = mode in ("--q3-sdr", "--gr3-sdr", "--5d4-sdr", "--a7iv-sdr", "--r6-sdr", "--iphone-sdr")

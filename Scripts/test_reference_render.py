@@ -452,15 +452,7 @@ class SDRTests(unittest.TestCase):
 
     def test_iphone_sdr_requires_a_new_tiff_and_a_supported_input(self):
         self.command[-1] = "--iphone-sdr"
-        message = b"Expected a supported linear iPhone 18 Pro DNG"
-        self.check_sdr_inputs(message)
-        raw, dcp = self.root / "invalid.dng", self.root / "invalid.dcp"
-        raw.write_bytes(b"invalid")
-        dcp.write_bytes(b"invalid")
-        args = [raw, dcp, self.root / "mono-neutral.tif"]
-        self.assertIn(message, self.reject(*args, "--mono-neutral"))
-        self.assertIn(b"--mono-neutral [--perturbed]", self.reject(*args, "look.xmp", "--mono-neutral", "--perturbed"))
-        self.assertIn(message, self.reject(*args, "--mono-neutral", "--perturbed"))
+        self.check_sdr_inputs(b"Expected a supported linear iPhone 18 Pro DNG")
 
     def test_iphone_replay_requires_monochrome_and_excludes_mono_neutral(self):
         raw, dcp, look = (self.root / name for name in ("bad.dng", "bad.dcp", "look.xmp"))
@@ -569,6 +561,7 @@ class SDRTests(unittest.TestCase):
                 self.assertIn(usage, self.reject(*args, *extra))
         for flags in ([replay], [replay, plus]):
             self.command[-1] = "--q3-sdr"
+            self.assertIn(usage, self.reject(*args, "--mono-neutral", *flags))
             for xml, message in ((MONO, b"full-size Q3 DNG"), (COLOR, b"requires Adobe Monochrome"),
                                  (XML, b"Invalid or unsupported fixed SDR Look")):
                 look.write_text(xml)
@@ -716,6 +709,12 @@ class SDRTests(unittest.TestCase):
         for extra in ("--perturbed", "look.xmp"):
             with self.subTest(extra=extra):
                 self.assertIn(usage + b" [--perturbed]", self.reject(*args, extra))
+        if self.command[-1] in ("--q3-sdr", "--iphone-sdr"):
+            neutral = [raw, dcp, self.output, "--mono-neutral"]
+            self.assertIn(geometry, self.reject(*neutral))
+            self.assertIn(geometry, self.reject(*neutral, "--perturbed"))
+            self.assertIn(b"--mono-neutral [--perturbed]",
+                          self.reject(raw, dcp, self.output, "look.xmp", "--mono-neutral", "--perturbed"))
         look = self.root / "look.xmp"
         for label, xml, message in (("invalid", XML, b"Invalid or unsupported fixed SDR Look"),
                                     ("color", COLOR, geometry), ("mono", MONO, geometry)):

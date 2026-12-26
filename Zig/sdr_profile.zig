@@ -724,6 +724,11 @@ pub export fn sg_q3_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_le
     return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .standard, w, h, treatment, look, perturbed);
 }
 
+// The hue replay was calibrated on the local-direction neutral.
+pub export fn sg_q3_mono_neutral(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, perturbed: bool) c_int {
+    return renderProfile(bytes[0..len], dcp[0..dcp_len], rgba, .mono_replay, w, h, .prophoto, null, perturbed);
+}
+
 // The calibrated hue replay supplies its own local contrast.
 pub export fn sg_q3_sdr_replay(bytes: [*]const u8, len: usize, dcp: [*]const u8, dcp_len: usize, rgba: [*][4]u16, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, perturbed: bool) c_int {
     const look = (readLook(table, table_len, points, points_len, true) catch return 8) orelse return 8;
@@ -1723,6 +1728,32 @@ test "Q3 Monochrome sensor response fades in and leaves white fixed" {
 
 const Q3Output = union(enum) { standard, mono_replay, pair: struct { plain: [*][4]u16, detail: ?[*][4]u16 }, detail };
 
+fn q3Noise(treatment: Treatment, has_look: bool, iso: u16, v2: bool) bayer.Q3Noise {
+    // Share the green estimate between Standard and Color before applying
+    // the Look. Native Monochrome keeps its calibrated green plane.
+    return .{
+        .iso = if (treatment == .prophoto and !has_look) 0 else iso,
+        .low_iso_colour = (treatment == .prophoto or treatment == .imported) and v2 and iso >= 100 and iso <= 500,
+        .colour = treatment == .imported or (treatment == .prophoto and has_look),
+    };
+}
+
+test "Q3 Standard shares low ISO directions with Color without enabling noise reduction" {
+    const expect = std.testing.expectEqual;
+    for ([_]u16{ 100, 500 }) |iso| {
+        try expect(bayer.Q3Noise{ .low_iso_colour = true }, q3Noise(.prophoto, false, iso, true));
+        const color = bayer.Q3Noise{ .iso = iso, .colour = true, .low_iso_colour = true };
+        try expect(color, q3Noise(.prophoto, true, iso, true));
+        try expect(color, q3Noise(.imported, true, iso, true));
+        try expect(bayer.Q3Noise{ .iso = iso }, q3Noise(.monochrome, true, iso, true));
+        try expect(bayer.Q3Noise{}, q3Noise(.prophoto, false, iso, false));
+    }
+    for ([_]u16{ 0, 99, 501, 3200 }) |iso| {
+        try expect(bayer.Q3Noise{}, q3Noise(.prophoto, false, iso, true));
+        try expect(bayer.Q3Noise{ .iso = iso, .colour = true }, q3Noise(.prophoto, true, iso, true));
+    }
+}
+
 fn q3MonoContrast(output: Q3Output, treatment: Treatment, iso: u16) bool {
     return output == .standard and treatment == .monochrome and iso >= 100 and iso <= 500;
 }
@@ -1746,15 +1777,11 @@ fn renderProfile(data: []const u8, dcp: []const u8, rgba: [*][4]u16, output: Q3O
     const transform = Transform.init(p, "LEICA Q3", 0, calibration.neutral) catch return 4;
     const ramp, const patch = controlledExposure(transform.neutral, p.exposure_offset, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
-    const controlled_colour = treatment == .prophoto and look != null;
-    const sensor_iso = if (treatment == .monochrome or controlled_colour) dng.q3ImportIso(data) catch 0 else iso;
-    const noise = bayer.Q3Noise{
-        .iso = sensor_iso,
-        // Apply the same interpolation to both import pair modes. Monochrome
-        // retains the green plane used to calibrate its replay.
-        .low_iso_colour = (controlled_colour or treatment == .imported) and sensor_iso >= 100 and sensor_iso <= 500 and q3ProfileV2(p),
-        .colour = treatment == .imported or controlled_colour,
-    };
+    const sensor_iso = if (treatment == .monochrome or (treatment == .prophoto and output == .standard))
+        dng.q3ImportIso(data) catch 0
+    else
+        iso;
+    const noise = q3Noise(treatment, look != null, sensor_iso, q3ProfileV2(p));
     const camera = corrected(allocator, data, geometry, calibration.neutral, w, h, treatment != .srgb, noise) catch return 5;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);

@@ -65,7 +65,7 @@ enum NativeExport {
         let inputs = arguments.dropLast(perturbed || withDetail ? 1 : 0)
         let replaySource = inputs.last == "--replay-source"
         let arguments = inputs.dropLast(replaySource ? 1 : 0)
-        let monoNeutral = mode == .iphoneSDR && arguments.last == "--mono-neutral"
+        let monoNeutral = (mode == .iphoneSDR || mode == .q3SDR) && arguments.last == "--mono-neutral"
         if mode == .r6Lens {
             guard !replaySource, !perturbed, (3...4).contains(arguments.count),
                   !arguments.contains(where: { $0.hasPrefix("--") }),
@@ -95,7 +95,7 @@ enum NativeExport {
             }
         } else if monoNeutral {
             guard arguments.count == 4 && !arguments.contains("--perturbed") else {
-                throw Failure("Expected --iphone-sdr ORIGINAL.DNG PROFILE.dcp NEW.tif --mono-neutral [--perturbed]")
+                throw Failure("Expected \(mode.rawValue) \(mode.original) PROFILE.dcp NEW.tif --mono-neutral [--perturbed]")
             }
         } else if embedded {
             guard arguments.count == 2 && !arguments.contains("--perturbed") else {

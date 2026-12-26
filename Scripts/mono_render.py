@@ -102,8 +102,8 @@ def render(raw, dcp, profile, output, *, renderer, measured_tone, hue_chart, per
         # The 5D IV replay was calibrated on directional inputs at both exposures.
         if mode == "--5d4-sdr":
             flags.insert(0, "--replay-source")
-        # The iPhone hue replay was calibrated with the fixed shoulder used by native Monochrome.
-        control = ["--mono-neutral"] if mode == "--iphone-sdr" else []
+        # Hue replay needs the original Q3 green interpolation and the fixed iPhone shoulder.
+        control = ["--mono-neutral"] if mode in ("--q3-sdr", "--iphone-sdr") else []
         subprocess.run([*command, neutral, *control, *flags], check=True)
         # The calibrated replay supplies its own local contrast at both exposures.
         if mode in ("--q3-sdr", "--gr3-sdr", "--a7iv-sdr", "--r6-sdr", "--iphone-sdr"):

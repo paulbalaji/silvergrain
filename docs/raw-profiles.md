@@ -169,6 +169,18 @@ and the fitted SDR response. No Lightroom export is needed to render.
 An unsupported profile or occupied destination fails the command.
 Develop and regular comparison batches still use Apple RAW.
 
+With Adobe Standard v2 at ISO 100 to 500, the neutral and Adobe Color
+commands use the same green interpolation. The renderer shares direction
+estimates between diagonal neighbours before it applies the profile.
+The neutral command keeps noise reduction off. The camera's ISO tag
+must be readable for this change to apply.
+
+For calibrated Monochrome replay, `Scripts/mono_render.py` requests a
+separate neutral with the original local direction estimates. To inspect
+that input, use `--mono-neutral` in place of the Look file. Append
+`--perturbed` for +1 EV. Use the normal neutral command above for
+comparisons with Lightroom Adobe Standard.
+
 The native path applies the Look table before the base tone response
 and the Look curve after it. Neutral and Adobe Color then use the
 [bounded colour detail pass](#check-colour-detail-on-controlled-q3-renders)
