@@ -13,6 +13,9 @@ extension Checks {
         let controlled: [ExportProfile] = [.color, .monochrome]
         let withDetail: [ExportProfile] = [.color, .importColor, .monochrome]
         try expect(jpeg.exportProfiles.isEmpty, "ordinary images have no profile menu")
+        try expect(withDetail.map(\.rawValue) == ["color", "import", "mono"], "script profile names stay stable")
+        try expect(withDetail.map(\.fileSuffix) == ["Adobe Color", "Adobe Color sharpened", "Adobe Monochrome"],
+                   "suggested TIFF names stay short")
         let input = root.appending(path: "ricoh.dng")
         try FileManager.default.copyItem(at: jpeg.url, to: input)
         var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(jpeg)) as? [String: Any] ?? [:]

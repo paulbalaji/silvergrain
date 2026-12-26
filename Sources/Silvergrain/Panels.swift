@@ -323,7 +323,7 @@ struct Inspector: View {
                 heading("Analysis")
                 VStack(alignment: .leading, spacing: 6) {
                     detail("Sharpness", photo.focus.formatted(.number.precision(.fractionLength(1))))
-                        .help("Estimated from edge contrast. Compare similar scenes only.")
+                        .help("Estimated from edge contrast. Compare similar scenes at the same scale.")
                     detail("Subjects", photo.tags.joined(separator: ", "))
                     if lib.isDuplicate(photo) {
                         Label("Identical file in library", systemImage: "square.on.square").foregroundStyle(Color.selectionInk)

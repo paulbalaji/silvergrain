@@ -31,7 +31,7 @@ struct PresetPanel: View {
                 if let preset = lib.presets.first(where: { $0.id == chosen }) {
                     let missingLens = preset.supported.contains("LensProfileEnable") &&
                         lib.selection.contains { !$0.correctable || preset.conflictsWithWarp(on: $0) }
-                    let unavailable = preset.unsupported + (missingLens ? ["Lens profile on some frames"] : [])
+                    let unavailable = preset.unsupported.map { $0 == "Look" ? "Profile" : $0 } + (missingLens ? ["Lens profile on some frames"] : [])
                     if let warning = preset.profileWarning {
                         Text(warning).foregroundStyle(Color.selectionInk).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)

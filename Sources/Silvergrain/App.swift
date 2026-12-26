@@ -59,7 +59,7 @@ struct Silvergrain: App {
                     .disabled(projects.busy || library?.proRAWSelection == nil)
                 Menu("Export Unedited TIFF") {
                     ForEach(library?.profileSelection?.exportProfiles ?? [], id: \.self) { profile in
-                        Button("\(profile.rawValue)…") { library?.exportProfileTIFF(profile) }
+                        Button("\(profile.title)…") { library?.exportProfileTIFF(profile) }
                     }
                 }
                 .disabled(projects.busy || library?.profileSelection == nil)

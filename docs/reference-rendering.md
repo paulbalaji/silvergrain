@@ -223,7 +223,7 @@ One on Q3 E was ambiguous and one on Q3 F was weak. None of the 18
 frames met the absolute gate. These 18 frames exclude the iPhone 18 Pro.
 
 We tested the best possible error for **one shared curve applied after
-export**. This test allows any output gray for every distinct gray RGB16
+export**. This test allows any output grey for every distinct grey RGB16
 code, even if the mapping is discontinuous or reverses tone order.
 It gives pixels with unequal app channels zero error. It cannot rule
 out using the original colour, higher precision, surrounding pixels
@@ -240,7 +240,7 @@ For equal-channel pixels the ΔE00 lightness term is
 L* into intervals of width 0.1. Subtract 0.1 from the distance between
 bin centres, flooring at zero, and increase d by 0.05. This bounds the
 error from below for any two values in the bins. For every exact app
-code, minimize the weighted error over all output bins. Separately
+code, minimise the weighted error over all output bins. Separately
 minimize the weight of pixels whose lower bound is at least 3.
 Each frame has equal weight. These are optimistic limits, rounded down.
 
@@ -361,7 +361,7 @@ Resetting the mix returned the exact original Monochrome pixels on
 all six frames and the chart. The same inputs in colour with Blue −100
 also matched the previous colour output exactly.
 
-#### Can one linear grayscale mix improve all six cameras?
+#### Can one linear greyscale mix improve all six cameras?
 
 We tested a simple model on the six app neutrals above. Convert each
 linear ProPhoto pixel through D50 XYZ to linear sRGB with Bradford

@@ -5588,7 +5588,7 @@ The [desktop profile export](../README.md#export-a-nikon-zr-profile-tiff)
 shares the 0 EV Adobe Color and Adobe Monochrome renderer below. It
 checks the original against the import digest and verifies the lossless
 layout, embedded correction data and ISO 100 before rendering. Choose
-[Adobe Color with Import Detail](#export-adobe-color-with-import-detail)
+[Adobe Color with Sharpening and Noise Reduction](#export-adobe-color-with-import-detail)
 for the untouched import approximation. Neutral and +1 EV remain separate
 comparisons.
 

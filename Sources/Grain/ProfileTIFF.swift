@@ -68,13 +68,14 @@ package enum ProfileCamera: String, Sendable {
 }
 
 package enum ExportProfile: String, Sendable {
-    case color = "Adobe Color"
-    case importColor = "Adobe Color with Sharpening and Noise Reduction"
-    case monochrome = "Adobe Monochrome"
+    // Scripts pass these values to RenderPairs. Keep them independent of app wording.
+    case color, importColor = "import", monochrome = "mono"
 
-    fileprivate static let importUnavailable = Failure("Adobe Color with Sharpening and Noise Reduction is unavailable for this photo.")
+    fileprivate static let importUnavailable = Failure("\(importColor.title) is unavailable for this photo.")
 
-    package var lookName: String { self == .importColor ? Self.color.rawValue : rawValue }
+    package var lookName: String { self == .monochrome ? "Adobe Monochrome" : "Adobe Color" }
+    package var title: String { lookName + (self == .importColor ? " with Sharpening and Noise Reduction" : "") }
+    package var fileSuffix: String { lookName + (self == .importColor ? " sharpened" : "") }
 
     func read(for camera: ProfileCamera, raw: Data, from resources: URL) throws -> (Data, SDRLook) {
         let name = try camera.profileName(for: raw)
@@ -282,12 +283,12 @@ extension Imaging {
             case 4 where camera == .iphone: throw Failure("Unsupported or mismatched iPhone 18 Pro camera profile.")
             case 4 where camera == .r6: throw Failure("Unsupported R6 Mark III camera profile or white balance.")
             case 4: throw Failure("Unsupported or mismatched \(camera.rawValue) camera profile.")
-            case 8: throw Failure("This Adobe profile is not supported.")
+            case 8: throw Failure("The Adobe profile is not supported or does not match the camera profile.")
             case 9 where camera == .canon5d4 && detail:
                 throw Failure("5D Mark IV colour detail requires ISO 2500–8000 and high optical black levels.")
             case 9 where detail: throw Failure("GR III detail requires a supported ISO 500 DNG.")
             case 9: throw Failure("This \(camera.rawValue) photo needs a valid ISO in its EXIF data.")
-            case 10 where camera == .a7iv: throw Failure("The Sony lens profile does not match this photo.")
+            case 10 where camera == .a7iv: throw Failure("The Sony lens profile is invalid or does not match this photo.")
             default: throw Failure("Could not export this \(camera.rawValue) photo. The file may not be supported (code \(status)).")
             }
             try Task.checkCancellation()

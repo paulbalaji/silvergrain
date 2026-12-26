@@ -52,7 +52,7 @@ extension Imaging {
             let status = pixels.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
                 sg_iphone_import(source, bytes.count, output.bindMemory(to: UInt16.self).baseAddress, width, height)
             }
-            guard status == 0 else { throw Failure("Could not apply the profile embedded in this iPhone 18 Pro DNG.") }
+            guard status == 0 else { throw Failure("Could not process this iPhone 18 Pro DNG. The file may be damaged.") }
             try Task.checkCancellation()
             return try wrapCameraRGB16(pixels, width: width, height: height, proPhoto: true)
         }
@@ -89,7 +89,7 @@ extension Imaging {
               let image = CGImage(width: width, height: height, bitsPerComponent: 16, bitsPerPixel: 64,
                                   bytesPerRow: width * 8, space: space, bitmapInfo: CGBitmapInfo(rawValue: layout),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-        else { throw Failure("Could not create the TIFF.") }
+        else { throw Failure("Could not create the image.") }
         return image
     }
 }

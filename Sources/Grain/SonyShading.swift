@@ -39,7 +39,7 @@ package struct SonyShading {
 
     private static let camera = "http://ns.adobe.com/photoshop/1.0/camera-profile"
     private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-    private static let invalid = Failure("The Sony lens profile does not match this photo.")
+    private static let invalid = Failure("The Sony lens profile is invalid or does not match this photo.")
 
     package init(_ data: Data) throws {
         let camera = Self.camera, rdf = Self.rdf, invalid = Self.invalid

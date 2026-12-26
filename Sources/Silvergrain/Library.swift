@@ -763,7 +763,7 @@ final class Library {
         panel.message = "Uses the \(profile.lookName) profile from Lightroom Classic with As Shot white balance and no exposure change. " +
             "Saves a full-size 16-bit ProPhoto RGB TIFF without your edits or crop. " + detail + "Choose a new filename."
         panel.allowedContentTypes = [.tiff]
-        panel.nameFieldStringValue = photo.url.deletingPathExtension().lastPathComponent + "-\(profile.rawValue).tif"
+        panel.nameFieldStringValue = photo.url.deletingPathExtension().lastPathComponent + " \(profile.fileSuffix).tif"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         run { [self] in
             status = "Exporting \(profile.lookName) TIFF…"
