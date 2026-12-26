@@ -105,6 +105,13 @@ class ReferenceCaptureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "copy changed"):
             validate(self.root)
 
+    def test_damaged_input_copy_is_refused(self):
+        root = self.root.parent / "damaged"
+        with patch.object(shutil, "copyfile", lambda source, copy: copy.write_bytes(b"sourcf")), \
+                self.assertRaisesRegex(ValueError, "copy mismatch"):
+            prepare(root, self.frames, "16.1", "15.4")
+        self.assertFalse((root / "manifest.json").exists())
+
     def test_catalogue_reuse_needs_an_untouched_completed_run(self):
         base = self.root.resolve()
         root = base.parent / "second"
