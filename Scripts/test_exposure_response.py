@@ -295,6 +295,88 @@ class ExposureResponseTests(unittest.TestCase):
                     self.assertAlmostEqual(gradients[name]["rms"], np.sqrt(np.mean(delta**2)))
                     self.assertEqual(gradients[name]["ge1"], np.count_nonzero(abs(delta) >= 1))
 
+    def test_reset_gradients_catch_edges_hidden_by_a_matching_exposure_change(self):
+        for option in ("--monochrome", "--color"):
+            low, high = self.base.copy(), self.bright.copy()
+            high[127, 8] = low[127, 8]
+            # The same error at both exposures cancels from the response.
+            for path, image in zip(self.before, (low, high)):
+                self.write(path, image)
+            low[127, 8] += 3000
+            high[127, 8] += 3000
+            for path, image in zip(self.after, (low, high)):
+                self.write(path, image)
+            status, plain = self.cli(option, "--gradients")
+            self.assertEqual(status, 0)
+            self.assertNotIn("reset_gradients", plain)
+            status, result = self.cli(option, "--gradients", "--reset-gradients", "8")
+            self.assertEqual(status, 1)
+            self.assertEqual(result["gradients"], plain["gradients"])
+            report = result["reset_gradients"]
+            self.assertEqual(report["lag"], 8)
+            self.assertEqual(report["transitions"]["ge2"]["introduced"], 4)
+            self.assertIn("reset_gradients.ge2", result["worse"])
+
+    def test_reset_tile_can_regress_while_full_frame_improves(self):
+        low = np.full((200, 200, 3), 24000, dtype=np.uint16)
+        old, new = low.copy(), low.copy()
+        # More introductions here, but repairs outweigh them.
+        old[140:161:20, 140:181:20] += 3000
+        new[180, 160:181:20] += 3000
+        old[32, 32] = new[32, 32] = 27000
+        # Right and down cross tile boundaries but all four origins are in tile zero.
+        new[127, 127] += 3000
+        for mono in (True, False):
+            result = exposure_response._compare((low, low), (old, old), (new, new), mono,
+                                                gradients=True, reset_gradients=8)
+            self.assertEqual(result["worse"], [])
+            report = result["reset_gradients"]
+            self.assertEqual((report["before"]["ge2"], report["after"]["ge2"]), (28, 16))
+            self.assertEqual(report["worst_ge2_tile"],
+                             dict(x=0, y=0, edges=2 * 128**2, before=4, after=8))
+
+    def test_reset_tile_ties_use_row_order_and_require_an_increase(self):
+        low = np.full((200, 200, 3), 24000, dtype=np.uint16)
+        high = low.copy()
+        high[50, 180] = high[180, 50] = 27000
+        pair, changed = (low, low), (high, high)
+        result = exposure_response._compare(pair, pair, changed, True, reset_gradients=8)
+        self.assertEqual(result["reset_gradients"]["worst_ge2_tile"],
+                         dict(x=128, y=0, edges=128 * (72 + 64), before=0, after=4))
+        result = exposure_response._compare(pair, changed, pair, True, reset_gradients=8)
+        self.assertIsNone(result["reset_gradients"]["worst_ge2_tile"])
+
+    def test_reset_gradient_strips_match_direct_differences(self):
+        low, high = self.base, self.bright
+        old, new = low.copy(), low.copy()
+        old[::11, :, 1] += 2800
+        new[::7, :, 1] += 3500
+        for lag in (1, 8, 135, 218):
+            result = exposure_response._compare((low, high), (old, high), (new, high),
+                                                False, reset_gradients=lag)
+            self.assertNotIn("gradients", result)
+            report = result["reset_gradients"]
+            h, w = low.shape[:2]
+            self.assertEqual(report["edges"], (h - lag) * w + h * (w - lag))
+            values = []
+            for name, image in (("before", old), ("after", new)):
+                error = (prophoto.lab(image) - prophoto.lab(low))[..., 0]
+                diff = np.concatenate([(error[lag:] - error[:-lag]).ravel(),
+                                       (error[:, lag:] - error[:, :-lag]).ravel()])
+                self.assertAlmostEqual(report[name]["rms"], np.sqrt(np.mean(diff**2)))
+                values.append(abs(diff))
+            for limit in (1, 2):
+                key = f"ge{limit}"
+                a, b = (v >= limit for v in values)
+                self.assertEqual(report["before"][key], int(a.sum()))
+                self.assertEqual(report["after"][key], int(b.sum()))
+                self.assertEqual(report["transitions"][key], dict(
+                    repaired=int((a & ~b).sum()), introduced=int((b & ~a).sum()), persistent=int((a & b).sum())))
+        for lag in (-1, 0, 219):
+            with self.assertRaisesRegex(ValueError, "reset-gradients"):
+                pair = low, high
+                exposure_response._compare(pair, pair, pair, True, reset_gradients=lag)
+
     def test_gradient_threshold_includes_one_in_both_directions(self):
         changes = np.array([[0, 0, 0], [0, 1, 0], [0, np.nextafter(1, 0), 0]])[:, None, :, None]
         totals = np.zeros(6)

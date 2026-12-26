@@ -1352,6 +1352,26 @@ introduced and persistent edges. A higher RMS or count adds
 covers both Adobe Color and Adobe Monochrome. Chroma, neutral and
 profile effect scores stay unchanged.
 
+Use `--reset-gradients 8` to compare the Look at 0 EV independently of
+the +1 EV render. A detail error present at both exposures can cancel in
+the response. This check takes the difference of signed renderer minus
+Lightroom L* errors between pixels eight places apart, without averaging.
+Supply any positive integer lag smaller than both image dimensions.
+For width W, height H and lag D the denominator is (W − D)H + W(H − D).
+The `reset_gradients` report includes `lag` in pixels, RMS and transition
+counts at 1 and 2 L* (`ge1`, `ge2`). A higher RMS or either higher count
+gives exit 1. Combine with `--gradients` to check the adjacent response
+in the same run.
+
+A full-frame improvement can hide local detail loss. In `reset_gradients`,
+`worst_ge2_tile` identifies the 128 × 128 tile with the largest positive
+increase in `ge2` count. It gives the zero-based top-left pixel (`x`, `y`),
+the number of pairs (`edges`) and the counts `before` and `after`. Assign
+each pair to its left or top pixel even when it crosses a tile boundary.
+Include partial tiles at the right and bottom. Ties use the first tile in
+row order. The field is `null` if no tile worsens. Only full-frame scores
+affect the exit status.
+
 On one public GR III Adobe Monochrome pair, the change from `8af6697`
 to `d124891` reduced `ge3` from 136,337 to 9,312 of 24 million pixels.
 It repaired both errors of at least 10 L* but introduced 25 others.

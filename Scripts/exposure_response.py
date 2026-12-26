@@ -139,36 +139,55 @@ def _gradients(totals, changes, rows):
     for axis in (0, 1):
         # Only vertical differences need the first row of the next strip.
         old, new = (np.diff(e if axis == 0 else e[:rows], axis=axis) for e in errors)
-        a, b = np.abs(old) >= 1, np.abs(new) >= 1
-        totals += (old.size, np.square(old).sum(), np.square(new).sum(),
-                   np.count_nonzero(a), np.count_nonzero(b), np.count_nonzero(a & b))
+        _edges(totals, old, new)
+
+
+_TILE = 128
+
+
+def _edges(totals, old, new, *, tiles=None):
+    totals[:3] += (old.size, np.square(old).sum(), np.square(new).sum())
+    for limit, counts in enumerate(totals[3:].reshape(-1, 3), 1):
+        a, b = np.abs(old) >= limit, np.abs(new) >= limit
+        counts += (np.count_nonzero(a), np.count_nonzero(b), np.count_nonzero(a & b))
+        if limit == 2 and tiles is not None:
+            # Both directions index edges by their left or top endpoint.
+            for i, x in enumerate(range(0, old.shape[1], _TILE)):
+                prior, current = a[:, x:x + _TILE], b[:, x:x + _TILE]
+                tiles[i] += (prior.size, np.count_nonzero(prior), np.count_nonzero(current))
 
 
 def _gradient_report(totals):
-    edges, old, new, a, b, both = totals
-
-    def metrics(squared, count):
-        return dict(rms=math.sqrt(squared / edges), ge1=int(count))
-
-    before, after = metrics(old, a), metrics(new, b)
-    ge1 = dict(repaired=int(a - both), introduced=int(b - both), persistent=int(both))
-    return dict(edges=int(edges), before=before, after=after, transitions=dict(ge1=ge1),
+    edges, old, new = totals[:3]
+    before, after = (dict(rms=math.sqrt(value / edges)) for value in (old, new))
+    transitions = {}
+    for limit, (a, b, both) in enumerate(totals[3:].reshape(-1, 3), 1):
+        key = f"ge{limit}"
+        before[key], after[key] = int(a), int(b)
+        transitions[key] = dict(repaired=int(a - both), introduced=int(b - both), persistent=int(both))
+    return dict(edges=int(edges), before=before, after=after, transitions=transitions,
                 worse=_worse(before, after))
 
 
-def _compare(reference, before, after, monochrome, *, gradients=False):
+def _compare(reference, before, after, monochrome, *, gradients=False, reset_gradients=None):
     if monochrome:
         # All three channels are equal. Use the same D50 conversion once per code.
         gray = np.arange(65536, dtype=np.uint16)
         light = prophoto.lab(np.repeat(gray[:, None], 3, axis=1))[:, 0]
 
-    def delta(pair, rows):
-        a, b = pair
+    def convert(image, rows):
         if monochrome:
-            return (light[b[rows, :, 0]] - light[a[rows, :, 0]])[..., None]
-        return look_effect._lab(b[rows]) - look_effect._lab(a[rows])
+            return light[image[rows, :, 0]][..., None]
+        return look_effect._lab(image[rows])
+
+    def errors(images):
+        target, old, new = (image[:_TILE, :, 0] for image in images)
+        return old - target, new - target
 
     height, width = reference[0].shape[:2]
+    lag = reset_gradients
+    if lag is not None and not 0 < lag < min(height, width):
+        raise ValueError("--reset-gradients must be positive and smaller than both image dimensions")
     pixels = height * width
     totals = np.zeros((2, 2 + len(_COUNTS)))
     chroma = np.zeros_like(totals)
@@ -177,12 +196,31 @@ def _compare(reference, before, after, monochrome, *, gradients=False):
     lightness = np.zeros(2, dtype=int)
     chromatic = np.zeros_like(lightness)
     edges = np.zeros(6)
-    for top in range(0, height, 128):
-        rows = slice(top, top + 128 + int(gradients))
-        changes = [delta(pair, rows) for pair in (reference, before, after)]
+    reset = np.zeros(9)  # RMS sums and transition counts at 1 and 2 L*
+    worst_tile = None
+    max_increase = 0
+    for top in range(0, height, _TILE):
+        rows = slice(top, top + _TILE + int(gradients))
+        pairs = (reference, before, after)
+        zero = (convert(a, rows) for a, _ in pairs)
+        if lag is not None:
+            zero = list(zero)
+            # Read a second strip so memory stays bounded even for a long lag.
+            tiles = np.zeros((math.ceil(width / _TILE), 3), dtype=int)
+            here = errors(zero)
+            _edges(reset, *(e[:, lag:] - e[:, :-lag] for e in here), tiles=tiles)
+            if top + lag < height:
+                below = slice(top + lag, top + lag + _TILE)
+                there = errors(convert(a, below) for a, _ in pairs)
+                _edges(reset, *(b - a[:len(b)] for a, b in zip(here, there)), tiles=tiles)
+            for i, (count, old, new) in enumerate(tiles):
+                if new - old > max_increase:
+                    max_increase = new - old
+                    worst_tile = dict(x=i * _TILE, y=top, edges=int(count), before=int(old), after=int(new))
+        changes = [convert(b, rows) - low for (_, b), low in zip(pairs, zero)]
         if gradients:
-            _gradients(edges, changes, 128)
-            changes = [d[:128] for d in changes]
+            _gradients(edges, changes, _TILE)
+            changes = [d[:_TILE] for d in changes]
         lightness += _accumulate(totals, *(d[..., :1] for d in changes), shared=shared)
         if not monochrome:
             chromatic += _accumulate(chroma, *(d[..., 1:] for d in changes), shared=shared_chroma)
@@ -191,6 +229,9 @@ def _compare(reference, before, after, monochrome, *, gradients=False):
     if not monochrome:
         result["chroma"] = _report(chroma, pixels, chromatic, "a*b*", shared_chroma)
         result["worse"].extend("chroma." + key for key in result["chroma"]["worse"])
+    if lag is not None:
+        result["reset_gradients"] = dict(lag=lag, worst_ge2_tile=worst_tile, **_gradient_report(reset))
+        result["worse"].extend("reset_gradients." + key for key in result["reset_gradients"]["worse"])
     if gradients:
         result["gradients"] = _gradient_report(edges)
         result["worse"].extend("gradients." + key for key in result["gradients"]["worse"])
@@ -307,7 +348,7 @@ def references(low, high, primary, *, effects):
 
 
 def measure(zero, plus, before, after, *, monochrome=False, without_clarity=False,
-            neutral=None, after_neutral=None, gradients=False):
+            neutral=None, after_neutral=None, gradients=False, reset_gradients=None):
     if after_neutral is not None and neutral is None:
         raise ValueError("--after-neutral requires --neutral for the before renders")
     low = _target(*zero, plus=False, monochrome=monochrome, without_clarity=without_clarity)
@@ -325,7 +366,7 @@ def measure(zero, plus, before, after, *, monochrome=False, without_clarity=Fals
         _align(primary, name + "_plus", b, reference[1])
     result = dict(**low.settings, zero_frame=zero[1], plus_frame=plus[1], primary=primary,
                   look="Adobe Monochrome" if monochrome else "Adobe Color",
-                  **_compare(reference, old, new, monochrome, gradients=gradients))
+                  **_compare(reference, old, new, monochrome, gradients=gradients, reset_gradients=reset_gradients))
     if neutral is not None:
         def checked_neutral(files, name):
             images = _pair(files)
@@ -358,6 +399,8 @@ def main(argv=None):
     look.add_argument("--color", action="store_true")
     parser.add_argument("--gradients", action="store_true",
                         help="Also check adjacent pixels' differences in the Look's L* response")
+    parser.add_argument("--reset-gradients", type=int, metavar="PX",
+                        help="Check reset L* errors between pixels PX apart horizontally and vertically")
     parser.add_argument("--without-clarity", action="store_true",
                         help="Use Monochrome references with profile Clarity cancelled at both exposures")
     for name in ("zero", "plus"):
@@ -376,7 +419,8 @@ def main(argv=None):
     try:
         result = measure(zero, plus, args.before, args.after, monochrome=args.monochrome,
                          without_clarity=args.without_clarity, neutral=args.neutral,
-                         after_neutral=args.after_neutral, gradients=args.gradients)
+                         after_neutral=args.after_neutral, gradients=args.gradients,
+                         reset_gradients=args.reset_gradients)
     except ValueError as exc:
         parser.error(str(exc))
     except (OSError, TypeError, KeyError, IndexError, AttributeError):
