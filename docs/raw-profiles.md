@@ -152,6 +152,8 @@ Set the corresponding `Q3_PROFILE_RESOURCES`, `GR3_PROFILE_RESOURCES`, `CANON_PR
 
 The detail approximation varies by camera and scene. It does not include the optional offline replays. Sony α7 IV import detail requires an installed RAW lens profile matching the original lens, focal length and aperture. The R6 Mark III offers controlled profiles only. The iPhone’s separate unedited export uses the embedded ProRAW profile.
 
+[Match Lightroom](../README.md#match-lightroom-in-jpegs) in JPEG export uses the same renderer, then applies crop, rotation and resizing. Core Image converts the ProPhoto RGB16 pixels to 8-bit sRGB once. This excludes the iPhone. Set the same variables, or `R6_CR3` and `R6_PROFILE_RESOURCES`, to compare a quality 1.0 JPEG with the profile TIFF converted to sRGB by ColorSync. On one public original per camera, the mean difference was 0.47 to 0.91 of 255 levels and the largest was 7. JPEG encoding alone accounts for a mean of 0.58 and a maximum of 7 on the GR III. For the R6 Mark III this check turns lens corrections off, like the TIFF. With corrections on, a separate comparison with the `--r6-lens` TIFF gave a mean of 0.48 and a maximum of 7.
+
 ### Export a controlled Q3 TIFF
 
 The [Leica Q3 profile export](../README.md#export-a-leica-q3-profile-tiff) uses the same 0 EV renderer as `--q3-sdr` below. It requires the full-size 60 MP DNG layout, EXIF orientation 1 or 8, ISO 100–500 and the local **LEICA Q3 Adobe Standard v2** DCP. Silvergrain checks the camera and ISO again in the original and verifies the profile name inside the DCP. A renamed first-generation profile is rejected. The command skips Develop adjustments and crops.

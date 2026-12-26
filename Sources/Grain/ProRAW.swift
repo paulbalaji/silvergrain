@@ -27,14 +27,18 @@ extension Imaging {
             throw Failure("Choose a new file. The destination already exists.")
         }
         let image = try autoreleasepool {
-            let raw = try Self.readCameraFile(photo.url, limit: 256 << 20)
-            let digest = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
-            guard digest == photo.digest else { throw Failure("Original changed since import. Export skipped.") }
-            try Task.checkCancellation()
-            return try render(raw)
+            try render(Self.verifiedOriginal(photo))
         }
         try Task.checkCancellation()
         try writeRenderedTIFF(image, to: destination)
+    }
+
+    static func verifiedOriginal(_ photo: Photo) throws -> Data {
+        let raw = try readCameraFile(photo.url, limit: 256 << 20)
+        let digest = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+        guard digest == photo.digest else { throw Failure("Original changed since import. Export skipped.") }
+        try Task.checkCancellation()
+        return raw
     }
 
     package static func renderProRAW(_ raw: Data) throws -> CGImage {

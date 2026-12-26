@@ -1,4 +1,4 @@
-import CoreGraphics
+import CoreImage
 import Foundation
 import GrainZig
 
@@ -108,6 +108,23 @@ extension Photo {
         return offerImport ? [.color, .importColor, .monochrome] : [.color, .monochrome]
     }
 
+    // Adobe Color for JPEGs, or nil if the renderer would drop an edit or
+    // disagree with the lens switch. Crop and rotation happen afterwards.
+    package var matchedProfile: ExportProfile? {
+        // Lightroom opens ProRAW with its embedded profile. Adobe Color would
+        // move it further away than Apple RAW.
+        guard let camera = profileCamera, camera != .iphone else { return nil }
+        let profile: ExportProfile = exportProfiles.contains(.importColor) ? .importColor : .color
+        let corrects = switch camera {
+        case .q3, .zr: true
+        case .a7iv: profile == .importColor
+        case .r6: edits.lens
+        case .canon5d4, .gr3, .iphone: false
+        }
+        let edited = hasDeliveryEdits(except: [.crop, .lensProfile])
+        return sg_delivery_match(edited, correctable, edits.lens, corrects) ? profile : nil
+    }
+
     // Menu hint only. Recheck the layout and ISO on the verified original.
     package var profileCamera: ProfileCamera? {
         switch (format, camera.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -131,12 +148,33 @@ extension Imaging {
             throw ExportProfile.importUnavailable
         }
         try exportOriginalTIFF(photo, to: destination) { raw in
-            let (dcp, look) = try profile.read(for: camera, raw: raw, from: resources)
-            let imported = profile == .importColor
-            let shading = camera == .a7iv && imported ? try SonyShading.read(for: raw, from: resources) : nil
-            return try Self.renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look,
-                                              imported: imported, sonyShading: shading)
+            try Self.renderProfile(profile, raw: raw, camera: camera, resources: resources)
         }
+    }
+
+    private static func renderProfile(_ profile: ExportProfile, raw: Data, camera: ProfileCamera,
+                                      resources: URL, r6Lens: Bool = false) throws -> CGImage {
+        let (dcp, look) = try profile.read(for: camera, raw: raw, from: resources)
+        let imported = profile == .importColor
+        let shading = camera == .a7iv && imported ? try SonyShading.read(for: raw, from: resources) : nil
+        return try renderProfileTIFF(raw, camera: camera, dcp: dcp, look: look, imported: imported,
+                                     r6Lens: r6Lens, sonyShading: shading)
+    }
+
+    // Nil means the renderer cannot match this photo. A changed original,
+    // cancellation or a failure after rendering is still an error.
+    func matchedFrame(_ photo: Photo, edge: Int, resources: URL) throws -> CGImage? {
+        try Task.checkCancellation()
+        guard let camera = photo.profileCamera, let profile = photo.matchedProfile else { return nil }
+        let raw = try Self.verifiedOriginal(photo)
+        let image: CGImage
+        do {
+            image = try Self.renderProfile(profile, raw: raw, camera: camera, resources: resources,
+                                           r6Lens: camera == .r6 && photo.edits.lens)
+        } catch is Failure { return nil }
+        var geometry = Edits()
+        geometry.apply(photo.edits, groups: [.crop])
+        return try render(CIImage(cgImage: image), edits: geometry, edge: edge)
     }
 
     package static func q3Dimensions(_ source: UnsafePointer<UInt8>, count: Int) throws -> (Int, Int) {

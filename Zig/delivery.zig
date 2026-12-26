@@ -18,6 +18,12 @@ pub export fn sg_delivery_sequence(start: i64, index: usize, padded: bool, outpu
     return digits.len;
 }
 
+// The matched renderer has fixed optics. Use it only if no edit would be
+// lost and the result agrees with an adjustable lens switch.
+pub export fn sg_delivery_match(edited: bool, adjustable: bool, lens: bool, corrects: bool) bool {
+    return !edited and (!adjustable or lens == corrects);
+}
+
 pub export fn sg_delivery_bytes(kilobytes: i64) i64 {
     if (kilobytes < 1 or kilobytes > std.math.maxInt(i64) / 1000) return 0;
     return kilobytes * 1000;
@@ -119,4 +125,15 @@ test "JPEG search ignores invalid ceilings and uninitialised calls" {
     try std.testing.expectEqual(0, sg_jpeg_begin(null, 0.92));
     try std.testing.expectEqual(0, sg_jpeg_next(null, true));
     try std.testing.expectEqual(0, sg_jpeg_next(&search, false));
+}
+
+test "Lightroom matching keeps edits and the lens switch" {
+    for ([_]bool{ false, true }) |lens| {
+        for ([_]bool{ false, true }) |corrects| {
+            try std.testing.expectEqual(lens == corrects, sg_delivery_match(false, true, lens, corrects));
+            try std.testing.expect(sg_delivery_match(false, false, lens, corrects));
+            try std.testing.expect(!sg_delivery_match(true, false, lens, corrects));
+            try std.testing.expect(!sg_delivery_match(true, true, lens, corrects));
+        }
+    }
 }

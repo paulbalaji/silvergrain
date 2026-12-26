@@ -10,6 +10,8 @@ package struct ExportOptions: Sendable {
     package var longEdge = 0
     package var quality = 0.92
     package var maxJPEGBytes: Int?
+    // Lightroom Classic's resources folder. Set only to match its Adobe Color rendering.
+    package var lightroom: URL?
     package var prefix = ""
     package var startNumber = 1
     package var padSequence = true
@@ -520,10 +522,14 @@ package actor Imaging {
         }
     }
 
-    func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws {
+    // Returns whether the JPEG matches Lightroom.
+    func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws -> Bool {
         try autoreleasepool {
-            let result = try exportFrame(photo, edge: options.longEdge, format: .RGBA8, decoderExposure: photo.isRaw)
+            let matched = try options.lightroom.flatMap { try matchedFrame(photo, edge: options.longEdge, resources: $0) }
+            let result = try matched ??
+                exportFrame(photo, edge: options.longEdge, format: .RGBA8, decoderExposure: photo.isRaw)
             try writeRenderedJPEG(result, to: destination, options: options)
+            return matched != nil
         }
     }
 

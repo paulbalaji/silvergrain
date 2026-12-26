@@ -91,7 +91,7 @@ This command supports the [tested linear DNG layout](docs/raw-profiles.md#compar
 
 To approximate Lightroom Classic’s default sharpening and color noise reduction, select one supported original and choose **File → Export [camera] TIFF → Adobe Color with Import Detail…**. This option is available for Leica Q3 DNGs at ISO 100–500, Ricoh GR III DNGs with a recorded ISO, upright full-size Canon EOS 5D Mark IV CR2s at ISO 100, upright lossless Nikon ZR NEFs at ISO 100 and [Sony α7 IV ARWs with a matching lens profile](#export-a-sony-α7-iv-profile-tiff).
 
-Like **Adobe Color…**, it uses the local Lightroom Classic profiles, As Shot white balance and 0 EV. The full-size ProPhoto RGB16 TIFF ignores edits and crops. Choose **Adobe Color…** for the [controlled comparison without import detail](docs/raw-profiles.md#export-adobe-color-with-import-detail). This choice has no effect on import, Develop or JPEG export.
+Like **Adobe Color…**, it uses the local Lightroom Classic profiles, As Shot white balance and 0 EV. The full-size ProPhoto RGB16 TIFF ignores edits and crops. Choose **Adobe Color…** for the [controlled comparison without import detail](docs/raw-profiles.md#export-adobe-color-with-import-detail). This command has no effect on import, Develop or JPEG export. JPEGs have a separate [Match Lightroom](#match-lightroom-in-jpegs) option.
 
 ### Export an iPhone profile TIFF
 
@@ -115,25 +115,25 @@ Silvergrain reads either file directly and uses the matching profiles from Light
 
 Select one full-size 60 MP Leica Q3 DNG at ISO 100–500. Choose **File → Export Leica Q3 TIFF → Adobe Color…** or **Adobe Monochrome…** and a new filename. This command requires the matching Adobe Standard v2 camera profile and Look from Lightroom Classic on this Mac.
 
-The export uses As Shot white balance at 0 EV. It writes a 16-bit ProPhoto RGB TIFF and skips edits and crops. The [tested Q3 layout](docs/raw-profiles.md#export-a-controlled-q3-tiff) supports EXIF orientations 1 and 8. The Q3 43 is unsupported. Monochrome approximates the profile’s local contrast. Bright highlights can stay just below white where Lightroom clips them. Develop and JPEG rendering still use Apple RAW.
+The export uses As Shot white balance at 0 EV. It writes a 16-bit ProPhoto RGB TIFF and skips edits and crops. The [tested Q3 layout](docs/raw-profiles.md#export-a-controlled-q3-tiff) supports EXIF orientations 1 and 8. The Q3 43 is unsupported. Monochrome approximates the profile’s local contrast. Bright highlights can stay just below white where Lightroom clips them. Develop uses Apple RAW. JPEG export does too unless you turn on [Match Lightroom](#match-lightroom-in-jpegs).
 
 ### Export a GR III profile TIFF
 
 Select one original Ricoh GR III DNG. Choose **File → Export GR III TIFF → Adobe Color…** or **Adobe Monochrome…**, then choose a new filename. Silvergrain reads the matching Adobe Standard camera profile and the selected Look from Lightroom Classic installed on this Mac. Lightroom can stay closed. Silvergrain bundles no Adobe profiles.
 
-This export uses As Shot white balance at 0 EV and skips Develop edits and crops. Monochrome approximates the profile’s +8 Clarity at ISO 320 to 500 and omits it otherwise. The 16-bit ProPhoto RGB TIFF measures 6000 × 4000 or 4000 × 6000. Only the [tested original GR III layout](docs/raw-profiles.md#render-a-gr-iii-sdr-comparison) is supported. If the source has changed or the profiles are unavailable, the export stops. Develop and JPEG export still use Apple RAW.
+This export uses As Shot white balance at 0 EV and skips Develop edits and crops. Monochrome approximates the profile’s +8 Clarity at ISO 320 to 500 and omits it otherwise. The 16-bit ProPhoto RGB TIFF measures 6000 × 4000 or 4000 × 6000. Only the [tested original GR III layout](docs/raw-profiles.md#render-a-gr-iii-sdr-comparison) is supported. If the source has changed or the profiles are unavailable, the export stops. Develop uses Apple RAW. JPEG export does too unless you turn on [Match Lightroom](#match-lightroom-in-jpegs).
 
 ### Export a Nikon ZR profile TIFF
 
 Select one upright, lossless 14-bit Nikon ZR NEF at ISO 100. Choose **File → Export Nikon ZR TIFF → Adobe Color…** or **Adobe Monochrome…**, then choose a new filename. Silvergrain reads the installed Lightroom Classic profiles locally. Lightroom can stay closed.
 
-The 6048 × 4032 ProPhoto RGB16 TIFF uses As Shot white balance at 0 EV and the embedded lens and shading corrections. It skips edits and crops. Monochrome approximates the profile’s local contrast. The [tested layout](docs/raw-profiles.md#render-a-nikon-zr-sdr-comparison) excludes HE, HE★ and rotated NEFs. Develop and JPEG export still use Apple RAW.
+The 6048 × 4032 ProPhoto RGB16 TIFF uses As Shot white balance at 0 EV and the embedded lens and shading corrections. It skips edits and crops. Monochrome approximates the profile’s local contrast. The [tested layout](docs/raw-profiles.md#render-a-nikon-zr-sdr-comparison) excludes HE, HE★ and rotated NEFs. Develop uses Apple RAW. JPEG export does too unless you turn on [Match Lightroom](#match-lightroom-in-jpegs).
 
 ### Export a Sony α7 IV profile TIFF
 
 Select one upright, full-size Sony α7 IV ARW with embedded lateral correction data. Use compressed at ISO 250 or lossless at ISO 100. Choose **File → Export Sony α7 IV TIFF → Adobe Color…** or **Adobe Monochrome…** and a new filename. Silvergrain reads Adobe Standard and the selected Look from the local Lightroom Classic installation.
 
-The [7008 × 4672 ProPhoto RGB16 TIFF](docs/raw-profiles.md#render-a-sony-sdr-comparison) uses As Shot white balance at 0 EV and the original’s lateral chromatic aberration correction. Both choices skip edits, crops, distortion correction and lens shading. Monochrome approximates +8 Clarity on compressed ISO 250 and lossless ISO 100. Develop and JPEG export still use Apple RAW.
+The [7008 × 4672 ProPhoto RGB16 TIFF](docs/raw-profiles.md#render-a-sony-sdr-comparison) uses As Shot white balance at 0 EV and the original’s lateral chromatic aberration correction. Both choices skip edits, crops, distortion correction and lens shading. Monochrome approximates +8 Clarity on compressed ISO 250 and lossless ISO 100. Develop uses Apple RAW. JPEG export does too unless you turn on [Match Lightroom](#match-lightroom-in-jpegs).
 
 For [Adobe Color with Import Detail](#export-adobe-color-with-import-detail), use a compressed ISO 250 ARW with the FE 50mm F2.5 G or a lossless ISO 100 ARW with the FE 24–105mm F4 G OSS. Silvergrain checks the lens and ISO in the catalogue, then verifies the original before export. It uses the ARW’s distortion data and the matching local Lightroom Classic RAW lens profile for shading. If the lens calibration is missing, the export stops. You can still choose Adobe Color or Adobe Monochrome.
 
@@ -148,6 +148,23 @@ For a file size requirement, enable **Limit to** in **File Settings**. The limit
 **After Export** defaults to **Do Nothing**. If macOS detects JPEGmini Pro, choose **Open in JPEGmini Pro** once. Silvergrain remembers the choice when you export and sends only newly rendered JPEGs at the end of a completed batch. It excludes skipped files, RAW copies and failed outputs. Cancel before handoff to keep completed files in place without opening them.
 
 **Check JPEGmini’s save settings first.** It may replace the exported JPEGs or create smaller copies. Silvergrain reports the handoff and cannot confirm compression or cancel work already sent. JPEGmini is optional and installed separately.
+
+### Match Lightroom in JPEGs
+
+Turn on **Match Lightroom** under **File Settings** in **Export** to render supported RAWs with the Adobe Color look from Lightroom Classic on this Mac. It is off by default. Silvergrain remembers the choice when you export. **Develop still previews with Apple RAW, so these JPEGs will look different from what you see there.**
+
+Each photo must be from one of the cameras below and meet the format, ISO and lens limits listed for its TIFF export above. Rotation, crop, straightening, long edge and file size limits still apply. Any other active edit keeps the photo on the normal renderer. So does a RAW and JPEG pair when Silvergrain develops the camera JPEG. The status bar counts JPEGs that were not matched. If the original changed, the export fails.
+
+Lens corrections follow the switch in Develop:
+
+| Camera | Lens corrections on | Lens corrections off |
+|---|---|---|
+| Leica Q3, Nikon ZR | Matched with the corrections in the file | Normal renderer |
+| Sony α7 IV | Matched for the [two measured lenses](#export-a-sony-α7-iv-profile-tiff). Normal renderer for others | Normal renderer for the two measured lenses. Matched without distortion or shading correction for others |
+| R6 Mark III | Matched on CR3 with [distortion, shading and default detail](docs/raw-profiles.md#correct-r6-lens-distortion-and-shading-from-the-cr3). Normal renderer for converted DNGs | Matched without distortion, shading or import detail |
+| 5D Mark IV, GR III | Matched. These files have no lens switch | No lens switch |
+
+The Q3, ZR, 5D Mark IV, GR III and the two measured α7 IV lenses include [import detail](#export-adobe-color-with-import-detail). A GR III file without a recorded ISO omits it. The iPhone 18 Pro always uses the normal renderer. Lightroom opens its ProRAW files with their embedded profile, and Adobe Color looks very different. Use [Export Unedited ProRAW TIFF](#export-an-unedited-proraw-tiff) for the embedded look.
 
 ### Change the canvas background
 

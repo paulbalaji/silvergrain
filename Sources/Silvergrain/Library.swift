@@ -744,11 +744,15 @@ final class Library {
     var profileSelection: Photo? { selectedOriginal.flatMap { $0.profileCamera == nil ? nil : $0 } }
     var profileExportTitle: String? { profileSelection?.profileCamera.map { "Export \($0.rawValue) TIFF" } }
 
+    static var lightroomResources: URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.adobe.LightroomClassicCC7")
+            .flatMap { Bundle(url: $0)?.resourceURL }
+    }
+
     func exportProfileTIFF(_ profile: ExportProfile) {
         guard job == nil, !presenting, draft == nil, let photo = profileSelection,
               let title = profileExportTitle, photo.exportProfiles.contains(profile) else { return }
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.adobe.LightroomClassicCC7"),
-              let resources = Bundle(url: app)?.resourceURL else {
+        guard let resources = Self.lightroomResources else {
             error = "Profile TIFF export requires a local installation of Lightroom Classic."
             return
         }
@@ -793,7 +797,7 @@ final class Library {
         let items = selection
         run { [self] in
             let plans = try options.plan(items)
-            var written = 0, skipped = [String](), failures = [String]()
+            var written = 0, unmatched = 0, skipped = [String](), failures = [String]()
             var rendered = [RenderedJPEG]()
             for (i, plan) in plans.enumerated() {
                 try Task.checkCancellation()
@@ -801,10 +805,12 @@ final class Library {
                 let report = try await worker.deliver(plan, folder: folder, options: options)
                 if openInJPEGmini, let jpeg = report.renderedJPEG { rendered.append(jpeg) }
                 written += report.written.count
+                unmatched += report.unmatched
                 skipped += report.skipped
                 failures += report.failed
             }
             status = "\(written) exported  ·  \(skipped.count) skipped  ·  \(failures.count) failed"
+            if unmatched > 0 { status += "  ·  \(unmatched) not matched to Lightroom" }
             if !rendered.isEmpty {
                 try Task.checkCancellation()
                 do {
