@@ -627,6 +627,21 @@ lab="$HOME/Pictures/SilvergrainTests/batch-01"
 
 Controlled settings include exposure, contrast, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, saturation, sharpening amount, luminance and colour noise reduction, optional lens profile and auto lateral CA. Mandatory lens corrections can remain active. An unchanged unsupported setting is a gap even if the image score passes.
 
+When reusing a reference, match the RAW digest, numeric Temperature and
+Tint, and reset RGB16 pixels across runs. Two exports of the same edit
+can match exactly even when a fresh import of the same file changes
+the result.
+
+In Lightroom Classic 16.1 build 202612111216, we imported fresh copies
+of three public iPhone 18 Pro DNGs in four blocks. Blocks 1 and 4 went
+straight to controlled Adobe Color. Blocks 2 and 3 exported the
+untouched pair first. All 18 export pairs repeated exactly. Yet between
+blocks 1 and 4, As Shot changed from 6050 K / +15 to 5350 K / +7 on Main
+and from 5600 K / +15 to 5150 K / +7 on Ultra Wide. Mean ΔE00 reached
+4.32 and 3.12 respectively over 48,771,072 pixels per image. Telephoto
+matched across all four blocks. Both import-first blocks matched block 4
+on all three files. Capture order alone did not predict the change.
+
 For a saved full-size candidate from another renderer, check one pair independently.
 
 ```sh
