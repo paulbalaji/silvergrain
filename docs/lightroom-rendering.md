@@ -28,7 +28,7 @@ For the same embedded references, add `--neutral` to measure the default RAW ren
 
 Full-size RGB agreement and mean absolute error use decoded pixels. At a 512 px long edge the script also measures D65 CIEDE2000 and block luminance SSIM. Each frame has equal weight. Check exclusions and alignment before interpreting results. Matching dimensions alone cannot rule out different lens corrections, and JPEG encoding can affect every score.
 
-By default the last quarter of distinct uncropped sources per camera by capture time (path order for ties) is reported separately. To reserve an independent session and lighting condition, pass `--validation holdout.txt` with one unique RAW filename including extension per line. Keep this file private. When model metadata is absent, the report groups by RAW extension. No global colour correction is fitted or applied. Run synthetic checks with `.build/metrics-env/bin/python -m unittest discover -s Scripts`.
+By default the last quarter of distinct uncropped sources per camera by capture time (path order for ties) is reported separately. To reserve an independent session and lighting condition, pass `--validation holdout.txt` with one unique RAW filename including extension per line. Keep this file private. When model metadata is absent, the report groups by RAW extension. No global colour correction is fitted or applied. Run synthetic checks with `.build/metrics-env/bin/python Scripts/run_tests.py`.
 
 The [camera renderers](raw-profiles.md), [reference capture](reference-rendering.md) and [app scoreboard](reference-rendering.md#score-what-the-app-exports) have their own commands.
 
