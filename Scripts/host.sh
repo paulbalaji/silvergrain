@@ -3,14 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 action=$1
+build=(swift build -c release)
+# The library needs no engine, so it can compile at the same time.
+if [[ $action == library ]]; then exec "${build[@]}" --target Grain >&2; fi
 engine=$2
 shift 2
-build=(swift build -c release)
 bin=$("${build[@]}" --show-bin-path)
+compile() { "${build[@]}" --product "$1" -Xlinker "$engine" >&2; }
 tool() {
     local name=$1
     shift
-    "${build[@]}" --product "$name" -Xlinker "$engine" >&2
+    compile "$name"
     "$bin/$name" "$@"
 }
 
@@ -19,6 +22,7 @@ case "$action" in
         tool KernelBench --check-only
         tool Checks "$@"
         exit ;;
+    checks) compile KernelBench; compile Checks; exit ;;
     screenshots) tool Screenshots "$@"; exit ;;
     render) tool RenderPairs "$@"; exit ;;
     bench) tool KernelBench "$@"; exit ;;

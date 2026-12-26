@@ -17,6 +17,8 @@ let package = Package(
         .executableTarget(name: "RenderPairs", dependencies: ["Grain", "GrainZig"]),
         .executableTarget(name: "KernelBench", dependencies: ["Grain"]),
         .executableTarget(name: "WorkflowBench", dependencies: ["Grain"]),
-        .executableTarget(name: "Checks", dependencies: ["Grain", "GrainZig"])
+        // Only the checks themselves skip optimisation. The library they test keeps it.
+        .executableTarget(name: "Checks", dependencies: ["Grain", "GrainZig"],
+                          swiftSettings: [.unsafeFlags(["-Onone"])])
     ]
 )
