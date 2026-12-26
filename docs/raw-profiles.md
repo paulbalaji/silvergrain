@@ -6527,7 +6527,7 @@ for untouched imports. Desktop editing remains open.
 
 #### Compare iPhone highlight compression at both exposures
 
-The iPhone 18 Pro profile TIFF and offline renderer now use one
+At `d89f2bc`, the iPhone 18 Pro profile TIFF and offline renderer use one
 gain-dependent highlight curve for Adobe Standard and Adobe Color.
 The app exports at 0 EV. The offline comparison also covers +1 EV.
 Use the same DNG, camera DCP and repeated Classic exports as above.
@@ -6569,7 +6569,7 @@ and the +1 EV Adobe Color values are offline comparisons.
 | Telephoto | Adobe Standard | 0.328070 | 0.288895 |
 | Telephoto | Adobe Color | 0.378550 | 0.322551 |
 
-All 56 remaining Color errors at ΔE00 ≥3 are on Telephoto at +1 EV.
+At that checkpoint all 56 Color errors at ΔE00 ≥3 were on Telephoto at +1 EV.
 Across 585,168,192 adjacent pairs per profile, reversed linear Y
 edges fell from 459 to 114 in Color. In Standard, reversals rose
 from 109 to 155, misses from 5,679 to 5,953 and false edges from
@@ -6585,6 +6585,54 @@ errors, 82 persisted and 3 were new.
 
 These are development frames from one shoot. Other scenes, untouched
 imports and desktop Develop edits require separate checks.
+
+#### Compare iPhone shadows at both exposures
+
+Repeat the comparison above against Lightroom Classic 16.1, process
+version 15.4. Check both equal and unequal channels in the shadows.
+On Main, different input colors sometimes give exactly equal green
+and blue codes in the Classic Adobe Standard export. Rounding only
+the final TIFF misses these ties.
+
+For controlled Adobe Standard and Adobe Color, round As Shot to
+50 K and integer tint before interpolating the camera profile.
+Round the baseline exposure to 0.01 EV. In the shadows, round to
+white-normalized linear 16-bit steps after the HueSatMap. Estimate
+the loss at the peak separately from the change in channel spread,
+then apply the camera and optional Color tables together. Fade back
+to the previous treatment near clipped channels and highlights, at
+low black levels and when the linear steps get large. This is a fit
+to the three public DNGs, not a measured Adobe processing sequence.
+
+All 12 lens, exposure and profile combinations improved in mean
+ΔE00 relative to `d89f2bc`. The counts cover 292,626,432 pixels per
+profile. Black and white mismatch masks stayed identical. All 12
+Monochrome and calibration renders matched the earlier RGB16 pixels.
+
+| Profile | Mean ΔE00 before | Mean ΔE00 after | Pixels ≥3 before | Pixels ≥3 after |
+| --- | ---: | ---: | ---: | ---: |
+| Adobe Standard | 0.314083 | 0.128391 | 0 | 0 |
+| Adobe Color | 0.348122 | 0.167744 | 56 | 0 |
+
+Use the same one-stop response check on 292,584,096 adjacent
+pairs per profile. Also compare signed differences between adjacent
+pixels after simulated sRGB8 conversion at each exposure, counting
+pairs with an error of at least eight codes in any channel. This
+second check covers 585,168,192 pairs per profile.
+
+| Profile | Response errors ≥1 L* before | Response errors ≥1 L* after | sRGB8 errors before | sRGB8 errors after |
+| --- | ---: | ---: | ---: | ---: |
+| Adobe Standard | 85 | 32 | 647 | 27 |
+| Adobe Color | 108 | 41 | 2,306 | 138 |
+
+No new response errors crossed that threshold. Color introduced 51
+sRGB8 errors and Standard introduced none. Linear Y reversals fell
+from 155 to 147 in Standard and 114 to 86 in Color, including 18
+and four new reversals respectively. On Main at +1 EV, the Color
+95th percentile rose from 0.480658 to 0.505843 ΔE00. These results
+cover one shoot. Only the 0 EV Adobe Color path here ships in the
+profile TIFF export. Untouched import and desktop Develop edits
+need separate comparisons.
 
 ### Compare a reduced GR III preview
 

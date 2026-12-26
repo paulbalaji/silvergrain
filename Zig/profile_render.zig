@@ -17,6 +17,7 @@ const Highlights = enum(u8) { none, fixed, patch, patch_recover, early, early_re
 // Only the offline renderer accepts a standalone iPhone DCP.
 comptime {
     @export(&wb.sg_iphone_neutral, .{ .name = "sg_iphone_neutral" });
+    @export(&wb.sg_iphone_controlled, .{ .name = "sg_iphone_controlled" });
 }
 
 pub const Response = [4097]f64;
@@ -115,10 +116,93 @@ pub fn applyLook(look: enhanced.Look, samples: *const Response, linear: RGB) RGB
     return look.finish(curves.applyTone(mapped, samples, lookup));
 }
 
-pub fn developPhone(sample: RGB, black: f64, samples: *const Response, look: ?enhanced.Look) RGB {
-    const linear = adjustBlack(sample, black);
-    return if (look) |l| applyLook(l, samples, linear) else curves.applyTone(linear, samples, lookup);
-}
+// The dark response is measured in pre-exposure, white-normalized
+// linear codes. Use the camera table composed with the enhanced Look
+// for that response. Keep the two stages separate in the highlights.
+pub const Phone = struct {
+    shoulder: headroom.PhoneShoulder,
+    camera_table: ?dcp.Table,
+    shadow: ?dcp.Table,
+    step: f64,
+
+    pub fn init(transform: probe.Transform, ramp: f64, camera: ?dcp.Table, look: ?enhanced.Look, storage: *maps.PhoneLook) Phone {
+        const white = transform.neutral;
+        const gain = ramp / @min(white[0], white[1], white[2]);
+        const shadow = if (camera) |a| blk: {
+            const l = look orelse break :blk a;
+            break :blk maps.composePhoneLook(a, l.table, storage);
+        } else null;
+        return .{
+            .shoulder = headroom.PhoneShoulder.init(white, ramp),
+            .camera_table = camera,
+            .shadow = shadow,
+            .step = gain / 65535,
+        };
+    }
+
+    fn fade(x: f64) f64 {
+        const t = std.math.clamp(x, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    const Shadow = struct { weight: f64, rgb: RGB };
+
+    fn shadows(self: Phone, raw: RGB, black: f64) ?Shadow {
+        const table = self.shadow orelse return null;
+        const hi = @max(raw[0], raw[1], raw[2]);
+        // Use the lowest channel's black subtraction fraction to fade
+        // saturated colors later than neutrals at the same peak.
+        const low = @min(raw[0], raw[1], raw[2]);
+        const level = 0.75 * hi + 0.25 * low;
+        if (low <= 0 or level >= self.shoulder.knee) return null;
+
+        // Fade the fitted treatment out below the observed near-cap
+        // floors, and when one linear code exceeds 1/1024 of white.
+        const strength = fade(8 * (256 * black - 0.75)) * fade(2 - self.step * 1024);
+        const x = @round(hi / self.step) * self.step;
+        if (strength == 0 or x == 0) return null;
+
+        // Fit the peak loss and the spread independently on the two
+        // exposures. Equal channels must stay equal before the Look.
+        const offset = (1.2 / 256.0 - 3 * (1.0 / 256.0 - black)) / (1 + 16 * x + 256 * x * x * x);
+        var corrected: RGB = undefined;
+        for (&corrected, raw) |*out, v| {
+            const q = @round(v / self.step) * self.step;
+            out.* = q - offset - (1 - q / x) * (1 + 8 * x) / 1024;
+        }
+
+        // Retain the old path for clipped channels. Return to the
+        // highlight path across the last stop below compression.
+        const lo = @min(corrected[0], corrected[1], corrected[2]);
+        if (lo <= 0) return null;
+        // Near a channel floor, allow for the black estimate, the
+        // saturation of the color and the precision of the signal.
+        const room = @max(black, hi / 8, self.step * 32);
+        const weight = strength * fade(2 - 2 * level / self.shoulder.knee) * fade(lo / room);
+        return .{ .weight = weight, .rgb = maps.apply(table, corrected) };
+    }
+
+    fn linear(self: Phone, raw: RGB, black: f64, look: ?enhanced.Look) !RGB {
+        const shadow = self.shadows(raw, black);
+        if (shadow) |s| if (s.weight == 1) return s.rgb;
+        var sample = adjustBlack(try self.shoulder.fromExposed(raw, self.camera_table), black);
+        if (look) |l| sample = l.map(sample);
+        if (shadow) |s| {
+            for (&sample, s.rgb) |*v, c| v.* += s.weight * (c - v.*);
+        }
+        return sample;
+    }
+
+    fn finish(self: Phone, raw: RGB, black: f64, samples: *const Response, look: ?enhanced.Look) !RGB {
+        const sample = try self.linear(raw, black, look);
+        const tone = curves.applyTone(sample, samples, lookup);
+        return if (look) |l| l.finish(tone) else tone;
+    }
+    pub fn develop(self: Phone, transform: probe.Transform, camera: RGB, ramp: f64, black: f64, samples: *const Response, look: ?enhanced.Look) !RGB {
+        const raw = try headroom.beforeLook(transform, camera, ramp, null, false);
+        return self.finish(raw, black, samples, look);
+    }
+};
 
 pub const SensorGuide = struct {
     weights: RGB,
@@ -366,7 +450,8 @@ export fn sg_profile_render(
     // The 5D IV patch fit describes sensor headroom at baseline. Apply the
     // extra stop to the scene and black point but leave its lookup unchanged.
     const patch_ramp = if (canon_plus_one) ramp * 0.5 else ramp;
-    const phone = if (is_phone) headroom.PhoneShoulder.init(transform.neutral, ramp) else null;
+    var phone_storage: maps.PhoneLook = undefined;
+    const phone = if (is_phone) Phone.init(transform, ramp, profile.look, look, &phone_storage) else null;
     const patch = if (preserve and mode != .fixed and !is_phone) headroom.PatchShoulder.init(transform.neutral, patch_ramp) catch return 8 else null;
     const allocator = std.heap.page_allocator;
     const curve = if (stage == .tone and profile.curve != null)
@@ -406,8 +491,7 @@ export fn sg_profile_render(
             camera = if (fit_patch) colour_response.patchHighlights(camera, transform.neutral, spatial, ramp) else spatial;
         }
         if (phone) |shoulder| {
-            const sample = shoulder.render(transform, camera, ramp, profile.look) catch return 4;
-            dst.* = developPhone(sample, black, response.?, look);
+            dst.* = shoulder.develop(transform, camera, ramp, black, response.?, look) catch return 4;
             for (dst.*) |v| if (!std.math.isFinite(v)) return 4;
             continue;
         }
@@ -474,7 +558,8 @@ test "iPhone applies black before the response and the optional enhanced Look" {
     const pixel: RGB = .{ 0, 0, 0.125 };
     const black: f64 = 1.0 / 256.0;
     const adjusted = pixel[2] - black / 4;
-    const neutral = developPhone(pixel, black, &response, null);
+    const phone = Phone{ .shoulder = headroom.PhoneShoulder.init(@splat(1), 1), .step = 1.0 / 65535.0, .shadow = null, .camera_table = null };
+    const neutral = try phone.finish(pixel, black, &response, null);
     try std.testing.expectEqual(lookup(&response, adjusted), neutral[2]);
 
     // Halve saturated blue before the fitted response, then apply
@@ -488,6 +573,42 @@ test "iPhone applies black before the response and the optional enhanced Look" {
         .mode = .iphone,
     };
     defer look.curve.deinit(std.testing.allocator);
-    const color = developPhone(pixel, black, &response, look);
+    const color = try phone.finish(pixel, black, &response, look);
     try std.testing.expectApproxEqAbs(lookup(&response, adjusted / 2), color[2], 1e-12);
+}
+
+test "iPhone rounds white-normalized codes before the shadow Look and preserves tied channels" {
+    const entries = [_]f32{ 0, 1, 1, 0, 1, 1 };
+    const table = dcp.Table{
+        .hues = 1,
+        .sats = 2,
+        .vals = 1,
+        .srgb = false,
+        .bytes = std.mem.sliceAsBytes(&entries),
+        .endian = @import("builtin").cpu.arch.endian(),
+    };
+    const gain = 4.0;
+    const phone = Phone{
+        .shoulder = headroom.PhoneShoulder.init(@splat(1), gain),
+        .step = gain / 65535.0,
+        .shadow = table,
+        .camera_table = table,
+    };
+    const raw: RGB = .{ 590 * phone.step, 650.44 * phone.step, 649.65 * phone.step };
+    const black = 1.0 / 256.0;
+    const actual = try phone.linear(raw, black, null);
+    try std.testing.expect(actual[0] < actual[1]);
+    try std.testing.expectEqual(actual[1], actual[2]);
+    const peak = 650 * phone.step;
+    try std.testing.expectApproxEqAbs(peak - (1.2 / 256.0) / (1 + 16 * peak + 256 * peak * peak * peak), actual[1], 1e-12);
+    for ([_]f64{ 0, 1e-12, black * 0.75 }) |floor| {
+        try std.testing.expectEqual(@as(?Phone.Shadow, null), phone.shadows(raw, floor));
+    }
+    try std.testing.expect(phone.shadows(.{ 0, raw[1], raw[2] }, black) == null);
+    try std.testing.expect(phone.shadows(@splat(phone.shoulder.knee), black) == null);
+    var coarse = phone;
+    coarse.step = 8192.0 / 65535.0;
+    for ([_]f64{ 0.07, 0.1 }) |x| {
+        try std.testing.expectEqual(adjustBlack(@splat(x), black), try coarse.linear(@splat(x), black, null));
+    }
 }

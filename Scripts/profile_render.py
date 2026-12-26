@@ -679,24 +679,27 @@ def render_iphone_dng(folder, profile, output, *, prophoto_reference=None, enhan
     with tempfile.TemporaryDirectory() as tmp:
         frame = Path(tmp)
         meta, first, second, analog, baseline = iphone_dng.read(folder, frame)
-        solve = _library("profile_render.zig").sg_iphone_neutral
+        rounded = monochrome_profile is None
+        solve = _library("profile_render.zig").sg_iphone_controlled
         matrix = np.ctypeslib.ndpointer(np.float64, shape=(9,), flags="C_CONTIGUOUS")
         solve.argtypes = [ct.c_char_p, ct.c_size_t, ct.c_char_p, matrix, matrix,
                           np.ctypeslib.ndpointer(np.float64, shape=(3,), flags="C_CONTIGUOUS"),
-                          np.ctypeslib.ndpointer(np.float64, shape=(4,), flags="C_CONTIGUOUS,WRITEABLE")]
+                          ct.c_double, ct.c_bool,
+                          np.ctypeslib.ndpointer(np.float64, shape=(5,), flags="C_CONTIGUOUS,WRITEABLE")]
         solve.restype = ct.c_int
-        result = np.empty(4)
-        if solve(data, len(data), meta["model"].encode(), first, second, analog, result):
+        result = np.empty(5)
+        if solve(data, len(data), meta["model"].encode(), first, second, analog, baseline, rounded, result):
             raise ValueError("Expected a matching iPhone 18 Pro Adobe Standard profile and valid white balance")
-        meta["neutral"] = result[1:].tolist()
+        meta["neutral"] = result[1:4].tolist()
+        applied = float(result[4])
         (frame / "meta.json").write_text(json.dumps(meta, allow_nan=False))
         exposure = 1.0 if perturbed else 0.0
-        report = render(frame, profile, output, baseline=baseline + exposure, kelvin=float(result[0]),
+        report = render(frame, profile, output, baseline=applied + exposure, kelvin=float(result[0]),
                         fitted_tone=True, auto_black=True, preserve_highlights=True, prophoto_reference=prophoto_reference,
-                        _iphone_ev=exposure if monochrome_profile is None else None,
+                        _iphone_ev=exposure if rounded else None,
                         enhanced_profile=enhanced_profile, monochrome_profile=monochrome_profile)
         report.update(model=meta["model"], sourceSHA256=digest(folder), profileSHA256=digest(profile),
-                      baselineEV=baseline, exposureEV=exposure,
+                      baselineEV=baseline, appliedBaselineEV=applied, exposureEV=exposure,
                       analogBalance=analog.tolist(), profileNeutral=meta["neutral"], linearDNG=True)
         return report
 

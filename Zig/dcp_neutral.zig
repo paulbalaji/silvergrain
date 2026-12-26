@@ -173,6 +173,38 @@ pub const iphone_models = [_][:0]const u8{
 };
 
 pub fn iphoneNeutral(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog: Vector) ![4]f64 {
+    return iphoneWhite(p, model, a, d65, analog, false);
+}
+
+// Reconstruct the controlled SDR white from the embedded As Shot reading.
+pub fn iphoneRoundedNeutral(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog: Vector) ![4]f64 {
+    return iphoneWhite(p, model, a, d65, analog, true);
+}
+
+const Isotherm = struct { u: f64, v: f64, du: f64, dv: f64 };
+
+// Interpolate the locus and the unit line directions in reciprocal temperature.
+fn isotherm(kelvin: f64) !Isotherm {
+    const mired = 1e6 / kelvin;
+    for (lines[0 .. lines.len - 1], lines[1..]) |a, b| {
+        if (mired < a[0] or mired > b[0]) continue;
+        const t = (mired - a[0]) / (b[0] - a[0]);
+        const left = (1 - t) / @sqrt(1 + a[3] * a[3]);
+        const right = t / @sqrt(1 + b[3] * b[3]);
+        const du = left + right;
+        const dv = left * a[3] + right * b[3];
+        const length = @sqrt(du * du + dv * dv);
+        return .{
+            .u = (1 - t) * a[1] + t * b[1],
+            .v = (1 - t) * a[2] + t * b[2],
+            .du = du / length,
+            .dv = dv / length,
+        };
+    }
+    return error.InvalidTemperature;
+}
+
+fn iphoneWhite(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog: Vector, comptime rounded: bool) ![4]f64 {
     if (!std.mem.eql(u8, p.model, model)) return error.WrongModel;
     for (iphone_models) |expected| {
         if (std.mem.eql(u8, model, expected)) break;
@@ -189,10 +221,31 @@ pub fn iphoneNeutral(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, 
     }
     const first = try calibration(a);
     const second = try calibration(d65);
-    const kelvin = try dualTemperature(p, white, first, second);
-    const share = try weight(p, kelvin);
-    const xyz = try solveLinear(interpolate(first, second, share), white);
+    var kelvin = try dualTemperature(p, white, first, second);
+    var share = try weight(p, kelvin);
+    var xyz = try solveLinear(interpolate(first, second, share), white);
     for (xyz) |v| if (!std.math.isFinite(v) or v <= 0) return error.InvalidNeutral;
+
+    // A valid embedded white just inside the last line can snap to 1650 K.
+    // Retain its exact temperature, XYZ and interpolation weight in that case.
+    const snapped_kelvin = 50 * @round(kelvin / 50);
+    if (rounded and 1e6 / snapped_kelvin <= lines[lines.len - 1][0]) {
+        // Measure signed tint in CIE 1960 uv at the unrounded temperature.
+        const line = try isotherm(kelvin);
+        const denominator = xyz[0] + 15 * xyz[1] + 3 * xyz[2];
+        const du = 4 * xyz[0] / denominator - line.u;
+        const dv = 6 * xyz[1] / denominator - line.v;
+        const tint = @round(-3000 * (du * line.du + dv * line.dv));
+
+        // Rebuild XYZ at the rounded settings and update the DCP weight too.
+        kelvin = snapped_kelvin;
+        share = try weight(p, kelvin);
+        const snapped = try isotherm(kelvin);
+        const u = snapped.u - tint / 3000 * snapped.du;
+        const v = snapped.v - tint / 3000 * snapped.dv;
+        xyz = .{ 1.5 * u / v, 1, 2 / v - 0.5 * u / v - 5 };
+        for (xyz) |value| if (!std.math.isFinite(value) or value <= 0) return error.InvalidNeutral;
+    }
 
     // Project that same white through the DCP before restoring AnalogBalance.
     const target = interpolate(try calibration(p.matrix1), try calibration(p.matrix2), share);
@@ -223,6 +276,40 @@ pub fn sg_iphone_neutral(
     const p = dcp.parse(profile_bytes[0..length]) catch return 1;
     result.* = iphoneNeutral(p, std.mem.span(model), a[0..9].*, d65[0..9].*, analog.*) catch |err|
         return if (err == error.WrongModel) 2 else 3;
+    return 0;
+}
+
+// Round the DNG baseline alone, before adding the slider and profile offset.
+pub fn iphoneBaseline(baseline: f64) f64 {
+    // Compare in EV. Multiplication alone can put the exact DNG
+    // midpoint 803/200 just below the halfway mark in hundredths.
+    const magnitude = @abs(baseline);
+    const low = @floor(magnitude * 100);
+    const closest = if (magnitude >= (low + 0.5) / 100) low + 1 else low;
+    return if (baseline < 0) -closest / 100 else closest / 100;
+}
+
+/// Offline SDR controls. Return kelvin, RGB neutral and the applied baseline.
+/// Monochrome uses the exact embedded solve and DNG exposure.
+pub fn sg_iphone_controlled(
+    profile_bytes: [*]const u8,
+    length: usize,
+    model: [*:0]const u8,
+    a: [*]const f64,
+    d65: [*]const f64,
+    analog: *const [3]f64,
+    baseline: f64,
+    rounded: bool,
+    result: *[5]f64,
+) callconv(.c) c_int {
+    const p = dcp.parse(profile_bytes[0..length]) catch return 1;
+    if (!std.math.isFinite(baseline) or @abs(baseline) > 32) return 3;
+    const white = (if (rounded)
+        iphoneRoundedNeutral(p, std.mem.span(model), a[0..9].*, d65[0..9].*, analog.*)
+    else
+        iphoneNeutral(p, std.mem.span(model), a[0..9].*, d65[0..9].*, analog.*)) catch |err|
+        return if (err == error.WrongModel) 2 else 3;
+    result.* = white ++ [1]f64{if (rounded) iphoneBaseline(baseline) else baseline};
     return 0;
 }
 
@@ -302,6 +389,59 @@ test "iPhone linear neutral projects the embedded 4000 K white through the match
         try std.testing.expectEqual(@as(f64, 1), out[2]);
         try std.testing.expectApproxEqAbs(@as(f64, 1.10515788), out[3], 1e-7);
     }
+}
+
+test "iPhone rounds embedded temperature and signed tint before DCP interpolation" {
+    const identity = Matrix{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    var p = dual_fixture;
+    p.model = iphone_models[0];
+    p.name = "Adobe Standard";
+    p.matrix1 = identity;
+    p.matrix2 = .{ 0.5, 0, 0, 0, 1, 0, 0, 0, 0.75 };
+    // Synthetic 4882 K / +8.65 and 4730 K / -9.4. With identity embedded
+    // matrices AnalogBalance is reciprocal XYZ. Reproject at +9 and -9.
+    const cases = [_]struct { analog: Vector, expected: [4]f64 }{
+        .{
+            .analog = .{ 1.0325368204988192, 1, 1.241827775750786 },
+            .expected = .{ 4900, 0.6274791667172758, 1, 0.8163220395752289 },
+        },
+        .{
+            .analog = .{ 0.9959474183187075, 1, 1.18031223511183 },
+            .expected = .{ 4750, 0.6438104798142961, 1, 0.824637025894999 },
+        },
+    };
+    for (cases) |case| {
+        const white = try iphoneRoundedNeutral(p, p.model, identity, identity, case.analog);
+        for (white, case.expected) |v, expected| try std.testing.expectApproxEqAbs(expected, v, 1e-12);
+    }
+    try std.testing.expectError(error.InvalidTemperature, isotherm(1650));
+    try std.testing.expectError(error.InvalidNeutral, iphoneRoundedNeutral(p, p.model, identity, identity, .{ 1, 0, 1 }));
+}
+
+test "iPhone retains the embedded white when snapping would leave the Robertson table" {
+    const identity = Matrix{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    var p = dual_fixture;
+    p.model = iphone_models[0];
+    p.name = "Adobe Standard";
+    p.matrix1 = identity;
+    p.matrix2 = identity;
+    // A point between the last two locus entries, near 1670 K.
+    const u = 0.3368;
+    const v = 0.3605;
+    const analog = Vector{ v / (1.5 * u), 1, v / (2 - 0.5 * u - 5 * v) };
+    const exact = try iphoneNeutral(p, p.model, identity, identity, analog);
+    try std.testing.expect(exact[0] > 1e6 / 600.0 and exact[0] < 1675);
+    try std.testing.expectEqual(exact, try iphoneRoundedNeutral(p, p.model, identity, identity, analog));
+}
+
+test "iPhone baseline rounds half a hundredth away from zero before exposure" {
+    try std.testing.expectEqual(@as(f64, 4.13), iphoneBaseline(4.125));
+    try std.testing.expectEqual(@as(f64, -4.13), iphoneBaseline(-4.125));
+    try std.testing.expectEqual(@as(f64, 4.12), iphoneBaseline(4.1249));
+    try std.testing.expectEqual(@as(f64, 4.02), iphoneBaseline(803.0 / 200.0));
+    try std.testing.expectEqual(@as(f64, -4.02), iphoneBaseline(-803.0 / 200.0));
+    try std.testing.expectEqual(@as(f64, 4.01), iphoneBaseline(4.015 - 1e-12));
+    try std.testing.expectEqual(@as(f64, 4.02), iphoneBaseline(4.015 + 1e-12));
 }
 
 test "iPhone neutral rejects other modules, incompatible lights and invalid numbers" {

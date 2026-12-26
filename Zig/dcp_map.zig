@@ -1,6 +1,7 @@
 // DNG 1.7.1, pp. 63–65 and 103. SDR HueSatMap and LookTable use the
 // same lookup in linear ProPhoto RGB. Table dimensions are validated on load.
 const std = @import("std");
+const dcp = @import("dcp.zig");
 
 fn unit(x: f64) f64 {
     return @min(1, @max(0, x));
@@ -54,6 +55,47 @@ const Lookup = struct {
         return mix(a, self.slice(table, self.v.hi), self.v.t);
     }
 };
+
+pub const PhoneLook = [16][36][8][3]f32;
+
+/// Compose the controlled iPhone SDR Looks on the camera grid once per render.
+/// Both inputs are parsed linear tables. The result borrows storage.
+pub fn composePhoneLook(camera: dcp.Table, enhanced: dcp.Table, storage: *PhoneLook) ?dcp.Table {
+    if (camera.srgb or camera.hues != 36 or camera.sats != 8 or camera.vals != 16 or
+        enhanced.srgb or enhanced.hues != 36 or enhanced.sats != 16 or enhanced.vals != 16) return null;
+
+    for (storage, 0..) |*plane, v| {
+        for (plane, 0..) |*row, h| {
+            for (1..row.len) |s| {
+                const shift, const scale, const gain = camera.at(h, s, v);
+                // Unit camera value gains leave each enhanced value plane intact.
+                if (gain != 1 or scale < 0) return null;
+                const hue = @mod(@as(f64, @floatFromInt(10 * h)) + shift, 360);
+                const sat = unit(@as(f64, @floatFromInt(s)) / 7 * scale);
+                const lookup = Lookup{
+                    .h = Axis.index(hue / 360, enhanced.hues, true),
+                    .s = Axis.index(sat, enhanced.sats, false),
+                    .v = .{ .lo = v, .hi = v, .t = 0 },
+                };
+                const dh, const ds, const dv = lookup.sample(enhanced);
+                if (scale * ds > std.math.floatMax(f32)) return null;
+                row[s] = .{ @floatCast(shift + dh), @floatCast(scale * ds), @floatCast(dv) };
+            }
+            // Extend the first chromatic knot to gray, except at black
+            // where the enhanced Look supplies its own hue and saturation.
+            if (v == 0) {
+                const dh, const ds, _ = enhanced.at(h, 0, 0);
+                row[0] = .{ @floatCast(dh), @floatCast(ds), 1 };
+            } else {
+                row[0] = .{ row[1][0], row[1][1], 1 };
+            }
+        }
+    }
+    var result = camera;
+    result.bytes = std.mem.asBytes(storage);
+    result.endian = @import("builtin").cpu.arch.endian();
+    return result;
+}
 
 fn hueSector(r: f64, g: f64, b: f64, peak: f64, chroma: f64) f64 {
     const sector = if (peak == r) (g - b) / chroma else if (peak == g) 2 + (b - r) / chroma else 4 + (r - g) / chroma;
@@ -385,4 +427,44 @@ test "ZR weak colour correction preserves the RGB midpoint through the first sha
         const rgb = [3]f64{ v, v * 0.92, v * 0.92 };
         try expectRGB(apply(table, rgb), applyLook(table, rgb, .zr));
     }
+}
+
+test "iPhone combined Look wraps hue, samples the shifted knot and preserves the neutral axis" {
+    const one = [3]f32{ 0, 1, 1 };
+    var base: PhoneLook = @splat(@splat(@splat(one)));
+    var color: [16][36][16][3]f32 = @splat(@splat(@splat(one)));
+    const camera = dcp.Table{
+        .hues = 36,
+        .sats = 8,
+        .vals = 16,
+        .srgb = false,
+        .bytes = std.mem.asBytes(&base),
+        .endian = @import("builtin").cpu.arch.endian(),
+    };
+    var enhanced = camera;
+    enhanced.sats = 16;
+    enhanced.bytes = std.mem.asBytes(&color);
+
+    // 355 degrees and saturation 1/8 give the red knot at 2/15 weight 7/16.
+    base[11][35][1] = .{ 5, 0.875, 1 };
+    color[11][0][2] = .{ 16, 2, 0.5 };
+    color[0][35][0] = .{ -9, 0.5, 1 };
+    base[15][0][7] = .{ -10, 2, 1 };
+    color[15][35][15] = .{ 2, 0.25, 1 };
+    var storage: PhoneLook = undefined;
+    const merged = composePhoneLook(camera, enhanced, &storage).?;
+    try expectRGB(.{ 12, 1.2578125, 0.78125 }, merged.at(35, 1, 11));
+    try expectRGB(.{ 12, 1.2578125, 1 }, merged.at(35, 0, 11));
+    try expectRGB(.{ -9, 0.5, 1 }, merged.at(35, 0, 0));
+    try expectRGB(.{ -8, 0.5, 1 }, merged.at(0, 7, 15));
+
+    base[15][0][7][2] = 0.5;
+    try std.testing.expect(composePhoneLook(camera, enhanced, &storage) == null);
+    base[15][0][7] = .{ -10, std.math.floatMax(f32), 1 };
+    color[15][35][15][1] = 2;
+    try std.testing.expect(composePhoneLook(camera, enhanced, &storage) == null);
+    base[15][0][7] = one;
+    try std.testing.expect(composePhoneLook(camera, camera, &storage) == null);
+    enhanced.srgb = true;
+    try std.testing.expect(composePhoneLook(camera, enhanced, &storage) == null);
 }

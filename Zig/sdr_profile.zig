@@ -249,7 +249,7 @@ pub const Render = struct {
     width: usize,
     transform: Transform,
     ramp: f64,
-    sensor: union(enum) { iphone: ?headroom.PhoneShoulder, gr3_shoulder: headroom.PatchShoulder, r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, iso500, replay, detail }, canon5d4: ?headroom.PatchShoulder },
+    sensor: union(enum) { iphone: ?profile.Phone, gr3_shoulder: headroom.PatchShoulder, r6: headroom.PatchShoulder, q3: headroom.PatchShoulder, a7iv: headroom.PatchShoulder, zr: headroom.PatchShoulder, gr3: enum { standard, iso500, replay, detail }, canon5d4: ?headroom.PatchShoulder },
     black: f64 = 0,
     response: *const profile.Response,
 
@@ -318,8 +318,7 @@ pub const Render = struct {
     fn develop(self: *const Render, i: usize) !RGB {
         if (self.sensor == .iphone) {
             if (self.sensor.iphone) |curve| {
-                const sample = try curve.render(self.transform, headroom.unpack(self.camera[i]), self.ramp, self.transform.look);
-                return profile.developPhone(sample, self.black, self.response, self.look);
+                return curve.develop(self.transform, headroom.unpack(self.camera[i]), self.ramp, self.black, self.response, self.look);
             }
         }
         const linear = try self.linearPixel(i);
@@ -1533,18 +1532,24 @@ pub export fn sg_iphone_sdr(bytes: [*]const u8, len: usize, dcp: [*]const u8, dc
     // Keep the as-shot white and fitted response fixed. Match the Lightroom
     // exposure control by increasing the scene gain before the profile tone.
     const exposure: f64 = if (perturbed) 1 else 0;
-    const ev = input.baseline + exposure + p.exposure_offset;
+    const baseline = if (mono or mono_neutral) input.baseline else @import("dcp_neutral.zig").iphoneBaseline(input.baseline);
+    const ev = baseline + exposure + p.exposure_offset;
     if (p.curve != null or p.disable_black or !(ev >= 0 and ev <= 32)) return 4;
-    const white = @import("dcp_neutral.zig").iphoneNeutral(p, input.model, input.first, input.second, input.analog) catch return 4;
+    const wb = @import("dcp_neutral.zig");
+    const white = (if (mono or mono_neutral)
+        wb.iphoneNeutral(p, input.model, input.first, input.second, input.analog)
+    else
+        wb.iphoneRoundedNeutral(p, input.model, input.first, input.second, input.analog)) catch return 4;
     const transform = Transform.init(p, input.model, white[0], white[1..4].*) catch return 4;
     const allocator = std.heap.page_allocator;
+    var storage: @import("dcp_map.zig").PhoneLook = undefined;
     const frame = phone.cameraFrame(allocator, &input) catch return 5;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
     const status = runProfile(.{
         .response = &response,
         .hue_projection = mono and !replay_source,
-        .sensor = .{ .iphone = if (!mono and !mono_neutral) headroom.PhoneShoulder.init(transform.neutral, @exp2(ev)) else null },
+        .sensor = .{ .iphone = if (!mono and !mono_neutral) profile.Phone.init(transform, @exp2(ev), transform.look, look, &storage) else null },
         .look = look,
         .treatment = if (mono) .monochrome else .prophoto,
         .camera = frame,

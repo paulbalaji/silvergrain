@@ -229,6 +229,9 @@ pub const PhoneShoulder = struct {
 
     pub fn render(self: PhoneShoulder, transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table) !RGB {
         const raw = try beforeLook(transform, camera, ramp, null, false);
+        return self.fromExposed(raw, look);
+    }
+    pub fn fromExposed(self: PhoneShoulder, raw: RGB, look: ?dcp.Table) !RGB {
         const mapped_rgb = try finishExposure(raw, look, false);
         var result = self.apply(mapped_rgb);
         // In the last stop before white, move the DCP LookTable after
@@ -248,7 +251,7 @@ fn exposed(transform: probe.Transform, camera: RGB, ramp: f64, look: ?dcp.Table,
     return finishExposure(raw, look, early_shoulder);
 }
 
-fn beforeLook(transform: probe.Transform, camera: RGB, ramp: f64, patch: ?PatchShoulder, early_shoulder: bool) !RGB {
+pub fn beforeLook(transform: probe.Transform, camera: RGB, ramp: f64, patch: ?PatchShoulder, early_shoulder: bool) !RGB {
     if (!(ramp > 0) or !std.math.isFinite(ramp)) return error.InvalidGain;
     var rgb = try matrix.applyForward(transform.forward, transform.neutral, camera);
     if (early_shoulder) {
