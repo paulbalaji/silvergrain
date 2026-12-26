@@ -1608,7 +1608,13 @@ fn renderGr3(data: []const u8, dcp: []const u8, rgba: [*][4]u16, w: usize, h: us
     const ramp = @exp2(ev);
     const patch = gr3Shoulder(transform.neutral, ramp, treatment, iso, perturbed) catch return 4;
     const allocator = std.heap.page_allocator;
-    const interpolation: ricoh.Interpolation = if (imported and patch == null) .directional else .edge_green;
+    // Import detail and both replays were calibrated against the original green plane.
+    const interpolation: ricoh.Interpolation = if (imported and patch == null)
+        .directional
+    else if (imported or replay_only)
+        .edge_green
+    else
+        .profile;
     // Both portrait tags share the orientation 8 sampling grid and Bayer
     // phase. They differ by a half turn after all strip filters finish.
     var working = input;

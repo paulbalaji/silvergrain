@@ -4,7 +4,7 @@ const dng = @import("gr3_dng.zig");
 const jpeg = @import("gr3_jpeg.zig");
 const bayer = @import("bayer.zig");
 const Camera = [3]u16;
-pub const Interpolation = enum { directional, edge_green };
+pub const Interpolation = enum { directional, edge_green, profile };
 
 fn reconstruct(active: []u16, width: usize, height: usize, out: []Camera, neutral: [3]f64, black: u16, white: u16, interpolation: Interpolation) !void {
     for (active) |*code| {
@@ -15,10 +15,9 @@ fn reconstruct(active: []u16, width: usize, height: usize, out: []Camera, neutra
     demosaic: {
         inline for (dng.levels) |pair| {
             if (black == pair[0] and white == pair[1]) {
-                if (interpolation == .edge_green) {
-                    try bayer.gr3EdgeGreen(active, width, height, out, neutral, pair[0], pair[1]);
-                } else {
-                    try bayer.gr3(active, width, height, out, neutral, pair[0], pair[1]);
+                switch (interpolation) {
+                    .directional => try bayer.gr3(active, width, height, out, neutral, pair[0], pair[1]),
+                    inline else => |mode| try bayer.gr3EdgeGreen(active, width, height, out, neutral, pair[0], pair[1], mode == .profile),
                 }
                 break :demosaic;
             }
@@ -176,5 +175,35 @@ test "GR III edge interpolation keeps measured channels and directional green at
         try std.testing.expectEqual(directional[22][1], blended[22][1]);
         try std.testing.expectEqual(directional[77][1], blended[77][1]);
         try std.testing.expect(directional[44][1] != blended[44][1]);
+    }
+}
+
+test "GR III profile adjusts flat red impulses with colour and shadow fades" {
+    const neutral = [3]f64{ 0.25, 1, 0.25 };
+    // Signals above black. With equal axes the edge estimate adds half
+    // the impulse to green. At neutral 1/4 the profile adds the full
+    // impulse, halfway back for a 2:1 mismatch or a red code of 512.
+    const Case = struct { green: u16, background: u16, centre: u16, edge: u16, profile: u16 };
+    for ([_]Case{
+        .{ .green = 4000, .background = 800, .centre = 1000, .edge = 4100, .profile = 4200 },
+        .{ .green = 2000, .background = 800, .centre = 1000, .edge = 2100, .profile = 2150 },
+        .{ .green = 508, .background = 191, .centre = 127, .edge = 476, .profile = 460 },
+    }) |case| {
+        var raw: [64]u16 = undefined;
+        for (&raw, 0..) |*sample, i| sample.* = 64 + if ((i ^ (i / 8)) & 1 == 0) case.background else case.green;
+        raw[36] = 64 + case.centre; // Red
+        raw[27] = 64 + case.centre; // Blue
+        var edge: [64]Camera = undefined;
+        var profile: [64]Camera = undefined;
+        try reconstruct(&raw, 8, 8, &edge, neutral, 64, 16314, .edge_green);
+        try reconstruct(&raw, 8, 8, &profile, neutral, 64, 16314, .profile);
+        const baseline = (@as(u32, case.edge) * 65535 + 8125) / 16250;
+        try std.testing.expectEqual(baseline, edge[36][1]);
+        try std.testing.expectEqual(baseline, profile[27][1]);
+        try std.testing.expectEqual((@as(u32, case.profile) * 65535 + 8125) / 16250, profile[36][1]);
+        for (edge, profile, 0..) |a, b, i| {
+            const channel = (i & 1) + ((i / 8) & 1);
+            try std.testing.expectEqual(a[channel], b[channel]);
+        }
     }
 }

@@ -3,7 +3,7 @@
 //! Demosaicing of Bayer-Patterned Color Images" (ICASSP 2004).
 const std = @import("std");
 
-const Levels = struct { black: comptime_int, white: comptime_int = 16383, relative: bool = false, allow_zero: bool = false, edge_green: bool = false };
+const Levels = struct { black: comptime_int, white: comptime_int = 16383, relative: bool = false, allow_zero: bool = false, edge_green: bool = false, profile_green: bool = false };
 const q3_levels = Levels{ .black = 512 };
 const zr_levels = Levels{ .black = 1008 };
 
@@ -80,8 +80,8 @@ pub fn gr3(raw: []const u16, width: usize, height: usize, output: [][3]u16, neut
 }
 
 /// GR III edge interpolation retains additive chroma and blends only missing green.
-pub fn gr3EdgeGreen(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, comptime black: u16, comptime white: u16) !void {
-    return interpolate(.{ .black = black, .white = white, .allow_zero = true, .edge_green = true }, raw, width, height, output, neutral, .{});
+pub fn gr3EdgeGreen(raw: []const u16, width: usize, height: usize, output: [][3]u16, neutral: [3]f64, comptime black: u16, comptime white: u16, comptime profile_green: bool) !void {
+    return interpolate(.{ .black = black, .white = white, .allow_zero = true, .edge_green = true, .profile_green = profile_green }, raw, width, height, output, neutral, .{});
 }
 
 /// The 5D IV probe subtracts plane differences before interpolation.
@@ -221,7 +221,12 @@ fn greenRows(comptime levels: Levels, frame: *const Frame, begin: usize, end: us
                     const signal: f64 = @floatFromInt(@max(1, h.greens + v.greens - 4 * levels.black));
                     const energy = gradient * gradient;
                     const weight = 1024 * energy / (energy + 16 * signal);
-                    break :green blend(greenEstimate(levels, c, n, h, v, true), relative, @intFromFloat(@round(weight)));
+                    const gain = if (levels.profile_green and y & 1 == 0)
+                        redCurvature(levels, c, n, signal, measured, code)
+                    else
+                        0;
+                    const additive = greenEstimateAdjusted(levels, c, n, h, v, true, gain);
+                    break :green blend(additive, relative, @intFromFloat(@round(weight)));
                 } else greenEstimate(levels, c, n, h, v, interior);
                 pixel.* = if (y & 1 == 0) .{ measured, green, 0 } else .{ 0, green, measured };
             } else {
@@ -394,8 +399,27 @@ const Axis = struct {
     }
 };
 
+// At red sites, express the symmetric estimate's second difference
+// in green units. Red samples are twice as far from the centre as
+// green, so a smooth signal needs one quarter of the red curvature.
+// Fade back to the ordinary estimate near clipping and where the
+// local red and green signals disagree after white balance.
+fn redCurvature(comptime levels: Levels, c: i32, n: f64, green_sum: f64, red: u16, green: u16) f64 {
+    const distance = @min(red, 65535 - red, green, 65535 - green, 1024);
+    const signal = 4 * @as(f64, @floatFromInt(@max(0, c - levels.black)));
+    const expected = green_sum * n;
+    const agreement = @min(signal, expected) / @max(signal, expected);
+    return (1 / n - 2) * agreement * @as(f64, @floatFromInt(distance)) / 1024;
+}
+
 fn greenEstimate(comptime levels: Levels, c: i32, n: f64, h: Axis, v: Axis, interior: bool) u16 {
-    const base = 8 * c + 4 * (h.greens + v.greens) - 2 * (h.far + v.far);
+    return greenEstimateAdjusted(levels, c, n, h, v, interior, 0);
+}
+
+fn greenEstimateAdjusted(comptime levels: Levels, c: i32, n: f64, h: Axis, v: Axis, interior: bool, gain: f64) u16 {
+    const curvature = 4 * c - h.far - v.far;
+    const extra: i32 = @intFromFloat(@round(gain * @as(f64, @floatFromInt(curvature))));
+    const base = 4 * (h.greens + v.greens) + 2 * curvature + extra;
     if (!interior or c == levels.white) return scale(levels, base);
     const h2: f64 = @floatFromInt(2 * c - h.far);
     const v2: f64 = @floatFromInt(2 * c - v.far);
