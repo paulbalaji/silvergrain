@@ -452,9 +452,7 @@ final class Library {
         updateEdits(sync ? selected : [photo.id]) { $0.edits.reset(group) }
     }
 
-    // Returns how many photos were skipped.
-    @discardableResult
-    private func updateEdits(_ targets: Set<String>, _ update: (inout Photo) -> Void) -> Int {
+    private func updateEdits(_ targets: Set<String>, _ update: (inout Photo) -> Void) {
         var indices = [Int](), changed = [Photo]()
         for i in photos.indices where targets.contains(photos[i].id) {
             var item = photos[i]
@@ -463,9 +461,9 @@ final class Library {
             indices.append(i)
             changed.append(item)
         }
-        guard !indices.isEmpty else { return 0 }
+        guard !indices.isEmpty else { return }
         before = false
-        return saveChanges(at: indices, changed)
+        saveChanges(at: indices, changed)
     }
 
     func monochrome() {
@@ -527,7 +525,7 @@ final class Library {
         case .matched: break
         }
         var changed = 0, missing = 0, outside = 0
-        let skipped = updateEdits(selected.subtracting([source.id])) { photo in
+        updateEdits(selected.subtracting([source.id])) { photo in
             switch photo.matchedExposure(to: source) {
             case .matched(let exposure):
                 if photo.edits.exposure != exposure {
@@ -539,10 +537,9 @@ final class Library {
             }
         }
         guard error == nil else { return }
-        status = "Exposure · \(changed - skipped) changed"
+        status = "Exposure · \(changed) changed"
         if missing > 0 { status += " · \(missing) missing EXIF" }
         if outside > 0 { status += " · \(outside) outside ±5 EV" }
-        if skipped > 0 { status += " · \(skipped) skipped" }
     }
 
     func syncImmediately() {
@@ -609,23 +606,8 @@ final class Library {
         saveChanges(at: indices, changed)
     }
 
-    // Every change of edits ends here, so this is where photos edited in a newer
-    // Silvergrain are left out. Returns how many.
-    @discardableResult
-    private func saveChanges(at indices: [Int], _ changed: [Photo]) -> Int {
-        let all = zip(indices, changed)
-        let kept = all.filter { i, p in p.edits == photos[i].edits || photos[i].undrawable() == nil }
-        let skipped = changed.count - kept.count
-        if skipped > 0 {
-            guard !kept.isEmpty else {
-                error = skipped == 1 ? changed[0].undrawable()
-                    : "These \(skipped) photos were edited in a newer Silvergrain. Update the app to edit them."
-                return skipped
-            }
-            status = "Skipped \(skipped) edited in a newer Silvergrain"
-        }
-        let (indices, changed) = (kept.map(\.0), kept.map(\.1))
-        guard !indices.isEmpty else { return 0 }
+    private func saveChanges(at indices: [Int], _ changed: [Photo]) {
+        guard !indices.isEmpty else { return }
         do {
             let prior = indices.map { photos[$0] }
             try catalogue.save(changed)
@@ -653,7 +635,6 @@ final class Library {
             if case .album(let title) = scope, !photos.contains(where: { $0.albums.contains(title) }) { scope = .all }
             index()
         } catch { self.error = error.localizedDescription }
-        return skipped
     }
 
     func run(_ operation: @escaping @MainActor () async throws -> Void) {

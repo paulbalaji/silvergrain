@@ -94,21 +94,35 @@ const Catalogue = struct {
         try self.commit();
     }
 
-    fn connect(self: *Catalogue, path: [*:0]const u8, project: bool, create: bool) Error!void {
+    // A newer build can save edits that this one would drop. Leave its catalogue alone.
+    fn refuseNewer(self: *Catalogue, newest: i64) Error!void {
+        if (!try self.hasRendering()) return;
+        const query = try self.prepare("SELECT 1 FROM photos WHERE json_extract(rendering,'$.version') > ? LIMIT 1");
+        defer _ = c.sqlite3_finalize(query);
+        if (c.sqlite3_bind_int64(query, 1, newest) != c.SQLITE_OK) return self.sqliteFail();
+        switch (c.sqlite3_step(query)) {
+            c.SQLITE_ROW => return self.fail("A newer version of Silvergrain updated this catalogue. Open it with that version."),
+            c.SQLITE_DONE => {},
+            else => return self.sqliteFail(),
+        }
+    }
+
+    fn connect(self: *Catalogue, path: [*:0]const u8, project: bool, create: bool, newest: i64) Error!void {
         const creation: c_int = if (create) c.SQLITE_OPEN_CREATE else 0;
         const flags = @as(c_int, c.SQLITE_OPEN_READWRITE) | creation;
         if (c.sqlite3_open_v2(path, &self.db, flags, null) != c.SQLITE_OK) return self.fail(open_failure);
         // Two instances can open the same catalogue at once. Saves still fail straight away.
         _ = c.sqlite3_busy_timeout(self.db, 5000);
         defer _ = c.sqlite3_busy_timeout(self.db, 0);
-        if (create) {
-            try self.exec(if (project) project_schema else photos_schema);
-        } else {
-            try self.validate();
-        }
+        if (!create) try self.validate();
+        // Before anything below can write.
+        try self.refuseNewer(newest);
+        if (create) try self.exec(if (project) project_schema else photos_schema);
         try self.exec(settings_schema);
         try self.addRendering();
         self.version = try self.dataVersion();
+        // A newer build may have updated it since. After this, saving fails instead.
+        try self.refuseNewer(newest);
     }
 
     fn begin(self: *Catalogue, sql: [*:0]const u8) Error!void {
@@ -188,14 +202,14 @@ fn status(result: Error!void) i32 {
     return 0;
 }
 
-pub export fn sg_catalogue_open(path: [*:0]const u8, project: bool, create: bool, out: *?*Catalogue) i32 {
+pub export fn sg_catalogue_open(path: [*:0]const u8, project: bool, create: bool, newest: i64, out: *?*Catalogue) i32 {
     out.* = null;
     // SQLite's allocator keeps this module independent of how libc is linked.
     const memory = c.sqlite3_malloc64(@sizeOf(Catalogue)) orelse return -1;
     const self: *Catalogue = @ptrCast(@alignCast(memory));
     self.* = .{};
     out.* = self;
-    return status(self.connect(path, project, create));
+    return status(self.connect(path, project, create, newest));
 }
 
 pub export fn sg_catalogue_close(catalogue: ?*Catalogue) void {
@@ -357,7 +371,7 @@ const testing = std.testing;
 
 fn testOpen(path: [*:0]const u8, project: bool, create: bool) !*Catalogue {
     var handle: ?*Catalogue = null;
-    if (sg_catalogue_open(path, project, create, &handle) != 0) {
+    if (sg_catalogue_open(path, project, create, 2, &handle) != 0) {
         sg_catalogue_close(handle);
         return error.OpenFailed;
     }
@@ -621,7 +635,7 @@ test "opening a project never creates or modifies another file" {
     const missing = try testPath(&tmp, "missing");
     defer testing.allocator.free(missing);
     var handle: ?*Catalogue = null;
-    try testing.expectEqual(-1, sg_catalogue_open(missing, true, false, &handle));
+    try testing.expectEqual(-1, sg_catalogue_open(missing, true, false, 2, &handle));
     try expectMessage(open_failure, handle);
     sg_catalogue_close(handle);
     try testing.expectError(error.FileNotFound, tmp.dir.access(testing.io, "missing", .{}));
@@ -632,7 +646,7 @@ test "opening a project never creates or modifies another file" {
     defer _ = c.sqlite3_close(db);
     try testing.expectEqual(c.SQLITE_OK, c.sqlite3_open(foreign.ptr, &db));
     try testing.expectEqual(c.SQLITE_OK, c.sqlite3_exec(db, photos_schema, null, null, null));
-    try testing.expectEqual(-1, sg_catalogue_open(foreign, true, false, &handle));
+    try testing.expectEqual(-1, sg_catalogue_open(foreign, true, false, 2, &handle));
     try expectMessage("Choose a writable Silvergrain project.", handle);
     sg_catalogue_close(handle);
     try testing.expectEqual(c.SQLITE_ERROR, c.sqlite3_exec(db, "SELECT 1 FROM saved_filters", null, null, null));
@@ -692,7 +706,7 @@ test "two instances can open an older catalogue at once" {
     var result: i32 = -1;
     const opening = try std.Thread.spawn(.{}, struct {
         fn open(file: [*:0]const u8, handle: *?*Catalogue, out: *i32) void {
-            out.* = sg_catalogue_open(file, true, false, handle);
+            out.* = sg_catalogue_open(file, true, false, 2, handle);
         }
     }.open, .{ path.ptr, &second, &result });
     _ = c.sqlite3_sleep(200);
@@ -714,7 +728,7 @@ test "a read-only catalogue without the version column says so" {
     _ = c.sqlite3_close(db);
     try testing.expectEqual(0, std.c.chmod(path.ptr, 0o400));
     var handle: ?*Catalogue = null;
-    try testing.expectEqual(-1, sg_catalogue_open(path, false, true, &handle));
+    try testing.expectEqual(-1, sg_catalogue_open(path, false, true, 2, &handle));
     defer sg_catalogue_close(handle);
     try expectMessage("This catalogue is read-only. Make it writable to open it.", handle);
 }

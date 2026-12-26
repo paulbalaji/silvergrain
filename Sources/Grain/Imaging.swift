@@ -94,9 +94,8 @@ extension Edits {
 package actor Imaging {
     let context: CIContext
     let previews: URL
-    // Tests stand in for a macOS update or the next renderer here.
+    // Tests stand in for a macOS update here.
     private nonisolated let rawDecoder: String
-    private nonisolated let version: Int
     // The external profile a photo is drawn with. Version 1 has none. Views ask
     // while they draw, so read the files beforehand.
     private nonisolated let profile: @Sendable (Photo) -> ProfileIdentity?
@@ -141,11 +140,10 @@ package actor Imaging {
     static let raw = ["dng", "cr3", "cr2", "nef", "arw", "raf", "orf", "rw2"]
     static let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    package init(previews: URL, rawDecoder: String = PreviewKey.macOSBuild, version: Int = Rendering.current,
+    package init(previews: URL, rawDecoder: String = PreviewKey.macOSBuild,
                  profile: @escaping @Sendable (Photo) -> ProfileIdentity? = { _ in nil }) {
         self.previews = previews
         self.rawDecoder = rawDecoder
-        self.version = version
         self.profile = profile
         if let device = MTLCreateSystemDefaultDevice() {
             context = CIContext(mtlDevice: device, options: [.cacheIntermediates: false])
@@ -172,32 +170,34 @@ package actor Imaging {
         CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { thumbnail($0, edge: edge) }
     }
 
-    // Older pictures of this one. This build never writes any, so listing a large
-    // folder once is enough. A file deleted since then only fails to open.
-    private func olderFiles(_ key: PreviewKey) -> [(version: Int, url: URL)] {
+    // Only for finding older pictures. This build never writes any, so listing a
+    // large folder once is enough. A file deleted since then only fails to open.
+    private func savedFiles(_ digest: String) -> [String] {
         if listing == nil {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: previews.path)) ?? []
             listing = Dictionary(grouping: names) { String($0.prefix { $0 != "-" }) }
         }
-        return (listing?[key.digest] ?? []).compactMap { name in
-            key.version(ofOlder: name).map { ($0, previews.appending(path: name)) }
-        }
+        return listing?[digest] ?? []
     }
 
-    // Saves a picture just drawn from the original, then deletes the ones it
-    // replaces. Otherwise each macOS update would leave another full set.
+    // Saves a picture just drawn from the original, then deletes the same picture
+    // from other macOS builds. Otherwise each update would leave another full set.
     func replacePreview(_ key: PreviewKey, with data: Data) throws {
         guard let file = file(key) else { return }
         try data.write(to: file, options: .atomic)
-        for older in olderFiles(key) where older.url != file { try? FileManager.default.removeItem(at: older.url) }
+        for name in savedFiles(key.digest) where name != key.file && key.replaces(name) {
+            try? FileManager.default.removeItem(at: previews.appending(path: name))
+        }
     }
 
     // The closest saved picture when the right one is missing. The newest
     // version comes first, then the latest file.
     private func older(_ key: PreviewKey, edge: Int) -> CGImage? {
-        let found = olderFiles(key).map { version, url in
+        let found = savedFiles(key.digest).compactMap { name -> (version: Int, date: Date, url: URL)? in
+            guard let version = key.version(ofOlder: name) else { return nil }
+            let url = previews.appending(path: name)
             let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            return (version: version, date: date ?? .distantPast, url: url)
+            return (version, date ?? .distantPast, url)
         }
         return found.sorted { ($0.version, $0.date) > ($1.version, $1.date) }.lazy
             .compactMap { Self.read($0.url, edge: edge) }.first
@@ -463,7 +463,7 @@ package actor Imaging {
 
     // The saved picture with these exact edits. Only for an original that can't be read.
     private func finishedPreview(_ photo: Photo, edits: Edits, edge: Int) throws -> Preview? {
-        guard !edits.isNeutral else { return nil }
+        guard edits != Edits() else { return nil }
         let key = try finishedKey(photo)
         if let file = file(key), let image = Self.read(file, edge: edge) { return (image, false) }
         return older(key, edge: edge).map { ($0, true) }
@@ -475,7 +475,6 @@ package actor Imaging {
         // frames each. Metering and arbitrary sizes never enter the display cache.
         let display = !geometryOnly && (edge == 640 || edge == 512 || edge == 2048)
         if display, let image = cachedPreview(photo, edge: edge, original: original) { return (image, false) }
-        try checkDrawable(photo)
         // Keep the returned image and active frame, release temporary filter graphs per edit.
         let source = neutralKey(photo, lens: original || photo.edits.lens)
         var cacheable = display && source.file != nil
@@ -497,13 +496,13 @@ package actor Imaging {
                 // A disconnected source can still use saved previews. Retry
                 // the original on the next request after reconnection.
                 cacheable = false
-                if !geometryOnly {
+                if !geometryOnly, !edits.isNeutral {
                     if let saved = try finishedPreview(photo, edits: edits, edge: edge) {
                         outdated = saved.outdated
                         return saved.image
                     }
                     // Edits on a saved JPEG only approximate edits on the RAW.
-                    outdated = !edits.isNeutral
+                    outdated = true
                 }
             }
             return try makePreview(photo, edits: edits, edge: edge, geometryOnly: geometryOnly,
@@ -635,7 +634,6 @@ package actor Imaging {
 
     package func writeComparisonTIFF(_ photo: Photo, to destination: URL, decoderExposure: Bool,
                                      proPhotoReference: URL? = nil) throws {
-        try checkDrawable(photo)
         try autoreleasepool {
             let space = try proPhotoReference.map(Self.referenceSpace) ?? Self.rgb
             let result = try exportFrame(photo, edge: 0, format: .RGBA16, decoderExposure: decoderExposure,
@@ -644,14 +642,9 @@ package actor Imaging {
         }
     }
 
-    private func checkDrawable(_ photo: Photo) throws {
-        if let reason = photo.undrawable(by: version) { throw Failure(reason) }
-    }
-
     // Returns whether the JPEG matches Lightroom.
     func writeJPEG(_ photo: Photo, to destination: URL, options: ExportOptions) throws -> Bool {
-        try checkDrawable(photo)
-        return try autoreleasepool {
+        try autoreleasepool {
             let matched = try options.lightroom.flatMap { try matchedFrame(photo, edge: options.longEdge, resources: $0) }
             let result = try matched ??
                 exportFrame(photo, edge: options.longEdge, format: .RGBA8, decoderExposure: photo.isRaw)

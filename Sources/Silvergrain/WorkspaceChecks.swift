@@ -41,7 +41,6 @@ import SwiftUI
         print("PASS Colour Mixer and B&W Mix targets, profile changes and resets")
         try checkSettings(root)
         print("PASS named subsets, selective Copy, Paste, Sync and Previous across cameras, Undo and Redo")
-        try checkNewerPhoto(root)
         try checkCrop(root)
         print("PASS staged Crop, aspect swap, Cancel, Enter, selection, Auto Sync and Undo")
         try checkExposureMatch(root)
@@ -67,62 +66,6 @@ func workspacePhoto(_ url: URL, bytes: Data, camera: String = "", width: Int = 1
         "albums": ["Set"], "edits": try JSONSerialization.jsonObject(with: JSONEncoder().encode(Edits()))
     ]
     return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: record))
-}
-
-// A photo from a newer Silvergrain keeps its edits whatever the user tries.
-@MainActor private func checkNewerPhoto(_ root: URL) throws {
-    let catalogue = try Catalogue(at: root.appending(path: "NewerPhoto"))
-    var newer = try workspacePhoto(root.appending(path: "newer.jpg"), bytes: Data([1]))
-    newer.edits.exposure = 0.5
-    newer.updateRendering(to: Rendering.current + 1)
-    let other = try workspacePhoto(root.appending(path: "older.jpg"), bytes: Data([2]))
-    try catalogue.save([newer, other])
-    let lib = try Library(catalogue: catalogue)
-    let undo = UndoManager()
-    lib.undo = undo
-    let file = root.appending(path: "Exposure.xmp")
-    try Data("""
-    <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-      <r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/" c:Exposure2012="+2.00"/>
-    </r:RDF>
-    """.utf8).write(to: file)
-    guard let preset = Preset.discover(in: [file]).presets.first else { throw Failure("Exposure preset") }
-    var changed = Edits()
-    changed.contrast = 1.2
-    lib.select(other)
-    lib.send(.develop)
-    lib.commit(other, changed)
-    lib.beginSettings(.copySettings)
-    lib.confirmSettings(Set(EditGroup.allCases))
-    lib.select(newer)
-    undo.removeAllActions()
-    let actions: [(String, () -> Void)] = [
-        ("slider", { lib.commit(newer, changed) }), ("reset", { lib.commit(newer, Edits(), reset: true) }),
-        ("reset group", { lib.resetBasic(.tone) }), ("monochrome", { lib.monochrome() }),
-        ("paste", { lib.paste() }), ("previous", { lib.applyPrevious() }),
-        ("preset", { lib.change { preset.apply(to: &$0) } }), ("rotate", { lib.mark { $0.edits.turns = 1 } })
-    ]
-    for (name, action) in actions {
-        lib.error = nil
-        action()
-        guard lib.photos[0].edits == newer.edits, lib.error == newer.undrawable(), !undo.canUndo else {
-            throw Failure("Changed the edits of a newer photo: \(name)")
-        }
-    }
-    lib.error = nil
-    lib.mark { ($0.rating, $0.flag) = (4, .pick) }
-    lib.change { $0.albums.insert("Set") }
-    guard lib.error == nil, lib.photos[0].rating == 4, lib.photos[0].flag == .pick, lib.photos[0].albums == ["Set"],
-          lib.photos[0].edits == newer.edits else { throw Failure("Refused a rating, flag or collection") }
-
-    // Auto Sync changes the rest and says how many it left out.
-    lib.select(other)
-    lib.selected = [newer.id, other.id]
-    lib.autoSync = true
-    changed.contrast = 1.4
-    lib.commit(lib.photos[1], changed)
-    guard lib.error == nil, lib.status == "Skipped 1 edited in a newer Silvergrain", lib.photos[1].edits == changed,
-          try catalogue.load().map(\.edits) == [newer.edits, changed] else { throw Failure("Auto Sync: \(lib.status)") }
 }
 
 @MainActor private func checkCrop(_ root: URL) throws {

@@ -7,7 +7,7 @@ import Foundation
 // Apple RAW with Core Image. The renderer that replaces it gets the next number.
 package struct Rendering: Codable, Hashable, Sendable {
     // The only version this build draws. Raising it moves every photo when its
-    // catalogue opens. See Catalogue.loadUpdated.
+    // catalogue opens. See Catalogue.loadUpdated. Older builds then refuse to open it.
     package static let current = 1
 
     package struct Earlier: Codable, Hashable, Sendable {
@@ -32,12 +32,6 @@ extension Photo {
         guard version > renderingVersion else { return }
         rendering = Rendering(version: version, earlier: (rendering?.earlier ?? []) +
                               [.init(version: renderingVersion, edits: edits)])
-    }
-
-    // Why this build must not draw, export or change the photo's edits.
-    package func undrawable(by version: Int = Rendering.current) -> String? {
-        guard renderingVersion > version else { return nil }
-        return "This photo was edited in a newer Silvergrain. Update the app to edit or export it."
     }
 }
 
@@ -108,6 +102,18 @@ package struct PreviewKey: Hashable, Sendable {
         return found
     }
 
+    // Whether a new file for this key replaces the named one. Only the macOS build may differ.
+    func replaces(_ name: String) -> Bool {
+        // The build that wrote a name without one is unknown.
+        if name == "\(digest)-\(picture).jpg" { return version == 1 && profile == nil }
+        func withoutDecoder(_ name: String) -> [Substring] {
+            var parts = name.split(separator: ".")
+            if parts.count == 5 { parts.remove(at: 1) }
+            return parts
+        }
+        return file.map { withoutDecoder($0) == withoutDecoder(name) } ?? false
+    }
+
     // Names a finished picture by its edits. Settings at their defaults don't count,
     // so adding one to a later build keeps the names of pictures saved before it.
     static func picture(_ edits: Edits) throws -> String {
@@ -124,6 +130,7 @@ package struct PreviewKey: Hashable, Sendable {
     }
 
     // Every group of settings that is optional or keyed by name, at its defaults.
+    // Framing has none, so compare it with a crop nobody makes.
     package static let defaults: Edits = {
         func controls(_ names: [String]) -> [String: ColourControl] {
             Dictionary(uniqueKeysWithValues: names.map { ($0, ColourControl()) })
@@ -133,6 +140,7 @@ package struct PreviewKey: Hashable, Sendable {
         colour.grading = controls(ColourEdits.zones)
         colour.primaries = controls(ColourEdits.primaryNames)
         var edits = Edits()
+        edits.framing = CropFraming(rect: [0, 0, 1, 1], angle: 45)
         (edits.basic, edits.curves, edits.colour, edits.finishing) = (BasicEdits(), CurveEdits(), colour, FinishingEdits())
         return edits
     }()
@@ -146,7 +154,8 @@ package struct PreviewKey: Hashable, Sendable {
         }
         if (value as? NSObject) == (normal as? NSObject) { return [] }
         if let list = value as? [Any] {
-            return ["\(path)=\(list.count)"] + list.enumerated().flatMap { changes($1, from: nil, at: path + ".\($0)") }
+            let usual = (normal as? [Any])?.first
+            return ["\(path)=\(list.count)"] + list.enumerated().flatMap { changes($1, from: usual, at: path + ".\($0)") }
         }
         return ["\(path)=\((value as? NSNumber).map { "\($0.doubleValue)" } ?? "\(value)")"]
     }

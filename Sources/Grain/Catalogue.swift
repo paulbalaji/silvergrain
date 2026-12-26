@@ -190,12 +190,14 @@ package final class Catalogue {
 
     let file: URL
     package let projectURL: URL?
+    private let rendering: Int
 
     package convenience init(at root: URL) throws {
-        try self.init(file: root.appending(path: "Catalogue.sqlite"), cache: root, project: false, create: true)
+        try self.init(file: root.appending(path: "Catalogue.sqlite"), cache: root, project: false, create: true, rendering: Rendering.current)
     }
 
-    package static func project(_ file: URL, cache: URL, create: Bool = false) throws -> Catalogue {
+    // Tests stand in for the build with the next renderer through rendering.
+    package static func project(_ file: URL, cache: URL, create: Bool = false, rendering: Int = Rendering.current) throws -> Catalogue {
         guard file.isFileURL, file.pathExtension.lowercased() == "silvergrain" else {
             throw Failure("Choose a .silvergrain project file.")
         }
@@ -203,20 +205,21 @@ package final class Catalogue {
             // Publish a complete, closed database. Never open an existing destination as a new project.
             let temporary = file.deletingLastPathComponent().appending(path: ".\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: temporary) }
-            _ = try Catalogue(file: temporary, cache: cache, project: true, create: true)
+            _ = try Catalogue(file: temporary, cache: cache, project: true, create: true, rendering: rendering)
             try FileManager.default.moveItem(at: temporary, to: file)
         }
-        return try Catalogue(file: file, cache: cache, project: true, create: false)
+        return try Catalogue(file: file, cache: cache, project: true, create: false, rendering: rendering)
     }
 
-    private init(file: URL, cache: URL, project: Bool, create: Bool) throws {
+    private init(file: URL, cache: URL, project: Bool, create: Bool, rendering: Int) throws {
         self.file = file
+        self.rendering = rendering
         projectURL = project ? file : nil
         // Projects share these previews. PreviewKey names each file.
         previews = cache.appending(path: "Previews")
         try FileManager.default.createDirectory(at: previews, withIntermediateDirectories: true)
         var handle: OpaquePointer?
-        guard sg_catalogue_open(file.path, project, create, &handle) == 0, let handle else {
+        guard sg_catalogue_open(file.path, project, create, Int64(rendering), &handle) == 0, let handle else {
             // A failed open still hands over its message and must be closed. deinit does not run here.
             defer { sg_catalogue_close(handle) }
             throw Failure(String(cString: sg_catalogue_error(handle)))
@@ -250,11 +253,11 @@ package final class Catalogue {
     // Moves every photo to this build's renderer in one save and keeps the earlier
     // edit values. Writes nothing until Rendering.current goes up. If the save
     // fails, this throws and the catalogue stays as it was.
-    package func loadUpdated(to version: Int = Rendering.current) throws -> [Photo] {
+    package func loadUpdated() throws -> [Photo] {
         var photos = try load()
-        let behind = photos.indices.filter { photos[$0].renderingVersion < version }
+        let behind = photos.indices.filter { photos[$0].renderingVersion < rendering }
         guard !behind.isEmpty else { return photos }
-        for i in behind { photos[i].updateRendering(to: version) }
+        for i in behind { photos[i].updateRendering(to: rendering) }
         try save(behind.map { photos[$0] })
         return photos
     }
