@@ -365,14 +365,12 @@ fn develop(frame: *const Prepared, output: []Pixel, p: Profile, selected: ?@impo
     const capture = shot[1..4].*;
     var transform = Transform.init(p, p.model, if (edits.custom_white) edits.temperature else shot[0], capture) catch return 4;
     if (edits.custom_white) {
-        const pair, const mix = wb.slider(asShot(frame, p) catch return 4, .{ edits.temperature, edits.tint });
+        const position = asShot(frame, p) catch return 4;
         const analog: [3]f64 = if (phone) frame.model.iphone.analog else @splat(1);
-        const target = wb.custom(p, pair[0], pair[1], analog) catch |err| switch (err) {
+        transform.neutral = wb.custom(p, position, .{ edits.temperature, edits.tint }, analog, transform.neutral) catch |err| switch (err) {
             error.InvalidTemperature, error.InvalidNeutral => return 8,
             else => return 4,
         };
-        // The camera neutral divides the samples. Interpolate its reciprocal.
-        for (&transform.neutral, target) |*v, to| v.* = if (mix == 1) to else 1 / ((1 - mix) / v.* + mix / to);
     }
     if (treatment) |*l| {
         if (!edits.monochrome) switch (frame.model) {

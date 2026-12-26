@@ -34,14 +34,10 @@ pub fn embeddedWhite(first: Matrix, second: Matrix, analog: Pixel) !struct { @im
 
 pub fn embeddedMatrix(first: Matrix, second: Matrix, analog: Pixel, custom: ?[2]f64) !Matrix {
     const calibration, const white = try embeddedWhite(first, second, analog);
-    var m = if (custom) |selected| blk: {
-        const pair, const mix = neutral.slider(try neutral.asShot(calibration, white), selected);
-        const target = try neutral.customToProPhoto(calibration, pair[0], pair[1]);
-        if (mix == 1) break :blk target;
-        var source = try neutral.cameraToProPhoto(calibration, white);
-        for (&source, target) |*v, to| v.* += mix * (to - v.*);
-        break :blk source;
-    } else try neutral.cameraToProPhoto(calibration, white);
+    var m = if (custom) |selected|
+        try neutral.customToProPhoto(calibration, white, selected)
+    else
+        try neutral.cameraToProPhoto(calibration, white);
     for (&m, 0..) |*v, i| v.* *= white[i % 3];
     return m;
 }

@@ -235,16 +235,25 @@ pub fn sliderPosition(k: f64, tint: f64) [2]f64 {
     return .{ std.math.clamp(k, 2000, 50000), std.math.clamp(tint, -150, 150) };
 }
 
-// Blend gains from the exact capture to the bounded white eight slider
-// steps away in the selected direction. Using one endpoint along each
-// ray keeps the first moves linear even for a nearly zero cone response.
-pub fn slider(shot: [2]f64, selected: [2]f64) struct { [2]f64, f64 } {
+const Slider = struct {
+    pair: [2]f64,
+    limit: f64 = 1,
+    edge: f64 = 1,
+};
+
+fn slider(shot: [2]f64, selected: [2]f64) Slider {
     const k, const t = sliderPosition(shot[0], shot[1]);
     const dk = selected[0] - k;
     const dt = selected[1] - t;
-    const mix = @min(1, @sqrt(dk * dk / (25 * 25) + dt * dt) / 8);
-    const target = if (mix == 0 or mix == 1) selected else sliderPosition(k + dk / mix, t + dt / mix);
-    return .{ target, mix };
+    const steps = 8;
+    const mix = @min(1, @sqrt(dk * dk / (25 * 25) + dt * dt) / steps);
+    // At the warm end the slider can truncate the transition or even
+    // the capture itself. Keep a straight ramp across that last span.
+    if (k - steps * 25 < 2000 and mix < 1) {
+        const target = if (mix == 0) selected else sliderPosition(k + dk / mix, t + dt / mix);
+        return .{ .pair = target, .edge = mix };
+    }
+    return .{ .pair = selected, .limit = mix };
 }
 
 // A warm isotherm can cross Z = 0. Keep moving along the edge at the
@@ -258,7 +267,7 @@ fn sliderXYZ(kelvin: f64, tint: f64) !Vector {
 
 // Limit the spread to four stops in the space where we divide. A
 // positive XYZ alone does not guarantee a positive Bradford response.
-fn boundedResponse(response: Vector) !Vector {
+fn boundedResponse(response: Vector, capture: Vector, mix: f64) !Vector {
     const peak = @max(response[0], response[1], response[2]);
     if (peak <= 0) return error.InvalidNeutral;
     // Round the knee over half the floor so adjacent slider positions
@@ -266,34 +275,51 @@ fn boundedResponse(response: Vector) !Vector {
     const floor = peak / 16;
     const width = floor / 2;
     var result = response;
-    for (&result) |*v| {
+    for (&result, capture) |*v, shot| {
         if (!std.math.isFinite(v.*)) return error.InvalidNeutral;
         const offset = @max(0, v.* - (floor - width / 2));
-        if (offset < width) v.* = floor + offset * offset / (2 * width);
+        if (offset >= width) continue;
+        const limited = floor + offset * offset / (2 * width);
+        // Fade the gain correction for the selected white alone. Scale
+        // the difference by the capture response, which stays positive
+        // even as the selected response crosses zero.
+        if (mix < 1 and shot <= 0) return error.InvalidNeutral;
+        v.* = if (mix == 1) limited else limited / (1 + (1 - mix) * (limited - v.*) / shot);
     }
     return result;
 }
 
-pub fn custom(p: dcp.Profile, kelvin: f64, tint: f64, analog: Vector) !Vector {
+pub fn custom(p: dcp.Profile, as_shot: [2]f64, selected: [2]f64, analog: Vector, capture: Vector) !Vector {
+    const edit = slider(as_shot, selected);
+    const kelvin, const tint = edit.pair;
     const xyz = try sliderXYZ(kelvin, tint);
     var camera = multiply(try calibrationAt(p, kelvin), xyz);
+    // Restore AnalogBalance after normalisation, as for the camera profile.
+    if (@min(camera[0], camera[1], camera[2]) > 0) camera = try matrix.cameraWhite(camera);
     for (&camera, analog) |*v, gain| v.* *= gain;
-    return matrix.cameraWhite(try boundedResponse(camera));
+    const peak = @max(camera[0], camera[1], camera[2]);
+    var shot = capture;
+    for (&shot) |*v| v.* *= peak;
+    var white = try matrix.cameraWhite(try boundedResponse(camera, shot, edit.limit));
+    if (edit.edge < 1) {
+        for (&white, capture) |*v, from| v.* = 1 / ((1 - edit.edge) / from + edit.edge / v.*);
+    }
+    return white;
 }
 
 test "custom RAW white round trips dual illuminants and signed tint" {
     for ([_]f64{ 2856, 4000, 6504 }) |k| {
-        const neutral = try custom(dual_fixture, k, 0, @splat(1));
+        const neutral = try custom(dual_fixture, .{ 5000, 0 }, .{ k, 0 }, @splat(1), @splat(1));
         try std.testing.expectApproxEqAbs(k, try infer(dual_fixture, neutral), 1);
-        const green = try custom(dual_fixture, k, -20, @splat(1));
-        const magenta = try custom(dual_fixture, k, 20, @splat(1));
+        const green = try custom(dual_fixture, .{ 5000, 0 }, .{ k, -20 }, @splat(1), @splat(1));
+        const magenta = try custom(dual_fixture, .{ 5000, 0 }, .{ k, 20 }, @splat(1), @splat(1));
         try std.testing.expect(green[0] / green[1] > magenta[0] / magenta[1]);
     }
     // Even beyond Z = 0 the red/green balance should keep moving.
-    const warm = try custom(dual_fixture, 2000, 50, @splat(1));
-    const end = try custom(dual_fixture, 2000, 150, @splat(1));
+    const warm = try custom(dual_fixture, .{ 5000, 0 }, .{ 2000, 50 }, @splat(1), @splat(1));
+    const end = try custom(dual_fixture, .{ 5000, 0 }, .{ 2000, 150 }, @splat(1), @splat(1));
     try std.testing.expect(warm[0] / warm[1] > end[0] / end[1]);
-    try std.testing.expectError(error.InvalidTemperature, custom(dual_fixture, 5000, std.math.nan(f64), @splat(1)));
+    try std.testing.expectError(error.InvalidTemperature, custom(dual_fixture, .{ 5000, 0 }, .{ 5000, std.math.nan(f64) }, @splat(1), @splat(1)));
 }
 
 fn iphoneWhite(p: dcp.Profile, model: []const u8, a: Matrix, d65: Matrix, analog: Vector, comptime rounded: bool) ![4]f64 {
@@ -414,14 +440,29 @@ pub fn cameraToProPhoto(p: dcp.Profile, neutral: Vector) !Matrix {
 
 // Use the requested temperature directly. Re-inferring it from a bounded
 // camera white can move the illuminant or leave the Robertson table.
-pub fn customToProPhoto(p: dcp.Profile, kelvin: f64, tint: f64) !Matrix {
-    var xyz = try sliderXYZ(kelvin, tint);
+pub fn customToProPhoto(p: dcp.Profile, capture: Vector, selected: [2]f64) !Matrix {
+    const shot = try asShot(p, capture);
+    const edit = slider(shot, selected);
+    const kelvin, const tint = edit.pair;
+    const xyz = try sliderXYZ(kelvin, tint);
     const m = try calibrationAt(p, kelvin);
-    const camera = try boundedResponse(multiply(m, xyz));
+    var camera = multiply(m, xyz);
     const peak = @max(camera[0], camera[1], camera[2]);
-    for (&xyz) |*v| v.* /= peak;
-    const source = try boundedResponse(multiply(bradford_matrix, xyz));
-    return adaptWhite(m, try matrix.cameraWhite(camera), source);
+    if (peak <= 0) return error.InvalidNeutral;
+    for (&camera) |*v| v.* /= peak;
+    // Keep the original solve order, before limiting either response.
+    const cone = multiply(bradford_matrix, try solveLinear(m, camera));
+    const original = if (edit.limit < 1)
+        multiply(bradford_matrix, try solveLinear(try calibrationAt(p, shot[0]), capture))
+    else
+        cone;
+    const source = try boundedResponse(cone, original, edit.limit);
+    const white = try matrix.cameraWhite(try boundedResponse(camera, capture, edit.limit));
+    const target = try adaptWhite(m, white, source);
+    if (edit.edge == 1) return target;
+    var start = try cameraToProPhoto(p, capture);
+    for (&start, target) |*v, to| v.* += edit.edge * (to - v.*);
+    return start;
 }
 
 fn adaptWhite(m: Matrix, white: Vector, source: Vector) !Matrix {
@@ -628,11 +669,20 @@ test "inverse ColorMatrix adapts both endpoints and interpolated white to ProPho
             .expected = .{ 0.24069786236204616, 0.4549593790157304, 0.1440029748157698 },
         },
     };
-    for (cases) |case| {
+    for (cases, [_]f64{ 2500, 4000, 8000 }) |case, k| {
         const m = try cameraToProPhoto(dual_fixture, case.neutral);
         for (multiply(m, case.neutral)) |v| try std.testing.expectApproxEqAbs(@as(f64, 1), v, 1e-12);
         const rgb = multiply(m, .{ 0.2, 0.35, 0.125 });
         for (rgb, case.expected) |actual, expected| try std.testing.expectApproxEqAbs(expected, actual, 1e-8);
+
+        // The same patch must stay grey when the selected white lies
+        // four temperature steps from a different capture.
+        const capture = try custom(dual_fixture, .{ 5000, 0 }, .{ k + 100, 0 }, @splat(1), @splat(1));
+        const selected = [2]f64{ k, 0 };
+        const white = try custom(dual_fixture, try asShot(dual_fixture, capture), selected, @splat(1), capture);
+        for (white, case.neutral) |v, n| try std.testing.expectApproxEqAbs(n, v, 1e-12);
+        const manual = try customToProPhoto(dual_fixture, capture, selected);
+        for (multiply(manual, case.neutral)) |v| try std.testing.expectApproxEqAbs(@as(f64, 1), v, 1e-12);
     }
 }
 
@@ -685,7 +735,7 @@ test "adjacent RAW white balance steps keep grey continuous across the Bradford 
         for (0..count) |step| {
             const k = if (vary_tint) temperatures[i] else @as(f64, @floatFromInt(2000 + step * 25));
             const tint = if (vary_tint) @as(f64, @floatFromInt(step)) - 150 else tints[i - temperatures.len];
-            const m = try customToProPhoto(p, k, tint);
+            const m = try customToProPhoto(p, @splat(1), .{ k, tint });
             const patch = multiply(m, @splat(998.0 / 65535.0));
             if (step > 0) {
                 var squared: f64 = 0;
