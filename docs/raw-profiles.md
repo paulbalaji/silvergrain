@@ -10391,10 +10391,70 @@ in RGB16, the imports missed seven more channels and marked three
 more in error. At 65,535, both counts stayed the same. X2 had
 more missed chroma gradients.
 
-This applies to Adobe Standard v2 at ISO 100 to 500, including
-both import pair modes. Regenerate offline replay inputs together.
-Monochrome, neutral without a Look and high ISO use their existing
-interpolation.
+With Adobe Standard v2 at ISO 100 to 500, both import pair modes,
+controlled neutral and Adobe Color share the green interpolation.
+Monochrome and its `--mono-neutral` replay input keep the original local
+directions. High ISO is unchanged. Regenerate paired inputs together.
+
+### Test a combined Adobe Color table on the Q3
+
+Keep the separate tables for now. A combined table reduced the average
+error on every controlled Adobe Color render we measured, but reversed
+more chroma changes when exposure rose by one stop.
+
+At `8f7046c` the DCP LookTable runs before SDR clipping and black
+adjustment. The enhanced Adobe Color table runs after both. In this
+experiment we replaced both lookups with one after black adjustment,
+before the base tone response. The Adobe Color curve and detail pass
+stayed in place. This tests the table and its placement together.
+
+We sampled the 36 × 16 × 16 Adobe Color table on the 36 × 8 × 16 DCP
+grid. For each zero-based hue, saturation and value index `(h, s, v)`
+with `s > 0`, take the DCP hue shift in degrees and saturation and value
+gains `(d, a, b)`. Use trilinear interpolation at
+`((10h + d) mod 360°, min(1, a s / 7), min(1, b v / 15))` in the
+shared value encoding. Wrap hue, add the shifts and multiply the
+corresponding gains. For `s = 0`, copy the combined entry at `s = 1`
+except at `v = 0`, where we used the original Adobe Color black entry
+for that hue. Set the value gain to 1 along this neutral axis. This
+extension is empirical.
+
+We compared ProPhoto RGB16 with Lightroom Classic 16.1, process 15.4,
+As Shot, on nine public Q3 development photos. Q1, Q2, Q3, Q5, Q7,
+Q8, X2 and X3 have controlled 0 EV and Develop +1 EV exports. F has
+0 EV only. Repeat reference pixels matched and all nine registration
+tiles aligned for each comparison. On both axes sample every 13 pixels
+from zero-based coordinate 5, excluding the final coordinate. On X2
+sample every 17 from 8 through the end.
+
+| Adobe Color across 5,765,020 samples | Separate | Combined |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.469401 | 0.415038 |
+| ΔE00 ≥ 3 | 27,542 | 22,213 |
+| ΔE00 ≥ 10 | 107 | 111 |
+
+Mean, p95 and the count at or above 3 fell on all 17 renders. On Q8
+at 0 EV, 52,937 samples had Classic Adobe Color `L*` from 5 to below 25
+and `C*ab` below 3. Switching from Adobe Standard to Adobe Color raised
+mean `a*` there by 0.804 in Classic, 0.115 with separate tables and
+0.835 with the combined table. Across all 60,318,720 Q8 pixels at
+0 EV, the count at or above 3 fell from 261,174 to 39,080, but the
+count at or above 10 rose from 105 to 107.
+
+| +1 EV minus 0 EV across 2,704,268 paired samples | Separate | Combined |
+| --- | ---: | ---: |
+| RMS error in signed Lab change | 0.507724 | 0.453889 |
+| Lab change error ≥ 3 | 2,120 | 1,875 |
+| Reversed chroma changes | 169 | 237 |
+| Missed chroma changes | 98 | 126 |
+| Spurious chroma changes | 124 | 66 |
+
+As in `Scripts/exposure_response.py`, for a Classic `a*b*` change longer
+than 1, a negative dot product counts as reversed and a rendered length
+below 0.25 counts as missed. A rendered length above 1 when Classic
+moves less than 0.25 counts as spurious. A change can count as both
+reversed and missed. Untouched import and Monochrome were outside
+this test. A new shoot is needed to check transfer.
 
 ### Measure the Q3 import response offline
 
