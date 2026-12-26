@@ -35,7 +35,7 @@ local keys = {'ProcessVersion', 'CameraProfile', 'WhiteBalance', 'Temperature', 
     'Clarity2012', 'Texture', 'Dehaze', 'Vibrance', 'Saturation', 'Sharpness',
     'LuminanceSmoothing', 'ColorNoiseReduction', 'LensProfileEnable', 'AutoLateralCA'}
 -- Only the export destination changes. Catalogue and Develop guards stay bound to the first input.
-local output, temperature, tint
+local output, temperature, tint, detailSettings
 local function capture(photo, name, stage, settings, lensBase)
     checkCatalog()
     if settings then
@@ -80,10 +80,22 @@ local function capture(photo, name, stage, settings, lensBase)
         if not temperature then temperature, tint = actual.Temperature, actual.Tint end
         assert(actual.Temperature == temperature and actual.Tint == tint, 'White balance changed in ' .. stage)
     end
-    local isColour = stage == 'colour' or stage == 'colour_repeat'
-    local isLook = isColour or stage == 'look' or stage == 'look_repeat'
-    local off = stage == 'off' or stage == 'off_repeat'
-    local isMono = off or stage == 'mono' or stage == 'mono_repeat'
+    local pair = stage:gsub('_repeat$', '')
+    local isLook = pair == 'look' or pair == 'colour' or pair == 'sharp' or pair == 'both'
+    if detailGrid and isLook then
+        -- Some settings can be absent when the corresponding amount is zero.
+        if stage == 'look' then detailSettings = {} end
+        for _, key in ipairs({'SharpenRadius', 'SharpenDetail', 'SharpenEdgeMasking',
+                              'ColorNoiseReductionDetail', 'ColorNoiseReductionSmoothness'}) do
+            if actual[key] ~= nil then
+                assert(detailSettings[key] == nil or detailSettings[key] == actual[key],
+                       'Changed ' .. key .. ' in ' .. stage)
+                detailSettings[key] = actual[key]
+            end
+        end
+    end
+    local off = pair == 'off'
+    local isMono = off or pair == 'mono'
     local look = type(actual.Look) == 'table' and actual.Look.Name or '-'
     local fields = {name, stage, look}
     for _, key in ipairs(keys) do table.insert(fields, tostring(actual[key])) end
@@ -92,8 +104,7 @@ local function capture(photo, name, stage, settings, lensBase)
     -- The two switch columns are last. Preserve every other recorded field,
     -- including the actual imported Look, even if it differs between frames.
     local fixed = table.concat(fields, '\t', 3, #fields - 2)
-    local file = isColour and 'colour.tsv' or off and 'off.tsv' or isMono and 'mono.tsv' or isLook and 'look.tsv'
-                 or lensBase and 'lens.tsv' or 'readback.tsv'
+    local file = (isLook or isMono) and pair .. '.tsv' or lensBase and 'lens.tsv' or 'readback.tsv'
     local trace = assert(io.open(output .. file, 'a'))
     trace:write(record, '\n')
     trace:close()
@@ -165,6 +176,10 @@ local function startReadback(output, v)
     if lookPair then
         local traces = {'look.tsv'}
         if isolateColorNoise then table.insert(traces, 'colour.tsv') end
+        if detailGrid then
+            table.insert(traces, 'sharp.tsv')
+            table.insert(traces, 'both.tsv')
+        end
         if monochrome then table.insert(traces, 'mono.tsv') end
         if isolateClarity then table.insert(traces, 'off.tsv') end
         for _, file in ipairs(traces) do
@@ -230,9 +245,18 @@ local function run()
                     assert(capture(photo, name, 'colour_repeat') == colour, 'Color noise readback changed')
                     settings.ColorNoiseReduction = 0
                 end
+                if detailGrid then
+                    settings.Sharpness = 40
+                    local sharp = capture(photo, name, 'sharp', settings)
+                    assert(capture(photo, name, 'sharp_repeat') == sharp, 'Sharpening readback changed')
+                    settings.ColorNoiseReduction = 25
+                    local both = capture(photo, name, 'both', settings)
+                    assert(capture(photo, name, 'both_repeat') == both, 'Combined detail readback changed')
+                    settings.Sharpness, settings.ColorNoiseReduction = 0, 0
+                end
                 if monochrome then
                     local gray = capture(photo, name, 'mono', {
-                        CameraProfile = profile, Exposure2012 = lookExposure, ColorNoiseReduction = 0,
+                        CameraProfile = profile, Exposure2012 = lookExposure, Sharpness = 0, ColorNoiseReduction = 0,
                         ConvertToGrayscale = true, Look = copyLook(monochrome)})
                     assert(capture(photo, name, 'mono_repeat') == gray, 'Monochrome readback changed')
                     if isolateClarity then

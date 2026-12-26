@@ -68,6 +68,15 @@ def validate(root, *, look_plus_one=False):
     noise = manifest.get("isolate_color_noise", False)
     if type(noise) is not bool or (noise and "color" not in manifest):
         raise ValueError("Invalid Adobe Color noise control")
+    grid = manifest.get("detail_grid", False)
+    if type(grid) is not bool or (grid and not noise):
+        raise ValueError("Invalid Adobe Color detail grid")
+    detail = {}
+    if noise:
+        detail["colour"] = ("Color noise", "0", "25")
+    if grid:
+        detail["sharp"] = ("Sharpness", "40", "0")
+        detail["both"] = ("Sharpness and Color noise", "40", "25")
     isolate = manifest.get("isolate_clarity", False)
     if type(isolate) is not bool or (isolate and not mono):
         raise ValueError("Invalid Monochrome Clarity control")
@@ -97,8 +106,8 @@ def validate(root, *, look_plus_one=False):
         if controls.fieldnames != header:
             raise ValueError("Invalid Look readback header")
         look_rows = _pair_rows(root / "look.tsv", "Look", header, len(frames))
-        if noise:
-            noise_rows = _pair_rows(root / "colour.tsv", "Color noise", header, len(frames))
+        detail_rows = {key: _pair_rows(root / f"{key}.tsv", label, header, len(frames))
+                       for key, (label, _, _) in detail.items()}
         if mono:
             mono_rows = _pair_rows(root / "mono.tsv", "Monochrome", header, len(frames))
         if isolate:
@@ -118,9 +127,9 @@ def validate(root, *, look_plus_one=False):
                 raise ValueError("Imported Look mismatch")
             stages += ("look", "look_repeat")
             records += look_rows[2*i:2*i+2]
-        if noise:
-            stages += ("colour", "colour_repeat")
-            records += noise_rows[2*i:2*i+2]
+        for key in detail:
+            stages += (key, f"{key}_repeat")
+            records += detail_rows[key][2*i:2*i+2]
         if mono:
             stages += ("mono", "mono_repeat")
             records += mono_rows[2*i:2*i+2]
@@ -151,9 +160,12 @@ def validate(root, *, look_plus_one=False):
                 if row != dict(look_controls, stage=stage, look=look):
                     raise ValueError("Look controls differ from neutral")
                 continue
-            if stage in ("colour", "colour_repeat"):
-                if row != dict(look_controls, stage=stage, look=look, ColorNoiseReduction="25"):
-                    raise ValueError("Color noise controls differ from neutral")
+            control = stage.removesuffix("_repeat")
+            if control in detail:
+                label, sharpness, reduction = detail[control]
+                if row != dict(look_controls, stage=stage, look=look,
+                               Sharpness=sharpness, ColorNoiseReduction=reduction):
+                    raise ValueError(f"{label} controls differ from Look")
                 continue
             if stage in ("mono", "mono_repeat", "off", "off_repeat"):
                 clarity = "-8" if stage in ("off", "off_repeat") else "0"
@@ -180,10 +192,9 @@ def validate(root, *, look_plus_one=False):
                 raise ValueError("Look or neutral repeat pixels differ")
             if identical(base, images["look"]) or (look_plus_one and identical(plus, images["look"])):
                 raise ValueError("Look did not change neutral pixels")
-        if noise:
-            colour = images["colour"]
-            if colour.shape != base.shape or not identical(colour, images["colour_repeat"]):
-                raise ValueError("Color noise geometry or repeat pixels differ")
+        for key, (label, _, _) in detail.items():
+            if images[key].shape != base.shape or not identical(images[key], images[f"{key}_repeat"]):
+                raise ValueError(f"{label} geometry or repeat pixels differ")
         if mono:
             gray = images["mono"]
             if gray.shape != base.shape or images["mono_repeat"].shape != base.shape:
@@ -217,7 +228,7 @@ def run(root, *, look_plus_one=False):
                   lens_sweep=manifest.get("lens_sweep", False), reuse_catalogue=manifest.get("reuse_catalogue", False))
     if "look_pair" in manifest:
         report["look_pair"] = manifest["look_pair"]
-    for key in ("color", "monochrome", "look_exposure_ev", "isolate_clarity", "isolate_color_noise"):
+    for key in ("color", "monochrome", "look_exposure_ev", "isolate_clarity", "isolate_color_noise", "detail_grid"):
         if key in manifest:
             report[key] = manifest[key]
     with tempfile.TemporaryDirectory() as folder:

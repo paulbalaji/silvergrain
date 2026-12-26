@@ -1237,6 +1237,27 @@ recorded controls and requires an exact `colour_repeat`. A flat field
 can stay unchanged. Measure the effect separately from untouched
 import, which can also include sharpening.
 
+To separate sharpening from colour noise reduction, use
+`--detail-grid` with `--look-pair 'Adobe Color'` and `--color`.
+This includes the colour noise pair above. At each exposure the
+script exports every combination twice and checks any reported
+sharpening radius, detail, masking and colour noise detail and
+smoothness settings for changes within the grid.
+
+| Adobe Color export | Sharpening | Colour noise reduction |
+| --- | ---: | ---: |
+| `look` | 0 | 0 |
+| `colour` | 0 | 25 |
+| `sharp` | 40 | 0 |
+| `both` | 40 | 25 |
+
+Validate the readbacks and repeats before comparing aligned pixels.
+Subtract `look` from `sharp` to measure sharpening alone. Subtract
+`colour` from `both` to measure sharpening with noise reduction.
+The difference between those two effects measures their interaction
+in the chosen colour space. Keep `imported` separate even when its
+two recorded amounts match `both`.
+
 On Photography Blog R6 Mark III sample 32 in Classic 16.1 build
 202612111216, process 15.4, all eight controlled repeat pairs matched.
 Both untouched import repeats differed, at 136 and 152 pixels respectively.

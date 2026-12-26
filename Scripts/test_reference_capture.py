@@ -5,6 +5,8 @@ from hashlib import sha256
 import json
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -159,11 +161,12 @@ class ReferenceCaptureTests(unittest.TestCase):
         reject(base)
 
     def look_capture(self, monochrome=None, *, color=None, imported=None, look_plus_one=False,
-                     isolate_clarity=False, isolate_color_noise=False):
+                     isolate_clarity=False, isolate_color_noise=False, detail_grid=False):
         self.root = self.root.parent / "paired"
         self.manifest = prepare(self.root, self.frames, "16.1", "15.4", look_pair="Adobe Color",
                                 color=color, monochrome=monochrome, look_plus_one=look_plus_one,
-                                isolate_clarity=isolate_clarity, isolate_color_noise=isolate_color_noise)
+                                isolate_clarity=isolate_clarity, isolate_color_noise=isolate_color_noise,
+                                detail_grid=detail_grid)
         self.capture(imported)
         _, header, _, _, neutral, perturbed, _ = (self.root / "readback.tsv").read_text().splitlines()
         if look_plus_one:
@@ -173,14 +176,18 @@ class ReferenceCaptureTests(unittest.TestCase):
             for stage in ("look", "look_repeat"):
                 print(neutral.replace("neutral\t-", stage + "\tAdobe Color"), file=stream)
                 self.write(stage, 28000)
-        if isolate_color_noise:
+        pairs = [("colour", 0, 25)] if isolate_color_noise or detail_grid else []
+        if detail_grid:
+            pairs.extend([("sharp", 40, 0), ("both", 40, 25)])
+        for index, (pair, sharpness, noise) in enumerate(pairs):
             row = dict(zip(header.split("\t"), neutral.split("\t")))
-            with (self.root / "colour.tsv").open("w", newline="") as stream:
+            with (self.root / f"{pair}.tsv").open("w", newline="") as stream:
                 writer = csv.DictWriter(stream, fieldnames=row, delimiter="\t")
                 writer.writeheader()
-                for stage in ("colour", "colour_repeat"):
-                    writer.writerow(dict(row, stage=stage, look="Adobe Color", ColorNoiseReduction="25"))
-                    self.write(stage, 28000)
+                for stage in (pair, pair + "_repeat"):
+                    writer.writerow(dict(row, stage=stage, look="Adobe Color", Sharpness=sharpness,
+                                         ColorNoiseReduction=noise))
+                    self.write(stage, 28000 + index)
         return header, neutral
 
     def mono_capture(self, base, *, color=None, look_plus_one=False, isolate_clarity=False,
@@ -208,16 +215,61 @@ class ReferenceCaptureTests(unittest.TestCase):
                     self.write(stage, 29000)
         self.assertEqual(validate(self.root, look_plus_one=look_plus_one), (self.manifest, "123"))
 
-    def noise_capture(self):
+    def noise_capture(self, *, detail_grid=False):
         color = self.root.parent / "color.xmp"
         color.write_text(COLOR)
         self.frames = [(self.source, "Adobe Standard")]
-        self.look_capture(color=color, isolate_color_noise=True)
+        self.look_capture(color=color, isolate_color_noise=not detail_grid, detail_grid=detail_grid)
+
+    def test_detail_grid_requires_color_and_implies_noise_pair(self):
+        with self.assertRaisesRegex(ValueError, "requires --color"):
+            prepare(self.root.parent / "invalid", self.frames, "16.1", "15.4", detail_grid=True)
+        self.noise_capture(detail_grid=True)
+        self.assertIs(self.manifest["detail_grid"], True)
+        self.assertIs(self.manifest["isolate_color_noise"], True)
+        self.assertEqual(validate(self.root), (self.manifest, "123"))
+        root = self.root.parent / "cli"
+        subprocess.run([sys.executable, Path(__file__).with_name("reference_capture.py"), root,
+                        "--frame", self.source, "Adobe Standard", "--lightroom", "16.1", "--process", "15.4",
+                        "--look-pair", "Adobe Color", "--color", root.parent / "color.xmp", "--detail-grid"],
+                       check=True)
+        self.assertEqual(json.loads((root / "manifest.json").read_text()), self.manifest)
+        script = (root / "SilvergrainReference.lua").read_text()
+        self.assertIn("local detailGrid = true", script)
+        self.assertIn("local isolateColorNoise = true", script)
+        for override in (dict(detail_grid=1), dict(isolate_color_noise=False)):
+            (self.root / "manifest.json").write_text(json.dumps(self.manifest | override))
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                validate(self.root)
+
+    def test_detail_grid_controls_and_exact_repeats(self):
+        self.noise_capture(detail_grid=True)
+        for pair, wrong_noise, level in (("sharp", "25", 28001), ("both", "0", 28002)):
+            path = self.root / f"{pair}.tsv"
+            original = path.read_text()
+            for key, bad in (("Sharpness", "0"), ("ColorNoiseReduction", wrong_noise),
+                             ("Exposure2012", "1"), ("look", "Adobe Monochrome")):
+                fields = [row.split("\t") for row in original.splitlines()]
+                fields[2][fields[0].index(key)] = bad
+                path.write_text("".join("\t".join(row) + "\n" for row in fields))
+                with self.subTest(pair=pair, key=key), self.assertRaises(ValueError):
+                    validate(self.root)
+            path.write_text(original)
+            repeat = pair + "_repeat"
+            self.write(repeat, level + 1)
+            with self.subTest(pair=pair), self.assertRaisesRegex(ValueError, "repeat pixels"):
+                validate(self.root)
+            (self.root / repeat / "Frame001.tif").unlink()
+            with self.subTest(pair=pair), self.assertRaises(FileNotFoundError):
+                validate(self.root)
+            self.write(repeat, level)
 
     def test_color_noise_requires_explicit_color_and_allows_unchanged_pixels(self):
         with self.assertRaisesRegex(ValueError, "requires --color"):
             prepare(self.root.parent / "invalid", self.frames, "16.1", "15.4", isolate_color_noise=True)
         self.noise_capture()
+        self.assertNotIn("detail_grid", self.manifest)
+        self.assertFalse((self.root / "sharp").exists())
         self.assertIs(self.manifest["isolate_color_noise"], True)
         self.assertIn("local isolateColorNoise = true", (self.root / "SilvergrainReference.lua").read_text())
         self.assertEqual(validate(self.root), (self.manifest, "123"))
