@@ -19,7 +19,7 @@ const Plane = struct {
 };
 
 const Prepared = struct {
-    model: enum { q3, gr3 },
+    model: union(enum) { q3, gr3, iphone: @import("raw_iphone.zig").Calibration },
     color: Plane = .{},
     mono: Plane = .{},
     standard: Plane = .{},
@@ -56,6 +56,20 @@ fn decode(data: []const u8, frame: *Prepared) c_int {
         };
         frame.color.storage = ricoh.cameraFrame(allocator, input, .profile) catch return 5;
         frame.mono.storage = ricoh.cameraFrame(allocator, input, .edge_green) catch return 5;
+    } else |_| if (@import("iphone_dng.zig").parse(data)) |input| {
+        const phone = @import("iphone_frame.zig");
+        const camera = phone.cameraFrame(allocator, &input) catch return 5;
+        frame.* = .{
+            .model = .{ .iphone = @import("raw_iphone.zig").Calibration.init(data, &input, camera) catch {
+                allocator.free(camera);
+                return 5;
+            } },
+            .width = phone.width,
+            .height = phone.height,
+            .neutral = @splat(1),
+            .baseline = input.baseline,
+            .color = .{ .storage = camera },
+        };
     } else |_| {
         var geometry: [17]f64 = undefined;
         if (!dng.sg_q3_geometry(data.ptr, data.len, &geometry)) return 1;
@@ -85,6 +99,7 @@ fn decode(data: []const u8, frame: *Prepared) c_int {
 
 pub export fn sg_raw_prepare(bytes: [*]const u8, len: usize, out: *?*Prepared, w: *usize, h: *usize) c_int {
     const frame = allocator.create(Prepared) catch return 5;
+    frame.model = .q3;
     frame.color = .{};
     frame.mono = .{};
     frame.standard = .{};
@@ -94,7 +109,7 @@ pub export fn sg_raw_prepare(bytes: [*]const u8, len: usize, out: *?*Prepared, w
         return status;
     }
     for ([_]*Plane{ &frame.color, &frame.mono, &frame.standard }) |plane| {
-        if (plane.storage.len == 0) continue;
+        if (frame.model == .iphone or plane.storage.len == 0) continue;
         plane.floor = sdr.estimateBlack(allocator, frame.pixels(plane.*), frame.width, frame.neutral) catch {
             sg_raw_release(frame);
             return 6;
@@ -108,6 +123,7 @@ pub export fn sg_raw_prepare(bytes: [*]const u8, len: usize, out: *?*Prepared, w
 
 pub export fn sg_raw_release(frame: ?*Prepared) void {
     const f = frame orelse return;
+    if (f.model == .iphone) f.model.iphone.deinit();
     for ([_]Plane{ f.color, f.mono, f.standard }) |p| allocator.free(p.storage);
     allocator.destroy(f);
 }
@@ -117,6 +133,7 @@ pub export fn sg_raw_release(frame: ?*Prepared) void {
 const Reduction = struct {
     src: *const Prepared,
     dst: *Prepared,
+    decode_table: ?*const [65536]f64 = null,
 
     fn run(self: *const Reduction, index: usize, ok: *bool) void {
         const src = self.src;
@@ -129,14 +146,25 @@ const Reduction = struct {
             for (0..dst.width) |x| {
                 const left = x * src.width;
                 const right = left + src.width;
+                var linear: [3]f64 = @splat(0);
                 var sum = [3]u64{ 0, 0, 0 };
                 for (top / dst.height..(bottom - 1) / dst.height + 1) |sy| {
                     const dy = @min(bottom, (sy + 1) * dst.height) - @max(top, sy * dst.height);
                     for (left / dst.width..(right - 1) / dst.width + 1) |sx| {
                         const dx = @min(right, (sx + 1) * dst.width) - @max(left, sx * dst.width);
-                        const pixel = src.color.storage[sy * src.width + sx];
+                        const pos = sy * src.width + sx;
+                        const pixel = src.color.storage[pos];
+                        if (self.decode_table) |table| {
+                            const base = src.model.iphone.embedded[pos];
+                            inline for (0..3) |c| linear[c] += table[base[c]] * @as(f64, @floatFromInt(dx * dy));
+                        }
                         inline for (0..3) |c| sum[c] += pixel[c] * dx * dy;
                     }
+                }
+                if (self.decode_table != null) {
+                    const base = &dst.model.iphone.embedded[y * dst.width + x];
+                    inline for (0..3) |c| base[c] = @import("import_scene.zig").proPhoto(linear[c] / @as(f64, @floatFromInt(area)));
+                    base[3] = 65535;
                 }
                 const out = &dst.color.storage[y * dst.width + x];
                 inline for (0..3) |c| out[c] = @intCast((sum[c] + area / 2) / area);
@@ -153,14 +181,28 @@ pub export fn sg_raw_reduce(src: *const Prepared, w: usize, h: usize, out: *?*Pr
     dst.width = w;
     dst.height = h;
     dst.reduced = true;
-    // The preview shares one area-averaged plane across treatments.
+    // Adobe treatments share one area-averaged plane.
     dst.mono = .{};
     dst.standard = .{};
     dst.color.storage = allocator.alloc(Camera, w * h) catch {
         allocator.destroy(dst);
         return 5;
     };
-    const reduction = Reduction{ .src = src, .dst = dst };
+    if (src.model == .iphone) dst.model.iphone = src.model.iphone.reduced(w * h) catch {
+        allocator.free(dst.color.storage);
+        allocator.destroy(dst);
+        return 5;
+    };
+    var reduction = Reduction{ .src = src, .dst = dst };
+    if (src.model == .iphone and src.model.iphone.embedded.len != 0) {
+        const table = allocator.create([65536]f64) catch {
+            sg_raw_release(dst);
+            return 5;
+        };
+        sdr.decodeTable(table);
+        reduction.decode_table = table;
+    }
+    defer if (reduction.decode_table) |table| allocator.destroy(table);
     sdr.parallel(&reduction, Reduction.run) catch {
         sg_raw_release(dst);
         return 5;
@@ -181,6 +223,9 @@ const Settings = extern struct {
 fn render(frame: *const Prepared, settings: sdr.Render, plus: bool) c_int {
     var job = settings;
     const mono = job.treatment == .monochrome;
+    if (frame.model == .iphone and !mono) {
+        if (job.look) |*look| look.mode = if (plus) .iphone_plus_one else .iphone;
+    }
     if (frame.model == .gr3) {
         if (!plus) job.sensor = .{ .gr3 = .standard };
         if (mono) {
@@ -196,36 +241,53 @@ fn render(frame: *const Prepared, settings: sdr.Render, plus: bool) c_int {
     }
     const status = sdr.finishProfile(job);
     if (!mono or status != 0) return status;
+    if (frame.model == .iphone) {
+        @import("mono_projection.zig").finish(allocator, job.rgba, job.width, .iphone) catch return 7;
+        return 0;
+    }
     if (frame.model == .gr3) return sdr.finishGr3Mono(job.rgba, job.width, frame.iso, plus);
     if (frame.iso >= 100 and frame.iso <= 500)
         @import("mono_contrast.zig").finish(allocator, job.rgba, job.width, if (plus) .q3_plus else .q3) catch return 7;
     return 0;
 }
 
-pub export fn sg_raw_look(frame: *const Prepared, dcp: [*]const u8, dcp_len: usize, rgba: [*]Pixel, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, options: *const Settings) c_int {
+pub export fn sg_raw_look(frame: *const Prepared, dcp: ?[*]const u8, dcp_len: usize, rgba: [*]Pixel, w: usize, h: usize, table: ?[*]const u8, table_len: usize, points: ?[*]const u8, points_len: usize, options: *const Settings) c_int {
     if (w != frame.width or h != frame.height) return 2;
     const edits = options.*;
     if (!(@abs(edits.exposure_ev) <= 5) or (edits.temperature == 0 and edits.tint != 0)) return 8;
-    const p = @import("dcp.zig").parse(dcp[0..dcp_len]) catch return 4;
+    const phone = frame.model == .iphone;
+    if (phone and dcp == null and dcp_len == 0) {
+        if (edits.monochrome or table_len != 0 or points_len != 0) return 8;
+        return frame.model.iphone.import(rgba[0 .. w * h], edits);
+    }
+    const p = @import("dcp.zig").parse((dcp orelse return 4)[0..dcp_len]) catch return 4;
     const q3 = frame.model == .q3;
     const name = if (q3) "Adobe Standard v2" else "Adobe Standard";
     if (!std.mem.eql(u8, p.name, name) or p.curve != null or p.disable_black) return 4;
-    const base = frame.baseline + p.exposure_offset;
+    const baseline = if (phone and !edits.monochrome) @import("dcp_neutral.zig").iphoneBaseline(frame.baseline) else frame.baseline;
+    const base = baseline + p.exposure_offset;
     if (!std.math.isFinite(base) or @abs(base) > 32 or (q3 and base < 0)) return 4;
-    const white = if (edits.temperature == 0) frame.neutral else @import("dcp_neutral.zig").custom(p, edits.temperature, edits.tint) catch return 8;
-    const transform = Transform.init(p, if (q3) "LEICA Q3" else "RICOH GR III", edits.temperature, white) catch return 4;
+    const transform = if (phone) frame.model.iphone.transform(p, edits) catch return 4 else blk: {
+        const white = if (edits.temperature == 0) frame.neutral else @import("dcp_neutral.zig").custom(p, edits.temperature, edits.tint) catch return 8;
+        break :blk Transform.init(p, if (q3) "LEICA Q3" else "RICOH GR III", edits.temperature, white) catch return 4;
+    };
     const look = sdr.readLook(table, table_len, points, points_len, edits.monochrome) catch return 8;
     defer if (look) |l| l.deinit();
     const requested = if (edits.monochrome) frame.mono else if (look == null) frame.standard else frame.color;
     const plane = if (requested.storage.len == 0) frame.color else requested;
     var response: profile.Response = undefined;
     profile.sg_fitted_response(&response);
-    const ramp = @exp2(base + edits.exposure_ev);
+    const ramp = if (phone) @exp2(baseline + edits.exposure_ev + p.exposure_offset) else @exp2(base + edits.exposure_ev);
+    var storage: @import("dcp_map.zig").PhoneLook = undefined;
+    const floor = if (phone) sdr.siteBlack(allocator, frame.model.iphone.sites, transform.neutral) catch return 6 else plane.floor;
     const n = transform.neutral;
     const minimum = @min(n[0], n[1], n[2]);
     const patch = Shoulder.atPeak(ramp / minimum);
     const job = sdr.Render{
-        .sensor = if (q3) .{ .q3 = patch } else .{ .gr3_shoulder = patch },
+        .hue_projection = phone and edits.monochrome,
+        .sensor = if (phone)
+            .{ .iphone = if (edits.monochrome) null else profile.Phone.init(transform, ramp, transform.look, look, &storage) }
+        else if (q3) .{ .q3 = patch } else .{ .gr3_shoulder = patch },
         .treatment = if (edits.monochrome) .monochrome else .prophoto,
         .mono_noise = if (q3) bayer.isoStrength(frame.iso) else 0,
         .camera = frame.pixels(plane),
@@ -233,13 +295,15 @@ pub export fn sg_raw_look(frame: *const Prepared, dcp: [*]const u8, dcp_len: usi
         .width = w,
         .transform = transform,
         .ramp = ramp,
-        .black = @min(1.0 / 256.0, ramp * plane.floor),
+        .black = @min(1.0 / 256.0, ramp * floor),
         .look = look,
         .response = &response,
     };
     // Preserve the reset projection below zero. Interpolate continuously
     // towards the +1 calibration only where the two paths differ.
-    const changes = if (q3)
+    const changes = if (phone)
+        look != null and !edits.monochrome
+    else if (q3)
         edits.monochrome and !frame.reduced and frame.iso >= 100 and frame.iso <= 500
     else
         edits.monochrome or @exp2(base) / minimum < 1.5;
@@ -435,5 +499,58 @@ test "RAW custom white changes colour without affecting As Shot and Monochrome s
         for (out) |px| try std.testing.expect(px[0] == px[1] and px[1] == px[2] and px[3] == 65535);
         try std.testing.expectEqual(0, sg_raw_look(&frame, &p, p.len, &out, 2, 2, &table, table.len, points, points.len, &.{}));
         try std.testing.expectEqual(original, out);
+    }
+}
+
+test "RAW ProRAW reduction owns both bases and the DCP black sample grid" {
+    var camera = [_]Camera{ @splat(0), @splat(100), @splat(0), @splat(100) };
+    var base = [_]Pixel{ @splat(0), @splat(65535), @splat(0), @splat(65535) };
+    var sites = [_]Camera{ @splat(123), @splat(456) };
+    const full = Prepared{
+        .model = .{ .iphone = .{
+            .model = @import("dcp_neutral.zig").iphone_models[0],
+            .analog = @splat(1),
+            .first = @splat(0),
+            .second = @splat(0),
+            .sites = &sites,
+            .embedded = &base,
+        } },
+        .width = 2,
+        .height = 2,
+        .neutral = @splat(1),
+        .baseline = 1,
+        .color = .{ .storage = &camera },
+    };
+    var reduced: ?*Prepared = null;
+    try std.testing.expectEqual(0, sg_raw_reduce(&full, 1, 1, &reduced));
+    defer sg_raw_release(reduced);
+    @memset(&base, @splat(0));
+    @memset(&camera, @splat(0));
+    @memset(&sites, @splat(0));
+    const f = reduced.?;
+    try std.testing.expectEqual(@as(Camera, @splat(50)), f.color.storage[0]);
+    try std.testing.expectEqual(@as(Camera, @splat(123)), f.model.iphone.sites[0]);
+    var out: [1]Pixel = undefined;
+    var last: u16 = 0;
+    for ([_]f64{ -5, -0.01, 0, 0.01, 5 }) |ev| {
+        try std.testing.expectEqual(0, sg_raw_look(f, null, 0, &out, 1, 1, null, 0, null, 0, &.{ .exposure_ev = ev }));
+        try std.testing.expect(out[0][0] > last and out[0][3] == 65535);
+        last = out[0][0];
+        if (ev == 0) try std.testing.expectEqual(@import("import_scene.zig").proPhoto(0.5), last);
+    }
+    try std.testing.expectEqual(8, sg_raw_look(f, null, 0, &out, 1, 1, null, 0, null, 0, &.{ .monochrome = true }));
+    try std.testing.expectEqual(8, sg_raw_look(f, null, 0, &out, 1, 1, "x", 1, null, 0, &.{}));
+    try std.testing.expectEqual(4, sg_raw_look(f, null, 1, &out, 1, 1, null, 0, null, 0, &.{}));
+}
+
+test "RAW sampled black matches the original two-dimensional grid for different whites" {
+    var pixels: [93 * 79]Camera = undefined;
+    for (&pixels, 0..) |*pixel, i| {
+        for (pixel, 0..) |*channel, c| channel.* = @truncate((3 * i + c) * 7919 + 2345);
+    }
+    const sites = try sdr.blackSites(std.testing.allocator, &pixels, 93);
+    defer std.testing.allocator.free(sites);
+    for ([_][3]f64{ .{ 1, 1, 1 }, .{ 1.1, 1, 0.84 } }) |white| {
+        try std.testing.expectEqual(try sdr.estimateBlack(std.testing.allocator, &pixels, 93, white), try sdr.siteBlack(std.testing.allocator, sites, white));
     }
 }

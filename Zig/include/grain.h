@@ -49,8 +49,8 @@ int32_t sg_q3_profile(const uint8_t *bytes, size_t len, const uint8_t *profile,
 bool sg_q3_profile_supported(const uint8_t *bytes, size_t len);
 bool sg_q3_profile_v2(const uint8_t *dcp, size_t len);
 
-// A prepared Q3 or GR III owns the linear camera RGB16 and scene black
-// estimates for each distinct interpolation. Input bytes are borrowed only for
+// Prepare Q3, GR III or linear iPhone 18 Pro. The handle owns camera RGB16,
+// black calibration and any embedded Apple base. Input bytes are borrowed for
 // the call. On success (0) the caller owns *out. Release each handle once,
 // after outstanding reads finish. On failure *out is unchanged.
 typedef struct sg_raw_frame sg_raw_frame;
@@ -75,9 +75,13 @@ typedef struct {
 // Supply Adobe Standard (v2 for Q3), decoded Adobe Color or Adobe Monochrome
 // table and native Float32 curve pairs. Lengths are bytes. For no Look,
 // pass NULL and zero for both blobs and leave monochrome false.
+// For the ProRAW default, pass NULL and zero for profile and both blobs,
+// monochrome false. Exposure and white balance then edit the native Apple
+// SDR base in linear ProPhoto. Adobe Looks require the module-specific DCP.
 // Supply disjoint width * height * 4 words matching the frame dimensions.
 // Output is upright opaque ProPhoto RGBA16. Reduced frames share the Color
-// interpolation and omit native-scale detail. Discard output on failure.
+// interpolation and omit native-scale detail for Adobe Looks. The Apple
+// base includes native detail before reduction. Discard output on failure.
 int32_t sg_raw_look(const sg_raw_frame *frame, const uint8_t *profile,
                     size_t profile_len, uint16_t *rgba, size_t width, size_t height,
                     const uint8_t *table, size_t table_len, const uint8_t *points,

@@ -32,15 +32,27 @@ fn combine(table: []const f64, pixel: Pixel, mean: box.Pair, camera: Camera) u16
     const base = pixel[0];
     const hue = table[pixel[1]];
     const contrast = table[pixel[2]];
+    return project(base, table[base], hue, contrast, mean, camera);
+}
+
+fn project(base: u16, value: f64, hue: f64, contrast: f64, mean: box.Pair, camera: Camera) u16 {
     const light = switch (camera) {
-        .iphone => phoneLight(table[base], hue, contrast, mean),
-        .a7iv => sonyLight(table[base], hue, contrast, mean[0]),
+        .iphone => phoneLight(value, hue, contrast, mean),
+        .a7iv => sonyLight(value, hue, contrast, mean[0]),
     };
     const proposed = encode(light, base);
     // Fade in code space so clipped plateaus keep their original masks.
     const weight = @as(f64, @floatFromInt(@min(2048, base, 65535 - base))) / 2048;
     const original: f64 = @floatFromInt(base);
     return @import("warp_probe.zig").quantize(original + weight * (@as(f64, @floatFromInt(proposed)) - original));
+}
+
+// For a uniform patch, the box means equal the point and local contrast
+// is zero. Use the same projection and endpoint protection as finish().
+pub fn uniform(pixel: Pixel, camera: Camera) u16 {
+    const original = lightness(pixel[0]);
+    const hue = lightness(pixel[1]);
+    return project(pixel[0], original, hue, hue, .{ original - hue, hue }, camera);
 }
 
 fn phoneLight(original: f64, hue: f64, contrast: f64, mean: box.Pair) f64 {
@@ -70,15 +82,17 @@ fn reflect(i: usize, size: usize) usize {
     return if (pos < size) pos else 2 * (size - 1) - pos;
 }
 
+fn lightness(code: usize) f64 {
+    const y = std.math.pow(f64, @as(f64, @floatFromInt(code)) / 65535, 461.0 / 256.0);
+    return scene.toLab(@splat(y))[0];
+}
+
 pub fn finish(allocator: std.mem.Allocator, pixels: []Pixel, width: usize, camera: Camera) !void {
     const height = pixels.len / width;
     if (@min(width, height) <= box.radius or pixels.len % width != 0) return error.InvalidDimensions;
     const table = try allocator.alloc(f64, 65536);
     defer allocator.free(table);
-    for (table, 0..) |*l, i| {
-        const y = std.math.pow(f64, @as(f64, @floatFromInt(i)) / 65535, 461.0 / 256.0);
-        l.* = scene.toLab(@splat(y))[0];
-    }
+    for (table, 0..) |*l, i| l.* = lightness(i);
     {
         const light = try allocator.alloc(f32, pixels.len);
         defer allocator.free(light);

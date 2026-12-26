@@ -288,7 +288,7 @@ pub const Render = struct {
         return r6Drop(low, @max(codes[0], codes[1], codes[2]), @max(alt[0], alt[1], alt[2]));
     }
 
-    fn linearPixel(self: *const Render, i: usize) !RGB {
+    pub fn linearPixel(self: *const Render, i: usize) !RGB {
         var src = headroom.unpack(self.camera[i]);
         if (self.canon_bias > 0) src = canon_shadow.adjust(src, self.transform.neutral, self.canon_bias);
         var linear = switch (self.sensor) {
@@ -1951,13 +1951,42 @@ fn sampleFloor(pixels: []const Camera, width: usize, white: RGB, samples: []f64,
         const first = (y0 + 17 * y) * width + x0;
         for (0..cols) |x| {
             const rgb = pixels[first + 17 * x];
-            samples[y * cols + x] = @min(
-                @as(f64, @floatFromInt(rgb[0])) / white[0],
-                @as(f64, @floatFromInt(rgb[1])) / white[1],
-                @as(f64, @floatFromInt(rgb[2])) / white[2],
-            );
+            samples[y * cols + x] = minimumChannel(rgb, white);
         }
     }
+    return floorPercentiles(samples, noise);
+}
+
+fn minimumChannel(rgb: Camera, white: RGB) f64 {
+    return @min(
+        @as(f64, @floatFromInt(rgb[0])) / white[0],
+        @as(f64, @floatFromInt(rgb[1])) / white[1],
+        @as(f64, @floatFromInt(rgb[2])) / white[2],
+    );
+}
+
+// Linear DNGs need the external DCP to resolve white. Keep only the
+// original black sampling sites so reduced frames can resolve it too.
+pub fn blackSites(allocator: std.mem.Allocator, pixels: []const Camera, width: usize) ![]Camera {
+    const cols = 1 + (width - 9) / 17;
+    const rows = 1 + (pixels.len / width - 9) / 17;
+    const sites = try allocator.alloc(Camera, cols * rows);
+    for (0..rows) |y| {
+        for (0..cols) |x| sites[y * cols + x] = pixels[(8 + 17 * y) * width + 8 + 17 * x];
+    }
+    return sites;
+}
+
+pub fn siteBlack(allocator: std.mem.Allocator, sites: []const Camera, neutral: RGB) !f64 {
+    var white = try matrix.cameraWhite(neutral);
+    for (&white) |*v| v.* *= 65535;
+    const samples = try allocator.alloc(f64, sites.len);
+    defer allocator.free(samples);
+    for (sites, samples) |rgb, *v| v.* = minimumChannel(rgb, white);
+    return floorPercentiles(samples, false);
+}
+
+fn floorPercentiles(samples: []f64, noise: bool) f64 {
     std.mem.sortUnstable(f64, samples, {}, std.sort.asc(f64));
     if (noise) {
         const median = percentile(samples, 0.005);
