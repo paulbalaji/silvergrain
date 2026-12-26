@@ -1337,6 +1337,31 @@ Check `transitions` even when the totals tie. For each of `ge3`, `ge10`,
 pixels that failed in both renders. Each test is counted separately.
 The exit status still follows the aggregate metrics in `worse`.
 
+To trace a new failure to an exposure, check `introduced_by`. For each
+pixel that passes before and fails after, keep the Lightroom pair fixed
+and change just one renderer output at a time. Test both combinations
+against the same threshold.
+
+| Field | Which single change reproduces the failure |
+| --- | --- |
+| `reset_only` | Replacing only the 0 EV render |
+| `plus_only` | Replacing only the +1 EV render |
+| `either` | Either replacement on its own |
+| `both_required` | Neither replacement on its own |
+
+The four counts sum to the `introduced` count under `transitions` for
+that test. This breakdown covers the direct L* and chroma response,
+including `neutral` when comparing two neutral pairs. It leaves the exit
+status unchanged. The combinations locate a change in the output. They
+cannot identify which processing step caused it.
+
+In the [Q3 combined Adobe Color table experiment](raw-profiles.md#test-a-combined-adobe-color-table-on-the-q3),
+85 new chroma reversals appeared across 2,704,268 paired samples from
+eight photos. In `chroma.introduced_by.reversed`, `plus_only` accounted
+for 80, `reset_only` for three and `both_required` for two. The `either`
+count was zero. On Q8, start with the +1 EV render. Changing that
+render alone reproduced 30 of the 31 new reversals.
+
 Add `--gradients` to `exposure_response.py` to check how the selected
 Look’s lightness response varies between neighbours. For each pixel,
 subtract Lightroom’s signed L* change from the renderer’s signed change.

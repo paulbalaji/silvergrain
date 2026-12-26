@@ -101,26 +101,51 @@ def _separate(roots, candidates=()):
 _COUNTS = ("ge3", "ge10", "reversed", "missed", "spurious")
 
 
-def _accumulate(totals, target, old, new, *, shared=None):
+def _accumulate(totals, target, old, new, *, shared=None, endpoints=None, introduced_by=None):
     """Subtract signed changes before measuring their length in L*, a*b* or Lab."""
     def magnitude(delta):
         if delta.shape[-1] == 1:
             return np.abs(delta[..., 0])
         return np.linalg.norm(delta, axis=-1)
 
-    length = magnitude(target)
-    strong = length > 1
-    flat = length < .25
-    previous = None
-    for row, actual in zip(totals, (old, new)):
+    def score(actual, target, strong, flat):
         error = magnitude(actual - target)
         dot = np.einsum("...c,...c->...", actual, target)
         response = magnitude(actual)
-        flags = (error >= 3, error >= 10, strong & (dot < 0),
-                 strong & (response < .25), flat & (response > 1))
+        return error, (error >= 3, error >= 10, strong & (dot < 0),
+                       strong & (response < .25), flat & (response > 1))
+
+    length = magnitude(target)
+    strong = length > 1
+    flat = length < .25
+
+    def partition(before, after):
+        # Cross the original endpoints only where a new flag appeared.
+        changed = np.zeros_like(strong)
+        for a, b in zip(before, after):
+            changed |= b & ~a
+        if not changed.any():
+            return
+        sites = np.nonzero(changed)
+        old_zero, old_plus, new_zero, new_plus = endpoints
+        args = target[sites], strong[sites], flat[sites]
+        _, reset = score(old_plus[sites] - new_zero[sites], *args)
+        _, plus = score(new_plus[sites] - old_zero[sites], *args)
+        for counts, old_flag, new_flag, a, b in zip(introduced_by, before, after, reset, plus):
+            selected = new_flag[sites] & ~old_flag[sites]
+            counts += (np.count_nonzero(selected & a & ~b),
+                       np.count_nonzero(selected & b & ~a),
+                       np.count_nonzero(selected & a & b),
+                       np.count_nonzero(selected & ~a & ~b))
+
+    previous = None
+    for row, actual in zip(totals, (old, new)):
+        error, flags = score(actual, target, strong, flat)
         row += (np.square(error).sum(), error.sum(), *map(np.count_nonzero, flags))
         if shared is not None and previous is not None:
             shared += [np.count_nonzero(a & b) for a, b in zip(previous, flags)]
+            if endpoints is not None:
+                partition(previous, flags)
         previous = flags
     return np.count_nonzero(strong), np.count_nonzero(flat)
 
@@ -193,6 +218,8 @@ def _compare(reference, before, after, monochrome, *, gradients=False, reset_gra
     chroma = np.zeros_like(totals)
     shared = np.zeros(len(_COUNTS), dtype=int)
     shared_chroma = np.zeros_like(shared)
+    introduced = np.zeros((len(_COUNTS), 4), dtype=int)
+    introduced_chroma = np.zeros_like(introduced)
     lightness = np.zeros(2, dtype=int)
     chromatic = np.zeros_like(lightness)
     edges = np.zeros(6)
@@ -217,17 +244,31 @@ def _compare(reference, before, after, monochrome, *, gradients=False, reset_gra
                 if new - old > max_increase:
                     max_increase = new - old
                     worst_tile = dict(x=i * _TILE, y=top, edges=int(count), before=int(old), after=int(new))
-        changes = [convert(b, rows) - low for (_, b), low in zip(pairs, zero)]
+        changes = []
+        endpoints = []
+        for index, ((_, b), low) in enumerate(zip(pairs, zero)):
+            high = convert(b, rows)
+            if index > 0:
+                endpoints.extend((low[:_TILE], high[:_TILE]))
+            changes.append(high - low)
         if gradients:
             _gradients(edges, changes, _TILE)
             changes = [d[:_TILE] for d in changes]
-        lightness += _accumulate(totals, *(d[..., :1] for d in changes), shared=shared)
+        lightness += _accumulate(totals, *(d[..., :1] for d in changes), shared=shared,
+                                 endpoints=[d[..., :1] for d in endpoints], introduced_by=introduced)
         if not monochrome:
-            chromatic += _accumulate(chroma, *(d[..., 1:] for d in changes), shared=shared_chroma)
+            chromatic += _accumulate(chroma, *(d[..., 1:] for d in changes), shared=shared_chroma,
+                                     endpoints=[d[..., 1:] for d in endpoints], introduced_by=introduced_chroma)
+
+    def breakdown(counts):
+        labels = ("reset_only", "plus_only", "either", "both_required")
+        return {key: dict(zip(labels, map(int, row))) for key, row in zip(_COUNTS, counts)}
 
     result = _report(totals, pixels, lightness, "L*", shared)
+    result["introduced_by"] = breakdown(introduced)
     if not monochrome:
         result["chroma"] = _report(chroma, pixels, chromatic, "a*b*", shared_chroma)
+        result["chroma"]["introduced_by"] = breakdown(introduced_chroma)
         result["worse"].extend("chroma." + key for key in result["chroma"]["worse"])
     if lag is not None:
         result["reset_gradients"] = dict(lag=lag, worst_ge2_tile=worst_tile, **_gradient_report(reset))

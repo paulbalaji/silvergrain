@@ -400,6 +400,28 @@ class ExposureResponseTests(unittest.TestCase):
             "missed": dict(repaired=1, introduced=1, persistent=0),
             "spurious": dict(repaired=0, introduced=0, persistent=0),
         })
+        split = result["introduced_by"]
+        for key, transition in result["transitions"].items():
+            self.assertEqual(split[key], dict(reset_only=0, plus_only=transition["introduced"],
+                                              either=0, both_required=0))
+
+    def test_each_flag_uses_its_own_endpoint_crosses(self):
+        zero = np.full((129, 2, 3), 24000, dtype=np.uint16)
+        plus = zero + 8000
+        low, high = zero.copy(), plus.copy()
+        # Reset alone, +1 alone, either, then both together reverse the response.
+        # At the last site either change already crosses 3 L*, but neither reaches 10.
+        low[127, 0] = low[128, 0] = 33000
+        high[127, 1] = high[128, 0] = 23000
+        low[128, 1], high[128, 1] = 29000, 27000
+        low[0, 0] = 27000  # Reset alone crosses 3 without reversing.
+        for gradients in (False, True):
+            result = exposure_response._compare((zero, plus), (zero, plus), (low, high), True,
+                                                gradients=gradients)
+            split = result["introduced_by"]
+            self.assertEqual(split["ge3"], dict(reset_only=2, plus_only=1, either=2, both_required=0))
+            for key in ("ge10", "reversed"):
+                self.assertEqual(split[key], dict(reset_only=1, plus_only=1, either=1, both_required=1))
 
     def test_spurious_bounds_are_strict_and_combine_axes(self):
         flat, moved = np.nextafter(.25, 0), np.nextafter(1, 2)
@@ -434,6 +456,8 @@ class ExposureResponseTests(unittest.TestCase):
                 self.assertLess(result["after"][key], result["before"][key])
         self.assertEqual((result["before"]["spurious"], result["after"]["spurious"]), (2, 3))
         self.assertEqual(result["transitions"]["spurious"], dict(repaired=0, introduced=1, persistent=2))
+        self.assertEqual(result["introduced_by"]["spurious"],
+                         dict(reset_only=0, plus_only=1, either=0, both_required=0))
         self.assertEqual(result["worse"], ["spurious"])
 
     def test_extreme_errors_have_their_own_inclusive_gate(self):
@@ -618,6 +642,9 @@ class ExposureResponseTests(unittest.TestCase):
         chroma = report["chroma"]
         self.assertEqual(chroma["strong"], chroma["pixels"])
         self.assertEqual(chroma["after"]["reversed"], chroma["pixels"])
+        # Each crossed pair is stationary. Only the full swap reverses direction.
+        self.assertEqual(chroma["introduced_by"]["reversed"],
+                         dict(reset_only=0, plus_only=0, either=0, both_required=chroma["pixels"]))
         self.assertEqual(chroma["after"]["missed"], 0)
         motion = (prophoto.lab(color) - prophoto.lab(grey))[..., 1:]
         self.assertAlmostEqual(chroma["after"]["mae"], 2 * np.linalg.norm(motion, axis=-1).mean())
