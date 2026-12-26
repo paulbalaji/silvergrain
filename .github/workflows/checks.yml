@@ -83,6 +83,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # Zig's build tool takes over a minute to compile and depends only on the compiler and the host.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/zig
+          key: zig-0.17.1-${{ runner.os }}-${{ runner.arch }}
       - name: Install the comparison tools
         run: |
           python3 -m venv .build/toolchain
@@ -99,6 +104,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # Zig's build tool takes over a minute to compile and depends only on the compiler and the host.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/zig
+          key: zig-0.17.1-${{ runner.os }}-${{ runner.arch }}
       - name: Install the Apple Silicon build tools
         run: |
           swift --version
@@ -119,6 +129,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # Zig's build tool takes over a minute to compile and depends only on the compiler and the host.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/zig
+          key: zig-0.17.1-${{ runner.os }}-${{ runner.arch }}
       - name: Install the Apple Silicon build and comparison tools
         run: |
           python3 -m venv .build/toolchain

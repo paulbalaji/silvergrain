@@ -42,7 +42,18 @@ pub fn build(b: *std.Build) void {
     run.has_side_effects = true;
     b.step("test-core", "Run Zig unit tests").dependOn(&run.step);
 
+    // Build the Swift side while Zig compiles. Captured output lets the steps overlap.
+    const library = b.addSystemCommand(&.{ "Scripts/host.sh", "library" });
+    library.expectExitCode(0);
+    library.has_side_effects = true;
+    const checks = b.addSystemCommand(&.{ "Scripts/host.sh", "checks" });
+    checks.addFileArg(engine.getEmittedBin());
+    checks.expectExitCode(0);
+    checks.has_side_effects = true;
+    checks.step.dependOn(&library.step);
+
     const app = b.addSystemCommand(&.{ "Scripts/host.sh", "app" });
+    app.step.dependOn(&library.step);
     app.addFileArg(engine.getEmittedBin());
     app.addFileArg(main.getEmittedBin());
     app.has_side_effects = true;
@@ -58,7 +69,10 @@ pub fn build(b: *std.Build) void {
         cmd.addFileArg(engine.getEmittedBin());
         cmd.addPassthruArgs();
         cmd.has_side_effects = true;
-        if (comptime std.mem.eql(u8, step[0], "test")) cmd.step.dependOn(&run.step);
+        if (comptime std.mem.eql(u8, step[0], "test")) {
+            cmd.step.dependOn(&run.step);
+            cmd.step.dependOn(&checks.step);
+        }
         b.step(step[0], step[1]).dependOn(&cmd.step);
     }
 }
