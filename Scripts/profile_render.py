@@ -33,7 +33,7 @@ def _library(source):
         raise ValueError("Expected Zig 0.17.1")
     with tempfile.TemporaryDirectory() as tmp:
         lib = Path(tmp) / "profile.dylib"
-        subprocess.run([zig, "build-lib", ROOT / "Zig" / source, "-dynamic",
+        subprocess.run([zig, "build-lib", ROOT / "Zig" / source, "-dynamic", "-lc",
                         "-O", "ReleaseSafe", f"-femit-bin={lib}"], check=True)
         return ct.CDLL(str(lib))
 

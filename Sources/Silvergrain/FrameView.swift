@@ -81,6 +81,7 @@ struct FrameView: View {
                                 Color.clear.contentShape(Rectangle()).onTapGesture { pt in
                                     sampling(CGPoint(x: pt.x / geo.size.width, y: pt.y / geo.size.height))
                                 }
+                                .pointer(.crosshair)
                             }
                         }
                     }
@@ -141,6 +142,7 @@ private struct CropGuide: View {
     var body: some View {
         GeometryReader { area in
             let rect = bounds(in: area.size)
+            let movable = max(area.size.width - rect.width, area.size.height - rect.height) > 0.5
             Canvas { context, size in
                 var mask = Path(CGRect(origin: .zero, size: size))
                 mask.addRect(rect)
@@ -171,6 +173,7 @@ private struct CropGuide: View {
                     lib.cropEdits = edits
                 })
             .onChange(of: dragging) { _, active in if !active { origin = nil } }
+            .pointer(movable ? .openHand : nil, dragging: movable && dragging ? .closedHand : nil)
             .help("Choose an aspect, then drag to position the crop. Return applies it. Escape cancels.")
         }
     }

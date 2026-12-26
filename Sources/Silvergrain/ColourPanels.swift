@@ -49,7 +49,7 @@ struct MixerPanel: View {
 
     private var hsl: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 5) {
+            HStack(spacing: 2) {
                 ForEach(sections + ["All"], id: \.self) { name in
                     if name != "Hue" {
                         Spacer(minLength: 0)
@@ -57,9 +57,9 @@ struct MixerPanel: View {
                         Spacer(minLength: 0)
                     }
                     Button(name) { tab = name }
-                        .foregroundStyle(tab == name ? Color.white : Color(white: 0.75))
+                        .foregroundStyle(tab == name ? Color.white : Color(white: 0.78))
                 }
-            }.lineLimit(1).minimumScaleFactor(0.9).buttonStyle(.plain).frame(height: 27)
+            }.lineLimit(1).buttonStyle(.plain).frame(height: 27)
             PanelRule()
             ForEach(sections, id: \.self) { section in
                 if tab == section || tab == "All" {
@@ -113,7 +113,7 @@ struct GradingPanel: View {
     var body: some View {
         VStack(spacing: 9) {
             HStack(spacing: 6) {
-                Text("Adjust").foregroundStyle(.secondary)
+                Text("Adjust").foregroundStyle(Color(white: 0.78))
                 tab("Three-way", "circle.grid.3x3.fill")
                 Divider().frame(height: 13)
                 tab("Shadows", "circle")
@@ -177,6 +177,7 @@ private struct GradeWheel: View {
     let showRail: Bool
     @Binding var control: ColourControl
     @Environment(\.finishEdit) private var finishEdit
+    @GestureState private var pressed = false
 
     private var radius: Double { size * 0.5 }
     private var radians: Double { control.hue * .pi / 180 }
@@ -186,7 +187,7 @@ private struct GradeWheel: View {
 
     var body: some View {
         VStack(spacing: 7) {
-            Text(label).foregroundStyle(Color(white: 0.76)).shadow(color: .black, radius: 1, y: 1)
+            Text(label).foregroundStyle(Color(white: 0.8))
             ZStack {
                 Circle().fill(AngularGradient(colors: colours, center: .center))
                 Circle().fill(RadialGradient(colors: [.gray, .clear], center: .center, startRadius: 0, endRadius: radius))
@@ -201,7 +202,7 @@ private struct GradeWheel: View {
             }
             .frame(width: size, height: size)
             .contentShape(Circle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+            .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true }.onChanged { drag in
                 let x = drag.location.x - radius
                 let y = radius - drag.location.y
                 var updated = control
@@ -210,6 +211,7 @@ private struct GradeWheel: View {
                 control = updated
             }.onEnded { _ in finishEdit() })
             .simultaneousGesture(TapGesture(count: 2).onEnded { control = ColourControl(); finishEdit() })
+            .pointer(.crosshair, dragging: pressed ? .closedHand : nil, round: true)
             .help("\(label) · Hue \(Int(control.hue))° · Saturation \(Int(control.saturation)) · Double-click to reset")
             .padding(.vertical, 8)
             if showRail {

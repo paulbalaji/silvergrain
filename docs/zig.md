@@ -27,7 +27,7 @@ A build from before versions existed cannot make that check. It ignores the vers
 
 ## Verify
 
-Install [Zig 0.17.1](https://ziglang.org/download/) as described in the [build instructions](../README.md#run). With a system install, `zig build` and `Scripts/package.sh` produce the same app. The wrapper uses `ZIG`, the local Python environment or the system binary, in that order.
+Install [Zig 0.17.1](https://ziglang.org/download/) as described in the [build instructions](../README.md#build). With a system install, `zig build` and `Scripts/package.sh` produce the same app. The wrapper uses `ZIG`, the local Python environment or the system binary, in that order.
 
 ```sh
 Scripts/zig.sh test

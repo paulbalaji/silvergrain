@@ -26,7 +26,7 @@ def apply(y, highlights, shadows):
         raise ValueError("Expected Zig 0.17.1")
     with tempfile.TemporaryDirectory() as tmp:
         library = Path(tmp) / "local_tone.dylib"
-        subprocess.run([zig, "build-lib", ROOT / "Zig/local_tone.zig", "-dynamic",
+        subprocess.run([zig, "build-lib", ROOT / "Zig/local_tone.zig", "-dynamic", "-lc",
                         "-O", "ReleaseSafe", f"-femit-bin={library}"], check=True)
         tone = ctypes.CDLL(str(library)).sg_local_tone
         tone.argtypes = [np.ctypeslib.ndpointer(np.float32, ndim=2, flags="C_CONTIGUOUS,WRITEABLE"),

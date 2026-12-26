@@ -48,6 +48,7 @@ struct DevelopSlider: View {
     @Environment(\.activeAdjustment) private var activeAdjustment
     @Environment(\.basicWidth) private var basicWidth
     @ViewState private var drag = SliderScale.Drag()
+    @GestureState private var pressed = false
     @ViewState private var editing = false
     @ViewState private var hovering = false
     @ViewState private var rendered: (RailRequest, CGImage)?
@@ -105,20 +106,24 @@ struct DevelopSlider: View {
         HStack(spacing: row.gap) {
             if !compact {
                 let active = activeAdjustment == title
-                Text(title)
-                    .fontWeight(active ? .semibold : .regular)
-                    .foregroundStyle(active ? Color.white : Color(white: 0.78))
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                    .shadow(color: .black.opacity(0.65), radius: 0.6, y: 1)
-                    .frame(width: row.label_width, height: row.label_height, alignment: .trailing).contentShape(Rectangle())
-                    .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { gesture in
-                        focused = true
-                        switch gesture {
-                        case .first: reset()
-                        case .second: targetAdjustment(title, $value, scale.range, scale.digits)
-                        }
-                    })
-                    .help("Click to target \(title) for + and −. Double-click to reset.")
+                // Long names use the panel margin, so the rail keeps its length and the text its size.
+                ViewThatFits(in: .horizontal) {
+                    Text(title)
+                    Text(title).tracking(-0.5)
+                }
+                .fontWeight(active ? .medium : .regular)
+                .foregroundStyle(active ? Color.white : Color(white: 0.8))
+                .lineLimit(1)
+                .frame(width: row.label_width + 8, height: row.label_height, alignment: .trailing).contentShape(Rectangle())
+                .padding(.leading, -8)
+                .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { gesture in
+                    focused = true
+                    switch gesture {
+                    case .first: reset()
+                    case .second: targetAdjustment(title, $value, scale.range, scale.digits)
+                    }
+                })
+                .help("Click to target \(title) for + and −. Double-click to reset.")
             }
             GeometryReader { geo in
                 ZStack {
@@ -130,6 +135,7 @@ struct DevelopSlider: View {
                 .gesture(slide(width: geo.size.width))
                 .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
                 .onHover { hovering = $0 }
+                .pointer(.resizeLeftRight, dragging: pressed ? .resizeLeftRight : nil)
                 .accessibilityElement().accessibilityLabel(title).accessibilityValue(label)
                 .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
             }
@@ -140,20 +146,21 @@ struct DevelopSlider: View {
                             editing = false
                             if let amount { commit(amount) }
                         }
+                        .pointer(.iBeam)
                     } else {
                         Text(readout).monospacedDigit()
-                            .lineLimit(1).minimumScaleFactor(0.85)
-                            .foregroundStyle(scale.rounded(value) == scale.neutral ? Color(white: 0.7) : .white)
-                            .shadow(color: .black.opacity(0.75), radius: 0.6, y: 1)
+                            .fixedSize()
+                            .foregroundStyle(scale.rounded(value) == scale.neutral ? Color(white: 0.78) : .white)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                             .contentShape(Rectangle()).gesture(slide(width: nil))
+                            .pointer(.resizeLeftRight, dragging: pressed ? .resizeLeftRight : nil)
                             .help("Click to type a value or drag to adjust. Hold Shift for fine control.")
                     }
                 }.frame(width: row.field_width, height: row.field_height)
             }
         }
         .padding(.trailing, row.trailing)
-        .font(.system(size: 11.5)).frame(height: compact ? row.rail_height : row.label_height)
+        .font(.system(size: 12)).frame(height: compact ? row.rail_height : row.label_height)
         .focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { key in
             guard !editing else { return .ignored }
@@ -248,7 +255,7 @@ struct DevelopSlider: View {
     }
 
     private func slide(width: Double?) -> some Gesture {
-        DragGesture(minimumDistance: 0).onChanged { event in
+        DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true }.onChanged { event in
             if let next = scale.update(&drag, value: value, startX: event.startLocation.x,
                                        x: event.location.x, width: width, fine: NSEvent.modifierFlags.contains(.shift)) {
                 value = next
@@ -317,7 +324,7 @@ private struct SliderEntry: NSViewRepresentable {
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(string: label)
         field.delegate = context.coordinator
-        field.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        field.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         field.alignment = .right
         field.isBordered = false
         field.backgroundColor = .black.withAlphaComponent(0.4)
