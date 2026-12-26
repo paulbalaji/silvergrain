@@ -7228,6 +7228,76 @@ and reversals fell from 3,325,799 to 2,697,270 of 288,012,666 strong
 pairs. Mean and p95 ΔE00 and Y SSIM improved on each frame. The
 native Monochrome command does not apply this trial.
 
+#### Measure green at red sites on GR III profiles
+
+Full-size GR III neutral, Adobe Color and Adobe Monochrome profile
+renders now estimate missing green at red sites using the As Shot
+red neutral. The camera's measured samples stay fixed. Import Detail
+and the offline import and Monochrome replays keep their previous
+interpolation. Their later corrections were calibrated on that green plane.
+
+The green neighbours sit one pixel away. Red samples along the same
+axes are two pixels away. For a smooth quadratic signal, the second
+difference over one pixel is one quarter of that over two pixels.
+In the symmetric green estimate the coefficient on red minus the
+average of its four axial red neighbours therefore tends towards
+`1 / (4 n)`, where `n` is the red neutral relative to green.
+It returns towards the previous `1/2` near black or saturation
+and where the channels disagree after white balance. The directional
+estimate and the blend with relative interpolation are unchanged.
+
+We compared two synthetic RGGB charts with the As Shot settings of
+Photography Blog samples 24 and 34. Flat colour patches estimated
+the response to small channel changes. At red sites, the quarter
+estimate was closer than half in all eight comparisons at ±16 and
+±64 sensor codes. The result did not extend to large impulses.
+These are responses of the rendered image, including the profile and Look.
+
+We compared full 24 MP SDR renders against Lightroom Classic 16.1,
+process 15.4. We average frame metrics equally and sum pixel counts.
+The following measurements use controlled profile renders with
+sharpening and colour noise reduction set to zero.
+
+| Adobe Color at 0 EV, 8 originals | Before | After |
+| --- | ---: | ---: |
+| Mean ΔE00 | 0.624207 | 0.603774 |
+| Mean frame p95 ΔE00 | 1.840892 | 1.799674 |
+| Pixels with ΔE00 ≥ 3 | 2,528,546 | 2,359,997 |
+| Pixels with ΔE00 ≥ 10 | 26,086 | 25,309 |
+| Linear Y SSIM | 0.998812 | 0.998883 |
+
+Photography Blog samples 04, 11, 23, 27, 33, 37, 39 and 65 all
+improved on these five metrics. Across 192 million pixels there
+were 1,898 more missed chroma gradients. Sample 27 also had more
+reversed chroma gradients. We used these scenes during development.
+
+| Adobe Monochrome, 22 originals | 0 EV before | 0 EV after | +1 EV before | +1 EV after |
+| --- | ---: | ---: | ---: | ---: |
+| Mean ΔE00 | 0.429768 | 0.428756 | 0.507283 | 0.506138 |
+| Mean frame p95 ΔE00 | 1.379166 | 1.376395 | 1.481981 | 1.478186 |
+| Pixels with ΔE00 ≥ 3 | 1,503,512 | 1,491,385 | 2,028,967 | 2,012,159 |
+| Linear Y SSIM | 0.996808 | 0.996898 | 0.995476 | 0.995653 |
+
+Monochrome SSIM improved in all 44 comparisons. Mean ΔE00 improved
+in 39. It rose on samples 22 and 43 at both exposures and on 41 at
++1 EV. Eight comparisons had more pixels at ΔE00 ≥ 3.
+
+We reserved samples 06 and 17 at ISO 200 for this change. Earlier
+studies used these photographs. Adobe Color mean ΔE00 improved from
+0.44578 to 0.43015 and 0.83536 to 0.81737 at 0 EV, and from
+0.49309 to 0.47540 and 0.94386 to 0.92491 at +1 EV. Sample 17
+had more missed black channel values. At +1 EV it had 664 fewer
+pixels at ΔE00 ≥ 10 overall but 197 more among the 573,462 red
+sites with reference linear Y ≥ 0.85. L* RMS error also rose.
+The two untouched imports and all six import and Monochrome
+replay comparisons matched the previous RGB16 output exactly.
+
+Monochrome mean ΔE00 rose on sample 17 by 0.00075 at 0 EV and
+0.00275 at +1 EV. Across the four reserved Monochrome renders,
+mean ΔE00 rose from 0.47194 to 0.47269 while the number of pixels
+at ΔE00 ≥ 3 fell by 2,140 and the number at ΔE00 ≥ 10 fell by 32.
+
+
 #### Recover GR III highlights at 0 EV
 
 On the same 18 scenes, the native renderer now passes all 54 controlled
