@@ -177,6 +177,7 @@ private struct GradeWheel: View {
     let showRail: Bool
     @Binding var control: ColourControl
     @Environment(\.finishEdit) private var finishEdit
+    @GestureState private var pressed = false
 
     private var radius: Double { size * 0.5 }
     private var radians: Double { control.hue * .pi / 180 }
@@ -201,7 +202,7 @@ private struct GradeWheel: View {
             }
             .frame(width: size, height: size)
             .contentShape(Circle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+            .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true }.onChanged { drag in
                 let x = drag.location.x - radius
                 let y = radius - drag.location.y
                 var updated = control
@@ -210,6 +211,7 @@ private struct GradeWheel: View {
                 control = updated
             }.onEnded { _ in finishEdit() })
             .simultaneousGesture(TapGesture(count: 2).onEnded { control = ColourControl(); finishEdit() })
+            .pointer(.crosshair, dragging: pressed ? .closedHand : nil, round: true)
             .help("\(label) · Hue \(Int(control.hue))° · Saturation \(Int(control.saturation)) · Double-click to reset")
             .padding(.vertical, 8)
             if showRail {

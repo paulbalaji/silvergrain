@@ -34,6 +34,8 @@ struct CurvePanel: View {
     @ViewState private var dragging: Int?
     @ViewState private var startAmount = 0.0
     @ViewState private var splitter: Int?
+    @GestureState private var pressed = false
+    @GestureState private var splitting = false
 
     private var curve: PointCurve { mode == .region ? value.parametric : value[keyPath: mode.key] }
 
@@ -120,9 +122,10 @@ struct CurvePanel: View {
                 }
             }
             .border(.black.opacity(0.55), width: 0.6).contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { event in
+            .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true }.onChanged { event in
                 dragCurve(event, size: geo.size)
             }.onEnded { _ in dragging = nil; finishEdit() })
+            .pointer(.crosshair, dragging: !pressed ? nil : mode == .region ? .resizeUpDown : .closedHand)
             .help(mode == .region ? "Drag vertically in a tonal region" : "Click to add a point. Drag a point to move it.")
         }.aspectRatio(1, contentMode: .fit)
     }
@@ -174,7 +177,7 @@ struct CurvePanel: View {
                 }
             }
             .frame(width: width, height: 17).contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { event in
+            .gesture(DragGesture(minimumDistance: 0).updating($splitting) { _, state, _ in state = true }.onChanged { event in
                 guard width > 0 else { return }
                 let x = event.location.x * 100 / width
                 let bounds = value.splits
@@ -183,6 +186,7 @@ struct CurvePanel: View {
                 let keys = [\CurveEdits.shadowSplit, \.midtoneSplit, \.highlightSplit]
                 value[keyPath: keys[index-1]] = min(bounds[index+1] - 1, max(bounds[index-1] + 1, x.rounded()))
             }.onEnded { _ in splitter = nil; finishEdit() })
+            .pointer(.resizeLeftRight, dragging: splitting ? .resizeLeftRight : nil)
             .help("Drag the handles to change the tonal regions")
         }.frame(height: 17)
     }
