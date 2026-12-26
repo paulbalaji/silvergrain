@@ -85,6 +85,9 @@ def _separate(roots, candidates=()):
                 check(path)
 
 
+_COUNTS = ("ge3", "ge10", "reversed", "missed", "spurious")
+
+
 def _accumulate(totals, target, old, new, *, shared=None):
     """Subtract signed changes before measuring their length in L*, a*b* or Lab."""
     def magnitude(delta):
@@ -92,17 +95,21 @@ def _accumulate(totals, target, old, new, *, shared=None):
             return np.abs(delta[..., 0])
         return np.linalg.norm(delta, axis=-1)
 
-    mask = magnitude(target) > 1
+    length = magnitude(target)
+    strong = length > 1
+    flat = length < .25
     previous = None
     for row, actual in zip(totals, (old, new)):
         error = magnitude(actual - target)
         dot = np.einsum("...c,...c->...", actual, target)
-        flags = (error >= 3, error >= 10, mask & (dot < 0), mask & (magnitude(actual) < .25))
+        response = magnitude(actual)
+        flags = (error >= 3, error >= 10, strong & (dot < 0),
+                 strong & (response < .25), flat & (response > 1))
         row += (np.square(error).sum(), error.sum(), *map(np.count_nonzero, flags))
         if shared is not None and previous is not None:
             shared += [np.count_nonzero(a & b) for a, b in zip(previous, flags)]
         previous = flags
-    return np.count_nonzero(mask)
+    return np.count_nonzero(strong), np.count_nonzero(flat)
 
 
 def _compare(reference, before, after, monochrome):
@@ -119,30 +126,33 @@ def _compare(reference, before, after, monochrome):
 
     height, width = reference[0].shape[:2]
     pixels = height * width
-    totals = np.zeros((2, 6))
+    totals = np.zeros((2, 2 + len(_COUNTS)))
     chroma = np.zeros_like(totals)
-    shared = np.zeros(4, dtype=int)
+    shared = np.zeros(len(_COUNTS), dtype=int)
     shared_chroma = np.zeros_like(shared)
-    strong = chromatic = 0
+    lightness = np.zeros(2, dtype=int)
+    chromatic = np.zeros_like(lightness)
     for top in range(0, height, 128):
         rows = slice(top, top + 128)
         changes = [delta(pair, rows) for pair in (reference, before, after)]
-        strong += _accumulate(totals, *(d[..., :1] for d in changes), shared=shared)
+        lightness += _accumulate(totals, *(d[..., :1] for d in changes), shared=shared)
         if not monochrome:
             chromatic += _accumulate(chroma, *(d[..., 1:] for d in changes), shared=shared_chroma)
 
-    result = _report(totals, pixels, strong, "L*", shared)
+    result = _report(totals, pixels, lightness, "L*", shared)
     if not monochrome:
         result["chroma"] = _report(chroma, pixels, chromatic, "a*b*", shared_chroma)
         result["worse"].extend("chroma." + key for key in result["chroma"]["worse"])
     return result
 
 
-def _report(totals, pixels, strong, space, shared=()):
+def _report(totals, pixels, reference, space, shared=()):
+    strong, flat = reference
+
     def metrics(row):
-        squared, absolute, tail, extreme, opposite, missed = row
+        squared, absolute, *counts = row
         return dict(rms=math.sqrt(squared / pixels), mae=float(absolute / pixels),
-                    ge3=int(tail), ge10=int(extreme), reversed=int(opposite), missed=int(missed))
+                    **dict(zip(_COUNTS, map(int, counts))))
 
     old, new = map(metrics, totals)
     # Summing the same errors in a different pixel order can change the
@@ -150,10 +160,10 @@ def _report(totals, pixels, strong, space, shared=()):
     worse = [key for key in old if new[key] > old[key] and
              (key not in ("rms", "mae") or not math.isclose(old[key], new[key], rel_tol=1e-14))]
     transitions = {}
-    for key, both in zip(("ge3", "ge10", "reversed", "missed"), shared):
+    for key, both in zip(_COUNTS, shared):
         transitions[key] = dict(repaired=old[key] - int(both), introduced=new[key] - int(both),
                                 persistent=int(both))
-    return dict(space=space, pixels=pixels, strong=int(strong), before=old, after=new,
+    return dict(space=space, pixels=pixels, strong=int(strong), flat=int(flat), before=old, after=new,
                 transitions=transitions, worse=worse)
 
 
@@ -163,9 +173,9 @@ def _profile(looks, neutrals, monochrome):
     axes = {"L*": slice(None)} if monochrome else {
         "Lab": slice(None), "L*": slice(1), "a*b*": slice(1, None),
     }
-    totals = {axis: np.zeros((3, 2, 6)) for axis in axes}
-    shared = {axis: np.zeros((3, 4), dtype=int) for axis in axes}
-    strong = {axis: np.zeros(3, dtype=int) for axis in axes}
+    totals = {axis: np.zeros((3, 2, 2 + len(_COUNTS))) for axis in axes}
+    shared = {axis: np.zeros((3, len(_COUNTS)), dtype=int) for axis in axes}
+    reference = {axis: np.zeros((3, 2), dtype=int) for axis in axes}
 
     for top in range(0, height, 128):
         rows = slice(top, top + 128)
@@ -176,12 +186,12 @@ def _profile(looks, neutrals, monochrome):
             effects.append((zero, plus, plus - zero))
         for i, changes in enumerate(zip(*effects)):
             for axis, channels in axes.items():
-                strong[axis][i] += _accumulate(
+                reference[axis][i] += _accumulate(
                     totals[axis][i], *(d[..., channels] for d in changes), shared=shared[axis][i])
 
     result = {}
     for i, name in enumerate(("zero", "plus", "response")):
-        scores = {axis: _report(totals[axis][i], height * width, strong[axis][i], axis, shared[axis][i])
+        scores = {axis: _report(totals[axis][i], height * width, reference[axis][i], axis, shared[axis][i])
                   for axis in axes}
         report = scores["L*" if monochrome else "Lab"]
         if not monochrome:

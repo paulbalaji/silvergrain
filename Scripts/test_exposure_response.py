@@ -261,7 +261,43 @@ class ExposureResponseTests(unittest.TestCase):
             "ge10": dict(repaired=2, introduced=2, persistent=1),
             "reversed": dict(repaired=1, introduced=1, persistent=1),
             "missed": dict(repaired=1, introduced=1, persistent=0),
+            "spurious": dict(repaired=0, introduced=0, persistent=0),
         })
+
+    def test_spurious_bounds_are_strict_and_combine_axes(self):
+        flat, moved = np.nextafter(.25, 0), np.nextafter(1, 2)
+        target, old, new = np.array((
+            ((flat, 0), (1, 0), (moved, 0)),       # introduced
+            ((0, flat), (0, moved), (0, 1)),       # repaired
+            ((-flat, 0), (-moved, 0), (moved, 0)), # persistent
+            ((.25, 0), (moved, 0), (moved, 0)),    # target on the bound
+            ((.2, .2), (2, 0), (2, 0)),            # only each axis is flat
+            ((0, 0), (0, 0), (.8, .8)),            # only the combined change exceeds 1
+        ), dtype=float).transpose(1, 0, 2)
+        totals, shared = np.zeros((2, 7)), np.zeros(5, dtype=int)
+        counts = exposure_response._accumulate(totals, target, old, new, shared=shared)
+        self.assertEqual(tuple(counts), (0, 4))
+        report = exposure_response._report(totals, len(target), counts, "a*b*", shared)
+        self.assertEqual((report["strong"], report["flat"]), (0, 4))
+        self.assertEqual((report["before"]["spurious"], report["after"]["spurious"]), (2, 3))
+        self.assertEqual(report["transitions"]["spurious"], dict(repaired=1, introduced=2, persistent=1))
+        self.assertIn("spurious", report["worse"])
+
+    def test_spurious_change_alone_fails_across_strips(self):
+        zero = np.full((130, 2, 3), 24000, dtype=np.uint16)
+        target, old = zero.copy(), zero.copy()
+        target[[0, 129], 0] = 32000
+        new = target.copy()
+        old[0, 0] = 18000
+        old[127:129, 0] = new[127:129, 0] = new[128, 1] = 25200
+        result = exposure_response._compare((zero, target), (zero, old), (zero, new), True)
+        self.assertEqual((result["strong"], result["flat"]), (2, 258))
+        for key in ("rms", "mae", "ge3", "ge10", "reversed", "missed"):
+            with self.subTest(key=key):
+                self.assertLess(result["after"][key], result["before"][key])
+        self.assertEqual((result["before"]["spurious"], result["after"]["spurious"]), (2, 3))
+        self.assertEqual(result["transitions"]["spurious"], dict(repaired=0, introduced=1, persistent=2))
+        self.assertEqual(result["worse"], ["spurious"])
 
     def test_extreme_errors_have_their_own_inclusive_gate(self):
         below = np.nextafter(10, 0)
@@ -273,9 +309,9 @@ class ExposureResponseTests(unittest.TestCase):
         ):
             with self.subTest(old=old):
                 before, after = (np.array(errors, dtype=float)[:, None] for errors in (old, new))
-                totals, shared = np.zeros((2, 6)), np.zeros(4, dtype=int)
-                strong = exposure_response._accumulate(totals, np.zeros_like(before), before, after, shared=shared)
-                report = exposure_response._report(totals, len(old), strong, "L*", shared)
+                totals, shared = np.zeros((2, 7)), np.zeros(5, dtype=int)
+                reference = exposure_response._accumulate(totals, np.zeros_like(before), before, after, shared=shared)
+                report = exposure_response._report(totals, len(old), reference, "L*", shared)
                 self.assertEqual((report["before"]["ge3"], report["after"]["ge3"]), ge3)
                 self.assertEqual((report["before"]["ge10"], report["after"]["ge10"]), ge10)
                 self.assertEqual(report["worse"], worse)
@@ -320,6 +356,17 @@ class ExposureResponseTests(unittest.TestCase):
         delta = (prophoto.lab(plus) - prophoto.lab(self.bright + 1000))[..., 0]
         self.assertAlmostEqual(result["effects"]["response"]["after"]["mae"], np.abs(delta).mean())
 
+    def test_spurious_profile_response_in_each_colour_component(self):
+        neutral = np.full((1, 1, 3), 24000, dtype=np.uint16)
+        cast = neutral.copy()
+        cast[..., 1] += 5000
+        pair = neutral, neutral
+        effects = exposure_response._profile((pair, pair, (neutral, cast)), (pair, pair, pair), False)
+        for name in ("spurious", "lightness.spurious", "chroma.spurious"):
+            self.assertNotIn(name, effects["zero"]["worse"])
+            self.assertIn(name, effects["plus"]["worse"])
+            self.assertIn(name, effects["response"]["worse"])
+
     def test_interaction_detects_reversal_even_when_each_profile_effect_is_positive(self):
         neutral = np.full((1, 3, 3), 20000, dtype=np.uint16)
         a, b = neutral + 5000, neutral + 10000
@@ -363,7 +410,7 @@ class ExposureResponseTests(unittest.TestCase):
         self.assertAlmostEqual(before["mae"], error.mean())
         self.assertAlmostEqual(before["rms"], np.sqrt(np.mean(error**2)))
         self.assertEqual((before["ge3"], before["missed"], before["reversed"]), (n, 0, n))
-        self.assertEqual(report["after"], dict(rms=0, mae=0, ge3=0, ge10=0, reversed=0, missed=0))
+        self.assertEqual(report["after"], dict(rms=0, mae=0, ge3=0, ge10=0, reversed=0, missed=0, spurious=0))
         self.assertEqual(report["worse"], [])
 
     def test_color_uses_its_own_repeated_pair_and_lightness(self):
@@ -423,7 +470,7 @@ class ExposureResponseTests(unittest.TestCase):
                                   "--after-neutral", *map(str, after))
         self.assertEqual(status, 1)
         self.assertNotIn("chroma", result)
-        self.assertCountEqual(result["worse"], ["neutral.chroma." + key for key in ("rms", "mae", "ge3", "ge10")])
+        self.assertCountEqual(result["worse"], ["neutral.chroma." + key for key in ("rms", "mae", "ge3", "ge10", "spurious")])
         self.assertEqual(result["neutral"]["chroma"]["strong"], 0)
 
     def test_reversed_chromatic_response_preserves_length(self):

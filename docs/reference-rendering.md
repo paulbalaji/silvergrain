@@ -851,10 +851,13 @@ at least 3 L* (`ge3`) and at least 10 L* (`ge10`). A lower `ge3` can
 hide more extreme errors, so an increase in either count fails the
 comparison. Where the reference changes by more than 1 L* in either
 direction, count opposite signs as reversed and changes smaller than
-0.25 L* in magnitude as missed. The counts can overlap.
+0.25 L* in magnitude as missed. Where Lightroom changes by less than
+0.25 L* in magnitude (`flat`), count renderer changes larger than 1 L*
+in magnitude as `spurious`. An increase in any count fails the comparison.
+The counts can overlap.
 
 Check `transitions` even when the totals tie. For each of `ge3`, `ge10`,
-`reversed` and `missed`, `repaired` counts pixels that failed only before,
+`reversed`, `missed` and `spurious`, `repaired` counts pixels that failed only before,
 `introduced` counts pixels that failed only after and `persistent` counts
 pixels that failed in both renders. Each test is counted separately.
 The exit status still follows the aggregate metrics in `worse`.
@@ -862,8 +865,8 @@ The exit status still follows the aggregate metrics in `worse`.
 On one public GR III Adobe Monochrome pair, the change from `8af6697`
 to `d124891` reduced `ge3` from 136,337 to 9,312 of 24 million pixels.
 It repaired both errors of at least 10 L* but introduced 25 others.
-Only `ge10` failed the direct exposure comparison. On a second pair,
-`ge3` fell from 11,808 to 6,436 and the same single error of at least
+Only `ge10` failed the direct exposure comparison at `6de2dd8`. On a
+second pair, `ge3` fell from 11,808 to 6,436 and the same single error of at least
 10 L* remained.
 
 For Adobe Color, `chroma` separately compares the signed changes in
@@ -872,6 +875,14 @@ before taking the Euclidean length. Use the same thresholds in a*b*
 units. A negative dot product marks a reversal. Equal-channel RGB
 has zero a* and b*. A blue cast can grow as L* error falls,
 so a regression such as `chroma.ge3` fails the comparison on its own.
+
+On a public Leica Q3 Adobe Color pair, extending the measured colour
+slope past the green samples reduced chroma response errors of at least
+10 units from 437 to 302 across 60,318,720 pixels. Of the 64,783 pixels
+where Lightroom barely changed L*, two spurious responses persisted
+and one appeared. At that pixel Lightroom changed by 0.0004 L* and the
+renderer’s change rose from 0.9903 to 1.0548 L*. Only `spurious` failed.
+We kept the original interpolation.
 
 Append `--neutral "$neutral_zero" "$neutral_plus"` to compare both
 Looks with one unchanged pair of native neutral renders. If the renderer
