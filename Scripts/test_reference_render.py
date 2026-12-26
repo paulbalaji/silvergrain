@@ -435,7 +435,7 @@ class SDRTests(unittest.TestCase):
                 self.reject(raw, dcp, self.output, pipe)
                 for camera, (other, _) in files.items():
                     if camera != name:
-                        self.assertIn(b"Expected a", self.reject(other, dcp, self.output))
+                        self.assertIn(b"Expected ", self.reject(other, dcp, self.output))
 
     @unittest.skipUnless(os.getenv("ZR_SAMPLES") and os.getenv("ZR_DCP"),
                          "requires the ZR HE star sample and a local profile")

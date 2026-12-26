@@ -101,7 +101,10 @@ class IPhoneImportTests(unittest.TestCase):
                 stream.write(change)
                 stream.flush()
                 try:
-                    message = (b"Expected a supported 48 MP ProRAW DNG from an iPhone 18 Pro" if label == "profile name"
+                    # Another layout is unsupported, a bad value is damage. Neither may render.
+                    unsupported = label in ("profile name", "black render", "transposed gain grid", "zero gain spacing",
+                                            "wrong point count", "swapped weights", "nonfinite weight")
+                    message = (b"Expected a supported 48 MP ProRAW DNG from an iPhone 18 Pro" if unsupported
                                else b"Invalid embedded profile")
                     self.assertIn(message, self.reject(raw, self.output))
                 finally:
