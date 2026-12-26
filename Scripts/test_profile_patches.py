@@ -9,11 +9,12 @@ import numpy as np
 import tifffile
 
 if __package__:
-    from . import contrast_boundary, contrast_neighbors, contrast_scale, mono_surround
+    from . import contrast_boundary, contrast_neighbors, contrast_ranks, contrast_scale, mono_surround
     from . import profile_patches as patches, warp_controls
 else:
     import contrast_boundary
     import contrast_neighbors
+    import contrast_ranks
     import contrast_scale
     import mono_surround
     import profile_patches as patches
@@ -168,6 +169,54 @@ class PatchTests(unittest.TestCase):
             masks["adjacent", "a"] + masks["adjacent", "b"] + masks["shifted", "e"],
             masks["adjacent", "d"] + masks["adjacent", "f"] + masks["shifted", "d"],
         )
+
+    def test_contrast_ranks_keeps_extreme_levels_and_counts(self):
+        root = self.root / "ranks"
+        contrast_ranks.generate(root, self.source)
+        with self.assertRaises(FileExistsError):
+            contrast_ranks.generate(root, self.source)
+
+        # Check the samples actually written, including the tie at 12000
+        # and the tiny 11999 split. The ruler itself spans 512 through 4096.
+        def check(batch, counts, low, high):
+            for i, arm in enumerate("abcdef"):
+                path = root / batch / f"{arm}.dng"
+                self.assertEqual(patches.camera_tags(path), patches.camera_tags(self.source))
+                with tifffile.TiffFile(path) as dng:
+                    page = dng.pages[0]
+                    w, h = page.tags.valueof(50720)
+                    self.assertEqual(page.tags.valueof(50719), (4, 4))
+                    crop = page.asarray()[4:h+4, 4:w+4]
+                green = crop[::2, 1::2] - 512
+                np.testing.assert_array_equal(green, crop[1::2, ::2] - 512)
+                cells = green.reshape(h//8, 4, w//8, 4).mean(axis=(1, 3))
+                self.assertEqual(cells.size, counts[i // 2])
+                self.assertEqual(np.sum(cells < 512), low[i])
+                if batch == "near":
+                    top = 8 * ((h - 896) // 16)
+                    ruler = crop[top:top+896]
+                    np.testing.assert_array_equal(ruler[:, :-896], ruler[:, 896:])
+                if batch == "stairs":
+                    self.assertEqual(np.sum(cells == 12000), (1, 28, 0, 15, 15, 15)[i])
+                if batch == "heights":
+                    row = [12000]*25 + [11000, 10000, 8700, 6500, 5000]
+                    np.testing.assert_array_equal(cells[3, 42:162:4], row[::-1] if i % 2 else row)
+                if batch == "bottom":
+                    self.assertEqual(np.partition(cells.ravel(), 1)[1], (256, 128, 256, 384, 128, 384)[i])
+                if batch == "ladder":
+                    self.assertEqual(np.sum(cells == 11000), (1, 2, 3, 4, 1, 1)[i])
+                self.assertEqual(np.unique(cells[cells > 4096]).tolist(), high[i])
+
+        flat = [0]*6
+        small = [14336, 14976, 15104]
+        check("stairs", [16384]*3, flat, [[8000, 11000, 12000]]*2 + [[8000, 11000]]
+              + [[v, 12000] for v in (11999, 11992, 11936)])
+        check("bottom", [16384]*3, [30]*6, [[]]*6)
+        check("first", small, flat, [[12000], [8000, 12000]]*3)
+        check("firstdark", small, [1, 2]*3, [[]]*6)
+        check("near", [24992, 25000, 25004], [2, 3]*3, [[6000, 10500, 12000]]*6)
+        check("heights", [39999, 40000, 40001], flat, [[5000, 6500, 8700, 10000, 11000, 12000]]*6)
+        check("ladder", [50000]*3, flat, [[8000, 11000, 12000]]*4 + [[8000, 9000, 10000, 11000, 12000]]*2)
 
     def test_contrast_boundary_keeps_ruler_and_moves_stripe(self):
         root = self.root / "boundary"

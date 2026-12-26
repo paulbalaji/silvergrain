@@ -642,6 +642,53 @@ bright cells cancel in each comparison. These inequalities cannot all
 hold. A spatial operation before metering could explain the result.
 The experiment does not establish its form or spatial extent.
 
+#### How do repeated highlights and shadows affect Contrast?
+
+On isolated 8 × 8 cells, a duplicate highlight and a duplicate shadow
+have different effects. With 16,384 cells the bright endpoint followed
+the second **distinct** level. At the dark end two equal cells counted
+twice. Adjacent cells can behave differently as shown above.
+
+Generate seven batches with the same Q3 metadata source.
+
+```sh
+.build/metrics-env/bin/python Scripts/contrast_ranks.py "$raw" ranks
+```
+
+Use the [scale chart settings](#does-image-size-change-the-contrast-pivot)
+and measure each chart against its own reset. The 14 × 14 ruler starts
+at half the remaining width and height, rounded down to a multiple of
+eight pixels in the default crop. In `first` and `firstdark` keep the top
+at 56 pixels. In `near` the ruler repeats into the side margins to give
+the registration checks enough detail. Sample the centre of each patch.
+
+| Batch | Cells per frame | Patch side (px) | Observed rank |
+| --- | ---: | ---: | --- |
+| `first`, `firstdark` | 14,336 / 14,976 / 15,104 | 56 | Second on both ends |
+| `stairs`, `bottom` | 16,384 | 64 | Second on both ends |
+| `near` | 24,992 / 25,000 / 25,004 | 64 | Third on both ends |
+| `heights` | 39,999 / 40,000 / 40,001 | 96 | Fourth brightest |
+| `ladder` | 50,000 | 96 | Fifth brightest |
+
+For a check, average the green samples above black within each cell,
+then take the mean m of their log₂ levels. With log₂ levels h and d at
+the bright and dark ends, compare the measured q with
+−log₂(0.18) − 2 + 4(h − m)/(h − d). Count distinct bright levels and
+retain dark duplicates. In `ladder` a–d, use the ruler maximum as a
+proxy once the three injected levels run out. Dividing the cell count
+by 10,000 then rounding to the nearest integer fails at 24,992.
+Rounding up fails at 40,001. The exact transition is unresolved.
+
+On Classic 16.1, process 15.4, all 126 RGB16 repeat pairs matched and
+1,170 registration tiles aligned. In `stairs` a–c, green levels
+11,000, 11,000 and 8,000 predicted Monochrome q within 0.005 EV.
+In `bottom` a–c, 256, 128 and 256 predicted it within 0.010 EV.
+A separate Adobe Color Contrast −100 run on these six frames reproduced
+all six Color resets exactly. The estimates for the two Looks differed
+by less than 0.0002 EV. Repeating the green patterns on synthetic GR III
+charts gave the same rank choices for Monochrome within 0.009 EV.
+These bounds apply to the pivot on these neutral charts only.
+
 #### Which columns count at the right edge?
 
 Use a new directory and the same Q3 calibration source, catalogue, export
